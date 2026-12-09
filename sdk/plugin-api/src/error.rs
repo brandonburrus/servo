@@ -22,6 +22,13 @@ pub enum Error {
         status: u16,
         /// The body, truncated by the provider to something worth showing.
         message: String,
+        /// The `Retry-After` the endpoint sent, in milliseconds.
+        ///
+        /// A provider fills this in only when the response carries one in the
+        /// seconds form; the retry wrapper treats it as the earliest time worth
+        /// trying again, which is how a rate-limited endpoint paces its own
+        /// retries.
+        retry_after_ms: Option<u64>,
     },
     /// The response stream broke, or ended before it was complete.
     Stream(String),
@@ -36,6 +43,25 @@ pub enum Error {
 }
 
 impl Error {
+    /// The endpoint's `Retry-After`, when it sent one.
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Status {
+                retry_after_ms: Some(ms),
+                ..
+            } => Some(std::time::Duration::from_millis(*ms)),
+            _ => None,
+        }
+    }
+
+    /// The status the endpoint answered with, when it answered at all.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Status { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
     /// Whether retrying the same request could succeed.
     ///
     /// This is the whole contract the retry wrapper uses, so it lives on the
@@ -59,7 +85,9 @@ impl fmt::Display for Error {
         match self {
             Self::Connect(what) => write!(f, "connect: {what}"),
             Self::Timeout(what) => write!(f, "timeout: {what}"),
-            Self::Status { status, message } => write!(f, "http {status}: {message}"),
+            Self::Status {
+                status, message, ..
+            } => write!(f, "http {status}: {message}"),
             Self::Stream(what) => write!(f, "stream: {what}"),
             Self::Decode(what) => write!(f, "decode: {what}"),
             Self::Process(what) => write!(f, "process: {what}"),
@@ -87,6 +115,7 @@ mod tests {
         let status = |status| Error::Status {
             status,
             message: String::new(),
+            retry_after_ms: None,
         };
         for retryable in [408, 409, 429, 500, 502, 503, 529, 599] {
             assert!(status(retryable).is_retryable(), "{retryable} should retry");
@@ -97,6 +126,22 @@ mod tests {
                 "{permanent} should not retry"
             );
         }
+    }
+
+    #[test]
+    fn retry_after_is_carried_by_the_status_error() {
+        let error = Error::Status {
+            status: 429,
+            message: String::new(),
+            retry_after_ms: Some(2_500),
+        };
+        assert_eq!(
+            error.retry_after(),
+            Some(std::time::Duration::from_millis(2_500))
+        );
+        assert_eq!(error.status(), Some(429));
+        assert_eq!(Error::Connect("refused".into()).retry_after(), None);
+        assert_eq!(Error::Connect("refused".into()).status(), None);
     }
 
     #[test]
@@ -112,7 +157,8 @@ mod tests {
         assert_eq!(
             Error::Status {
                 status: 429,
-                message: "slow down".into()
+                message: "slow down".into(),
+                retry_after_ms: None
             }
             .to_string(),
             "http 429: slow down"
