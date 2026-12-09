@@ -1,0 +1,30 @@
+# One real round trip through the real bash tool: the model asks for a command,
+# the shell runs it, and the result goes back on the wire in the shape the spec
+# promises.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+      tool_schema: '"description".*"dir".*"timeout"'
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "echo hi from bash"
+          description: "Print a line"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)^exit=0.*hi from bash"
+    text: "the command printed a line"
+actions:
+  - run: ["run", "--events", "jsonl", "run echo"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: tool.started
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

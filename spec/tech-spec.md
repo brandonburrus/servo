@@ -631,7 +631,8 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - Coverage: every non-human F1–F7 acceptance criterion whose behavior is not process-level.
 - **End-to-end, against the `servo-e2e` mock server:**
   - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
-  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors.
+  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
+  - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
   - Tests run the real `servo` binary with real bash.
 - **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo resume` headless with a follow-up, and asserts the history and pairing.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.

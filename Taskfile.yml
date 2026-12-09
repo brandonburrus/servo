@@ -90,6 +90,9 @@ tasks:
   test:e2e:
     desc: Run only the end-to-end suite
     cmds:
+      # The suite drives the real binary, and selecting one package does not
+      # build another package's binary.
+      - cargo build -p servo-cli
       - cargo nextest run -p servo-e2e --no-tests=pass
 
   snap:

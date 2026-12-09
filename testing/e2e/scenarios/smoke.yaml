@@ -1,0 +1,15 @@
+# The HTTP smoke test: one prompt, one answer, one process. If this fails, no
+# other scenario's failure means anything, because it is the one that proves the
+# binary can talk to an endpoint at all.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    text: "hello from the scenario"
+actions:
+  - run: ["run", "say hello"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains: ["hello from the scenario"]

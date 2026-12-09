@@ -30,6 +30,9 @@ servo-testkit = { path = "testing/testkit" }
 # needs is added as the milestone that needs it lands (see spec/tech-spec.md).
 # `serde_json` must stay without `preserve_order`: wire objects sort their keys,
 # which is what makes `encode` byte-deterministic.
+# The end-to-end suite's mock model server. The spec names it, and only
+# `servo-e2e` dev-depends on it: nothing the binary builds pulls it in.
+axum = "0.8"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 insta = "1"
@@ -48,10 +51,18 @@ nix = { version = "0.31", default-features = false }
 # TLS stack pure Rust and the trust store compiled in, so a provider needs no
 # OpenSSL and no system certificate store.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+# Scenario assertions match a tool result by pattern, which is how the spec
+# describes them. Already in the graph through `cargo deny`.
+regex = "1"
 # `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Scenario files are YAML, so a case can be read and edited without reading Rust,
+# and a test cannot quietly stop describing what its name says. This parser is
+# safe Rust: every other YAML crate for serde still carries `unsafe-libyaml`, the
+# archived machine translation of libyaml's C, which `cargo deny` refuses.
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 tempfile = "3"
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }

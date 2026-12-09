@@ -1,0 +1,24 @@
+# Ctrl-C lands while the answer is still in flight. The turn must finish as
+# interrupted, and the process must exit 3 rather than die of the default
+# handler's signal.
+reply:
+  - delay_ms: 2000
+    text: "this answer never arrives"
+actions:
+  - run: ["run", "--events", "jsonl", "count slowly"]
+    wait_ms: 15000
+    signals:
+      # Counted from the request, so the interrupt cannot land before the
+      # frontend has installed its handler and the turn is really underway.
+      - after: request
+        after_ms: 100
+        signal: int
+expect:
+  requests: 1
+  processes:
+    - exit: 3
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: turn.finished
+      reason: interrupted
