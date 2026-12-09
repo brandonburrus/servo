@@ -504,7 +504,12 @@ fn first_text(content: &[ContentPart]) -> Option<String> {
         _ => None,
     })?;
     let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
-    let title: String = first.chars().take(TITLE_CHARS).collect();
+    if first.chars().count() <= TITLE_CHARS {
+        return Some(first.to_owned());
+    }
+    // An ellipsis says the text goes on; a bare cut looks like a short title.
+    let mut title: String = first.chars().take(TITLE_CHARS - 1).collect();
+    title.push('…');
     Some(title)
 }
 
@@ -833,6 +838,7 @@ mod tests {
         let title = meta.title.expect("title");
         assert_eq!(title.chars().count(), TITLE_CHARS);
         assert!(title.starts_with('x'));
+        assert!(title.ends_with('…'), "{title}");
     }
 
     #[test]
