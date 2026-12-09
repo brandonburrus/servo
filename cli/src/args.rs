@@ -27,7 +27,26 @@ pub(crate) enum Command {
     },
     Inspect(InspectArgs),
     Cmd(Vec<String>),
-    Help,
+    /// `-h`, `--help`, or `help [command]`: which text to print.
+    Help(HelpTopic),
+}
+
+/// The command a help text belongs to.
+///
+/// Help is progressive disclosure, not one page: `servo --help` is the index a
+/// model can afford to read, and a command's options appear only when its own
+/// `--help` is asked for. The text is product surface, so each one is written
+/// out here rather than generated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HelpTopic {
+    Root,
+    Run,
+    Resume,
+    Sessions,
+    Plugins,
+    Inspect,
+    InspectRequest,
+    Cmd,
 }
 
 /// `servo run`: one task, headless.
@@ -96,7 +115,7 @@ impl From<lexopt::Error> for Fail {
             | lexopt::Error::UnexpectedArgument(_)
             | lexopt::Error::UnexpectedValue { .. }
             | lexopt::Error::ParsingFailed { .. } => {
-                "run `servo --help` to see the commands and their options"
+                "run `servo --help`, then `servo <command> --help` for its options"
             }
             lexopt::Error::MissingValue { .. } => "give it a value",
             lexopt::Error::NonUnicodeValue(_) | lexopt::Error::Custom(_) => {
@@ -114,7 +133,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         return Ok(Command::Tui);
     };
     let name = match arg {
-        Short('h') | Long("help") => return Ok(Command::Help),
+        Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Root)),
         Value(value) => value,
         other => return Err(other.unexpected().into()),
     };
@@ -128,7 +147,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         "plugins" => plugins_args(&mut parser),
         "inspect" => inspect_args(&mut parser),
         "cmd" => cmd_args(&mut parser),
-        "help" => Ok(Command::Help),
+        "help" => help_args(&mut parser),
         other => Err(Fail::new(
             format!("`{other}` is not a command"),
             "run `servo --help` to see the commands",
@@ -169,7 +188,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 })?;
                 args.model = Some(value);
             }
-            Short('h') | Long("help") => return Ok(Command::Help),
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
             Value(value) => {
                 if args.task != Task::Missing {
                     return Err(Fail::new(
@@ -196,7 +215,7 @@ fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let mut id = None;
     while let Some(arg) = parser.next()? {
         match arg {
-            Short('h') | Long("help") => return Ok(Command::Help),
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Resume)),
             Value(value) => {
                 if id.is_some() {
                     return Err(Fail::new(
@@ -221,7 +240,7 @@ fn sessions_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         match arg {
             Long("all") => all = true,
             Long("json") => json = true,
-            Short('h') | Long("help") => return Ok(Command::Help),
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Sessions)),
             other => return Err(other.unexpected().into()),
         }
     }
@@ -233,7 +252,7 @@ fn plugins_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Long("json") => json = true,
-            Short('h') | Long("help") => return Ok(Command::Help),
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Plugins)),
             other => return Err(other.unexpected().into()),
         }
     }
@@ -244,16 +263,17 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Err(Fail::new(
             "`inspect` needs a subject",
-            "the subjects are `--system-prompt` and `request`",
+            "the subjects are `--system-prompt` and `request`; see `servo inspect --help`",
         ));
     };
     match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Inspect)),
         Long("system-prompt") => {
             let mut json = false;
             while let Some(arg) = parser.next()? {
                 match arg {
                     Long("json") => json = true,
-                    Short('h') | Long("help") => return Ok(Command::Help),
+                    Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Inspect)),
                     other => return Err(other.unexpected().into()),
                 }
             }
@@ -273,9 +293,11 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             while let Some(arg) = parser.next()? {
                 match arg {
                     Value(value) => positionals.push(value.into_string().map_err(|_| {
-                        Fail::new("arguments have to be text", "see `servo --help`")
+                        Fail::new("arguments have to be text", "see `servo inspect --help`")
                     })?),
-                    Short('h') | Long("help") => return Ok(Command::Help),
+                    Short('h') | Long("help") => {
+                        return Ok(Command::Help(HelpTopic::InspectRequest));
+                    }
                     other => return Err(other.unexpected().into()),
                 }
             }
@@ -301,12 +323,12 @@ fn cmd_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let mut args = Vec::new();
     while let Some(arg) = parser.next()? {
         match arg {
-            Value(value) => args.push(
-                value
-                    .into_string()
-                    .map_err(|_| Fail::new("arguments have to be text", "see `servo --help`"))?,
-            ),
-            Short('h') | Long("help") => return Ok(Command::Help),
+            Value(value) => {
+                args.push(value.into_string().map_err(|_| {
+                    Fail::new("arguments have to be text", "see `servo cmd --help`")
+                })?)
+            }
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Cmd)),
             other => return Err(other.unexpected().into()),
         }
     }
@@ -319,34 +341,152 @@ fn cmd_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     Ok(Command::Cmd(args))
 }
 
-/// The help text, written rather than generated.
-pub(crate) fn help() -> &'static str {
-    "\
-servo — a small coding agent with one tool
+/// The help text for one command, written rather than generated.
+///
+/// Help is progressive disclosure: [`HelpTopic::Root`] is the index a model can
+/// afford to read at any time, so it carries the command list and nothing else,
+/// and a command's options are paid for only when its own `--help` is asked for.
+/// Both are product surface, so every line is written out here and reviewed.
+pub(crate) fn help(topic: HelpTopic) -> &'static str {
+    match topic {
+        HelpTopic::Root => ROOT_HELP,
+        HelpTopic::Run => RUN_HELP,
+        HelpTopic::Resume => RESUME_HELP,
+        HelpTopic::Sessions => SESSIONS_HELP,
+        HelpTopic::Plugins => PLUGINS_HELP,
+        HelpTopic::Inspect => INSPECT_HELP,
+        HelpTopic::InspectRequest => INSPECT_REQUEST_HELP,
+        HelpTopic::Cmd => CMD_HELP,
+    }
+}
 
-Usage: servo [command] [options]
+const ROOT_HELP: &str = "\
+Usage: servo [command]
 
 Commands:
-  (none)                              Start an interactive session in the terminal
-  run <task|->                        Run one task headlessly and exit
-  resume [id]                         Resume a session (default: the latest here)
-  sessions [--all] [--json]           List sessions, newest first
-  plugins [--json]                    List plugins, their state, and contributions
-  inspect --system-prompt [--json]    Show the rendered prompt, tool schema, and sizes
-  inspect request <session> <seq>     Re-encode a request and verify its hash
-  cmd <name> [args…]                  Run a command the way the model would
-  help                                Show this text
+  (none)              Start an interactive session in the terminal
+  run <task|->        Run one task headlessly and exit
+  resume [id]         Resume a session (default: the latest here)
+  sessions            List sessions, newest first
+  plugins             List plugins, their state, and contributions
+  inspect <subject>   Show the system prompt, or re-encode a request
+  cmd <name> [args…]  Run a command the way the model would
+  help [command]      Show this text, or one command's
 
-Run options:
+Run `servo <command> --help` for that command's arguments, options, and output.
+";
+
+const RUN_HELP: &str = "\
+Usage: servo run <task|-> [options]
+
+Run one task headlessly, then exit.
+
+Arguments:
+  <task>    What to do. `-` reads the task from stdin.
+
+Options:
   --events jsonl      Write every event to stdout as JSON lines
   --no-stream         Ask for the whole reply instead of a stream
   -q, --quiet         Suppress progress lines on stderr
   -m, --model <spec>  Use `provider/model`, or `model` on the default provider
 
-`servo run` prints the final answer on stdout, progress on stderr, and exits 0
-when the turn completed, 1 on a model or tool failure, 2 on a usage or config
-problem, and 3 when interrupted.
-"
+The answer goes on stdout and progress on stderr. Exits 0 when the turn
+completed, 1 on a model or tool failure, 2 on a usage or config problem, and 3
+when interrupted.
+";
+
+const RESUME_HELP: &str = "\
+Usage: servo resume [id]
+
+Resume a session in the terminal, keeping its transcript. Without an id, the
+most recent session in this directory.
+";
+
+const SESSIONS_HELP: &str = "\
+Usage: servo sessions [options]
+
+List sessions, newest first. By default only those started in this directory.
+
+Options:
+  --all     List sessions from every directory
+  --json    Print one JSON object per session
+";
+
+const PLUGINS_HELP: &str = "\
+Usage: servo plugins [options]
+
+List the plugins this build compiled in, whether each is enabled, and what each
+contributes.
+
+Options:
+  --json    Print the list as JSON
+";
+
+const INSPECT_HELP: &str = "\
+Usage: servo inspect <subject>
+
+Subjects:
+  --system-prompt [--json]  The rendered prompt, its tool schema, and the size of
+                            each contribution
+  request <session> <seq>   Re-encode a stored request and check its hash
+";
+
+const INSPECT_REQUEST_HELP: &str = "\
+Usage: servo inspect request <session> <seq>
+
+Re-encode one stored request and compare the bytes with the recorded hash.
+
+Arguments:
+  <session>    A session id, as `servo sessions` prints it
+  <seq>        The `seq` of that session's `model.request` event
+";
+
+const CMD_HELP: &str = "\
+Usage: servo cmd <name> [args…]
+
+Run an installed command the way the model would, with no model in the loop.
+";
+
+/// `help [command]`, where the command names a [`HelpTopic`].
+fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut topic = HelpTopic::Root;
+    while let Some(arg) = parser.next()? {
+        let name = match arg {
+            Value(value) => value
+                .into_string()
+                .map_err(|_| Fail::new("arguments have to be text", "see `servo --help`"))?,
+            other => return Err(other.unexpected().into()),
+        };
+        topic = match (topic, name.as_str()) {
+            (HelpTopic::Root, name) => named_topic(name).ok_or_else(|| {
+                Fail::new(
+                    format!("`{name}` is not a command"),
+                    "the commands are listed by `servo --help`",
+                )
+            })?,
+            (HelpTopic::Inspect, "request") => HelpTopic::InspectRequest,
+            (_, other) => {
+                return Err(Fail::new(
+                    format!("`{other}` is not a subject of the command before it"),
+                    "see `servo --help` for the commands that take a subject",
+                ));
+            }
+        };
+    }
+    Ok(Command::Help(topic))
+}
+
+fn named_topic(name: &str) -> Option<HelpTopic> {
+    Some(match name {
+        "run" => HelpTopic::Run,
+        "resume" => HelpTopic::Resume,
+        "sessions" => HelpTopic::Sessions,
+        "plugins" => HelpTopic::Plugins,
+        "inspect" => HelpTopic::Inspect,
+        "cmd" => HelpTopic::Cmd,
+        "help" => HelpTopic::Root,
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -485,8 +625,91 @@ mod tests {
 
     #[test]
     fn help_is_reachable_bare_and_after_a_command() {
-        assert_eq!(parse_args(&["--help"]).unwrap(), Command::Help);
-        assert_eq!(parse_args(&["help"]).unwrap(), Command::Help);
-        assert_eq!(parse_args(&["run", "--help"]).unwrap(), Command::Help);
+        assert_eq!(
+            parse_args(&["--help"]).unwrap(),
+            Command::Help(HelpTopic::Root)
+        );
+        assert_eq!(parse_args(&["-h"]).unwrap(), Command::Help(HelpTopic::Root));
+        assert_eq!(
+            parse_args(&["help"]).unwrap(),
+            Command::Help(HelpTopic::Root)
+        );
+        assert_eq!(
+            parse_args(&["run", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Run)
+        );
+        assert_eq!(
+            parse_args(&["sessions", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Sessions)
+        );
+        assert_eq!(
+            parse_args(&["inspect", "--system-prompt", "-h"]).unwrap(),
+            Command::Help(HelpTopic::Inspect)
+        );
+        assert_eq!(
+            parse_args(&["inspect", "request", "--help"]).unwrap(),
+            Command::Help(HelpTopic::InspectRequest)
+        );
+        assert_eq!(
+            parse_args(&["cmd", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Cmd)
+        );
+    }
+
+    #[test]
+    fn help_names_the_command_to_describe() {
+        assert_eq!(
+            parse_args(&["help", "run"]).unwrap(),
+            Command::Help(HelpTopic::Run)
+        );
+        assert_eq!(
+            parse_args(&["help", "inspect", "request"]).unwrap(),
+            Command::Help(HelpTopic::InspectRequest)
+        );
+        let error = parse_args(&["help", "serve"]).unwrap_err();
+        assert!(error.problem.contains("not a command"), "{}", error.problem);
+        assert!(error.hint.contains("--help"));
+        let error = parse_args(&["help", "run", "task"]).unwrap_err();
+        assert!(error.problem.contains("not a subject"), "{}", error.problem);
+    }
+
+    #[test]
+    fn the_index_carries_no_command_options() {
+        let index = help(HelpTopic::Root);
+        assert!(index.contains("Commands:"));
+        for flag in ["--events", "--no-stream", "--quiet", "--model", "--json"] {
+            assert!(!index.contains(flag), "root help mentions {flag}");
+        }
+        assert!(!index.contains("a small coding agent with one tool"));
+    }
+
+    #[test]
+    fn a_command_help_lists_its_own_options_and_nothing_else() {
+        let run = help(HelpTopic::Run);
+        assert!(run.starts_with("Usage: servo run"));
+        for flag in ["--events", "--no-stream", "--quiet", "--model"] {
+            assert!(run.contains(flag), "run help is missing {flag}");
+        }
+        assert!(!run.contains("--all"), "run help borrowed a sessions flag");
+
+        let sessions = help(HelpTopic::Sessions);
+        assert!(sessions.starts_with("Usage: servo sessions"));
+        assert!(sessions.contains("--all"));
+        assert!(!sessions.contains("--events"));
+
+        for topic in [
+            HelpTopic::Root,
+            HelpTopic::Run,
+            HelpTopic::Resume,
+            HelpTopic::Sessions,
+            HelpTopic::Plugins,
+            HelpTopic::Inspect,
+            HelpTopic::InspectRequest,
+            HelpTopic::Cmd,
+        ] {
+            let text = help(topic);
+            assert!(text.starts_with("Usage: servo"), "{topic:?} has no usage");
+            assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
+        }
     }
 }

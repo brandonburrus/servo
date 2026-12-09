@@ -534,6 +534,12 @@ help text and the error messages are written out here rather than generated, bec
 product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable
 from M0. All errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
 
+Help discloses progressively, because it is context a model reads and pays for. `servo --help`
+(and `servo help`, and `-h`) is the index only: a usage line, the command list, and the pointer to
+each command's own page. A command's arguments, options, and what it prints appear only for that
+command — `servo run --help`, `servo inspect request --help` — and `servo help <command>` names the
+same page. An unknown option's hint points at both: the index, then the command's page.
+
 The rendered prompt does not depend on which model serves it, so
 `servo inspect --system-prompt` renders with no model set: on a machine that has not
 been pointed at an endpoint yet it still validates the rest of the configuration and

@@ -23,8 +23,8 @@ fn main() -> ExitCode {
         Err(fail) => return usage(fail),
     };
     match command {
-        Command::Help => {
-            print!("{}", args::help());
+        Command::Help(topic) => {
+            print!("{}", args::help(topic));
             ExitCode::SUCCESS
         }
         Command::Run(run_args) => match runtime() {
