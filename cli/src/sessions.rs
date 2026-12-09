@@ -199,12 +199,19 @@ mod tests {
     }
 
     #[test]
-    fn all_adds_the_directory_column() {
-        let text = table(&[meta("a", Some("t"), "2026-01-01T00:00:00.000Z")], true);
-        assert!(
-            text.starts_with("ID  LAST-ACTIVITY     STATUS  DIR    TITLE\n"),
-            "{text}"
+    fn a_listing_with_directories_keeps_its_columns_aligned() {
+        let mut first = meta(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            Some("write the store"),
+            "2026-01-02T03:04:05.000Z",
         );
-        assert!(text.contains("/work"), "{text}");
+        first.cwd = "/work/servo".to_owned();
+        let mut second = meta(
+            "01ARZ3NDEKTSV4RRFFQ69G5FAW",
+            None,
+            "2026-01-01T00:00:00.000Z",
+        );
+        second.cwd = "/work/servo-with-a-longer-name".to_owned();
+        insta::assert_snapshot!(table(&[first, second], true));
     }
 }

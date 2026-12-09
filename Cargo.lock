@@ -1355,6 +1355,7 @@ dependencies = [
 name = "servo-cli"
 version = "0.0.0"
 dependencies = [
+ "insta",
  "lexopt",
  "serde_json",
  "servo-core",
