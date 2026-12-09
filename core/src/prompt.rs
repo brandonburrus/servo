@@ -25,17 +25,7 @@ pub const CORE_BASE: &str = "core.base";
 /// The id the command index is attributed to.
 pub const CORE_INDEX: &str = "core.index";
 
-const INTRODUCTION: &str = "You are servo, a coding agent working in the user's repository. You act by calling\n\
-the `bash` tool; it is your only tool.";
-
-/// The behavior paragraph.
-///
-/// The spec's draft mentions `session` here. Persistent shells arrive with the
-/// shell manager, and until they do the tool schema has no `session` field, so
-/// naming it would teach the model a parameter that silently does nothing.
-const BEHAVIOR: &str = "Each bash call runs in a fresh process starting at the cwd. Set `timeout_s` for\n\
-commands that may run long. Output that exceeds the inline limit is shortened and\n\
-the full output is saved to a file whose path is shown.";
+const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
 before first use.";
@@ -159,7 +149,7 @@ pub fn estimate_tokens(bytes: usize) -> u64 {
 /// over-budget prompt is a warning or a failure. Here it only measures.
 pub fn render(env: &PromptEnv, commands: &[IndexEntry], soft_budget_tokens: u64) -> Prompt {
     let environment = format!(
-        "Environment: {} {}, cwd {}, date {}, shell bash.",
+        "Environment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
         env.os, env.arch, env.workspace_root, env.date
     );
 
@@ -167,8 +157,6 @@ pub fn render(env: &PromptEnv, commands: &[IndexEntry], soft_budget_tokens: u64)
     text.push_str(INTRODUCTION);
     text.push_str("\n\n");
     text.push_str(&environment);
-    text.push_str("\n\n");
-    text.push_str(BEHAVIOR);
 
     let index = index_block(commands);
     let index_region = if index.is_empty() {
@@ -241,11 +229,11 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_line_states_what_the_base_prompt_promised() {
+    fn the_environment_block_lists_one_field_per_line() {
         let prompt = render(&env(), &[], SOFT_BUDGET_TOKENS);
         assert!(
             prompt.text().contains(
-                "Environment: macos aarch64, cwd /Users/u/src/repo, date 2026-12-09, shell bash."
+                "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n- date: 2026-12-09\n- shell: bash"
             ),
             "{}",
             prompt.text()

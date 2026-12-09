@@ -253,6 +253,9 @@ pub enum EventPayload {
     #[serde(rename = "tool.started")]
     ToolStarted {
         call_id: CallId,
+        /// The model's one-line, human-readable label for the command. It is what
+        /// a person reads instead of the command text.
+        description: String,
         command: String,
         timeout_s: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]

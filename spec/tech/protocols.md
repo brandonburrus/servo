@@ -66,7 +66,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | yes | `req_id`, `msg_id`, `text`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
 | `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
-| `tool.started` | yes | `call_id`, `command`, `timeout_s`, `shell?` |
+| `tool.started` | yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |

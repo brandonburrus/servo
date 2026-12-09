@@ -167,19 +167,24 @@ The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-d
   "type": "function",
   "function": {
     "name": "bash",
-    "description": "Run a bash command. Returns combined stdout/stderr and the exit code.",
+    "description": "Run a bash command and return its combined stdout and stderr, then the exit code. …",
     "parameters": {
       "type": "object",
       "properties": {
-        "command":   { "type": "string", "description": "Bash command to run." },
-        "timeout_s": { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
-        "session":   { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
+        "command":     { "type": "string", "description": "Bash command to run." },
+        "description": { "type": "string", "description": "Required. One plain sentence, in the user's language, saying what this command does…" },
+        "timeout_s":   { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
+        "session":     { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
       },
-      "required": ["command"]
+      "required": ["command", "description"]
     }
   }
 }
 ```
+
+`description` is required: a person reads it instead of the command, so it is also the one arg recorded in `tool.started` and shown by a frontend. A missing one is a model error, not a default, because a label the model did not write says nothing about what it is doing.
+
+The bash tool's mechanics — one fresh process per call, `timeout_s`, truncation and the full-output path, detaching a long job — live in the tool description, not the system prompt. The model reads the tool definition when it decides how to call the tool, and the prompt stops paying for what that definition already says.
 
 `session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
 
@@ -221,15 +226,14 @@ MCP tools and `@tool` functions (M1) are adapted into commands, one command per 
 Built by the prompt builder from ordered **prompt contributions**, each tagged with its source plugin for the budget breakdown. The base contribution is the draft below. It is descriptive and states no rules.
 
 ```text
-You are servo, a coding agent working in the user's repository. You act by calling
-the `bash` tool; it is your only tool.
+You are servo, a helpful coding agent.
 
-Environment: {os} {arch}, cwd {workspace_root}, date {date}, shell bash.
-
-Each bash call runs in a fresh process starting at the cwd unless you pass `session`,
-which keeps a named shell (cwd and environment persist) across calls. Set `timeout_s` for
-commands that may run long. Output that exceeds the inline limit is shortened and
-the full output is saved to a file whose path is shown.
+Environment:
+- os: {os}
+- arch: {arch}
+- cwd: {workspace_root}
+- date: {date}
+- shell: bash
 
 The commands below are installed on PATH for this session. Run `<name> --help`
 before first use.
@@ -240,7 +244,9 @@ When the task is complete, reply with a short summary of what you did and anythi
 the user should check.
 ```
 
-- The `session` sentence appears once persistent shells ship. Until then the tool schema has no `session` field and the behavior paragraph omits the clause, so the prompt never names a parameter that would silently do nothing.
+- The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
+- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block.
+- The `session` clause appears in the tool description once persistent shells ship. Until then the tool schema has no `session` field, so no prompt or description names a parameter that would silently do nothing.
 - The index section is omitted entirely when no plugin contributes a command, headings included. M0 has no commands: `bash` is the only model-facing capability.
 - Budget:
   - Base contribution: ≤400 tokens (checked by `servo inspect --system-prompt --json` in `task verify`).
