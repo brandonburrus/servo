@@ -227,8 +227,8 @@ the `bash` tool; it is your only tool.
 Environment: {os} {arch}, cwd {workspace_root}, date {date}, shell bash.
 
 Each bash call runs in a fresh process starting at the cwd unless you pass `session`,
-which keeps a named shell (cwd and environment persist) across calls. Set `timeout_s`
-for commands that may run long. Output that exceeds the inline limit is shortened and
+which keeps a named shell (cwd and environment persist) across calls. Set `timeout_s` for
+commands that may run long. Output that exceeds the inline limit is shortened and
 the full output is saved to a file whose path is shown.
 
 The commands below are installed on PATH for this session. Run `<name> --help`
@@ -240,6 +240,8 @@ When the task is complete, reply with a short summary of what you did and anythi
 the user should check.
 ```
 
+- The `session` sentence appears once persistent shells ship. Until then the tool schema has no `session` field and the behavior paragraph omits the clause, so the prompt never names a parameter that would silently do nothing.
+- The index section is omitted entirely when no plugin contributes a command, headings included. M0 has no commands: `bash` is the only model-facing capability.
 - Budget:
   - Base contribution: ≤400 tokens (checked by `servo inspect --system-prompt --json` in `task verify`).
   - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo inspect --system-prompt`, listing the top contributors.
@@ -479,7 +481,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
   - anything under `telemetry`
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
-- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Until the milestone that reads a key lands, setting it is also an error, and the hint says so: `pricing`, `prompt`, and `telemetry` are valid config but not yet read, so they are rejected rather than silently ignored.
+- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Until the milestone that reads a key lands, setting it is also an error, and the hint says so: `pricing` and `telemetry` are valid config but not yet read, so they are rejected rather than silently ignored.
 - **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
 
 ```text

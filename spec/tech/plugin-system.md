@@ -141,6 +141,13 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 ## Other contribution traits
 
 ```rust
+pub struct PromptEnv {
+    pub os: String,              // std::env::consts::OS, e.g. "macos"
+    pub arch: String,            // std::env::consts::ARCH, e.g. "aarch64"
+    pub workspace_root: String,  // the root commands run in
+    pub date: String,            // YYYY-MM-DD, the day the session started
+}
+
 pub trait PromptContribution: Send + Sync {
     fn order(&self) -> i32;                                   // base = 0, index = 100
     fn render(&self, env: &PromptEnv) -> Option<String>;     // None = contributes nothing
@@ -168,6 +175,7 @@ pub trait Frontend: Send + Sync {
 ```
 
 - **Prompt contributions** are rendered once per session (tech spec A5). The base prompt and the command index are core contributions with ids `core.base` and `core.index`.
+- **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed for the session's lifetime: the prompt is built once and hashed into `session.created`, so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
 - **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, and `open_view(view)` (M2). Each frontend implements those its own way. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/prompt`, `/quit`) are registered by the TUI plugin itself.
 - **Context policy:** exactly one is active. M0 has only `core.identity`. How a policy is selected is decided with the context management work (M1). Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
 

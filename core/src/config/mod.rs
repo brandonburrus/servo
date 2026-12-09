@@ -127,6 +127,24 @@ impl Default for BashConfig {
     }
 }
 
+/// The system prompt budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptConfig {
+    /// The size past which the prompt is reported as too large, in estimated
+    /// tokens. Soft: over budget is a warning naming the largest contributors,
+    /// not a startup failure, because the right answer is usually to trim a
+    /// contribution the user chose to install.
+    pub soft_budget_tokens: u64,
+}
+
+impl Default for PromptConfig {
+    fn default() -> Self {
+        Self {
+            soft_budget_tokens: crate::prompt::SOFT_BUDGET_TOKENS,
+        }
+    }
+}
+
 /// The merged, validated, resolved configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -140,6 +158,8 @@ pub struct Config {
     pub sandbox: SandboxConfig,
     /// Timeouts and truncation for `bash`.
     pub bash: BashConfig,
+    /// The system prompt budget.
+    pub prompt: PromptConfig,
     /// Per-plugin settings, keyed by plugin id. A plugin validates its own keys;
     /// core only owns `disabled` and `hook_timeout_s`.
     pub plugin: BTreeMap<String, Map<String, Value>>,
@@ -254,6 +274,7 @@ pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, Confi
         providers,
         sandbox: extract_sandbox(&merged)?,
         bash: extract_bash(&merged)?,
+        prompt: extract_prompt(&merged)?,
         plugin: extract_plugin(&merged),
     })
 }
@@ -460,6 +481,24 @@ fn extract_bash(merged: &Value) -> Result<BashConfig, ConfigError> {
     Ok(bash)
 }
 
+fn extract_prompt(merged: &Value) -> Result<PromptConfig, ConfigError> {
+    let mut prompt = PromptConfig::default();
+    if let Some(value) = merged
+        .get("prompt")
+        .and_then(|prompt| prompt.get("soft_budget_tokens"))
+        .and_then(Value::as_u64)
+    {
+        prompt.soft_budget_tokens = value;
+    }
+    if prompt.soft_budget_tokens == 0 {
+        return Err(ConfigError::global(
+            "prompt.soft_budget_tokens is 0, which would report every session as over budget",
+            "set it to the token budget the system prompt should stay under",
+        ));
+    }
+    Ok(prompt)
+}
+
 fn extract_plugin(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
     merged
         .get("plugin")
@@ -532,6 +571,7 @@ mod tests {
         assert_eq!(config.endpoint.api_key_env, "OPENAI_API_KEY");
         assert_eq!(config.sandbox.mode, DEFAULT_SANDBOX_MODE);
         assert_eq!(config.bash, BashConfig::default());
+        assert_eq!(config.prompt, PromptConfig::default());
         assert!(config.plugin.is_empty());
         assert_eq!(config.providers.len(), 1);
     }
@@ -784,6 +824,41 @@ mod tests {
         assert_eq!(
             config.plugin.get("jobs"),
             json!({"max_log_bytes": 1024}).as_object()
+        );
+    }
+
+    #[test]
+    fn the_prompt_budget_survives_the_merge_and_zero_is_refused() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": "openai/gpt-5", "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "prompt": {"soft_budget_tokens": 3000}}"#,
+            ),
+            (".servo.json", r#"{"prompt": {"soft_budget_tokens": 2500}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        assert_eq!(
+            load(&sources, None)
+                .expect("loads")
+                .prompt
+                .soft_budget_tokens,
+            2500,
+            "the nearer project file wins"
+        );
+
+        let zero = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "prompt": {"soft_budget_tokens": 0}}"#,
+        )]);
+        let sources = Sources::new(zero.path())
+            .with_user_config(zero.path().join("home/config.json"))
+            .with_env("K", "v");
+        assert!(
+            error(&sources, None)
+                .problem()
+                .starts_with("prompt.soft_budget_tokens is 0")
         );
     }
 

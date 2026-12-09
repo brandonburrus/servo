@@ -519,6 +519,7 @@ name = "servo-core"
 version = "0.0.0"
 dependencies = [
  "criterion",
+ "insta",
  "serde_json",
  "servo-plugin-api",
  "servo-protocol",

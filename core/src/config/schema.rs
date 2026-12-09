@@ -45,6 +45,10 @@ static PLUGIN: Node =
 static ROOT: Node = Node::Object(&[
     ("model", Node::String),
     ("providers", Node::Map(&PROVIDER)),
+    (
+        "prompt",
+        Node::Object(&[("soft_budget_tokens", Node::Integer)]),
+    ),
     ("sandbox", Node::Object(&[("mode", Node::String)])),
     (
         "bash",
@@ -284,7 +288,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "plugins" => Some("use `plugin.<name>.disabled` instead"),
         "context_policy" | "log" | "ui" => Some("this key was removed from the spec; delete it"),
         "telemetry" => Some("telemetry arrives in a later milestone; delete it for now"),
-        "prompt" => Some("the prompt budget arrives with context management; delete it for now"),
         _ if last == "pricing" => Some("cost display arrives later; delete it for now"),
         _ if last == "api_key" => {
             Some("the key is read from a variable; use `api_key_env` instead")
@@ -320,6 +323,7 @@ mod tests {
                 }
             },
             "sandbox": { "mode": "none" },
+            "prompt": { "soft_budget_tokens": 2000 },
             "bash": {
                 "default_timeout_s": 120,
                 "max_timeout_s": 3600,
@@ -365,6 +369,19 @@ mod tests {
             "sets providers.openai.url, which this build does not read"
         );
         assert!(error.hint().contains("providers.openai.base_url"));
+    }
+
+    #[test]
+    fn the_prompt_budget_is_read_and_its_subkeys_are_checked() {
+        user(json!({ "prompt": { "soft_budget_tokens": 2000 } })).expect("the one prompt key");
+
+        let error =
+            user(json!({ "prompt": { "min_turns": 4 } })).expect_err("context management later");
+        assert_eq!(
+            error.problem(),
+            "sets prompt.min_turns, which this build does not read"
+        );
+        assert!(error.hint().contains("prompt.soft_budget_tokens"));
     }
 
     #[test]

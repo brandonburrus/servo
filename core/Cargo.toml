@@ -16,6 +16,7 @@ servo-protocol.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+insta.workspace = true
 tempfile.workspace = true
 
 [lints]
