@@ -244,8 +244,10 @@ impl SessionStore {
                 Ok(meta) if meta.id == id => meta,
                 _ => {
                     // Rebuilding here also repairs the index, so the next
-                    // listing does not have to read the log again.
-                    let (events, _) = scan(&dir)?;
+                    // listing does not have to read the log again. The log
+                    // itself is only read: this listing holds no lock, and the
+                    // session may be one another process is still writing to.
+                    let events = read_log(&dir)?.events;
                     let meta = rebuild_meta(&id, &events);
                     if !events.is_empty() {
                         let _ = write_meta(&dir, &meta);
@@ -590,16 +592,33 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
     }
 }
 
-/// Read the log, and drop a torn or unparsable tail.
+/// What a log file held, read without changing it.
+struct Read {
+    /// Every event that parsed, in order, up to the first that did not.
+    events: Vec<Event>,
+    /// Bytes at the end that were not a complete event.
+    dropped: u64,
+    /// Bytes that were, which is where a repair truncates to.
+    good: u64,
+}
+
+/// Read the log, leaving the file alone.
 ///
 /// A crash can leave the last line short of its newline or short of its closing
-/// brace. Nothing after the last line that parses is trustworthy, so it goes and
-/// the count comes back for the caller to report.
-fn scan(dir: &Path) -> Result<(Vec<Event>, u64), StoreError> {
+/// brace, and nothing after the last line that parses is trustworthy. Dropping
+/// that tail is a write, though, so it is the caller's decision: reading a log
+/// is something a listing does to a session someone else may be writing.
+fn read_log(dir: &Path) -> Result<Read, StoreError> {
     let path = dir.join(EVENTS_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Read {
+                events: Vec::new(),
+                dropped: 0,
+                good: 0,
+            });
+        }
         Err(error) => return Err(StoreError::io(&path, error)),
     };
 
@@ -619,16 +638,30 @@ fn scan(dir: &Path) -> Result<(Vec<Event>, u64), StoreError> {
         }
     }
 
-    let dropped = (bytes.len() - good) as u64;
-    if dropped > 0 {
+    Ok(Read {
+        events,
+        dropped: (bytes.len() - good) as u64,
+        good: good as u64,
+    })
+}
+
+/// Read the log of a session this process holds the lock on, and drop a torn or
+/// unparsable tail.
+///
+/// The count comes back for the caller to report: a resumed session that lost
+/// its last record says so rather than pretending the log was whole.
+fn scan(dir: &Path) -> Result<(Vec<Event>, u64), StoreError> {
+    let read = read_log(dir)?;
+    if read.dropped > 0 {
+        let path = dir.join(EVENTS_FILE);
         let file = OpenOptions::new()
             .write(true)
             .open(&path)
             .map_err(|error| StoreError::io(&path, error))?;
-        file.set_len(good as u64)
+        file.set_len(read.good)
             .map_err(|error| StoreError::io(&path, error))?;
     }
-    Ok((events, dropped))
+    Ok((read.events, read.dropped))
 }
 
 /// The pid the current lock holder wrote, if it wrote one.
@@ -827,6 +860,41 @@ mod tests {
             let len = fs::metadata(&path).expect("stat the log").len() as usize;
             assert_eq!(len, kept, "cut at {cut}");
         }
+    }
+
+    #[test]
+    fn a_listing_leaves_a_torn_log_alone() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        // A session whose index is gone and whose log ends mid-line, which is
+        // what a listing sees when a process died. It holds no lock, so the
+        // writer may still be there; dropping the tail is the lock holder's job.
+        let torn = jsonl(&[created(&id, "/work"), user(2, "hello")]);
+        let cut = torn.len() - 5;
+        append(&dir, &torn[..cut]);
+        fs::remove_file(dir.join(META_FILE)).expect("remove index");
+
+        let listed = store.list(None).expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].cwd, "/work");
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            cut as u64
+        );
+
+        // Opening it does repair it, and says what the repair cost: the whole
+        // unparsable line, not just the bytes the crash swallowed.
+        let second = serde_json::to_string(&user(2, "hello"))
+            .expect("encode")
+            .len()
+            + 1;
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.events().len(), 1);
+        assert_eq!(reopened.dropped_bytes(), (second - 5) as u64);
     }
 
     #[test]
