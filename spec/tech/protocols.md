@@ -1,0 +1,146 @@
+# Protocols
+
+**Parent**: [../tech-spec.md](../tech-spec.md)
+
+All wire types live in `servo-protocol` (MIT). JSON field names are `snake_case`. Ids are ULID strings unless noted. Timestamps are RFC 3339 UTC with millisecond precision.
+
+## Dispatcher protocol
+
+Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session process.
+
+- **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per invocation. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated).
+- **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. A mismatch returns error `-32001` and closes the connection.
+- **Client constraints:** the shim uses blocking std I/O only, so startup does not pay for an async runtime.
+
+### `command.invoke` (client → server, request)
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"command.invoke","params":{
+  "token":"<hex>",
+  "name":"hello",
+  "argv":["world"],
+  "cwd":"/Users/brandon/proj",
+  "env":{"SERVO_SESSION_ID":"01J…"},
+  "stdin_b64":null
+}}
+```
+
+- `stdin_b64` is non-null only when the shim's stdin is not a TTY and not `/dev/null`. The shim reads it to EOF, capped at 8 MiB; above the cap it exits 2 with an error.
+- `env` contains the `SERVO_*` variables only. Commands needing more of the environment declare it in their spec (M1 `env_allowlist`).
+
+### `command.output` (server → client, notification, 0..n)
+
+```json
+{"jsonrpc":"2.0","method":"command.output","params":{"stream":"stdout","data_b64":"aGVsbG8K"}}
+```
+
+`stream` is `stdout` or `stderr`. The shim writes the data to its own fd 1 or 2 as it arrives.
+
+### Response (server → client)
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"exit_code":0}}
+```
+
+| Error code | Meaning | Shim behavior |
+|---|---|---|
+| `-32001` | Bad token | stderr `servo: unauthorized`, exit 126 |
+| `-32002` | Unknown command | stderr `servo: unknown command <name>`, exit 127 |
+| `-32003` | Command failed (plugin `Err`) | stderr message, exit 1 |
+| `-32004` | Session busy or closed | stderr message, exit 75 |
+
+If the connection fails (socket missing), the shim prints `servo: session not reachable (SERVO_SOCKET=…)` and exits 69.
+
+## Event schema
+
+Events form the persisted log (`events.jsonl`) and the live broadcast. **Committed** events are persisted. **Transient** events (deltas) are broadcast only. Every event carries `seq` (committed only, starts at 1, gap-free), `ts`, and `type`.
+
+| type | Committed | Fields |
+|---|---|---|
+| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `cwd`, `model`, `provider`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
+| `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob` |
+| `user.message` | yes | `msg_id`, `content` [ContentPart] |
+| `turn.started` | yes | `turn_id` |
+| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `encoder_version`, `model`, `message_ids` [msg_id], `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len`, `body_blob?` |
+| `model.delta` | no | `req_id`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
+| `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
+| `model.response` | yes | `req_id`, `msg_id`, `text`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
+| `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
+| `tool.started` | yes | `call_id`, `command`, `timeout_s`, `shell?` |
+| `tool.output` | no | `call_id`, `data` (text chunk) |
+| `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
+| `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
+| `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
+| `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
+| `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` |
+| `context.edit` | yes | M1: `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids`, `text?` |
+| `approval.requested` | yes | M1: `approval_id`, `kind`, `detail` |
+| `approval.resolved` | yes | M1: `approval_id`, `decision` (`allow_once`\|`deny`), `by` (`user`\|`policy`) |
+| `plugin.error` | yes | `plugin`, `point`, `message` |
+| `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
+| `warning` | yes | `code`, `message` |
+
+`ContentPart` is `{"type":"text","text":…}`, or `{"type":"image","media_type":…,"blob":…}` (M1: image input in the TUI/desktop).
+
+### Fold to messages
+
+The default view (`core.identity` policy) builds the request messages in log order:
+
+| Event | Message |
+|---|---|
+| `user.message` | `{role:"user", content}` |
+| `model.response` | `{role:"assistant", content: text, tool_calls}`. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
+| `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
+
+The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`.
+
+## Serve protocol (M2)
+
+`servo serve --stdio` exposes `SessionManager` and `SessionHandle` to an out-of-process client (the desktop app). The transport is JSON-RPC 2.0 NDJSON over stdin/stdout. The server writes logs only to stderr.
+
+| Method | Params | Result |
+|---|---|---|
+| `initialize` | `{client: {name, version}, protocol_version: 1}` | `{server: {version}, plugins, capabilities}` |
+| `session.create` | `{cwd, model?}` | `{session_id}` |
+| `session.resume` | `{session_id?, cwd}` | `{session_id, snapshot}` |
+| `session.list` | `{cwd?, all?}` | `{sessions: [SessionMeta]}` |
+| `session.send` | `{session_id, input}` | `{turn_id}` |
+| `session.interrupt` | `{session_id}` | `{}` |
+| `session.snapshot` | `{session_id}` | `{snapshot}` |
+| `session.subscribe` | `{session_id, from_seq?}` | `{}`, then `event` notifications. `from_seq` replays committed events first. |
+| `approval.resolve` | `{session_id, approval_id, decision}` | `{}` |
+| `slash.run` | `{session_id, name, args}` | `{}` (output arrives as events) |
+| `inspect.request` | `{session_id, seq}` | `{body, verified}` |
+| `prompt.render` | `{cwd}` | `{system_prompt, tools, contributions: [{id, plugin, tokens}]}` |
+
+Notification `event`: `{session_id, event}`, where `event` is any event above, including transient ones.
+
+The M0 loopback test drives a full scenario through these exact method and notification types over an in-process duplex pipe.
+
+## External plugin protocol (M1)
+
+The host spawns each configured external plugin as a subprocess. The transport is JSON-RPC 2.0 NDJSON over the plugin's stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
+
+**Host → plugin**
+
+| Method | Params | Result |
+|---|---|---|
+| `initialize` | `{api_version, config}` | `{manifest, commands: [CommandSpec], hooks: [{point, priority}], prompt: [{order}], slash_commands: [{name, summary}]}` |
+| `prompt.render` | `{order, env}` | `{text?}` |
+| `command.invoke` | `{invocation_id, session_id, argv, cwd, env, stdin_b64?}` | `{exit_code}`. Output arrives as `command.output` notifications from the plugin, same shape as the dispatcher. |
+| `hook.call` | `{session_id, point, event}` | `{outcome: "continue"\|"stop"\|"deny", reason?, mutated?}`. `mutated` replaces the mutable part of the event. |
+| `slash.run` | `{session_id, name, args}` | `{}` |
+| `shutdown` | `{}` | `{}` |
+
+**Plugin → host** (scoped to a `session_id` the plugin received)
+
+| Method | Maps to |
+|---|---|
+| `session.spawn_child` | `SessionHandle::spawn_child` → `{child_id}` |
+| `session.fork` | `SessionHandle::fork` → `{child_id}` |
+| `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
+| `session.request_approval` | `SessionHandle::request_approval` |
+| `ui.print` | `FrontendServices::print` during `slash.run` |
+
+Timeouts: `hook.call` 5s, `initialize` 10s. Other calls have no host timeout because commands carry the model's bash timeout. If the plugin crashes, the host disables its contributions for the process lifetime. In-flight command invocations get exit 1 with `servo: plugin <id> exited`.

@@ -1,0 +1,260 @@
+# Plugin System
+
+**Parent**: [../tech-spec.md](../tech-spec.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)
+
+This document defines `servo-plugin-api`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
+
+## Lifecycle
+
+```mermaid
+sequenceDiagram
+  participant CLI as servo-cli (composition root)
+  participant R as Registry
+  participant P as Plugin
+  participant S as Session
+  CLI->>CLI: load config, compute enabled set
+  loop each enabled plugin (static list order)
+    CLI->>P: manifest()
+    CLI->>P: register(&mut Registry, &PluginConfig)
+    P->>R: add commands / hooks / providers / ...
+  end
+  CLI->>R: validate (names, required capabilities)
+  R-->>CLI: frozen Registry (Arc)
+  CLI->>S: create/resume session with Registry
+  S->>P: hooks.session_start(...)
+  Note over S,P: hooks, commands, policies invoked during turns
+  S->>P: hooks.session_end(...)
+```
+
+- The registry is **frozen** after validation. Plugins cannot add contributions at runtime. Dynamic sets, such as MCP tools discovered after connect, live *inside* one command (`mcp-<server>`), not as new commands.
+- Plugin state lives in the plugin struct (shared across sessions in the process) or in per-session state obtained from `SessionCtx::state::<T>()`. That is a type map keyed by plugin id, created lazily.
+
+## Core traits
+
+```rust
+pub struct Manifest {
+    pub id: &'static str,              // ^[a-z][a-z0-9-]{1,31}$, unique
+    pub version: &'static str,         // semver of the plugin
+    pub api_version: u32,              // servo-plugin-api major it targets
+    pub description: &'static str,
+    pub priority: i32,                 // default 0; lower runs first
+}
+
+pub trait Plugin: Send + Sync + 'static {
+    fn manifest(&self) -> Manifest;
+    fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
+}
+
+/// `[plugin.<id>]` table, deserializable into the plugin's own config type.
+pub struct PluginConfig { /* toml::Table */ }
+impl PluginConfig { pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>; }
+
+pub struct Registry { /* opaque */ }
+impl Registry {
+    pub fn command(&mut self, c: Arc<dyn Command>);
+    pub fn external_command(&mut self, spec: CommandSpec, path: PathBuf);
+    pub fn hook(&mut self, point: HookPoint, h: Arc<dyn Hook>);
+    pub fn slash_command(&mut self, s: Arc<dyn SlashCommand>);
+    pub fn prompt(&mut self, p: Arc<dyn PromptContribution>);
+    pub fn provider(&mut self, p: Arc<dyn Provider>);
+    pub fn executor(&mut self, e: Arc<dyn Executor>);
+    pub fn context_policy(&mut self, c: Arc<dyn ContextPolicy>);
+    pub fn frontend(&mut self, f: Arc<dyn Frontend>);
+}
+```
+
+Each contribution is tagged with the registering plugin's id. `servo plugins` and the prompt budget breakdown use that tag.
+
+## Commands
+
+```rust
+pub struct CommandSpec {
+    pub name: String,       // ^[a-z][a-z0-9-]{1,31}$
+    pub summary: String,    // index line: when to use it; ≤60 words (warned)
+    pub help: String,       // full `--help` text
+}
+
+#[async_trait]
+pub trait Command: Send + Sync {
+    fn spec(&self) -> CommandSpec;
+    async fn invoke(&self, inv: Invocation, io: CommandIo) -> Result<i32>;  // exit code
+}
+
+pub struct Invocation {
+    pub argv: Vec<String>,          // excluding argv[0]
+    pub cwd: PathBuf,               // caller's cwd
+    pub env: BTreeMap<String,String>, // caller's SERVO_* plus vars listed in spec allowlist
+    pub stdin: Option<Bytes>,       // present when caller's stdin was not /dev/null (≤8 MiB)
+    pub session: Arc<dyn SessionHandle>,
+    pub ctx: SessionCtx,
+}
+
+pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the socket */ }
+```
+
+- `--help` and `-h` as the **only** argument are answered by the core from `spec().help`. `invoke` never sees them.
+- Commands run on the session's tokio runtime. A command can call `session.spawn_child(...)` but must not call `send` on its **own** session: that would deadlock, since the turn is waiting on the command. The handle returns `Error::Reentrant` if it tries.
+- Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span.
+
+## Hooks
+
+```rust
+pub enum HookPoint {
+    SessionStart, SessionEnd, TurnStart, UserMessage,
+    ModelRequest, ModelResponse, ToolBefore, ToolAfter,
+}
+
+#[async_trait]
+pub trait Hook: Send + Sync {
+    fn priority(&self) -> i32 { 0 }
+    async fn call(&self, ev: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome>;
+}
+
+pub enum HookEvent<'a> {
+    SessionStart { meta: &'a SessionMeta },
+    SessionEnd   { meta: &'a SessionMeta, reason: EndReason },
+    TurnStart    { turn: TurnId, snapshot: &'a SessionSnapshot },
+    UserMessage  { input: &'a mut UserInput },
+    ModelRequest { req: &'a mut ModelRequest },
+    ModelResponse{ resp: &'a ModelResponse },
+    ToolBefore   { call: &'a mut BashCall },          // command, timeout_s, session
+    ToolAfter    { call: &'a BashCall, out: &'a mut BashOutput },
+}
+
+pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String } }
+```
+
+| Point | Mutable | Decisions allowed | Typical use |
+|---|---|---|---|
+| `SessionStart` / `SessionEnd` | no | none | Setup, teardown, job cleanup |
+| `TurnStart` | no | `Stop` | Caps |
+| `UserMessage` | input | `Stop` | Expanding `@file` mentions (M1) |
+| `ModelRequest` | request | `Stop` | Caps, request params injection |
+| `ModelResponse` | no | none | Cost tracking |
+| `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
+| `ToolAfter` | output | none | Context meter, sandbox-denial escalation |
+
+**Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
+
+**Fault isolation:** a hook gets 5s (configurable as `[plugin.<id>] hook_timeout_s`). If it returns `Err`, panics (caught with `catch_unwind` around the future via `FutureExt::catch_unwind`), or times out, that plugin's hooks are disabled for the rest of the session and a `plugin.error` event is emitted. The loop continues as if the hook returned `Continue`.
+
+## Other contribution traits
+
+```rust
+pub trait PromptContribution: Send + Sync {
+    fn order(&self) -> i32;                                   // base = 0, index = 100
+    fn render(&self, env: &PromptEnv) -> Option<String>;     // None = contributes nothing
+}
+
+#[async_trait]
+pub trait SlashCommand: Send + Sync {
+    fn name(&self) -> &str;                // without the slash
+    fn summary(&self) -> &str;             // shown in /help
+    async fn run(&self, args: &str, fe: &dyn FrontendServices,
+                 session: Arc<dyn SessionHandle>) -> Result<()>;
+}
+
+pub trait ContextPolicy: Send + Sync {
+    fn id(&self) -> &str;
+    /// Map the folded conversation to the message list sent to the model.
+    fn view(&self, snap: &SessionSnapshot) -> Vec<Message>;
+}
+
+#[async_trait]
+pub trait Frontend: Send + Sync {
+    fn id(&self) -> &str;
+    async fn run(&self, mgr: Arc<dyn SessionManager>, start: FrontendStart) -> Result<ExitCode>;
+}
+```
+
+- **Prompt contributions** are rendered once per session (tech spec A5). The base prompt and the command index are core contributions with ids `core.base` and `core.index`.
+- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, and `open_view(view)` (M2). Each frontend implements those its own way. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/prompt`, `/quit`) are registered by the TUI plugin itself.
+- **Context policy:** exactly one is active. It is chosen by `context_policy = "<id>"`, default `core.identity` in M0. Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
+
+## Session API
+
+```rust
+#[async_trait]
+pub trait SessionManager: Send + Sync {
+    async fn create(&self, opts: CreateOpts) -> Result<Arc<dyn SessionHandle>>;
+    async fn resume(&self, id: Option<SessionId>, cwd: &Path) -> Result<Arc<dyn SessionHandle>>;
+    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
+}
+
+pub struct ChildSpec {
+    pub task: UserInput,
+    pub system_prompt: Option<String>,     // replaces core.base; index still appended
+    pub model: Option<String>,
+    pub commands: CommandFilter,           // All | Only(Vec) | Except(Vec)
+    pub cwd: Option<PathBuf>,
+    pub max_depth: u8,                     // default 2; nested spawn beyond fails
+}
+
+pub struct ForkSpec {
+    pub at_seq: Option<u64>,               // default: latest committed event
+    pub ephemeral: bool,                   // true: in-memory log, nothing persisted
+    pub tools: bool,                       // false: request sent without the bash tool
+}
+```
+
+- Children are persisted under `children/<ulid>/` and linked from the parent's log through `child.spawned{child_id, spec}`.
+- **Ephemeral forks** keep their events in memory only and are discarded on drop.
+- Every child gets its own dispatcher token and `bin/`. The command filter applies to both the index and the shims, so a child cannot run commands it cannot see.
+
+## Built-in plugins
+
+| Plugin id | Crate | Milestone | Contributes |
+|---|---|---|---|
+| `core.*` (not disableable) | servo-core | M0 | `openai-chat` provider, `local` executor, `core.base` + `core.index` prompt, `core.identity` context policy |
+| `headless` (not disableable) | servo-cli | M0 | `headless` frontend |
+| `tui` | servo-tui | M0 | `tui` frontend, TUI slash commands |
+| `jobs` | servo-plugin-jobs | M0 | `job` command, `SessionEnd` hook (kills jobs) |
+| `hello` | servo-plugin-hello | M0 | `hello` command (fixture; disabled by default in release config) |
+| `seatbelt` | servo-plugin-seatbelt | M1 | `seatbelt` executor, escalation `ToolAfter` hook |
+| `agents-md` | servo-plugin-agents-md | M1 | Prompt contribution |
+| `skills` | servo-plugin-skills | M1 | `skill` command, per-skill index lines via a prompt contribution |
+| `mcp` | servo-plugin-mcp | M1 | `mcp-<server>` commands |
+| `context` | servo-plugin-context | M1 | `context` command, `core.edits` context policy, meter `ToolAfter` hook |
+| `agents` | servo-plugin-agents | M1 | `agent` command (subagents) |
+| `btw` | servo-plugin-btw | M1 | `/btw` slash command |
+| `caps` | servo-plugin-caps | M1 | `TurnStart`/`ModelRequest` hooks, `/cost` |
+| `hooks` | servo-plugin-hooks | M1 | User script hooks from config |
+| `checkpoint` | servo-plugin-checkpoint | M1 | `ToolAfter` snapshots, `/undo` |
+| `anthropic`, `openai-responses` | own crates | M1 | Providers |
+| `external` | servo-plugin-external | M1 | Loads subprocess plugins and adapts them to the traits above |
+
+### `job` command (M0)
+
+```text
+job start [--name N] -- <command…>    start in background (via executor, merged output to jobs/<id>.log); prints job id
+job list                              id, name, status (running|exited N|killed), age, log size
+job logs <id> [--tail N] [--from BYTE] print output; --from supports incremental reads
+job wait <id> [--timeout S]           block until exit or timeout; prints status
+job kill <id>                         SIGTERM group, 2s, SIGKILL
+```
+
+- Job logs are capped at `max_log_bytes` (default 50 MiB). Past the cap, output is discarded and `job list` shows `truncated`.
+- All jobs are killed at `SessionEnd`.
+- Jobs run in the workspace root unless the caller's cwd differs. They inherit the caller's cwd from `Invocation.cwd`.
+
+### `hello` command (fixture)
+
+Proves the extensibility acceptance criteria. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input.
+
+## Adapters (M1)
+
+- **MCP:**
+  - `mcp-<server>` with no arguments or `--help` lists tools with one-line descriptions.
+  - `mcp-<server> <tool> --help` prints the tool's input JSON Schema and description.
+  - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
+  - Results print text content as-is and non-text content as JSON. MCP errors exit 1.
+- **External (subprocess) plugins:**
+  - Declared in config as `[[external]] id, command, args`.
+  - Spawned once per servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
+  - Protocol: [protocols.md](protocols.md#external-plugin-protocol-m1).
+- **`@tool` functions:** the Python SDK's decorator turns a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.
+
+## Compatibility rules
+
+- `servo-plugin-api` follows semver. `api_version` in the manifest must equal the host's major version, or startup fails naming the plugin.
+- After M0 ships, changes within a major version are additive only: new hook points, new optional trait methods with defaults, and new `HookEvent` variants. `HookEvent` is `#[non_exhaustive]`.

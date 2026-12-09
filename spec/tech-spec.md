@@ -1,0 +1,611 @@
+# Tech Spec: servo
+
+**Status**: Draft for review · **Owner**: @brandonburrus · **Last updated**: 2026-12-08
+**Product spec**: [product-spec.md](product-spec.md) · **Deep dives**: [tech/plugin-system.md](tech/plugin-system.md), [tech/protocols.md](tech/protocols.md) · **Decisions**: [adr/](adr/README.md)
+
+## Summary
+
+servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, and records every event to an append-only per-session log.
+
+All other capabilities enter through a plugin registry. Model-facing capabilities are **commands**: executables on the bash `PATH`, listed as one line each in the system prompt and documented through `--help`. Human-facing capabilities are hooks, slash commands, and frontends, and the terminal UI is itself a plugin. Plugins can also drive sessions through the same session API the UI uses, which is what lets subagents, `/btw`, and workflows ship as plugins and not as loop features.
+
+M0 is fully specified here. M1 to M3 are designed to the depth needed to prove the M0 extension points hold.
+
+## Product Context
+
+The PRD defines M0 as features F1–F7: loop and bash, plugins and command index, TUI, persistence, inspectability, background jobs, evals. The design-relevant requirements are:
+
+- **The core stays small and fixed.** Zero loop changes in M1–M3. Every built-in, the TUI included, can be disabled.
+- **The model-facing surface stays tiny.** The base prompt is ≤400 tokens and there is exactly one tool.
+- **Crash safety.** 100% of sessions killed mid-turn resume with full history.
+- **Byte-exact request reproduction.** A verbatim response log.
+- **Ships in M0:** headless `servo run`, used by evals inside Linux containers.
+
+## Constraints and Assumptions
+
+### Hard constraints
+
+- Rust, single static binary per platform. macOS first. Linux is required in M0 because evals run a Linux musl build inside benchmark containers. Windows comes in M3.
+- Frontier models only. No prompt scaffolding for weaker models.
+- No PTY: commands run with stdin closed and no controlling terminal.
+- License split: `servo-protocol` and `servo-plugin-api` are MIT. Everything else is FSL-1.1-MIT ([ADR-0006](adr/0006-licensing.md)).
+- M0 runs commands unsandboxed with the user's permissions. The first interactive launch shows a one-time notice.
+
+### Assumptions made in autopilot (review these)
+
+These were decided without a question round to finish the design. Each one is cheap to reverse before M0 code exists.
+
+| # | Assumption | Why | Reverse if |
+|---|---|---|---|
+| A1 | Background jobs are a `job` **command** from the jobs plugin. They are not a `background` field on the bash tool. | Keeps the tool schema at three fields. Jobs become disableable like every other feature, consistent with "everything is a command". | Evals show models reaching for `nohup … &` despite the index line |
+| A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. Persistent shells stay simple. | A plugin needs separated streams |
+| A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
+| A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256) by default. Full bodies are opt-in (`log.request_bodies = "full"`). | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice |
+| A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching. Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
+| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, clap, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
+| A7 | Config is TOML at `~/.servo/config.toml`, global only in M0 | Project config can redirect commands and providers, so it needs a trust model (M1) | |
+| A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo sessions` p95 exceeds 200ms |
+| A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
+
+## System Context
+
+```mermaid
+flowchart LR
+  U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
+  U -->|servo run| RUN[headless runner]
+  H[Harbor / scripts] -->|servo run --events jsonl| RUN
+  DESK[Desktop app M2] -->|servo serve --stdio<br/>JSON-RPC| SERVE[serve frontend M2]
+  TUI --> CORE
+  RUN --> CORE
+  SERVE --> CORE
+  subgraph proc[one servo process per session]
+    CORE[servo-core<br/>loop + session + registry]
+  end
+  CORE -->|HTTPS SSE| LLM[(OpenAI-compatible<br/>Chat Completions)]
+  CORE -->|spawn via executor| BASH[bash processes]
+  BASH -->|hosted commands<br/>Unix socket| CORE
+  CORE -->|OTLP, optional| OTEL[(trace backend)]
+  CORE --> FS[(~/.servo/sessions)]
+```
+
+- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the desktop app in M2.
+- **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
+- **Trust boundaries:**
+  - Model output is untrusted and executes as bash. M0 has no sandbox; M1 adds one.
+  - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a per-session token.
+  - Compiled-in plugins are fully trusted.
+
+## Architecture
+
+### Workspace and crates
+
+| Crate | License | Role | Depends on |
+|---|---|---|---|
+| `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
+| `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
+| `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `local` executor, retry, tracing | api, protocol |
+| `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
+| `servo-plugin-jobs` | FSL | `job` command | api |
+| `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
+| `servo-cli` | FSL | `servo` binary: composition root, clap CLI, headless runner, shim-client mode | core, all plugins |
+| `servo-testkit` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), test helpers | protocol |
+| `evals/harbor` | FSL | Python Harbor agent adapter and the task subset list | — |
+
+Crates use `servo-*` names internally and stay unpublished in M0. Publishing needs a prefix because `servo` belongs to Mozilla on crates.io (see Open Questions).
+
+Dependency rule: plugins depend only on `servo-plugin-api` and `servo-protocol`, never on `servo-core`. CI enforces this with a `cargo metadata` check. It keeps the plugin boundary honest and the MIT crates self-contained.
+
+### Process model
+
+One servo process per session ([ADR-0005](adr/0005-process-per-session.md)). The process contains:
+
+```mermaid
+flowchart TB
+  subgraph servo process
+    FE[Frontend<br/>tui / headless / serve] -->|SessionHandle| SM[SessionManager]
+    SM --> S[Session actor<br/>tokio task]
+    S --> LOOP[Agent loop]
+    LOOP --> PB[Prompt builder]
+    LOOP --> PROV[Provider]
+    LOOP --> HK[Hook chain]
+    LOOP --> SH[Shell manager]
+    SH --> EX[Executor]
+    S --> ES[Event store<br/>events.jsonl + blobs]
+    S --> BC[(broadcast: events)]
+    DS[Dispatcher server<br/>Unix socket] --> CR[Command registry]
+    CR --> CMDS[Hosted commands]
+    CMDS -->|SessionHandle| SM
+  end
+```
+
+- Each session is a tokio task owning its state; the session actor. All mutation goes through its mailbox (`send`, `interrupt`, `context edit`). Events fan out on a `tokio::sync::broadcast` channel to frontends, plugins, and the tracing exporter.
+- Child sessions (subagents, `/btw`, forks) are more session actors in the **same** process. They have their own event logs under the parent's session directory (see Data).
+- The dispatcher server is one Unix socket per process. Each request names its session through the token, so child sessions get their own token.
+
+### Agent loop
+
+The loop is fixed ([ADR-0003](adr/0003-fixed-loop-drivable-sessions.md)). Plugins change behavior only through hooks, the context policy, the provider, the executor, and commands.
+
+```text
+on user input:
+  emit user.message
+  turn:
+    hooks.turn_start            -> Continue | Stop(reason)
+    messages = context_policy.view(conversation)
+    req = ModelRequest{ system_prompt, messages, tools:[bash], params }
+    hooks.model_request(&mut req)  -> Continue | Stop(reason)
+    wire = provider.encode(req); emit model.request{hash, recipe}
+    resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted)
+    emit model.response{text, tool_calls, usage, raw_blob}
+    hooks.model_response(&resp)
+    if resp.tool_calls is empty: emit turn.finished(completed); return
+    for call in resp.tool_calls (sequential, in order):
+      args = parse(call)          -> on error: tool result "invalid arguments: …"
+      hooks.tool_before(&mut args) -> Continue | Deny(reason)   (Deny => tool.vetoed + result)
+      out = shell_manager.run(args, cancel)
+      hooks.tool_after(&mut out)
+      emit tool.finished(out)     -> becomes the tool result message
+    goto turn
+on interrupt (Ctrl-C / SessionHandle::interrupt):
+  cancel token fires: HTTP stream aborted, running command's process group signalled
+  partial assistant text kept (marked interrupted); incomplete tool calls dropped
+  complete-but-unexecuted tool calls get synthesized results "interrupted by user"
+  emit turn.finished(interrupted)
+```
+
+- The loop has **no caps in M0**. Caps (turns, tokens, cost) are an M1 plugin that uses `turn_start` and `model_request` to return `Stop`.
+- A text-only reply ends the turn, as in FreeHand. There is no "are you done?" nudge.
+- `finish_reason == "length"` with no tool calls ends the turn with a warning event. Continuation is the model's or the user's choice.
+
+### Bash tool
+
+The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-disclosure.md)).
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "bash",
+    "description": "Run a bash command. Returns combined stdout/stderr and the exit code.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "command":   { "type": "string", "description": "Bash command to run." },
+        "timeout_s": { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
+        "session":   { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
+      },
+      "required": ["command"]
+    }
+  }
+}
+```
+
+**Semantics**
+
+| Concern | Behavior |
+|---|---|
+| Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
+| Persistent call (`session: "x"`) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
+| Shells per session | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
+| Timeout | `timeout_s` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
+| Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
+| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. |
+| Environment | The user's environment, minus every variable named by a provider `api_key_env` and minus `bash.env_strip`. Plus `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. |
+| Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
+| Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
+
+### Commands and progressive disclosure
+
+A command is the unit of model-facing capability. Plugins register `CommandSpec { name, summary, help, kind }`:
+
+- **summary**: one line in the prompt index, ≤60 words (soft cap, warned). It says *when* to use the command, in the style of a skill description.
+- **help**: full usage text. The core answers `<name> --help` and `<name> -h` from it with no plugin code involved.
+- **kind**:
+  - `Hosted`: the command is implemented in-process. The core creates `<session>/bin/<name>` as a symlink to the running `servo` executable. When invoked, the binary sees `argv[0] = <name>` and runs in **shim-client mode**: blocking std I/O and no tokio. It connects to `SERVO_SOCKET`, sends `command.invoke`, streams output, and exits with the returned code. Wire format: [protocols.md](tech/protocols.md#dispatcher-protocol).
+  - `External { path }`: an existing executable, symlinked into `bin/` as-is. The plugin contributes only the index line and help. For example, a plugin can make `gh` discoverable with curated guidance.
+
+Rules:
+- **Duplicate names** across plugins are a startup error that names both plugins.
+- A command name that shadows a program on the user's `PATH` logs a warning at startup. The plugin command wins inside sessions.
+- Names match `^[a-z][a-z0-9-]{1,31}$`.
+- Index order is plugin priority, then name. The index is rendered into the system prompt under a `Commands` heading as `- <name>: <summary>`.
+
+MCP tools and `@tool` functions (M1) are adapted into commands, one command per MCP server with tools as subcommands, so the index grows per server, not per tool. See [plugin-system.md](tech/plugin-system.md#adapters-m1).
+
+### System prompt
+
+Built by the prompt builder from ordered **prompt contributions**, each tagged with its source plugin for the budget breakdown. The base contribution is the draft below. It is descriptive and states no rules.
+
+```text
+You are servo, a coding agent working in the user's repository. You act by calling
+the `bash` tool; it is your only tool.
+
+Environment: {os} {arch}, cwd {workspace_root}, date {date}, shell bash.
+
+Each bash call runs in a fresh process starting at the cwd unless you pass `session`,
+which keeps a named shell (cwd and environment persist) across calls. Set `timeout_s`
+for commands that may run long. Output that exceeds the inline limit is shortened and
+the full output is saved to a file whose path is shown.
+
+The commands below are installed on PATH for this session. Run `<name> --help`
+before first use.
+
+{command_index}
+
+When the task is complete, reply with a short summary of what you did and anything
+the user should check.
+```
+
+- Budget:
+  - Base contribution: ≤400 tokens (CI-checked).
+  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo prompt`, listing the top contributors.
+- `servo prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
+
+### Providers
+
+The core ships one provider, `openai-chat`, for any OpenAI-compatible `/v1/chat/completions` endpoint with SSE streaming and `tools` ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait:
+
+```rust
+pub trait Provider: Send + Sync {
+    fn id(&self) -> &str;
+    /// Deterministic: same request + encoder_version => identical bytes.
+    fn encode(&self, req: &ModelRequest) -> Result<WireRequest>;
+    fn encoder_version(&self) -> u32;
+    fn send(&self, wire: WireRequest, cancel: CancellationToken)
+        -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>>;
+}
+```
+
+- `encode` must be deterministic. Structs serialize in field order and `HashMap` is forbidden in wire types, so the stored hash can be checked by re-encoding.
+- **Retry** (core, wrapping `send`):
+  - Retries on connect/timeout errors and HTTP 408, 409, 429, 5xx, and 529.
+  - Backoff is exponential: base 1s, factor 2, full jitter, at most 60s per wait, at most 6 attempts. `Retry-After` is honored.
+  - A stream error mid-response retries the whole request. The UI is told to discard the partial deltas.
+  - A stream that goes idle for 120s counts as a network error.
+- **Malformed tool call:** if the arguments JSON is invalid or `command` is missing, the model gets a tool result `invalid arguments: <serde error>` and the turn continues.
+- `--no-stream` (and evals) sets `stream: false`. The provider then yields a single delta.
+
+### Executors and sandboxing
+
+An executor is the spawn primitive. The shell manager implements fresh, persistent, and job semantics on top of it, so the sandbox applies uniformly ([ADR-0007](adr/0007-sandbox-as-pluggable-executor.md)).
+
+```rust
+pub trait Executor: Send + Sync {
+    fn id(&self) -> &str;
+    fn info(&self) -> ExecutorInfo;            // { sandboxed: bool, summary: String }
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
+}
+pub trait ExecChild: Send {
+    fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
+    fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;   // merged
+    fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>>;
+}
+```
+
+- M0 has `local` only: `tokio::process::Command` with `process_group(0)` and `killpg` for signals.
+- `executor = "<id>"` in config selects one executor.
+- In M1 the `seatbelt` plugin wraps spawns in `sandbox-exec` with a generated profile. The policy follows Codex's workspace-write model:
+  - Writes are allowed to the workspace, `$TMPDIR`, and the session directory.
+  - Reads are allowed everywhere except a deny list (`~/.ssh`, keychains, `~/.servo/config.toml`).
+  - Network is off.
+  - Unix-socket connections are allowed only to `SERVO_SOCKET`.
+- **Escalation on denial** is a `tool_after` hook. It detects sandbox denials and asks the user, through the session's approval request API, to rerun that one command with the `local` executor. In headless mode, approval follows `--approve never|always` (default `never`).
+
+### Plugin system
+
+Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
+
+- `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
+- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). They are enabled unless named in `[plugins] disabled`. Each gets a `[plugin.<id>]` config table.
+- Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
+- Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
+  - Hooks run in ascending priority, then plugin id.
+  - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
+  - A hook that errors or panics disables that plugin's hooks **for the session** and emits a warning event. A hook timeout (default 5s) counts as an error.
+- **Required capabilities** are checked at startup, with errors that name the candidate plugins:
+  - at least one provider matching `provider`
+  - exactly one executor matching `executor`
+  - for bare `servo`, one frontend matching `ui`
+
+### Session API
+
+The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, `serve` (M2), and plugins all use it ([ADR-0003](adr/0003-fixed-loop-drivable-sessions.md)).
+
+```rust
+#[async_trait]
+pub trait SessionHandle: Send + Sync {
+    fn id(&self) -> SessionId;
+    async fn send(&self, input: UserInput) -> Result<TurnId>;
+    fn subscribe(&self) -> EventStream;                     // live events incl. deltas
+    fn snapshot(&self) -> SessionSnapshot;                  // folded state
+    async fn interrupt(&self) -> Result<()>;
+    async fn wait_idle(&self) -> Result<TurnOutcome>;
+    async fn spawn_child(&self, spec: ChildSpec) -> Result<Arc<dyn SessionHandle>>;
+    async fn fork(&self, spec: ForkSpec) -> Result<Arc<dyn SessionHandle>>;
+    async fn request_approval(&self, req: ApprovalRequest) -> Result<ApprovalDecision>; // M1
+}
+```
+
+`SessionManager` (`create`, `resume`, `list`, `get`) is handed to frontends and to plugins that need top-level sessions.
+
+How later features map onto the API (validation of "zero loop changes"):
+
+| Feature | Mechanism |
+|---|---|
+| Subagents (M1) | `agent` command → `spawn_child(ChildSpec{ prompt, model?, commands filter, ephemeral:false })` → `wait_idle` → print the final message |
+| `/btw` (M1) | slash command → `fork(ForkSpec{ ephemeral:true, tools:false })` → `send(question)` → render → drop |
+| Caps (M1) | `turn_start` / `model_request` hooks return `Stop("cap reached: …")` |
+| Model-managed context (M1) | `context` command emits `context.edit` events. The `ContextPolicy` applies them in `view()`. |
+| Auto-compaction (M2) | `ContextPolicy` plugin with a summarizing child session |
+| Dynamic workflows (M3) | Plugin that orchestrates many `spawn_child` sessions |
+| Desktop (M2) | `serve` frontend: JSON-RPC over stdio mapped 1:1 to `SessionManager` and `SessionHandle` |
+
+### Frontends
+
+- **headless** (in `servo-cli`, always present):
+  - `servo run "<task>"` creates a session, sends the task, and waits until idle.
+  - The final assistant text goes to stdout. Progress lines go to stderr unless `--quiet`.
+  - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor.
+  - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` cap reached (M1).
+  - The task can be read from stdin with `-`.
+- **tui** (`servo-tui` plugin):
+  - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
+  - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.
+  - Ctrl-C during a turn calls `interrupt()`. Ctrl-C twice at an idle prompt exits.
+- **serve** (M2): `servo serve --stdio` speaks the protocol in [protocols.md](tech/protocols.md#serve-protocol-m2).
+
+## Data
+
+### Filesystem layout
+
+```text
+~/.servo/                         # SERVO_HOME overrides
+  config.toml
+  history                         # TUI input history
+  logs/servo.log                  # tracing log, daily rotation, 7 kept
+  sessions/<ulid>/
+    meta.json                     # id, cwd, title, created_at, updated_at, model, provider,
+                                  # parent_id, status, servo_version
+    events.jsonl                  # append-only event log (authoritative)
+    lock                          # flock held by the owning process
+    blobs/<sha256>                # raw responses, full request bodies (opt-in)
+    outputs/<call_id>.txt         # full bash outputs (model-readable)
+    jobs/<job_id>.log             # background job output (jobs plugin)
+    children/<ulid>/...           # child sessions, same layout recursively
+    bin/                          # command shims, rebuilt at each process start
+<runtime_dir>/servo-<uid>/<ulid>.sock   # dispatcher socket, dir 0700, socket 0600
+```
+
+- `runtime_dir` is `$XDG_RUNTIME_DIR` when set, otherwise `$TMPDIR`. It falls back to `/tmp` if the socket path would exceed 100 bytes, which is the macOS `sun_path` limit.
+- `meta.json` is a cache rewritten atomically (write temp, rename) on title or status change. If it is missing or stale, it is rebuilt from `events.jsonl`.
+
+### Event log
+
+- The log has one JSON object per line: `{"seq":N,"ts":"RFC3339","type":"…",…}`. Full schema: [protocols.md](tech/protocols.md#event-schema).
+- **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
+- **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and may open it read-only.
+- **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
+- **Request recipe** (`model.request`): `provider`, `encoder_version`, `model`, `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len`, and `body_blob` (present only when `log.request_bodies = "full"`). `servo inspect request <session> <seq>` re-encodes and verifies the hash.
+- **Response:** the raw response bytes (SSE stream or JSON body) are stored as a blob and referenced from `model.response`, alongside the parsed fields.
+
+### Resume and recovery
+
+1. Take the lock.
+2. Scan `events.jsonl`. If the final line lacks a trailing newline or fails to parse, truncate the file to the last good offset and record the dropped byte count.
+3. Fold the events.
+4. If the last turn has no `turn.finished`:
+   - append `tool.finished{interrupted}` for each started-but-unfinished call
+   - append synthetic results for each unexecuted tool call
+   - append `turn.finished{reason:"interrupted"}`
+5. Append `session.resumed{recovered_events, dropped_bytes}`.
+6. Rebuild `bin/` and the socket, and rebuild the system prompt (A5).
+
+Tool-call/result pairing invariant: after step 4, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. A property test enforces this invariant.
+
+### Configuration
+
+```toml
+model = "gpt-5"                  # passed through to the provider
+provider = "openai-chat"
+executor = "local"
+ui = "tui"
+
+[provider.openai-chat]
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"   # secret read from env in M0; keychain in M1
+extra_body = {}                  # merged into every request body (e.g. reasoning params)
+pricing = { input_per_mtok = 0.0, output_per_mtok = 0.0 }   # used by cost display/evals
+
+[plugins]
+disabled = []                    # plugin ids
+
+[prompt]
+soft_budget_tokens = 2000
+
+[bash]
+default_timeout_s = 120
+max_timeout_s = 3600
+inline_output_bytes = 16384
+inline_output_lines = 400
+env_strip = []
+
+[log]
+request_bodies = "hashed"        # "hashed" | "full"
+
+[telemetry.otlp]                 # absent = disabled
+endpoint = "http://localhost:4317"
+include_content = false
+
+[plugin.jobs]
+max_log_bytes = 52428800
+```
+
+- Unknown top-level keys are errors. Unknown keys inside `[plugin.<id>]` are left for the plugin to validate.
+- `SERVO_CONFIG` overrides the path. CLI flags (`--model`, `--provider`) override config.
+
+## Interfaces
+
+### CLI surface (M0)
+
+| Command | Behavior |
+|---|---|
+| `servo` | Start a new interactive session with the configured `ui` frontend |
+| `servo run [--events jsonl] [--no-stream] [--quiet] [--model M] <task\|->` | Headless run (see Frontends) |
+| `servo resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
+| `servo sessions [--all] [--json]` | List sessions for the current directory (or all of them), newest first |
+| `servo prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
+| `servo plugins [--json]` | List plugins, their enabled state, and their contributions |
+| `servo inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
+| `servo cmd <name> [args…]` | Explicit shim-client form (debugging) |
+
+clap generates help. `--json` output is stable from M0. All errors go to stderr as `error: <what>\n  hint: <fix>`.
+
+### Internal protocols
+
+The specs live in [tech/protocols.md](tech/protocols.md):
+- **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
+- **Event schema** in the log and on the broadcast channel.
+- **Serve protocol** (M2): `servo serve --stdio`.
+- **External plugin protocol** (M1): JSON-RPC over the plugin subprocess's stdio.
+
+M0 has no out-of-process transport for sessions, but every `SessionHandle` call and event has a `servo-protocol` type. A loopback test serializes and deserializes all of them through an in-process JSON-RPC transport, so the M2 `serve` boundary exists from day one.
+
+## Performance Targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| TUI cold start to first frame | ≤150ms p95 | `hyperfine` over 50 runs, empty session |
+| Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager |
+| Persistent-shell call overhead | ≤5ms p95 | criterion bench |
+| Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell |
+| Keypress to render | ≤16ms | TUI instrumentation span |
+| Delta arrival to render | ≤50ms p95 | TUI instrumentation span |
+| Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
+| Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in CI |
+| `servo sessions` with 1k sessions | ≤200ms p95 | criterion bench |
+
+The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked in CI through `servo prompt --json`.
+
+## Failure Modes
+
+| Failure | Detection | Behavior | Recovery |
+|---|---|---|---|
+| Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
+| Mid-stream disconnect | Stream error or 120s idle | Discard partial, retry whole request | As above |
+| Malformed tool call | JSON parse or schema failure | Tool result `invalid arguments: …` | The model retries itself |
+| Command hangs | `timeout_s` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
+| Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
+| Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
+| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo resume` |
+| Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, read-only offered | User closes the other process |
+| Disk full on append | `ENOSPC` | Session stops before the next model request. Error event shown. | User frees space and retries the turn |
+| Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
+| Plugin startup failure | `register` returns Err | servo refuses to start and names the plugin | Disable it in config |
+| Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
+| Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
+| Socket token misuse | Token mismatch | Request rejected, warning logged | — |
+| OTLP endpoint down | Exporter error | One warning per process. Spans dropped. | — |
+| Runaway model loop (M0) | — | None automatic in M0 | Ctrl-C. M1 caps plugin. |
+
+## Security
+
+- **Execution:** M0 executes model-chosen commands with the user's permissions. This is a stated, accepted risk, shown as a notice on the first interactive run. M1's seatbelt executor becomes the default on macOS once shipped.
+- **Prompt injection:** repository content can steer the model. In M0 the mitigation is human oversight, not containment. M1 adds containment (sandbox, network off) and escalation prompts.
+- **Secrets:**
+  - Provider keys come from env (M0) or the OS keychain (M1).
+  - Keys are stripped from the bash env. The request log stores bodies only, never headers.
+  - `~/.servo/config.toml` must not contain keys. Config loading rejects `api_key = …` with a hint to use `api_key_env`.
+- **Dispatcher socket:**
+  - The socket directory is 0700 and the socket is 0600. The 256-bit token is per session, compared in constant time, and lives only in the session's process env.
+  - Any process the session spawns can call hosted commands. That is the design.
+- **Telemetry:** off by default. Message content is excluded unless `include_content = true`. Nothing leaves the machine unless an endpoint is configured.
+- **Plugins:**
+  - Compiled-in plugins are trusted code.
+  - M1 external plugins are trusted by being listed in global config.
+  - Project-level config (M1) needs the user to trust the directory once, because it can register commands and providers.
+
+## Decisions
+
+| Decision | Chosen | Rejected | ADR |
+|---|---|---|---|
+| Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
+| Plugin mechanism | Compile-time Rust crates now, JSON-RPC subprocess plugins in M1 | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
+| Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
+| Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
+| Process model | One process per session | Always-on daemon | [0005](adr/0005-process-per-session.md) |
+| License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
+| Sandboxing | Pluggable executor; OS-native default (M1); Docker optional (M3) | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md) |
+| Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |
+| Jobs as a command | `job` command plugin | `background` tool field | Not an ADR (A1) |
+
+## Testing Strategy
+
+- **Unit:** the fold, the truncation, sentinel parsing, retry policy, prompt builder sizes, config validation, and the registry conflict rules.
+- **Property tests (proptest):**
+  - Any event sequence cut at any byte and then recovered yields a valid snapshot where every tool call has exactly one result.
+  - `encode` is deterministic.
+- **Integration, against `servo-testkit`:**
+  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors.
+  - Tests run the real `servo` binary with real bash.
+  - Coverage: every non-human F1–F7 acceptance criterion, including retry (scripted 429/500/disconnect) and the extensibility test (the `hello` plugin via shim).
+- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo resume` headless with a follow-up, and asserts the history and pairing.
+- **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
+- **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
+- **Benches:** the Performance Targets above. Regressions over 20% fail CI on the main branch.
+- **Evals (manual, not CI):**
+  - `evals/harbor` is a Harbor installed-agent adapter modeled on FreeHand's. It copies the Linux musl `servo` binary into the task container and runs `servo run --no-stream --events jsonl -`. It parses `usage` from events and prices tokens from a fixed table in the adapter config.
+  - Results go to JSON per run: pass/fail/errored per task, tokens, cost, and wall time.
+  - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with a fixed seed and stratified by difficulty. It is committed to `evals/harbor/tasks.txt` before the first baseline and never changed after that. A new subset means a new file and a new baseline.
+- **CI (GitHub Actions):**
+  - macOS and Linux: `fmt`, `clippy -D warnings`, `test`, the dependency-rule check, prompt budget checks, and the `x86_64-unknown-linux-musl` build.
+
+## Rollout and Observability
+
+- **Distribution:** `cargo install --git`, plus GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64), built by a release workflow on tags.
+- **Versioning:**
+  - semver.
+  - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.
+- **Tracing:**
+  - Spans: `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook`. The `gen_ai.chat` span carries the GenAI semantic conventions: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, and `gen_ai.response.finish_reasons`.
+  - Exported over OTLP when configured. Local `tracing` logs go to `~/.servo/logs`.
+- **Personal SLO:** none formal. The success metrics in the PRD are the health signals.
+
+## Milestone Design Notes (M1–M3)
+
+| Milestone | Item | Design |
+|---|---|---|
+| M1 | Seatbelt sandbox | Executor plugin (above). The profile is generated from policy config. Denials are detected from exit status plus the `Sandbox: … deny` pattern in output, triggering the escalation hook. |
+| M1 | AGENTS.md | Prompt contribution: the root `AGENTS.md` verbatim, capped at 1500 tokens, plus one line noting that nested `AGENTS.md` files exist when found |
+| M1 | Skills | `skill` command. Index lines are generated per skill (name + description from frontmatter). `skill show <name>` prints the body and lists bundled files. |
+| M1 | MCP | `mcp` plugin. Each configured server becomes the command `mcp-<server>`. `--help` lists tools. `mcp-<server> <tool> --json '<args>'`, or flags generated from simple JSON Schemas. |
+| M1 | External plugins | Subprocess speaking JSON-RPC over stdio ([protocols.md](tech/protocols.md#external-plugin-protocol-m1)). SDKs for Rust, then Python (`@tool` decorator), then TypeScript. |
+| M1 | Context management | `context` command: `usage`, `drop <ids>`, `summarize <ids> --text`, `pin <ids>`. Edits are `context.edit` events applied by the default `ContextPolicy`. A meter hook appends `[context: used/limit]` to tool results. |
+| M1 | Hooks for users | `hooks` plugin: `[[hooks]]` config entries run scripts with event JSON on stdin. A non-zero exit on `tool_before` denies the call. |
+| M1 | Undo/checkpoints | `checkpoint` plugin: a shadow git repo under the session directory, snapshotted on `tool_after` when the workspace changed. `/undo` restores. |
+| M1 | Providers | `anthropic` (Messages API) and `openai-responses` plugins |
+| M1 | Subagents, `/btw`, caps, cost, keychain | As in the Session API table. Cost uses provider `pricing`. Keychain through the `keyring` crate. |
+| M2 | Desktop | Tauri app. Per session it spawns `servo serve --stdio`. Sessions are shared with the CLI through the same store and locks. |
+| M2 | Canvases/extensions | `CanvasSpec` registry contribution (id, title, web entry). The serve protocol exposes `canvas.*` methods. Interface details are designed in M2 (Open Questions). |
+| M2 | Inspector | Desktop view over events and request recipes, using `inspect` methods in the serve protocol |
+| M3 | Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
+| M3 | ACP, web UI | Frontend plugins over `SessionManager` |
+
+## Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Minimal prompt underperforms FreeHand on the subset | Medium | High: the premise | M0 eval baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
+| Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
+| Persistent shell sentinel protocol breaks on odd output (sentinel in output) | Low | Medium | Per-call random nonce plus the `\x1e` prefix. Fuzz test. |
+| Compile-time plugins make external plugin authorship slow until M1 | High | Low | Accepted. The owner is the only author in M0. |
+| FSL deters contributors | Medium | Low | MIT for the SDK and protocol. Revisit trigger in ADR-0006. |
+| Hook API churn breaks plugins in M1 | Medium | Medium | `servo-plugin-api` versioned. Changes are additive only after M0. |
+
+## Open Questions
+
+- **Published crate prefix:** deferred until the Rust plugin SDK is first published (M1). Decide on a crates.io prefix then, because `servo` is taken.
+- **Canvas and extension interfaces:** deferred to M2 design. They depend on how M0/M1 plugin interfaces hold up (PRD Open Questions).
+- **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): deferred to M3. Decide based on kernel support on the owner's machines at that time.
+- **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.
