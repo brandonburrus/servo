@@ -1186,9 +1186,13 @@ dependencies = [
 name = "servo-testkit"
 version = "0.0.0"
 dependencies = [
+ "futures",
+ "serde_json",
  "servo-core",
  "servo-plugin-api",
  "servo-protocol",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

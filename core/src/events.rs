@@ -4,9 +4,9 @@
 //! counter, so the core stamps them here: `seq` starts at 1 and is gap-free over
 //! the committed events only, and a transient delta carries neither.
 
-use std::cell::Cell;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use servo_protocol::{Event, EventPayload};
@@ -31,18 +31,19 @@ impl EventSink for DiscardEvents {
 
 /// Stamps events and hands them to a sink.
 ///
-/// The counter is a `Cell`, so a shared `&Emitter` is enough: the loop's retry
-/// callback and its request path can both emit while one borrows the other.
+/// The counter is atomic, so a shared `&Emitter` is enough: the loop's retry
+/// callback and its request path can both emit while one borrows the other, and
+/// the turn's future stays `Send` for a caller that spawns it.
 pub struct Emitter {
     sink: Arc<dyn EventSink>,
-    next_seq: Cell<u64>,
-    clock: Box<dyn Fn() -> String + Send + Sync>,
+    next_seq: AtomicU64,
+    clock: Arc<dyn Fn() -> String + Send + Sync>,
 }
 
 impl fmt::Debug for Emitter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Emitter")
-            .field("next_seq", &self.next_seq.get())
+            .field("next_seq", &self.next_seq.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
 }
@@ -61,22 +62,21 @@ impl Emitter {
     ) -> Self {
         Self {
             sink,
-            next_seq: Cell::new(1),
-            clock: Box::new(clock),
+            next_seq: AtomicU64::new(1),
+            clock: Arc::new(clock),
         }
     }
 
     /// Continue numbering from a resumed log, which already used `events`.
     pub fn resume_from(sink: Arc<dyn EventSink>, events: u64) -> Self {
         let emitter = Self::new(sink);
-        emitter.next_seq.set(events + 1);
+        emitter.next_seq.store(events + 1, Ordering::Relaxed);
         emitter
     }
 
     /// Stamp a payload committed to the log and pass it on.
     pub fn commit(&self, payload: EventPayload) {
-        let seq = self.next_seq.get();
-        self.next_seq.set(seq + 1);
+        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         self.sink
             .write(Event::committed(seq, (self.clock)(), payload));
     }
@@ -89,7 +89,7 @@ impl Emitter {
     /// The number the next committed event will carry.
     #[must_use]
     pub fn next_seq(&self) -> u64 {
-        self.next_seq.get()
+        self.next_seq.load(Ordering::Relaxed)
     }
 }
 

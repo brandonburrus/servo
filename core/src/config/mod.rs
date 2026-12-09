@@ -165,6 +165,24 @@ pub struct Config {
     pub plugin: BTreeMap<String, Map<String, Value>>,
 }
 
+impl Config {
+    /// Every environment variable a provider named as its key, sorted and deduped.
+    ///
+    /// The shell manager withholds these from every command: a key servo was given
+    /// is not the model's to read.
+    #[must_use]
+    pub fn secret_env_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .providers
+            .values()
+            .filter_map(|provider| provider.api_key_env.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+}
+
 /// Where configuration comes from.
 ///
 /// The process environment and the working directory are read once, so a test can
@@ -558,6 +576,24 @@ mod tests {
 
     fn error(sources: &Sources, flag: Option<&str>) -> ConfigError {
         load(sources, flag).expect_err("this config should not load")
+    }
+
+    #[test]
+    fn every_provider_key_is_withheld_from_commands() {
+        let (dir, sources) = ready();
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.secret_env_names(), ["OPENAI_API_KEY"]);
+
+        let settings = crate::shell::ShellSettings::from_config(&config, dir.path());
+        let env = crate::shell::command_env(
+            [("OPENAI_API_KEY".to_owned(), "sk-test".to_owned())],
+            &settings.strip,
+            &[],
+        );
+        assert!(
+            !env.iter().any(|(name, _)| name == "OPENAI_API_KEY"),
+            "the model's shell must not inherit the key servo was given"
+        );
     }
 
     #[test]

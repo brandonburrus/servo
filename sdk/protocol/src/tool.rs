@@ -9,6 +9,21 @@ pub const BASH_TOOL_NAME: &str = "bash";
 /// The default `timeout`, in seconds, also stated in the tool description.
 pub const DEFAULT_TIMEOUT_S: u64 = 120;
 
+/// The arguments a `bash` call carries, as [`bash_tool_schema`] declares them.
+///
+/// The schema is a JSON document and this is its typed twin; the loop parses
+/// with this so a malformed call is caught once, before anything runs.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct BashArgs {
+    pub command: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dir: Option<String>,
+    /// Seconds. `None` means [`DEFAULT_TIMEOUT_S`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+}
+
 /// A tool offered to the model, in the shape the Chat Completions wire uses.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolDefinition {

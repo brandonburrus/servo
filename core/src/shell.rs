@@ -21,7 +21,7 @@ use servo_protocol::resolve_dir;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::BashConfig;
+use crate::config::{BashConfig, Config};
 
 /// How long output keeps being collected once the shell has exited.
 ///
@@ -75,6 +75,20 @@ impl ShellSettings {
             grace: DEFAULT_GRACE,
         }
     }
+
+    /// The settings a session runs with: the spec's defaults, plus a withholding
+    /// entry for every variable a provider named as its key.
+    ///
+    /// A command inherits the environment, so without this a `bash -c env` would
+    /// hand the model the key servo itself uses.
+    #[must_use]
+    pub fn from_config(config: &Config, workspace_root: impl Into<PathBuf>) -> Self {
+        let mut settings = Self::new(workspace_root);
+        settings.strip.extend(config.secret_env_names());
+        settings.strip.sort();
+        settings.strip.dedup();
+        settings
+    }
 }
 
 /// One `bash` call, as the model wrote it and as the loop has defaulted it.
@@ -121,15 +135,12 @@ impl Outcome {
     /// they happened. A cancelled call never produces a result at all — the loop
     /// ends the turn instead — so cancellation has no spelling here.
     pub fn header(&self) -> String {
-        let mut header = format!("exit={}", self.status.code_or_signal());
-        if let Some(signal) = self.status.signal {
-            let _ = write!(header, " signal={signal}");
-        }
-        if self.stopped == Some(Stop::Timeout) {
-            header.push_str(" timeout");
-        }
-        let _ = write!(header, " {:.1}s", self.duration.as_secs_f64());
-        header
+        result_header(
+            self.status.code_or_signal(),
+            self.status.signal,
+            self.stopped == Some(Stop::Timeout),
+            self.duration.as_millis() as u64,
+        )
     }
 
     /// The text the model reads: the header, then the output.
@@ -150,6 +161,27 @@ pub struct Truncation {
     pub omitted_lines: usize,
     /// Bytes dropped from the middle.
     pub omitted_bytes: usize,
+}
+
+/// The header a tool result starts with, built from the fields the log records
+/// rather than from an [`Outcome`], so a folded result and a live one read the
+/// same.
+#[must_use]
+pub fn result_header(
+    exit_code: i32,
+    signal: Option<i32>,
+    timed_out: bool,
+    duration_ms: u64,
+) -> String {
+    let mut header = format!("exit={exit_code}");
+    if let Some(signal) = signal {
+        let _ = write!(header, " signal={signal}");
+    }
+    if timed_out {
+        header.push_str(" timeout");
+    }
+    let _ = write!(header, " {:.1}s", duration_ms as f64 / 1000.0);
+    header
 }
 
 /// Why a call produced no result at all.
@@ -227,6 +259,19 @@ impl Shell {
         &self.settings
     }
 
+    /// The timeout a call actually gets, after the clamp.
+    ///
+    /// The same number `run` enforces, so the log records the budget that was in
+    /// force rather than the one the model asked for.
+    #[must_use]
+    pub fn applied_timeout_s(&self, requested: Option<u64>) -> u64 {
+        applied_timeout(
+            requested,
+            self.settings.default_timeout_s,
+            self.settings.max_timeout_s,
+        )
+    }
+
     /// Run one call and wait for it.
     ///
     /// `cancel` is the turn's token. When it fires the command is stopped the same
@@ -244,11 +289,7 @@ impl Shell {
         if !cwd.is_dir() {
             return Err(ShellError::NoSuchDirectory(cwd));
         }
-        let budget = timeout_budget(
-            call.timeout_s,
-            self.settings.default_timeout_s,
-            self.settings.max_timeout_s,
-        );
+        let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
 
         let mut child = self
             .executor
@@ -361,15 +402,15 @@ async fn drain(output: &mut (dyn AsyncRead + Send + Unpin), raw: &mut Vec<u8>) {
     }
 }
 
-/// The timeout one call actually gets.
+/// The timeout one call actually gets, in seconds.
 ///
 /// `0` means "as short as possible", not "no limit", and nothing exceeds
 /// `bash.max_timeout_s`. A config whose default is above its ceiling keeps the
 /// default, because a default the user chose should not silently shrink.
-fn timeout_budget(requested: Option<u64>, default_s: u64, max_s: u64) -> Duration {
+fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
     let ceiling = max_s.max(1);
     let fallback = default_s.clamp(1, ceiling);
-    Duration::from_secs(requested.unwrap_or(fallback).clamp(1, ceiling))
+    requested.unwrap_or(fallback).clamp(1, ceiling)
 }
 
 /// The environment one command sees.
@@ -498,30 +539,24 @@ mod tests {
 
     #[test]
     fn a_timeout_below_the_floor_is_one_second() {
-        assert_eq!(timeout_budget(Some(0), 120, 3600), Duration::from_secs(1));
-        assert_eq!(timeout_budget(None, 0, 3600), Duration::from_secs(1));
+        assert_eq!(applied_timeout(Some(0), 120, 3600), 1);
+        assert_eq!(applied_timeout(None, 0, 3600), 1);
     }
 
     #[test]
     fn a_timeout_above_the_ceiling_is_the_ceiling() {
-        assert_eq!(
-            timeout_budget(Some(99_999), 120, 3600),
-            Duration::from_secs(3600)
-        );
+        assert_eq!(applied_timeout(Some(99_999), 120, 3600), 3600);
     }
 
     #[test]
     fn no_timeout_is_the_default() {
-        assert_eq!(timeout_budget(None, 120, 3600), Duration::from_secs(120));
+        assert_eq!(applied_timeout(None, 120, 3600), 120);
     }
 
     #[test]
     fn a_default_above_the_ceiling_keeps_the_default() {
-        assert_eq!(timeout_budget(None, 9000, 3600), Duration::from_secs(3600));
-        assert_eq!(
-            timeout_budget(None, 9000, 10_000),
-            Duration::from_secs(9000)
-        );
+        assert_eq!(applied_timeout(None, 9000, 3600), 3600);
+        assert_eq!(applied_timeout(None, 9000, 10_000), 9000);
     }
 
     #[test]

@@ -92,18 +92,27 @@ pub struct RetryNotice {
     pub retry_in: Duration,
 }
 
+/// The failure kind, as the log spells it.
+///
+/// One mapping for both `model.retry` and `model.error`, so the two events cannot
+/// describe the same failure differently.
+#[must_use]
+pub fn error_kind(error: &Error) -> ErrorKind {
+    ErrorKind::new(match error {
+        Error::Connect(_) => ErrorKind::CONNECT,
+        Error::Timeout(_) => ErrorKind::TIMEOUT,
+        Error::Status { .. } => ErrorKind::HTTP_STATUS,
+        Error::Stream(_) => ErrorKind::STREAM,
+        Error::Decode(_) => ErrorKind::DECODE,
+        _ => ErrorKind::OTHER,
+    })
+}
+
 impl RetryNotice {
     /// The failure kind, as the log spells it.
     #[must_use]
     pub fn kind(&self) -> ErrorKind {
-        ErrorKind::new(match &self.error {
-            Error::Connect(_) => ErrorKind::CONNECT,
-            Error::Timeout(_) => ErrorKind::TIMEOUT,
-            Error::Status { .. } => ErrorKind::HTTP_STATUS,
-            Error::Stream(_) => ErrorKind::STREAM,
-            Error::Decode(_) => ErrorKind::DECODE,
-            _ => ErrorKind::OTHER,
-        })
+        error_kind(&self.error)
     }
 
     /// The HTTP status, when the endpoint answered with one.

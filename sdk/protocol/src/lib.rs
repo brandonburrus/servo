@@ -27,7 +27,7 @@ pub use message::{
 };
 pub use prompt::PromptEnv;
 pub use tool::{
-    BASH_TOOL_NAME, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
+    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
     bash_tool_description, bash_tool_schema, resolve_dir,
 };
 
