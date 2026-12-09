@@ -12,6 +12,9 @@ license = "FSL-1.1-MIT"
 [dependencies]
 futures.workspace = true
 nix = { workspace = true, features = ["signal", "process"] }
+reqwest.workspace = true
+sha2.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 servo-plugin-api.workspace = true
 servo-protocol.workspace = true

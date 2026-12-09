@@ -290,7 +290,8 @@ pub trait Provider: Send + Sync {
   - A stream error mid-response retries the whole request. The UI is told to discard the partial deltas.
   - A stream that goes idle for 120s counts as a network error.
 - **Malformed tool call:** if the arguments JSON is invalid or `command` is missing, the model gets a tool result `invalid arguments: <serde error>` and the turn continues.
-- `--no-stream` (and evals) sets `stream: false`. The provider then yields a single delta.
+- **Non-streaming for now.** The provider sends `stream: false` and decodes the one reply body into ordinary deltas — the text, one delta per tool call, then `finish` — so the loop cannot tell which mode produced them. SSE streaming is deferred past M0; when it lands the field follows `--no-stream` and evals, and until then `stream` is always `false`.
+- A single request times out after 600s of wall clock, surfacing as a timeout (and so a retry). The 120s stream-idle rule applies once streaming exists.
 
 ### Executors and sandboxing
 

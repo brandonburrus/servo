@@ -24,6 +24,9 @@ allow = [
   "BSD-2-Clause",
   "BSD-3-Clause",
   "CC0-1.0",
+  # `webpki-roots` ships Mozilla's root store as data, not code; the compiled-in
+  # trust store is why the build needs no system certificates.
+  "CDLA-Permissive-2.0",
   "FSL-1.1-MIT",
   "ISC",
   "MIT",

@@ -36,6 +36,12 @@ insta = "1"
 # `nix` is here for one thing: `killpg` on a timed-out command's process group.
 # `unsafe_code` is forbidden, so the libc call needs a wrapper.
 nix = { version = "0.31", default-features = false }
+# The HTTP client for the built-in providers. `rustls-tls-webpki-roots` keeps the
+# TLS stack pure Rust and the trust store compiled in, so a provider needs no
+# OpenSSL and no system certificate store.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+# `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
+sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
