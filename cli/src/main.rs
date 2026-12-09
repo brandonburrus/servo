@@ -16,7 +16,7 @@ mod sink;
 
 use std::process::ExitCode;
 
-use args::{Command, Fail, InspectArgs};
+use args::{Command, Fail, InspectArgs, SessionArgs};
 
 fn main() -> ExitCode {
     let command = match args::parse(std::env::args_os().skip(1)) {
@@ -35,29 +35,27 @@ fn main() -> ExitCode {
             },
             Err(fail) => usage(fail),
         },
-        Command::Inspect(InspectArgs::SystemPrompt { json }) => inspect_prompt(json),
-        Command::Inspect(InspectArgs::Request { .. }) => missing(
-            "`inspect request` needs a stored session log",
+        Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
+            inspect_prompt(json)
+        }
+        Command::Session(SessionArgs::Inspect(InspectArgs::Request { .. })) => missing(
+            "`session inspect request` needs a stored session log",
             "session storage lands with the store; `servo run --events jsonl` writes one today",
         ),
         Command::Tui => missing(
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
-        Command::Resume { .. } => missing(
-            "`resume` needs stored sessions",
+        Command::Session(SessionArgs::Resume { .. }) => missing(
+            "`session resume` needs stored sessions",
             "session storage lands next; `servo run <task>` starts a fresh one today",
         ),
-        Command::Sessions { .. } => missing(
-            "`sessions` needs stored sessions",
+        Command::Session(SessionArgs::Ls { .. }) => missing(
+            "`session ls` needs stored sessions",
             "session storage lands next; `servo run --events jsonl` writes a log today",
         ),
-        Command::Plugins { .. } => missing(
-            "`plugins` needs the plugin registry",
-            "the registry lands with the first plugin beyond the built-ins",
-        ),
         Command::Cmd(_) => missing(
-            "`cmd` needs the command runtime",
+            "`run --cmd` needs the command runtime",
             "no plugin installs commands yet",
         ),
     }

@@ -44,7 +44,7 @@ These were decided without a question round to finish the design. Each one is ch
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching. Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
 | A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
 | A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see Configuration). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | A project needs a user-only key, which calls for the M1 trust prompt |
-| A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo sessions` p95 exceeds 200ms |
+| A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo session ls` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
 
 ## System Context
@@ -264,9 +264,9 @@ When the task is complete, reply with an overview summary of what you did.
 - The `session` clause appears in the tool description once persistent shells ship. Until then the tool schema has no `session` field, so no prompt or description names a parameter that would silently do nothing.
 - The index section is omitted entirely when no plugin contributes a command, headings included. M0 has no commands: `bash` is the only model-facing capability.
 - Budget:
-  - Base contribution: ≤400 tokens (checked by `servo inspect --system-prompt --json` in `task verify`).
-  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo inspect --system-prompt`, listing the top contributors.
-- `servo inspect --system-prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
+  - Base contribution: ≤400 tokens (checked by `servo session inspect --system-prompt --json` in `task verify`).
+  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
+- `servo session inspect --system-prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
 
 ### Providers
 
@@ -418,7 +418,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
 - **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and may open it read-only.
 - **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
-- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. `servo inspect request <session> <seq>` re-encodes and verifies the hash.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. `servo session inspect request <session> <seq>` re-encodes and verifies the hash.
 - **Response:** the raw response bytes (SSE stream or JSON body) are stored as a blob and referenced from `model.response`, alongside the parsed fields.
 
 ### Resume and recovery
@@ -523,12 +523,15 @@ error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 |---|---|
 | `servo` | Start a new interactive session in the TUI |
 | `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] <task\|->` | Headless run (see Frontends) |
-| `servo resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
-| `servo sessions [--all] [--json]` | List sessions for the current directory (or all of them), newest first |
-| `servo plugins [--json]` | List plugins, their enabled state, and their contributions |
-| `servo inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
-| `servo inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
-| `servo cmd <name> [args…]` | Explicit shim-client form (debugging) |
+| `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
+| `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
+| `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
+| `servo session inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
+| `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging) |
+
+Commands group by subject rather than by kind: everything about stored sessions is under
+`session`, and a debugging run of one command is a mode of `run`, not a sibling of it. A
+sub-command is only ever named in its parent's page, so the index stays three lines long.
 
 Arguments are parsed with `lexopt`, a single-dependency iterator with no derive macro; the
 help text and the error messages are written out here rather than generated, because both are
@@ -540,16 +543,17 @@ A model failure is the one error that is not a usage error: it exits 1, and the 
 Help discloses progressively, because it is context a model reads and pays for. `servo --help`
 (and `servo help`, and `-h`) is the index only: a usage line, the command list, and the pointer to
 each command's own page. A command's arguments, options, and what it prints appear only for that
-command — `servo run --help`, `servo inspect request --help` — and `servo help <command>` names the
-same page. An unknown option's hint points at both: the index, then the command's page.
+command — `servo run --help`, `servo session inspect request --help` — and `servo help <command>`
+names the same page, following sub-commands: `servo help session inspect request`. An unknown
+option's hint points at both: the index, then the command's page.
 
 The rendered prompt does not depend on which model serves it, so
-`servo inspect --system-prompt` renders with no model set: on a machine that has not
+`servo session inspect --system-prompt` renders with no model set: on a machine that has not
 been pointed at an endpoint yet it still validates the rest of the configuration and
 answers. `servo run` and every command that makes a session still require a model.
 
-A command whose surface is not in the build yet — the session store for `resume`, `sessions`, and
-`inspect request`, the registry for `plugins`, the command runtime for `cmd`, the terminal for a
+A command whose surface is not in the build yet — the session store for `session ls`, `session
+resume`, and `session inspect request`, the command runtime for `run --cmd`, the terminal for a
 bare `servo` — parses and then exits 2 with a hint naming what does work today. A missing feature
 and a typo must not look alike.
 
@@ -575,9 +579,9 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 | Delta arrival to render | ≤50ms p95 | TUI instrumentation span |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling before a release |
-| `servo sessions` with 1k sessions | ≤200ms p95 | criterion bench |
+| `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
 
-The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo inspect --system-prompt --json`, wired into `task verify`.
+The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo session inspect --system-prompt --json`, wired into `task verify`.
 
 ## Failure Modes
 
@@ -589,7 +593,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
-| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo resume` |
+| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo session resume` |
 | Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, read-only offered | User closes the other process |
 | Disk full on append | `ENOSPC` | Session stops before the next model request. Error event shown. | User frees space and retries the turn |
 | Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
@@ -646,7 +650,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
   - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
   - Tests run the real `servo` binary with real bash.
-- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo resume` headless with a follow-up, and asserts the history and pairing.
+- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo session resume` headless with a follow-up, and asserts the history and pairing.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
 - **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
 - **Benches:** the Performance Targets above, run with `task bench`. A change that regresses a target by more than 20% is reverted or justified in the commit message.

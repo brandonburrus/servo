@@ -63,7 +63,7 @@ impl Registry {
 }
 ```
 
-Each contribution is tagged with the registering plugin's id. `servo plugins` and the prompt budget breakdown use that tag.
+Each contribution is tagged with the registering plugin's id. The prompt budget breakdown uses that tag; a plugin listing returns with the registry.
 
 ## Commands
 
