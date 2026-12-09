@@ -42,7 +42,7 @@ These were decided without a question round to finish the design. Each one is ch
 | A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
 | A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching. Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
-| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, clap, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
+| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
 | A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see Configuration). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | A project needs a user-only key, which calls for the M1 trust prompt |
 | A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo sessions` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
@@ -87,7 +87,7 @@ flowchart LR
 | `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
 | `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
 | `plugins/hello` | `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
-| `cli` | `servo-cli` | FSL | `servo` binary: composition root, clap CLI, headless runner, shim-client mode | core, all plugins |
+| `cli` | `servo-cli` | FSL | `servo` binary: composition root, arg parsing, headless runner, shim-client mode | core, all plugins |
 | `testing/testkit` | `servo-testkit` | FSL | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, api, protocol |
 | `testing/e2e` | `servo-e2e` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
 | `evals/benchmark` | `servo-bench` | FSL | Python Harbor agent adapter and the task subset list | — |
@@ -526,7 +526,10 @@ error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 | `servo inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
 | `servo cmd <name> [args…]` | Explicit shim-client form (debugging) |
 
-clap generates help. `--json` output is stable from M0. All errors go to stderr as `error: <what>\n  hint: <fix>`.
+Arguments are parsed with `lexopt`, a single-dependency iterator with no derive macro; the
+help text and the error messages are written out here rather than generated, because both are
+product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable
+from M0. All errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
 
 ### Internal protocols
 
