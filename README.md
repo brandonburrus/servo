@@ -1,0 +1,87 @@
+# servo
+
+A personal AI coding agent harness. One model-facing tool (`bash`), commands
+instead of tool definitions, and features that ship as plugins you can delete.
+
+```mermaid
+flowchart LR
+  model[model] -- bash tool --> loop[fixed loop]
+  loop -- command index --> cmds[commands]
+  cmds --> plugins[plugins]
+  plugins --> tui[terminal frontend]
+  plugins --> mcp[MCP servers]
+  plugins --> skills[skills]
+  plugins --> subagents[subagents]
+  loop -- executor --> sandbox[sandboxed processes]
+```
+
+The whole harness is small on purpose: the model sees a prompt, a workspace, and
+one tool. Everything else it might want — MCP servers, skills, subagents, jobs,
+memory — is a command it discovers by running `--help`. That keeps the loop
+stable while the capability surface grows without bound.
+
+## Status
+
+Scaffolding. Every crate compiles and holds the module shape the spec calls for;
+no harness behavior is implemented yet. The M0 scope and done criteria are in
+[`spec/product-spec.md`](spec/product-spec.md).
+
+## Docs
+
+| Doc | What it answers |
+|---|---|
+| [`spec/README.md`](spec/README.md) | Reading order and milestone map |
+| [`spec/product-spec.md`](spec/product-spec.md) | What servo is for, who it is for, what M0 means |
+| [`spec/tech-spec.md`](spec/tech-spec.md) | How it is built: loop, tools, sessions, surfaces |
+| [`spec/tech/plugin-system.md`](spec/tech/plugin-system.md) | Plugin lifecycle and contribution points |
+| [`spec/tech/protocols.md`](spec/tech/protocols.md) | Event log, dispatcher RPC, `serve` protocol |
+| [`spec/adr/`](spec/adr/README.md) | Decisions and why they were made |
+| [`AGENTS.md`](AGENTS.md) | Invariants and conventions for contributors |
+
+## Build
+
+Prerequisites: Rust (pinned by `rust-toolchain.toml`), [`task`](https://taskfile.dev),
+[`uv`](https://docs.astral.sh/uv/). Install them however you prefer on macOS
+(`brew install go-task rustup uv`), then:
+
+```sh
+task setup      # pinned toolchain + musl targets, cargo tools, uv environment
+task verify     # fmt:check, clippy -D warnings, tests, cargo deny, dependency rules
+task run -- --help
+```
+
+`zig` is only needed for `task build:musl` (static Linux binaries for the eval
+harness): `brew install zig`.
+
+Musl cross-builds need a *rustup-managed* toolchain, because Homebrew's `rust`
+ships no cross-target std. If `task build:musl` reports that the active `rustc`
+has no musl std, put rustup first for that shell:
+
+```sh
+rustup target add aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+PATH="$HOME/.cargo/bin:$PATH" task build:musl
+```
+
+## Layout
+
+```
+core/              servo-core          loop, sessions, command runtime
+sdk/protocol/      servo-protocol      wire types                      (MIT)
+sdk/plugin-api/    servo-plugin-api    plugin contract                 (MIT)
+cli/               servo-cli           the `servo` binary
+plugins/tui/       servo-tui           terminal frontend
+plugins/jobs/      servo-plugin-jobs   background jobs as commands
+plugins/hello/     servo-plugin-hello  reference plugin                (MIT)
+testing/testkit/   servo-testkit       in-process fakes
+testing/e2e/       servo-e2e           real-binary end-to-end suite
+evals/benchmark/   servo-bench         Harbor benchmark adapter        (Python)
+spec/                                  product and technical specs, ADRs
+```
+
+## License
+
+`servo-protocol` and `servo-plugin-api` are [MIT](LICENSE-MIT) so plugins and
+external tools can depend on them freely. Everything else is
+[FSL-1.1-MIT](LICENSE.md): usable for any purpose that is not a competing
+product or service, converting to MIT two years after each release. The reasoning
+is in [`spec/adr/0006-licensing.md`](spec/adr/0006-licensing.md).

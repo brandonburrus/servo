@@ -1,0 +1,85 @@
+# AGENTS.md
+
+servo is a personal AI coding agent harness: a minimal model-facing core (one
+`bash` tool, progressive command disclosure, model-managed context) with Claude
+Code-level features shipped as removable plugins.
+
+Read `spec/README.md` first. It is the map: product spec, tech spec, and the
+decision records.
+
+## Invariants
+
+These are the load-bearing constraints. Breaking one is a design change, not a
+refactor, and needs an ADR in `spec/adr/`.
+
+- **One model-facing tool.** `bash`. Anything new the model can do is a *command*
+  reachable through it, never a second tool definition.
+- **The loop is fixed.** Plugins contribute commands, hooks, providers, executors,
+  and frontends. They do not run their own loop or mutate conversation directly.
+- **Providers are thin encoders.** The canonical transcript is servo's own; a
+  provider only encodes it for the wire (`encode` must be deterministic).
+- **Frontends are plugins.** `servo-core` must compile and pass its tests with no
+  frontend linked; the desktop surface will never link `servo-tui`.
+- **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
+  different `Executor`.
+- **Licenses split.** `servo-protocol` and `servo-plugin-api` are MIT; everything
+  else is FSL-1.1-MIT. Plugins may depend only on the two MIT crates
+  (`task deps:rule` enforces this).
+
+## Layout
+
+| Path | Crate | Role |
+|---|---|---|
+| `core/` | `servo-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
+| `sdk/protocol/` | `servo-protocol` | Wire types for every boundary (MIT) |
+| `sdk/plugin-api/` | `servo-plugin-api` | The plugin contract (MIT) |
+| `cli/` | `servo-cli` | The `servo` binary |
+| `plugins/tui/` | `servo-tui` | Terminal frontend |
+| `plugins/jobs/` | `servo-plugin-jobs` | Background job commands |
+| `plugins/hello/` | `servo-plugin-hello` | Reference plugin / template (MIT) |
+| `testing/testkit/` | `servo-testkit` | In-process fakes |
+| `testing/e2e/` | `servo-e2e` | Real-binary end-to-end tests |
+| `evals/benchmark/` | `servo-bench` (Python) | Harbor benchmark adapter |
+
+## Commands
+
+`task --list` is authoritative. The ones used constantly:
+
+```sh
+task setup      # toolchain, cargo tools, uv sync
+task check      # fast type-check
+task verify     # fmt:check + clippy + tests + deny + deps:rule
+task run -- ... # run the binary
+task test:e2e   # end-to-end only
+```
+
+Never bypass `task verify` before a commit. `task build:musl` needs `zig`
+(`brew install zig`) and a rustup-managed toolchain with the musl targets
+installed; Homebrew `rust` has no cross-target std, so a failure here usually
+means `~/.cargo/bin` is not first on `PATH` (see README).
+
+## Conventions
+
+- Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
+  workspace-wide; if a crate ever needs it, that is an ADR.
+- `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
+  nothing; do not leave a panicking placeholder.
+- Feature work reaches a milestone in `spec/product-spec.md` before it reaches
+  `main`. If a change is not on the M0 path, say so in the PR description.
+- Update the spec in the same change as the code when behavior moves. The spec is
+  the source of truth, not a historical record.
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org):
+  `type(scope)!: summary` in the imperative mood, lower-case summary, no trailing
+  period. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`,
+  `ci`, `chore`, `revert`. Scopes: `core`, `cli`, `tui`, `protocol`, `plugin`,
+  `jobs`, `evals`, `spec`, `sandbox`, `deps`. One logical change per commit; put
+  the why in the body and reference the ADR (`Refs: ADR-0004`) when a commit
+  implements a decision. Breaking changes use `!` and a `BREAKING CHANGE:` footer.
+
+## Testing
+
+- Unit tests live next to the code they test.
+- Deterministic-provider tests use `servo-testkit`, not a real process.
+- `servo-e2e` spawns the real binary; use it only where process behavior (signals,
+  resume, sandboxing) is the thing under test.
+- `insta` snapshots for the event log and rendered prompts. `task snap` reviews.
