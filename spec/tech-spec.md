@@ -42,7 +42,7 @@ These were decided without a question round to finish the design. Each one is ch
 | A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
 | A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching. Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
-| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
+| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
 | A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see Configuration). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | A project needs a user-only key, which calls for the M1 trust prompt |
 | A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo session ls` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
@@ -204,7 +204,7 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 | `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
 | Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
-| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. That path needs a session directory, so until sessions are stored the marker names only what was dropped (`[… N lines / M bytes omitted]`) and the head and tail are all the model gets. |
+| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. The counts in the marker are the command's own totals, not what survived the limit. |
 | Environment | The user's environment, minus every variable named by a provider `api_key_env` and minus `bash.env_strip`. Plus `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. |
 | Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
 | Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
@@ -417,7 +417,7 @@ How later features map onto the API (validation of "zero loop changes"):
 
 - The log has one JSON object per line: `{"seq":N,"ts":"RFC3339","type":"…",…}`. Full schema: [protocols.md](tech/protocols.md#event-schema).
 - **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
-- **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and may open it read-only.
+- **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and does not touch the log. Reading a session another process owns is the request inspector's job in F5.
 - **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
 - **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. `servo session inspect request <session> <seq>` re-encodes and verifies the hash.
 - **Response:** the raw response bytes (SSE stream or JSON body) are stored as a blob and referenced from `model.response`, alongside the parsed fields.
@@ -431,8 +431,10 @@ How later features map onto the API (validation of "zero loop changes"):
    - append `tool.finished{interrupted}` for each started-but-unfinished call
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
-5. Append `session.resumed{recovered_events, dropped_bytes}`.
-6. Rebuild `bin/` and the socket, and rebuild the system prompt (A5).
+5. Rebuild the system prompt (A5), write it as a blob, and append `session.resumed{recovered_events, dropped_bytes, system_prompt_sha256, system_prompt_blob}`, plus `model` and `provider` when this run serves the session with a different model than the log recorded (`run --resume -m …`). Without the flags, a resume keeps the model the last run used.
+6. Rebuild `bin/` and the socket.
+
+The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. Prompt and model are read back from the log, not from configuration: a resumed session is the session that was stored, and only an explicit `-m` moves it.
 
 Tool-call/result pairing invariant: after step 4, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. A property test enforces this invariant.
 
@@ -559,10 +561,9 @@ The rendered prompt does not depend on which model serves it, so
 been pointed at an endpoint yet it still validates the rest of the configuration and
 answers. `servo run` and every command that makes a session still require a model.
 
-A command whose surface is not in the build yet — the session store for `session ls`, `session
-resume`, and `session inspect request`, the command runtime for `run --cmd`, the terminal for a
-bare `servo` — parses and then exits 2 with a hint naming what does work today. A missing feature
-and a typo must not look alike.
+A command whose surface is not in the build yet — `session resume` and `session inspect request`,
+the command runtime for `run --cmd`, the terminal for a bare `servo` — parses and then exits 2 with
+a hint naming what does work today. A missing feature and a typo must not look alike.
 
 ### Internal protocols
 
@@ -600,8 +601,8 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
-| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo session resume` |
-| Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, read-only offered | User closes the other process |
+| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results, warn about the dropped bytes | `servo run --resume`, or `servo session resume` in the frontend |
+| Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, exit 2 | User closes the other process or resumes another session |
 | Disk full on append | `ENOSPC` | Session stops before the next model request. Error event shown. | User frees space and retries the turn |
 | Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
 | Plugin startup failure | `register` returns Err | servo refuses to start and names the plugin | Disable it in config |

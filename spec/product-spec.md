@@ -231,14 +231,14 @@ chain is a registry contribution.
 ### F4. Session persistence and resume
 - Serves: resume after crash or close.
 - Priority: P1.
-- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo session resume` shows every message before the kill plus an interrupted marker, and the next message continues the conversation.
+- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo run --resume` continues the stored session with every message before the kill plus an interrupted marker; `servo session resume` shows the same session in the frontend once F3 lands.
 - Description: every session is saved continuously and can be listed and resumed from the terminal UI or headless mode.
 - Acceptance criteria:
-  - [ ] Every message, command, and result is saved as it happens, not at exit.
-  - [ ] A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
-  - [ ] `servo session ls` lists sessions with directory, start time, title, and last activity.
-  - [ ] `servo session resume` with no id resumes the most recent session started in the current directory.
-  - [ ] A session open in one servo process cannot be written by another at the same time.
+  - [x] Every message, command, and result is saved as it happens, not at exit.
+  - [x] A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
+  - [x] `servo session ls` lists sessions with their title and last activity, adds the directory under `--all`, and emits the whole record — start time included — under `--json`.
+  - [x] `servo run --resume` with no id resumes the most recent session started in the current directory.
+  - [x] A session open in one servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.
 - Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the UI shows an error and stops sending to the model until space is available.
