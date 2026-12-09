@@ -3,7 +3,7 @@
 //! Both the headless run and `inspect` start here, so the prompt a person
 //! prints is the prompt a session sends.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, DEFAULT_SANDBOX_MODE,
@@ -17,18 +17,18 @@ use crate::args::Fail;
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub config: Config,
-    pub prompt: Prompt,
     pub cwd: PathBuf,
 }
 
-/// Read the config layers, resolve the model, and render the prompt.
+/// Read the config layers and resolve the model.
+///
+/// The prompt waits: a resumed session renders it for the directory it was
+/// stored in, which is not always the one this process was started in.
 pub(crate) fn prepare(model: Option<&str>) -> Result<Prepared, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let config = load(&sources, model).map_err(fail_from)?;
-    let prompt = render_for(&sources, config.prompt.soft_budget_tokens);
     Ok(Prepared {
         config,
-        prompt,
         cwd: sources.cwd,
     })
 }
@@ -38,22 +38,28 @@ pub(crate) fn prepare(model: Option<&str>) -> Result<Prepared, Fail> {
 pub(crate) fn render_prompt() -> Result<Prompt, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let config = load_prompt_config(&sources).map_err(fail_from)?;
-    Ok(render_for(&sources, config.soft_budget_tokens))
+    Ok(render_for(
+        &sources.cwd.to_string_lossy(),
+        config.soft_budget_tokens,
+    ))
 }
 
-fn render_for(sources: &Sources, soft_budget_tokens: u64) -> Prompt {
-    let env = PromptEnv::new(
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        sources.cwd.to_string_lossy(),
-        today(),
-    );
+fn render_for(cwd: &str, soft_budget_tokens: u64) -> Prompt {
+    let env = PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today());
     // M0 installs no commands: the index section is omitted entirely until a
     // plugin contributes one.
     render(&env, &[], soft_budget_tokens)
 }
 
 impl Prepared {
+    /// The prompt, rendered for a workspace other than this process's.
+    ///
+    /// A resumed session keeps the directory it was started in, so the prompt it
+    /// gets back describes that directory and not wherever the resume was typed.
+    pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
+        render_for(cwd, self.config.prompt.soft_budget_tokens)
+    }
+
     /// The provider the resolved endpoint names.
     pub(crate) fn provider(&self) -> Result<ChatCompletions, Fail> {
         let api = &self.config.endpoint.api;
@@ -77,7 +83,11 @@ impl Prepared {
     }
 
     /// The executor `sandbox.mode` names, and a shell over it.
-    pub(crate) fn shell(&self) -> Result<Shell, Fail> {
+    ///
+    /// `workspace` is the root commands run in and `outputs` is where a
+    /// truncated result's full text is saved; both come from the session, which
+    /// on a resume is the stored one rather than this process's.
+    pub(crate) fn shell(&self, workspace: &Path, outputs: Option<PathBuf>) -> Result<Shell, Fail> {
         let mode = &self.config.sandbox.mode;
         if mode != DEFAULT_SANDBOX_MODE {
             return Err(Fail::new(
@@ -85,9 +95,11 @@ impl Prepared {
                 format!("use `{DEFAULT_SANDBOX_MODE}` until the next sandbox lands"),
             ));
         }
+        let mut settings = ShellSettings::from_config(&self.config, workspace);
+        settings.outputs_dir = outputs;
         Ok(Shell::new(
             std::sync::Arc::new(LocalExecutor::new()),
-            ShellSettings::from_config(&self.config, &self.cwd),
+            settings,
         ))
     }
 }

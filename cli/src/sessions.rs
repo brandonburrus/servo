@@ -1,0 +1,210 @@
+//! `servo session ls`, and the store the surfaces share.
+//!
+//! A listing is read-only: it takes no locks and opens nothing, because a
+//! session someone is running right now is exactly the one a person wants to
+//! find.
+
+use servo_core::{OpenSession, SessionStore, Sources, StoreError};
+use servo_protocol::{SessionId, SessionMeta, SessionStatus};
+
+use crate::args::{Fail, Resume};
+
+/// Where sessions live, and the directory this process was started in.
+///
+/// The second half is what `--resume` with no id and a listing with no `--all`
+/// mean by "here".
+pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
+    let sources = Sources::from_process().map_err(|error| {
+        Fail::new(
+            format!(
+                "the working directory could not be read: {}",
+                error.problem()
+            ),
+            "run servo from a directory that exists",
+        )
+    })?;
+    let home = sources.servo_home().ok_or_else(|| {
+        Fail::new(
+            "there is no home directory to keep sessions in",
+            "set SERVO_HOME to a directory servo may write to",
+        )
+    })?;
+    let cwd = sources.cwd.to_string_lossy().into_owned();
+    Ok((SessionStore::new(home), cwd))
+}
+
+/// The session `--resume` names, open and locked.
+pub(crate) fn resume(
+    store: &SessionStore,
+    request: &Resume,
+    cwd: &str,
+) -> Result<OpenSession, Fail> {
+    let id = match request {
+        Resume::Id(id) => SessionId::from(id.clone()),
+        Resume::Latest => store.latest_in(cwd).map_err(fail)?,
+    };
+    store.open(&id).map_err(fail)
+}
+
+/// A store failure as a person reads it.
+pub(crate) fn fail(error: StoreError) -> Fail {
+    let hint = match &error {
+        StoreError::Locked { .. } => "wait for that process to finish, or resume another session",
+        StoreError::NotFound(_) => "`servo session ls` shows what is stored",
+        StoreError::NothingToResume(_) => "start one without `--resume`",
+        StoreError::Corrupt { .. } | StoreError::Io { .. } => {
+            "check that the session directory is readable"
+        }
+    };
+    Fail::new(error.to_string(), hint)
+}
+
+/// Print the stored sessions, newest first.
+pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
+    let (store, cwd) = store()?;
+    let filter = (!all).then_some(cwd.as_str());
+    let metas = store.list(filter).map_err(fail)?;
+    if json {
+        for meta in &metas {
+            match serde_json::to_string(meta) {
+                Ok(line) => println!("{line}"),
+                Err(error) => {
+                    return Err(Fail::new(
+                        format!("a session could not be serialized: {error}"),
+                        "this is a bug in servo",
+                    ));
+                }
+            }
+        }
+    } else {
+        print!("{}", table(&metas, all));
+    }
+    Ok(0)
+}
+
+/// The listing as a table, header included: an empty one still says what the
+/// columns are.
+fn table(metas: &[SessionMeta], all: bool) -> String {
+    let mut headers = vec![
+        "ID".to_owned(),
+        "LAST-ACTIVITY".to_owned(),
+        "STATUS".to_owned(),
+    ];
+    if all {
+        headers.push("DIR".to_owned());
+    }
+    headers.push("TITLE".to_owned());
+
+    let rows: Vec<Vec<String>> = metas
+        .iter()
+        .map(|meta| {
+            let mut row = vec![
+                meta.id.to_string(),
+                stamp(&meta.updated_at),
+                status_text(meta.status).to_owned(),
+            ];
+            if all {
+                row.push(meta.cwd.clone());
+            }
+            row.push(meta.title.clone().unwrap_or_default());
+            row
+        })
+        .collect();
+    render(headers, rows)
+}
+
+fn render(headers: Vec<String>, rows: Vec<Vec<String>>) -> String {
+    let columns = headers.len();
+    let mut widths: Vec<usize> = headers.iter().map(|text| text.chars().count()).collect();
+    for row in &rows {
+        for (index, cell) in row.iter().enumerate() {
+            widths[index] = widths[index].max(cell.chars().count());
+        }
+    }
+
+    let mut out = String::new();
+    for row in std::iter::once(headers).chain(rows) {
+        let mut line = String::new();
+        for (index, cell) in row.iter().enumerate() {
+            line.push_str(cell);
+            if index + 1 < columns {
+                for _ in 0..widths[index] - cell.chars().count() + 2 {
+                    line.push(' ');
+                }
+            }
+        }
+        // A row whose last cell is empty would otherwise end in its separators.
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// An RFC 3339 stamp as far as a listing needs it: minutes, no seconds or zone.
+fn stamp(rfc3339: &str) -> String {
+    let head: String = rfc3339.chars().take(16).collect();
+    head.replacen('T', " ", 1)
+}
+
+fn status_text(status: SessionStatus) -> &'static str {
+    match status {
+        SessionStatus::Active => "active",
+        SessionStatus::Idle => "idle",
+        SessionStatus::Interrupted => "interrupted",
+        SessionStatus::Error => "error",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn meta(id: &str, title: Option<&str>, updated_at: &str) -> SessionMeta {
+        SessionMeta {
+            id: SessionId::from(id.to_owned()),
+            cwd: "/work".to_owned(),
+            title: title.map(str::to_owned),
+            created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+            updated_at: updated_at.to_owned(),
+            model: "m".to_owned(),
+            provider: "p".to_owned(),
+            api: "chat-completions".to_owned(),
+            parent_id: None,
+            status: SessionStatus::Idle,
+            servo_version: "0.1.0".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_listing_names_its_columns_when_it_is_empty() {
+        let text = table(&[], false);
+        assert_eq!(text, "ID  LAST-ACTIVITY  STATUS  TITLE\n");
+    }
+
+    #[test]
+    fn a_listing_pads_to_the_widest_cell() {
+        let text = table(
+            &[
+                meta("b", Some("do the thing"), "2026-01-02T03:04:05.000Z"),
+                meta("a", None, "2026-01-01T00:00:00.000Z"),
+            ],
+            false,
+        );
+        assert_eq!(
+            text,
+            "ID  LAST-ACTIVITY     STATUS  TITLE\n\
+             b   2026-01-02 03:04  idle    do the thing\n\
+             a   2026-01-01 00:00  idle\n"
+        );
+    }
+
+    #[test]
+    fn all_adds_the_directory_column() {
+        let text = table(&[meta("a", Some("t"), "2026-01-01T00:00:00.000Z")], true);
+        assert!(
+            text.starts_with("ID  LAST-ACTIVITY     STATUS  DIR    TITLE\n"),
+            "{text}"
+        );
+        assert!(text.contains("/work"), "{text}");
+    }
+}

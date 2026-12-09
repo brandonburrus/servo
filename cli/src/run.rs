@@ -1,16 +1,20 @@
 //! `servo run`: one task, no frontend, exit codes as the spec defines them.
 
 use std::io::Read;
+use std::path::Path;
 use std::sync::Arc;
 
-use servo_core::{Emitter, Session, SessionSettings, Turn, new_session_id};
+use servo_core::{Emitter, NewSession, Session, SessionSettings, Turn};
 use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
 use crate::hint;
+use crate::sessions;
 use crate::sink::{Mode, StreamSink};
+
+const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Run one task and return the exit code it earned.
 pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
@@ -20,9 +24,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         no_stream,
         quiet,
         model,
-        // Answered in `main`: a resume needs the session store, which is not
-        // in this build yet.
-        resume: _,
+        resume,
     } = args;
     // The built-in provider sends `stream: false` today, so this flag cannot
     // change a request yet. It is accepted because the surface is fixed now and
@@ -30,12 +32,60 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let _ = no_stream;
 
     let task = read_task(task)?;
-    let prepared = app::prepare(model.as_deref())?;
-    if let Some(warning) = app::budget_warning(&prepared.prompt) {
+    let (store, cwd) = sessions::store()?;
+
+    // The store comes first on a resume: the model the session was stored
+    // against decides which endpoint this run prepares, and its log decides what
+    // the session has already been told.
+    let resumed = match &resume {
+        Some(request) => Some(Arc::new(sessions::resume(&store, request, &cwd)?)),
+        None => None,
+    };
+    let spec = match (model.as_deref(), resumed.as_ref()) {
+        (Some(flag), _) => Some(flag.to_owned()),
+        // No `-m`: the stored model answers, spelled the way config parses it,
+        // so the resume reaches the endpoint that served the session.
+        (None, Some(open)) => {
+            let meta = open.meta();
+            Some(format!("{}/{}", meta.provider, meta.model))
+        }
+        (None, None) => None,
+    };
+    let prepared = app::prepare(spec.as_deref())?;
+
+    // A resumed session keeps the directory it was started in, so its prompt
+    // describes that workspace and not wherever the resume was typed.
+    let session_cwd = match &resumed {
+        Some(open) => open.meta().cwd,
+        None => prepared.cwd.to_string_lossy().into_owned(),
+    };
+    let prompt = prepared.prompt_for(&session_cwd);
+    if let Some(warning) = app::budget_warning(&prompt) {
         eprintln!("warning: {warning}");
     }
     let provider = prepared.provider()?;
-    let shell = prepared.shell()?;
+
+    let open = match resumed {
+        Some(open) => open,
+        None => Arc::new(
+            store
+                .create(NewSession {
+                    cwd: session_cwd.clone(),
+                    model: prepared.config.model.id.clone(),
+                    provider: prepared.config.model.provider.clone(),
+                    api: prepared.config.endpoint.api.clone(),
+                    servo_version: SERVO_VERSION.to_owned(),
+                })
+                .map_err(sessions::fail)?,
+        ),
+    };
+
+    // The prompt is stored as well as hashed, so the one this session ran with
+    // can be read back. Losing that costs a rebuild, not the run.
+    if let Err(error) = open.write_blob(prompt.text().as_bytes()) {
+        eprintln!("warning: the system prompt was not stored: {error}");
+    }
+    let shell = prepared.shell(Path::new(&session_cwd), Some(open.outputs_dir()))?;
 
     let mode = if events_jsonl {
         Mode::Jsonl
@@ -49,26 +99,31 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         api_key_env: prepared.config.endpoint.api_key_env.clone(),
     };
     let sink = Arc::new(StreamSink::new(mode, context));
-    let emitter = Emitter::new(sink.clone());
+    let emitter = Emitter::new(open.sink(sink.clone()));
     let settings = SessionSettings {
-        session_id: new_session_id(),
-        cwd: prepared.cwd.to_string_lossy().into_owned(),
+        session_id: open.meta().id,
+        cwd: session_cwd,
         model: prepared.config.model.id.clone(),
         provider: prepared.config.model.provider.clone(),
         api: prepared.config.endpoint.api.clone(),
         executor: prepared.config.sandbox.mode.clone(),
-        servo_version: env!("CARGO_PKG_VERSION").to_owned(),
+        servo_version: SERVO_VERSION.to_owned(),
         plugins: Vec::new(),
         params: serde_json::Map::new(),
         retry: servo_core::RetryPolicy::default(),
     };
-    let mut session = Session::start(
-        settings,
-        prepared.prompt,
-        Arc::new(provider),
-        shell,
-        emitter,
-    );
+    let mut session = if resume.is_some() {
+        Session::resume(
+            settings,
+            prompt,
+            Arc::new(provider),
+            shell,
+            emitter,
+            &open.log(),
+        )
+    } else {
+        Session::start(settings, prompt, Arc::new(provider), shell, emitter)
+    };
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());

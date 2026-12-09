@@ -11,6 +11,7 @@ mod args;
 mod hint;
 mod inspect;
 mod run;
+mod sessions;
 mod sink;
 
 use std::process::ExitCode;
@@ -27,10 +28,6 @@ fn main() -> ExitCode {
             print!("{}", args::help(topic));
             ExitCode::SUCCESS
         }
-        Command::Run(args) if args.resume.is_some() => missing(
-            "`run --resume` needs stored sessions",
-            "session storage lands next; `servo run <task>` starts a fresh one today",
-        ),
         Command::Run(run_args) => match runtime() {
             Ok(runtime) => match runtime.block_on(run::run(run_args)) {
                 Ok(code) => ExitCode::from(code),
@@ -50,13 +47,13 @@ fn main() -> ExitCode {
             "use `servo run <task>` for a headless run",
         ),
         Command::Session(SessionArgs::Resume { .. }) => missing(
-            "`session resume` needs stored sessions",
-            "session storage lands next; `servo run <task>` starts a fresh one today",
+            "`session resume` needs the terminal frontend",
+            "use `servo run --resume` to continue a session headlessly",
         ),
-        Command::Session(SessionArgs::Ls { .. }) => missing(
-            "`session ls` needs stored sessions",
-            "session storage lands next; `servo run --events jsonl` writes a log today",
-        ),
+        Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Cmd(_) => missing(
             "`run --cmd` needs the command runtime",
             "no plugin installs commands yet",
