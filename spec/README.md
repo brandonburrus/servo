@@ -19,6 +19,27 @@ servo is a personal AI coding agent harness written in Rust. The model gets a mi
 | M2 | Desktop | Tauri app over `servo serve --stdio`, canvases and extensions, inspector, optional auto-compaction |
 | M3 | Expansion | Linux sandbox, Docker executor, workflows, PR agent-merge, voice, ACP, web UI, Windows |
 
+## Build order
+
+The remaining M0 features are written down F1–F7 in reading order, but they land
+in dependency order. Each step is one deliverable, and a feature is only built
+once everything it cannot be tested without exists.
+
+| # | Deliverable | Needs | Why here |
+|---|---|---|---|
+| 1 | F1 loop + bash | — | done: the skeleton every later step drives |
+| 2 | F4 sessions | F1 | the store, `session ls`, `run --resume`, crash recovery; no UI needed |
+| 3 | F2 plugin registry | F1 | commands and the index, the dispatcher socket and shims, hooks |
+| 4 | F3 terminal UI | F1, F2, F4 | bare `servo`, streaming, command blocks; resume is a frontend over the store |
+| 5 | F6 jobs | F1, F2 | a command plugin, so it needs the registry |
+| 6 | F5 inspectability | F1, F4 | request recipes live in the stored log |
+| 7 | F7 evals | F1–F6 | it covers every other feature's criteria, so it is last |
+
+F4 before F2 because the store needs nothing from the registry and F5 cannot
+start without it. F3 before F6 because the TUI is what makes jobs visible while
+they run, and F6 is small once F2 exists. Hooks are part of F2, because the hook
+chain is a registry contribution, not a feature of its own.
+
 ## M0 done when
 
 - A real multi-file change to this repository is completed inside servo's TUI.
@@ -40,11 +61,12 @@ written. What exists today:
 - Ctrl-C cancels the turn, kills the running command, and exits 3.
 - An offline suite: an axum mock endpoint plus YAML scenarios driven against the real binary in `servo-e2e` (`task test:e2e`).
 
-Not built yet, in the order the milestones ask for: the TUI (F3), sessions,
-persistence and resuming them (F4), the plugin registry and command index (F2 —
-the traits and prompt seam exist, but nothing contributes a command), jobs (F6),
-evals (F7), hooks, any sandbox other than `none`, and persistent shells. The CLI
-surfaces those need — `session ls`, `session resume`, `session inspect request`,
-`run --cmd`, `run --resume`, and bare `servo` — parse and then exit 2 naming the
-surface they are waiting on. There is no `plugins` command until the registry
-exists; `session inspect --system-prompt` renders the same information today.
+Not built yet, in [build order](#build-order): sessions, persistence, and
+resuming them (F4); the plugin registry and command index (F2 — the traits and
+prompt seam exist, but nothing contributes a command, and hooks land with it);
+the TUI (F3); jobs (F6); evals (F7); any sandbox other than `none`; and
+persistent shells. The CLI surfaces those need — `session ls`,
+`session resume`, `session inspect request`, `run --cmd`, `run --resume`, and
+bare `servo` — parse and then exit 2 naming the surface they are waiting on.
+There is no `plugins` command until the registry exists;
+`session inspect --system-prompt` renders the same information today.

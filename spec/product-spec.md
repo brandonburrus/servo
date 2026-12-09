@@ -158,6 +158,16 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 
 ## Features (M0)
 
+### Build order
+
+The features are numbered F1–F7 for reading, not for building. They ship in
+dependency order: **F1 (built) → F4 → F2 → F3 → F6 → F5 → F7.** F3 needs F2 (the
+prompt seam and its commands) and F4 (`/resume` and `session resume` open a
+stored session in the frontend, so the store must exist). F5 needs F4 (request
+recipes are read from the stored log). F6 is a command plugin, so it needs F2.
+F7 covers every other feature's criteria, so it is written last. Hooks belong to
+F2, because the hook chain is a registry contribution.
+
 ### F1. Agent loop with a single bash tool
 - Serves: interactive session, headless task.
 - Priority: P1. If only one feature ships, it is this one.
@@ -214,7 +224,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
-- Dependencies: F1, F2.
+- Dependencies: F1, F2, F4 (`/resume` and `session resume` read the store).
 
 ### F4. Session persistence and resume
 - Serves: resume after crash or close.
@@ -274,7 +284,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Inputs: model and credentials for benchmark runs. Outputs: results files.
 - Business rules: benchmark runs use a key from the environment, never a stored login.
 - Edge cases: task container failure → errored, excluded from the pass rate.
-- Dependencies: F1 (headless).
+- Dependencies: F1–F6 (it covers their acceptance criteria).
 
 ## Open Questions
 
