@@ -1,0 +1,37 @@
+//! One test per scenario file. The assertions live in the YAML, so this file only
+//! says which scenario runs, and each test proves process behavior the unit tests
+//! cannot reach.
+
+#![cfg(unix)]
+
+mod common;
+
+#[test]
+fn a_prompt_goes_out_and_the_answer_comes_back() {
+    common::run("smoke");
+}
+
+#[test]
+fn a_tool_call_runs_a_real_command_and_reports_back() {
+    common::run("tool-call");
+}
+
+#[test]
+fn a_failing_endpoint_is_retried_and_the_run_still_finishes() {
+    common::run("retry");
+}
+
+#[test]
+fn ctrl_c_interrupts_the_turn_and_exits_three() {
+    common::run("interrupt");
+}
+
+#[test]
+fn a_status_failure_names_the_url_and_the_config_key() {
+    common::run("wrong-path");
+}
+
+#[test]
+fn a_tool_call_reads_as_a_description_a_command_and_its_output() {
+    common::run("tool-progress");
+}

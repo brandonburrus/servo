@@ -1,7 +1,86 @@
-//! Wire types for every boundary servo speaks across: dispatcher JSON-RPC
-//! requests and replies, command contributions, the session event log, and the
-//! `serve` protocol a desktop frontend drives.
+//! Wire types for every boundary servo speaks across: the canonical transcript,
+//! the session event log, the provider seam, and (later) the dispatcher JSON-RPC
+//! protocol and the `serve` protocol a desktop frontend drives.
 //!
 //! This crate is MIT so plugin authors can vendor it without inheriting the
 //! harness license (see `spec/adr/0006-license-split.md`). Schemas live in
-//! `spec/tech/protocols.md`; nothing is implemented yet.
+//! `spec/tech/protocols.md`.
+//!
+//! Two rules keep `Provider::encode` byte-deterministic:
+//!
+//! - No `HashMap` in wire types. `serde_json::Map` sorts its keys, and every map
+//!   field here is one.
+//! - Struct fields serialize in declaration order, so reordering a field is a
+//!   wire change: stored `body_sha256` hashes stop verifying.
+
+mod event;
+mod message;
+mod prompt;
+mod tool;
+
+pub use event::{
+    BlobRef, CallId, ErrorKind, Event, EventPayload, MsgId, PluginRef, ReqId, SessionId, Sha256Hex,
+    StoppedBy, ToolCallDelta, TurnId, TurnReason,
+};
+pub use message::{
+    ContentPart, FinishReason, Message, ModelDelta, ModelRequest, ToolCall, Usage, WireRequest,
+};
+pub use prompt::PromptEnv;
+pub use tool::{
+    BASH_TOOL_NAME, BashArgs, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
+    bash_tool_description, bash_tool_schema, resolve_dir,
+};
+
+/// Generates an opaque string id with a distinguishable type, so a tool call id
+/// can never be passed where a message id belongs.
+macro_rules! id_type {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(
+            Clone,
+            Debug,
+            PartialEq,
+            Eq,
+            PartialOrd,
+            Ord,
+            Hash,
+            serde::Serialize,
+            serde::Deserialize,
+        )]
+        #[serde(transparent)]
+        pub struct $name(String);
+
+        impl $name {
+            /// Wraps an id. Ids are opaque: servo never parses one.
+            #[must_use]
+            pub fn new(value: impl Into<String>) -> Self {
+                Self(value.into())
+            }
+
+            #[must_use]
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+
+        impl From<String> for $name {
+            fn from(value: String) -> Self {
+                Self(value)
+            }
+        }
+
+        impl From<&str> for $name {
+            fn from(value: &str) -> Self {
+                Self(value.to_owned())
+            }
+        }
+    };
+}
+
+pub(crate) use id_type;

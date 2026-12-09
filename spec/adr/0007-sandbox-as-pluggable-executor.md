@@ -10,7 +10,7 @@ The model's only tool runs arbitrary bash, so containment is the main security c
 
 ## Decision
 
-Process spawning goes through an `Executor` trait, a spawn primitive with process-group signalling. The core ships `local`. Sandboxes are executor plugins: in M1, `seatbelt` (macOS `sandbox-exec`, Codex-style workspace-write policy, network off, escalation on denial); in M3, Linux and Docker (loop on the host, bash in a container).
+Process spawning goes through an `Executor` trait, a spawn primitive with process-group signalling. The core ships `none` (no sandbox). Config selects one with `sandbox.mode`. Sandboxes are executor plugins: in M1, `seatbelt` (macOS `sandbox-exec`, Codex-style workspace-write policy, network off, escalation on denial); in M3, Linux and Docker (loop on the host, bash in a container).
 
 ## Alternatives Considered
 

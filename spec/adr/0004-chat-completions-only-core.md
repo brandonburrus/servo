@@ -10,7 +10,7 @@ servo must work with frontier models from several vendors, but the core must sta
 
 ## Decision
 
-`servo-core` ships one provider, `openai-chat`, configurable by base URL, model, key variable, and extra body fields. Anthropic Messages, OpenAI Responses, and any others are provider plugins behind the same `Provider` trait (M1).
+`servo-core` ships one provider, `chat-completions`, the OpenAI-compatible Chat Completions wire format, configurable by base URL, model, key variable, and extra body fields. Anthropic Messages, OpenAI Responses, and any others are provider plugins behind the same `Provider` trait (M1).
 
 ## Alternatives Considered
 

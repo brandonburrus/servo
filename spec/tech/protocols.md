@@ -57,16 +57,16 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 
 | type | Committed | Fields |
 |---|---|---|
-| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `cwd`, `model`, `provider`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
+| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
 | `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob` |
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |
-| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `encoder_version`, `model`, `message_ids` [msg_id], `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len`, `body_blob?` |
+| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | no | `req_id`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | yes | `req_id`, `msg_id`, `text`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
 | `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
-| `tool.started` | yes | `call_id`, `command`, `timeout_s`, `shell?` |
+| `tool.started` | yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |

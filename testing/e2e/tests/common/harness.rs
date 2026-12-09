@@ -1,0 +1,295 @@
+//! Run one scenario against the real binary: start the mock, spawn `servo`,
+//! deliver signals, and check what was left behind.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::mock::Mock;
+use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
+
+/// The API key a scenario's provider reads from the environment.
+const API_KEY: &str = "MOCK_API_KEY";
+
+/// Read `scenarios/<name>.yaml` and run it.
+///
+/// # Panics
+///
+/// If any assertion the scenario makes does not hold. The panic message names
+/// what was expected and what happened, because that is the whole report a
+/// failing end-to-end test gets.
+pub fn run(name: &str) {
+    let scenario = Scenario::load(name);
+    let scratch = tempfile::TempDir::new().expect("a scratch directory for the session");
+    let mock = Mock::start(scenario.reply);
+
+    let mut finished = Vec::new();
+    for action in &scenario.actions {
+        finished.push(spawn(action, scratch.path(), &mock));
+    }
+    let failures = mock.failures();
+    let requests = mock.requests().len();
+
+    let problems = check(&scenario.expect, &finished, &failures, requests);
+    if !problems.is_empty() {
+        let report: String = problems
+            .iter()
+            .map(|problem| format!("\n  - {problem}"))
+            .collect();
+        panic!("scenario `{name}` failed:{report}");
+    }
+}
+
+/// One process that has exited.
+#[derive(Debug)]
+pub struct Finished {
+    /// The exit status, as a shell would report it: `128 + signal` on a death.
+    pub status: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+/// Spawn the binary for one action and wait for it, delivering its signals.
+fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
+    let mut child = command(cwd, &mock.base_url())
+        .args(&action.run)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .envs(&action.env)
+        .spawn()
+        .unwrap_or_else(|error| panic!("spawning servo: {error}"));
+
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Some(text) = &action.stdin {
+            stdin
+                .write_all(text.as_bytes())
+                .expect("writing the process's stdin");
+        }
+        // Closing stdin is how the frontend learns the prompt ended.
+        drop(stdin);
+    }
+
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(action.wait_ms);
+    let mut due = action.signals.iter().collect::<Vec<_>>();
+    due.sort_by_key(|signal| signal.after_ms);
+
+    let mut delivered = 0;
+    let mut anchor = None;
+    loop {
+        if child
+            .try_wait()
+            .expect("asking the process for its status")
+            .is_some()
+        {
+            break;
+        }
+        while let Some(signal) = due.get(delivered) {
+            let from = match signal.after {
+                Since::Start => started,
+                Since::Request => match anchor {
+                    Some(anchored) => anchored,
+                    None if mock.received() == 0 => break,
+                    None => *anchor.insert(Instant::now()),
+                },
+            };
+            if u128::from(signal.after_ms) > from.elapsed().as_millis() {
+                break;
+            }
+            deliver(&mut child, signal.signal);
+            delivered += 1;
+            anchor = None;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "servo {} did not exit within {}ms; it was killed",
+                action.run.join(" "),
+                action.wait_ms
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let output = child
+        .wait_with_output()
+        .expect("collecting the process's output");
+    Finished {
+        status: status(&output.status),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+fn deliver(child: &mut Child, signal: Name) {
+    let pid = child.id().to_string();
+    let flag = match signal {
+        Name::Int => "-INT",
+        Name::Term => "-TERM",
+        Name::Kill => "-KILL",
+    };
+    let sent = Command::new("kill")
+        .arg(flag)
+        .arg(&pid)
+        .status()
+        .expect("running kill");
+    assert!(sent.success(), "kill {flag} {pid} failed");
+}
+
+fn status(status: &std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status
+            .code()
+            .or_else(|| status.signal().map(|signal| 128 + signal))
+            .expect("either an exit code or a signal")
+    }
+    #[cfg(not(unix))]
+    {
+        status.code().expect("an exit code")
+    }
+}
+
+/// The command every action runs, which is the real binary in this workspace.
+fn command(cwd: &Path, base_url: &str) -> Command {
+    let mut command = Command::new(binary());
+    command
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", cwd)
+        .env("SERVO_MODEL", "mock/scenario")
+        .env("SERVO_BASE_URL", base_url)
+        .env("SERVO_API_KEY_ENV", API_KEY)
+        .env(API_KEY, "scenario-key");
+    command
+}
+
+/// The binary under test.
+///
+/// Cargo points `CARGO_BIN_EXE_*` only at a crate's own binaries, so the shared
+/// `cargo nextest run` (which builds the workspace) is what puts this here.
+/// `SERVO_BIN` overrides it for a run that only built one package.
+fn binary() -> PathBuf {
+    if let Some(path) = std::env::var_os("SERVO_BIN") {
+        return PathBuf::from(path);
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+        PathBuf::from,
+    );
+    let binary = target.join("debug").join("servo");
+    assert!(
+        binary.exists(),
+        "{} does not exist; build it first (`cargo build -p servo-cli`, or run the suite with `task test:e2e`)",
+        binary.display()
+    );
+    binary
+}
+
+/// Every problem the scenario's expectations have with what happened.
+fn check(
+    expect: &Expect,
+    finished: &[Finished],
+    failures: &[String],
+    requests: usize,
+) -> Vec<String> {
+    let mut problems: Vec<String> = failures.to_vec();
+
+    if let Some(expected) = expect.requests
+        && expected != requests
+    {
+        problems.push(format!("expected {expected} requests, got {requests}"));
+    }
+
+    if expect.processes.len() != finished.len() {
+        problems.push(format!(
+            "expected {} process expectations, the scenario ran {} processes",
+            expect.processes.len(),
+            finished.len()
+        ));
+    }
+    for (index, (process, expected)) in finished.iter().zip(&expect.processes).enumerate() {
+        problems.extend(check_process(index, process, expected));
+    }
+
+    let events = events(finished);
+    let mut from = 0;
+    for expected in &expect.events {
+        match events[from..].iter().position(|event| {
+            event["type"] == expected.kind
+                && expected
+                    .reason
+                    .as_ref()
+                    .is_none_or(|reason| event["reason"] == *reason)
+        }) {
+            Some(offset) => from += offset + 1,
+            None => problems.push(format!(
+                "no `{}`{} event after {} earlier ones; the log was {}",
+                expected.kind,
+                expected
+                    .reason
+                    .as_ref()
+                    .map_or_else(String::new, |reason| format!(" with reason `{reason}`")),
+                from,
+                types(&events),
+            )),
+        }
+    }
+
+    problems
+}
+
+fn check_process(index: usize, process: &Finished, expected: &ProcessExpect) -> Vec<String> {
+    let mut problems = Vec::new();
+    let which = index + 1;
+    if let Some(code) = expected.exit
+        && code != process.status
+    {
+        problems.push(format!(
+            "process {which} exited {}, expected {code}; stderr was {:?}",
+            process.status, process.stderr
+        ));
+    }
+    for text in &expected.stdout_contains {
+        if !process.stdout.contains(text) {
+            problems.push(format!(
+                "process {which} stdout does not contain {text:?}; it was {:?}",
+                process.stdout
+            ));
+        }
+    }
+    for text in &expected.stderr_contains {
+        if !process.stderr.contains(text) {
+            problems.push(format!(
+                "process {which} stderr does not contain {text:?}; it was {:?}",
+                process.stderr
+            ));
+        }
+    }
+    problems
+}
+
+/// Every JSON object on stdout, in order, from every process.
+fn events(finished: &[Finished]) -> Vec<Value> {
+    finished
+        .iter()
+        .flat_map(|process| process.stdout.lines())
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .filter(|event| event["type"].is_string())
+        .collect()
+}
+
+fn types(events: &[Value]) -> String {
+    let types: Vec<String> = events
+        .iter()
+        .map(|event| event["type"].as_str().unwrap_or("?").to_owned())
+        .collect();
+    format!("[{}]", types.join(", "))
+}

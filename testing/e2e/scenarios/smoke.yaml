@@ -1,0 +1,19 @@
+# The HTTP smoke test: one prompt, one answer, one process. If this fails, no
+# other scenario's failure means anything, because it is the one that proves the
+# binary can talk to an endpoint at all.
+#
+# It also pins the wire: the provider asks for no stream, which is what makes
+# benchmark runs comparable and what `--no-stream` will mean once streaming lands.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+      body: "\"stream\":\\s*false"
+    text: "hello from the scenario"
+actions:
+  - run: ["run", "--no-stream", "say hello"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains: ["hello from the scenario"]

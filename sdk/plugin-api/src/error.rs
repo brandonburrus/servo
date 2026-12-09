@@ -1,0 +1,172 @@
+//! The one error type that crosses the plugin boundary.
+
+use std::fmt;
+
+/// A `Result` whose error is the harness-wide [`Error`].
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Everything a provider or executor can fail with.
+///
+/// The variants are coarse on purpose: the retry wrapper only needs to know
+/// whether trying again could help, and the transcript only records a kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Error {
+    /// The endpoint could not be reached at all (DNS, TCP, TLS, refused).
+    Connect(String),
+    /// The request or a read did not finish in time.
+    Timeout(String),
+    /// The endpoint answered with a status outside 2xx.
+    Status {
+        /// The HTTP status the endpoint returned.
+        status: u16,
+        /// The body, truncated by the provider to something worth showing.
+        message: String,
+        /// The `Retry-After` the endpoint sent, in milliseconds.
+        ///
+        /// A provider fills this in only when the response carries one in the
+        /// seconds form; the retry wrapper treats it as the earliest time worth
+        /// trying again, which is how a rate-limited endpoint paces its own
+        /// retries.
+        retry_after_ms: Option<u64>,
+    },
+    /// The response stream broke, or ended before it was complete.
+    Stream(String),
+    /// A response body or tool-call argument string was not decodable.
+    Decode(String),
+    /// Spawning, signalling, or waiting on a child process failed.
+    Process(String),
+    /// The request was rejected before any work happened.
+    Invalid(String),
+    /// Anything that does not fit the variants above.
+    Other(String),
+}
+
+impl Error {
+    /// The endpoint's `Retry-After`, when it sent one.
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::Status {
+                retry_after_ms: Some(ms),
+                ..
+            } => Some(std::time::Duration::from_millis(*ms)),
+            _ => None,
+        }
+    }
+
+    /// The status the endpoint answered with, when it answered at all.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Status { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+
+    /// Whether retrying the same request could succeed.
+    ///
+    /// This is the whole contract the retry wrapper uses, so it lives on the
+    /// error rather than in the wrapper: a provider knows which of its failures
+    /// are permanent. 429 and the 5xx family are transient server-side
+    /// conditions; 408 and 409 are the client-side timeouts and conflicts that
+    /// the OpenAI-compatible endpoints return for the same reason.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::Connect(_) | Self::Timeout(_) | Self::Stream(_) => true,
+            Self::Status { status, .. } => {
+                matches!(status, 408 | 409 | 429) || (500..=599).contains(status)
+            }
+            Self::Decode(_) | Self::Process(_) | Self::Invalid(_) | Self::Other(_) => false,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Connect(what) => write!(f, "connect: {what}"),
+            Self::Timeout(what) => write!(f, "timeout: {what}"),
+            Self::Status {
+                status, message, ..
+            } => write!(f, "http {status}: {message}"),
+            Self::Stream(what) => write!(f, "stream: {what}"),
+            Self::Decode(what) => write!(f, "decode: {what}"),
+            Self::Process(what) => write!(f, "process: {what}"),
+            Self::Invalid(what) => write!(f, "invalid: {what}"),
+            Self::Other(what) => write!(f, "{what}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transport_failures_are_retryable() {
+        assert!(Error::Connect("refused".into()).is_retryable());
+        assert!(Error::Timeout("no bytes".into()).is_retryable());
+        assert!(Error::Stream("closed".into()).is_retryable());
+    }
+
+    #[test]
+    fn only_the_transient_statuses_are_retryable() {
+        let status = |status| Error::Status {
+            status,
+            message: String::new(),
+            retry_after_ms: None,
+        };
+        for retryable in [408, 409, 429, 500, 502, 503, 529, 599] {
+            assert!(status(retryable).is_retryable(), "{retryable} should retry");
+        }
+        for permanent in [400, 401, 403, 404, 422, 600] {
+            assert!(
+                !status(permanent).is_retryable(),
+                "{permanent} should not retry"
+            );
+        }
+    }
+
+    #[test]
+    fn retry_after_is_carried_by_the_status_error() {
+        let error = Error::Status {
+            status: 429,
+            message: String::new(),
+            retry_after_ms: Some(2_500),
+        };
+        assert_eq!(
+            error.retry_after(),
+            Some(std::time::Duration::from_millis(2_500))
+        );
+        assert_eq!(error.status(), Some(429));
+        assert_eq!(Error::Connect("refused".into()).retry_after(), None);
+        assert_eq!(Error::Connect("refused".into()).status(), None);
+    }
+
+    #[test]
+    fn a_bad_request_is_never_retried() {
+        assert!(!Error::Decode("unexpected token".into()).is_retryable());
+        assert!(!Error::Invalid("no model".into()).is_retryable());
+        assert!(!Error::Process("spawn failed".into()).is_retryable());
+        assert!(!Error::Other("unknown".into()).is_retryable());
+    }
+
+    #[test]
+    fn display_names_the_kind_before_the_detail() {
+        assert_eq!(
+            Error::Status {
+                status: 429,
+                message: "slow down".into(),
+                retry_after_ms: None
+            }
+            .to_string(),
+            "http 429: slow down"
+        );
+        assert_eq!(
+            Error::Connect("refused".into()).to_string(),
+            "connect: refused"
+        );
+        assert_eq!(Error::Other("plain".into()).to_string(), "plain");
+    }
+}

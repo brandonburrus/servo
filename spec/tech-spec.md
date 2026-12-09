@@ -40,11 +40,11 @@ These were decided without a question round to finish the design. Each one is ch
 | A1 | Background jobs are a `job` **command** from the jobs plugin. They are not a `background` field on the bash tool. | Keeps the tool schema at three fields. Jobs become disableable like every other feature, consistent with "everything is a command". | Evals show models reaching for `nohup … &` despite the index line |
 | A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. Persistent shells stay simple. | A plugin needs separated streams |
 | A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
-| A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256) by default. Full bodies are opt-in (`log.request_bodies = "full"`). | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice |
+| A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching. Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
-| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, clap, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
-| A7 | Config is TOML at `~/.servo/config.toml`, global only in M0 | Project config can redirect commands and providers, so it needs a trust model (M1) | |
-| A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo sessions` p95 exceeds 200ms |
+| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
+| A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see Configuration). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | A project needs a user-only key, which calls for the M1 trust prompt |
+| A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo session ls` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
 
 ## System Context
@@ -83,13 +83,13 @@ flowchart LR
 |---|---|---|---|---|
 | `sdk/protocol` | `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
 | `sdk/plugin-api` | `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
-| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `local` executor, retry, tracing | api, protocol |
+| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | api, protocol |
 | `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
 | `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
 | `plugins/hello` | `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
-| `cli` | `servo-cli` | FSL | `servo` binary: composition root, clap CLI, headless runner, shim-client mode | core, all plugins |
-| `testing/testkit` | `servo-testkit` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), test helpers | protocol |
-| `testing/e2e` | `servo-e2e` | FSL | Real-binary end-to-end tests and scenario files | testkit |
+| `cli` | `servo-cli` | FSL | `servo` binary: composition root, arg parsing, headless runner, shim-client mode | core, all plugins |
+| `testing/testkit` | `servo-testkit` | FSL | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, api, protocol |
+| `testing/e2e` | `servo-e2e` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
 | `evals/benchmark` | `servo-bench` | FSL | Python Harbor agent adapter and the task subset list | — |
 
 Crates use `servo-*` names internally and stay unpublished in M0. Publishing needs a prefix because `servo` belongs to Mozilla on crates.io (see Open Questions).
@@ -167,34 +167,57 @@ The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-d
   "type": "function",
   "function": {
     "name": "bash",
-    "description": "Run a bash command. Returns combined stdout/stderr and the exit code.",
+    "description": "Run a bash command and return its combined stdout and stderr, then the exit code. …",
     "parameters": {
       "type": "object",
       "properties": {
-        "command":   { "type": "string", "description": "Bash command to run." },
-        "timeout_s": { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
-        "session":   { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
+        "command":     { "type": "string", "description": "Bash command to run." },
+        "description": { "type": "string", "description": "Required. One plain sentence, in the user's language, saying what this command does…" },
+        "timeout":     { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
+        "dir":         { "type": "string", "description": "Directory to run in. `/x` is absolute, `~` is your home, anything else is appended to the cwd." },
+        "session":     { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
       },
-      "required": ["command"]
+      "required": ["command", "description"]
     }
   }
 }
 ```
 
+`description` is required: a person reads it instead of the command, so it is also the one arg recorded in `tool.started` and shown by a frontend. A missing one is a model error, not a default, because a label the model did not write says nothing about what it is doing.
+
+The timeout argument is `timeout`, not `timeout_s`: the unit belongs in the description, where it costs nothing and is read by the model, rather than in a name the model has to decode. The `tool.started` event records it as `timeout_s`, matching the config keys that also name their unit.
+
+The bash tool's mechanics — one fresh process per call, `timeout`, truncation and the full-output path, detaching a long job — live in the tool description, not the system prompt. The model reads the tool definition when it decides how to call the tool, and the prompt stops paying for what that definition already says.
+
+`dir` is a bet to measure, not a settled feature: it costs about 57 tokens of schema and one more way to name a path the model can get wrong. The first benchmark run records how often it is used on tasks that need a second directory, and whether dropping it changes the pass rate. If a `cd` in the command or a plain absolute path does the same job, `dir` is deleted before the tool surface is frozen.
+
+`session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
+
 **Semantics**
 
 | Concern | Behavior |
 |---|---|
-| Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
+| Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root, unless `dir` names another one. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
 | Persistent call (`session: "x"`) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
 | Shells per session | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
-| Timeout | `timeout_s` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
 | Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
-| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. |
+| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. That path needs a session directory, so until sessions are stored the marker names only what was dropped (`[… N lines / M bytes omitted]`) and the head and tail are all the model gets. |
 | Environment | The user's environment, minus every variable named by a provider `api_key_env` and minus `bash.env_strip`. Plus `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. |
 | Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
 | Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
+
+These rows are two jobs, deliberately. The shell manager owns everything about a
+single call — spawn, the clamp, the process-group kill, the drain, decoding,
+truncation, the header — so no executor can change how a command looks to the model.
+The session supplies what a call inherits: `SERVO_SESSION_ID`, `SERVO_SOCKET`,
+`SERVO_TOKEN`, the `bin/` entry on `PATH`, and the `outputs/` directory the
+truncation marker points at. Until sessions exist, a truncated result's marker stops
+after the counts, and the parts of the table that need a session — the persistent
+shell behind `session: "x"`, and the `shell=` and `cwd=` fields of the header — are
+not implemented.
 
 ### Commands and progressive disclosure
 
@@ -219,33 +242,35 @@ MCP tools and `@tool` functions (M1) are adapted into commands, one command per 
 Built by the prompt builder from ordered **prompt contributions**, each tagged with its source plugin for the budget breakdown. The base contribution is the draft below. It is descriptive and states no rules.
 
 ```text
-You are servo, a coding agent working in the user's repository. You act by calling
-the `bash` tool; it is your only tool.
+You are servo, a helpful coding agent.
 
-Environment: {os} {arch}, cwd {workspace_root}, date {date}, shell bash.
-
-Each bash call runs in a fresh process starting at the cwd unless you pass `session`,
-which keeps a named shell (cwd and environment persist) across calls. Set `timeout_s`
-for commands that may run long. Output that exceeds the inline limit is shortened and
-the full output is saved to a file whose path is shown.
+Environment:
+- os: {os}
+- arch: {arch}
+- cwd: {workspace_root}
+- date: {date}
+- shell: bash
 
 The commands below are installed on PATH for this session. Run `<name> --help`
 before first use.
 
 {command_index}
 
-When the task is complete, reply with a short summary of what you did and anything
-the user should check.
+When the task is complete, reply with an overview summary of what you did.
 ```
 
+- The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
+- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block.
+- The `session` clause appears in the tool description once persistent shells ship. Until then the tool schema has no `session` field, so no prompt or description names a parameter that would silently do nothing.
+- The index section is omitted entirely when no plugin contributes a command, headings included. M0 has no commands: `bash` is the only model-facing capability.
 - Budget:
-  - Base contribution: ≤400 tokens (checked by `servo prompt --json` in `task verify`).
-  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo prompt`, listing the top contributors.
-- `servo prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
+  - Base contribution: ≤400 tokens (checked by `servo session inspect --system-prompt --json` in `task verify`).
+  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
+- `servo session inspect --system-prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
 
 ### Providers
 
-The core ships one provider, `openai-chat`, for any OpenAI-compatible `/v1/chat/completions` endpoint with SSE streaming and `tools` ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait:
+The core ships one provider, `chat-completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
 
 ```rust
 pub trait Provider: Send + Sync {
@@ -259,13 +284,16 @@ pub trait Provider: Send + Sync {
 ```
 
 - `encode` must be deterministic. Structs serialize in field order and `HashMap` is forbidden in wire types, so the stored hash can be checked by re-encoding.
+- **A failure names what it was talking to.** A non-2xx answer records the URL it earned alongside the excerpt of the body, because a status alone does not say whether the host, the path, or the model was wrong — and a 404 is almost always the path. A transport failure keeps the client's own message, which already carries the URL.
+- **Headers are transport, not encoded content.** The encoder sets `authorization`, `content-type`, and `accept`, and an endpoint may add more from `providers.<name>.headers`; none of them enter `encode`'s bytes, so the stored body hash stays verifiable and a header can never change what the transcript records. Names and values are checked when the provider is built at startup, so a malformed one fails there instead of on the first request.
 - **Retry** (core, wrapping `send`):
   - Retries on connect/timeout errors and HTTP 408, 409, 429, 5xx, and 529.
   - Backoff is exponential: base 1s, factor 2, full jitter, at most 60s per wait, at most 6 attempts. `Retry-After` is honored.
   - A stream error mid-response retries the whole request. The UI is told to discard the partial deltas.
   - A stream that goes idle for 120s counts as a network error.
 - **Malformed tool call:** if the arguments JSON is invalid or `command` is missing, the model gets a tool result `invalid arguments: <serde error>` and the turn continues.
-- `--no-stream` (and evals) sets `stream: false`. The provider then yields a single delta.
+- **Non-streaming for now.** The provider sends `stream: false` and decodes the one reply body into ordinary deltas — the text, one delta per tool call, then `finish` — so the loop cannot tell which mode produced them. SSE streaming is deferred past M0; when it lands the field follows `--no-stream` and evals, and until then `stream` is always `false`.
+- A single request times out after 600s of wall clock, surfacing as a timeout (and so a retry). The 120s stream-idle rule applies once streaming exists.
 
 ### Executors and sandboxing
 
@@ -285,30 +313,32 @@ pub trait ExecChild: Send {
 }
 ```
 
-- M0 has `local` only: `tokio::process::Command` with `process_group(0)` and `killpg` for signals.
-- `executor = "<id>"` in config selects one executor.
+- `sandbox.mode` in config names the executor. Each mode is an executor with the same id:
+  - `none` (M0, the default): no sandbox. `tokio::process::Command` with `process_group(0)` and `killpg` for signals.
+  - `seatbelt` (M1): described below.
+  - `docker` (M3): the loop stays on the host and bash runs in a container.
 - In M1 the `seatbelt` plugin wraps spawns in `sandbox-exec` with a generated profile. The policy follows Codex's workspace-write model:
   - Writes are allowed to the workspace, `$TMPDIR`, and the session directory.
-  - Reads are allowed everywhere except a deny list (`~/.ssh`, keychains, `~/.servo/config.toml`).
+  - Reads are allowed everywhere except a deny list (`~/.ssh`, keychains, `~/.servo/config.json`).
   - Network is off.
   - Unix-socket connections are allowed only to `SERVO_SOCKET`.
-- **Escalation on denial** is a `tool_after` hook. It detects sandbox denials and asks the user, through the session's approval request API, to rerun that one command with the `local` executor. In headless mode, approval follows `--approve never|always` (default `never`).
+- **Escalation on denial** is a `tool_after` hook. It detects sandbox denials and asks the user, through the session's approval request API, to rerun that one command with the `none` executor. In headless mode, approval follows `--approve never|always` (default `never`).
 
 ### Plugin system
 
 Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
-- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). They are enabled unless named in `[plugins] disabled`. Each gets a `[plugin.<id>]` config table.
+- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; `core` cannot be disabled.
 - Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
   - A hook that errors or panics disables that plugin's hooks **for the session** and emits a warning event. A hook timeout (default 5s) counts as an error.
 - **Required capabilities** are checked at startup, with errors that name the candidate plugins:
-  - at least one provider matching `provider`
-  - exactly one executor matching `executor`
-  - for bare `servo`, one frontend matching `ui`
+  - a `Provider` implementation matching the resolved provider's `api`
+  - exactly one executor matching `sandbox.mode`
+  - for bare `servo`, the `tui` frontend (disabling the `tui` plugin makes bare `servo` an error; `servo run` still works)
 
 ### Session API
 
@@ -347,7 +377,8 @@ How later features map onto the API (validation of "zero loop changes"):
 
 - **headless** (in `servo-cli`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
-  - The final assistant text goes to stdout. Progress lines go to stderr unless `--quiet`.
+  - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
+  - A tool call is one block on stderr, set off by a blank line: `- <description>`, then `$: <command>` per command line, then `> <output>` per output line. A failed call adds one `!` line saying how it failed (exit code, signal, timeout, interruption); a call that succeeded says nothing beyond its output. Nothing else stands in front of the block.
   - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` cap reached (M1).
   - The task can be read from stdin with `-`.
@@ -363,11 +394,11 @@ How later features map onto the API (validation of "zero loop changes"):
 
 ```text
 ~/.servo/                         # SERVO_HOME overrides
-  config.toml
+  config.json
   history                         # TUI input history
   logs/servo.log                  # tracing log, daily rotation, 7 kept
   sessions/<ulid>/
-    meta.json                     # id, cwd, title, created_at, updated_at, model, provider,
+    meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
@@ -388,7 +419,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
 - **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and may open it read-only.
 - **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
-- **Request recipe** (`model.request`): `provider`, `encoder_version`, `model`, `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len`, and `body_blob` (present only when `log.request_bodies = "full"`). `servo inspect request <session> <seq>` re-encodes and verifies the hash.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. `servo session inspect request <session> <seq>` re-encodes and verifies the hash.
 - **Response:** the raw response bytes (SSE stream or JSON body) are stored as a blob and referenced from `model.response`, alongside the parsed fields.
 
 ### Resume and recovery
@@ -407,44 +438,83 @@ Tool-call/result pairing invariant: after step 4, every assistant `tool_call` id
 
 ### Configuration
 
-```toml
-model = "gpt-5"                  # passed through to the provider
-provider = "openai-chat"
-executor = "local"
-ui = "tui"
+Config is JSON, loaded in layers. Each layer overrides the ones before it:
 
-[provider.openai-chat]
-base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"   # secret read from env in M0; keychain in M1
-extra_body = {}                  # merged into every request body (e.g. reasoning params)
-pricing = { input_per_mtok = 0.0, output_per_mtok = 0.0 }   # used by cost display/evals
+| Order | Source | Notes |
+|---|---|---|
+| 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
+| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
+| 4 (highest) | CLI flags: `-m/--model` | Same syntax as `model` |
 
-[plugins]
-disabled = []                    # plugin ids
-
-[prompt]
-soft_budget_tokens = 2000
-
-[bash]
-default_timeout_s = 120
-max_timeout_s = 3600
-inline_output_bytes = 16384
-inline_output_lines = 400
-env_strip = []
-
-[log]
-request_bodies = "hashed"        # "hashed" | "full"
-
-[telemetry.otlp]                 # absent = disabled
-endpoint = "http://localhost:4317"
-include_content = false
-
-[plugin.jobs]
-max_log_bytes = 52428800
+```json
+{
+  "model": "openai/gpt-5",
+  "providers": {
+    "openai": {
+      "api": "chat-completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "extra_body": {},
+      "headers": {},
+      "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
+    },
+    "github": {
+      "base_url": "https://models.github.ai/inference",
+      "api_key_env": "GITHUB_TOKEN"
+    }
+  },
+  "sandbox": { "mode": "none" },
+  "prompt": { "soft_budget_tokens": 2000 },
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "env_strip": []
+  },
+  "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } },
+  "plugin": {
+    "jobs": { "max_log_bytes": 52428800 },
+    "hello": { "disabled": true }
+  }
+}
 ```
 
-- Unknown top-level keys are errors. Unknown keys inside `[plugin.<id>]` are left for the plugin to validate.
-- `SERVO_CONFIG` overrides the path. CLI flags (`--model`, `--provider`) override config.
+- **Providers are named endpoints.** `providers.<name>` holds:
+  - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
+  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
+  - `extra_body`: merged into every request body (for example, reasoning params).
+  - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
+  - `pricing`: feeds cost display and evals.
+
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
+- **Model resolution.** `model` is `<provider>/<model-id>` or a bare `<model-id>`:
+  - With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
+  - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
+  - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
+- **Environment overrides.**
+  - `SERVO_MODEL` overrides `model`.
+  - `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`.
+  - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file.
+- **Merge:** objects merge key by key; scalars and arrays replace.
+- `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables telemetry.
+- **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
+- **User-only keys:** a project `.servo.json` may not set:
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
+  - anything under `sandbox`
+  - `plugin.*.disabled`
+  - `bash.env_strip`
+  - anything under `telemetry`
+
+  A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
+- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Until the milestone that reads a key lands, setting it is also an error, and the hint says so: `pricing` and `telemetry` are valid config but not yet read, so they are rejected rather than silently ignored.
+- **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
+
+```text
+error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+  hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```
 
 ## Interfaces
 
@@ -452,16 +522,47 @@ max_log_bytes = 52428800
 
 | Command | Behavior |
 |---|---|
-| `servo` | Start a new interactive session with the configured `ui` frontend |
-| `servo run [--events jsonl] [--no-stream] [--quiet] [--model M] <task\|->` | Headless run (see Frontends) |
-| `servo resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
-| `servo sessions [--all] [--json]` | List sessions for the current directory (or all of them), newest first |
-| `servo prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
-| `servo plugins [--json]` | List plugins, their enabled state, and their contributions |
-| `servo inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
-| `servo cmd <name> [args…]` | Explicit shim-client form (debugging) |
+| `servo` | Start a new interactive session in the TUI |
+| `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] [--resume[=ID]] <task\|->` | Headless run (see Frontends) |
+| `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
+| `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
+| `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
+| `servo session inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
+| `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging) |
+| `servo run --resume[=ID] <task\|->` | Continue a stored session headlessly, with `--resume` alone meaning the latest one in this directory |
 
-clap generates help. `--json` output is stable from M0. All errors go to stderr as `error: <what>\n  hint: <fix>`.
+Commands group by subject rather than by kind: everything about stored sessions is under
+`session`, and a debugging run of one command is a mode of `run`, not a sibling of it. A
+sub-command is only ever named in its parent's page, so the index stays three lines long.
+
+Resuming splits by surface, so a frontend and a script never contend for one command:
+`session resume` opens the transcript in the frontend, and `run --resume` continues it without
+one. The id rides on the flag (`--resume=01ABC`) rather than the next word, because the next
+word is the task; a bare `--resume` takes the latest session in the current directory.
+
+Arguments are parsed with `lexopt`, a single-dependency iterator with no derive macro; the
+help text and the error messages are written out here rather than generated, because both are
+product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable
+from M0. All errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
+
+A model failure is the one error that is not a usage error: it exits 1, and the `error:` line is the `model.error` message. When the failure points at a key the person can change, one `hint:` line follows it naming that key — the auth variable for a 401 or 403, `base_url` for a 404 or 405 and for a connect failure, the model for a rejected body. A failure that says nothing about the configuration gets no hint rather than a wrong one. `--events jsonl` still writes the log to stdout, and the `error:` and `hint:` lines still go to stderr.
+
+Help discloses progressively, because it is context a model reads and pays for. `servo --help`
+(and `servo help`, and `-h`) is the index only: a usage line, the command list, and the pointer to
+each command's own page. A command's arguments, options, and what it prints appear only for that
+command — `servo run --help`, `servo session inspect request --help` — and `servo help <command>`
+names the same page, following sub-commands: `servo help session inspect request`. An unknown
+option's hint points at both: the index, then the command's page.
+
+The rendered prompt does not depend on which model serves it, so
+`servo session inspect --system-prompt` renders with no model set: on a machine that has not
+been pointed at an endpoint yet it still validates the rest of the configuration and
+answers. `servo run` and every command that makes a session still require a model.
+
+A command whose surface is not in the build yet — the session store for `session ls`, `session
+resume`, and `session inspect request`, the command runtime for `run --cmd`, the terminal for a
+bare `servo` — parses and then exits 2 with a hint naming what does work today. A missing feature
+and a typo must not look alike.
 
 ### Internal protocols
 
@@ -485,9 +586,9 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 | Delta arrival to render | ≤50ms p95 | TUI instrumentation span |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling before a release |
-| `servo sessions` with 1k sessions | ≤200ms p95 | criterion bench |
+| `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
 
-The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo prompt --json`, wired into `task verify`.
+The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo session inspect --system-prompt --json`, wired into `task verify`.
 
 ## Failure Modes
 
@@ -496,10 +597,10 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
 | Mid-stream disconnect | Stream error or 120s idle | Discard partial, retry whole request | As above |
 | Malformed tool call | JSON parse or schema failure | Tool result `invalid arguments: …` | The model retries itself |
-| Command hangs | `timeout_s` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
+| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
-| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo resume` |
+| Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo session resume` |
 | Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, read-only offered | User closes the other process |
 | Disk full on append | `ENOSPC` | Session stops before the next model request. Error event shown. | User frees space and retries the turn |
 | Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
@@ -517,7 +618,8 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Secrets:**
   - Provider keys come from env (M0) or the OS keychain (M1).
   - Keys are stripped from the bash env. The request log stores bodies only, never headers.
-  - `~/.servo/config.toml` must not contain keys. Config loading rejects `api_key = …` with a hint to use `api_key_env`.
+  - Config files must not contain keys. Config loading rejects an `api_key` field with a hint to use `api_key_env`.
+  - Project `.servo.json` files cannot set user-only keys (see Configuration), so a cloned repository cannot redirect the API key or telemetry, weaken the sandbox, or disable plugins.
 - **Dispatcher socket:**
   - The socket directory is 0700 and the socket is 0600. The 256-bit token is per session, compared in constant time, and lives only in the session's process env.
   - Any process the session spawns can call hosted commands. That is the design.
@@ -525,7 +627,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Plugins:**
   - Compiled-in plugins are trusted code.
   - M1 external plugins are trusted by being listed in global config.
-  - Project-level config (M1) needs the user to trust the directory once, because it can register commands and providers.
+  - Project-level config cannot define provider endpoints or change the sandbox (user-only keys). Letting it register commands or external plugins (M1) requires trusting the directory once.
 
 ## Decisions
 
@@ -547,11 +649,15 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Property tests (proptest):**
   - Any event sequence cut at any byte and then recovered yields a valid snapshot where every tool call has exactly one result.
   - `encode` is deterministic.
-- **Integration, against `servo-testkit`:**
-  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors.
+- **Integration, in-process against `servo-testkit`:**
+  - The scripted provider and fake executor drive real sessions with real bash in a temp workspace.
+  - Coverage: every non-human F1–F7 acceptance criterion whose behavior is not process-level.
+- **End-to-end, against the `servo-e2e` mock server:**
+  - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
+  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema, and a regex over the whole body, so the wire's `stream` field and similar are pinned) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
+  - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
   - Tests run the real `servo` binary with real bash.
-  - Coverage: every non-human F1–F7 acceptance criterion, including retry (scripted 429/500/disconnect) and the extensibility test (the `hello` plugin via shim).
-- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo resume` headless with a follow-up, and asserts the history and pairing.
+- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, then runs `servo run --resume <follow-up>` headless and asserts the history and pairing.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
 - **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
 - **Benches:** the Performance Targets above, run with `task bench`. A change that regresses a target by more than 20% is reverted or justified in the commit message.

@@ -32,7 +32,7 @@ Other people using servo is possible later (source-available license), but no v1
 |---|---|---|
 | M0 dogfood | The owner completes at least one real multi-file change to the servo repository entirely inside servo's terminal UI | Session log for that change exists; the change is merged |
 | Core stability under extension | After M0, zero features in M1–M3 require changes to the agent loop itself (additions to the plugin interface are allowed) | Review of each feature's change set |
-| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 400 tokens | `servo prompt` output, measured per release |
+| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 400 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline (M0) | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
 | Eval parity (M1) | On the same 10-task subset and model, servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
@@ -77,7 +77,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 | Install and first setup | Get a working binary pointed at a model | `cargo install`, release binary, config file, API key environment variable | Eager, impatient | Unclear config errors; a missing key that fails only on the first request |
 | First value (activation) | Finish one real repository change in the terminal UI without switching tools | Terminal UI, bash tool output, session log | Testing whether minimal really works | The model flails without a capability it needed; output floods the screen |
 | Habitual use | Reach for servo first for every coding task | Resume, command index, plugins | Confident or frustrated depending on feature gaps | A missing parity feature (sandbox, AGENTS.md, subagents) sends the owner back to Claude Code |
-| Extension | Add a capability in an afternoon | Plugin interface, `servo prompt`, tests | Ownership | The plugin interface lacks a needed extension point and forces a core change |
+| Extension | Add a capability in an afternoon | Plugin interface, `servo session inspect --system-prompt`, tests | Ownership | The plugin interface lacks a needed extension point and forces a core change |
 | Churn | Quietly stop using servo | Returning to Claude Code / the Copilot app | Resigned | Parity gaps not closed fast enough; eval results worse than FreeHand |
 
 - **Activation moment**: the first real repository change completed end to end inside servo's terminal UI.
@@ -113,7 +113,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Trigger: the terminal was closed, the machine slept, or servo crashed.
 - Goal: "Pick up exactly where I left off."
 - Steps:
-  1. Run `servo resume` (latest session in this directory) or `servo resume <id>`; `servo sessions` lists recent sessions.
+  1. Run `servo session resume` (latest session in this directory) or `servo session resume <id>`; `servo session ls` lists recent sessions.
   2. The full conversation reappears; any turn interrupted by the crash is marked as interrupted.
   3. The owner continues typing.
 - Error states: the session is open in another servo process → the owner is told which process holds it and can open it read-only; a damaged final record → the damaged tail is dropped and the owner is told how many events were recovered.
@@ -126,7 +126,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Steps:
   1. Write a plugin that declares a command with a name, a description saying when to use it, and help text.
   2. Enable it in the build and configuration.
-  3. Run `servo prompt` to see the command in the index and the prompt size.
+  3. Run `servo session inspect --system-prompt` to see the command in the index and the prompt size.
   4. Start a session; the model runs `<command> --help`, then uses it.
 - Error states: the name collides with another plugin's command → servo refuses to start and names both plugins; the prompt exceeds the soft budget → a warning shows the size and the largest contributors.
 - Completion signal: the model successfully uses the command in a session.
@@ -135,7 +135,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### Strip a built-in (daily driver)
 - Trigger: the owner dislikes a built-in behavior.
 - Goal: "Turn it off without forking."
-- Steps: disable the plugin in configuration; restart; `servo plugins` shows it disabled and `servo prompt` shows its commands gone.
+- Steps: disable the plugin in configuration; restart; the plugin listing (which returns with the registry) shows it disabled and `servo session inspect --system-prompt` shows its commands gone.
 - Error states: disabling something the session cannot run without (the only executor, the only model provider, or the only interface in interactive mode) → servo names the missing capability and which plugins could provide it.
 - Completion signal: the behavior is gone.
 - Exit: none.
@@ -143,7 +143,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### See what the model sees (daily driver, evaluator)
 - Trigger: the model behaved strangely or a change to a plugin needs checking.
 - Goal: "Show me exactly what went to the model."
-- Steps: `/prompt` in the terminal UI or `servo prompt` shows the current system prompt and command index with sizes; the session log holds every request and response exactly as sent; traces can be exported to a tracing backend.
+- Steps: `/prompt` in the terminal UI or `servo session inspect --system-prompt` shows the current system prompt and command index with sizes; the session log holds every request and response exactly as sent; traces can be exported to a tracing backend.
 - Error states: tracing endpoint unreachable → the session continues and a single warning is shown.
 - Completion signal: the owner finds the request that explains the behavior.
 - Exit: none.
@@ -162,11 +162,10 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Serves: interactive session, headless task.
 - Priority: P1. If only one feature ships, it is this one.
 - Independent test: with nothing else built, `servo run "create notes.txt containing hello"` against a scripted fake model creates the file and prints the model's final message.
-- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process by default; the model may name a persistent shell to keep its working directory and environment across commands. The model sets each command's timeout.
+- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process; the model may pass a directory to run it in. The model sets each command's timeout. A persistent shell that keeps its working directory and environment across commands is deferred to M1, so the tool has no parameter that names one until it ships.
 - Acceptance criteria:
   - [ ] The model can only act through bash; no other tool is offered to it.
-  - [ ] Without a shell name, a directory change in one command does not affect the next.
-  - [ ] With the same shell name, a directory change or exported variable carries over to the next command.
+  - [ ] A directory change in one command does not affect the next; the model can name a directory to run a single command in.
   - [ ] A command exceeding its timeout is killed with its child processes, and the model is told it timed out.
   - [ ] Output larger than the inline limit is shortened for the model, with the full output saved and its location given.
   - [ ] Several commands requested in one model reply run in the order given.
@@ -182,18 +181,18 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### F2. Plugin system and command index
 - Serves: add a command with a plugin, strip a built-in.
 - Priority: P1.
-- Independent test: build servo with a sample plugin that adds a `hello` command; `servo prompt` lists it; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output. No core changes are needed to add it.
+- Independent test: build servo with a sample plugin that adds a `hello` command; `servo session inspect --system-prompt` lists it; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output. No core changes are needed to add it.
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - [ ] A plugin adds a command without any change to the core.
   - [ ] Every built-in plugin, including the terminal UI, can be disabled in configuration.
   - [ ] Two plugins registering the same command name stop startup with an error naming both.
   - [ ] Only each command's name and short description appear in the prompt; its help text does not.
-  - [ ] `servo prompt` shows the full prompt, its estimated size, and each plugin's share.
+  - [ ] `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.
   - [ ] Exceeding the configurable soft prompt budget shows a warning but does not block the session.
   - [ ] A plugin can block a command before it runs; the model receives the plugin's reason.
   - [ ] A plugin can start a child session and read its result.
-  - [ ] `servo plugins` lists each plugin, whether it is enabled, and what it contributes.
+  - [ ] A plugin listing shows each plugin, whether it is enabled, and what it contributes. (Not in the build: the command was withdrawn until the registry lands.)
 - Inputs: plugin build and configuration. Outputs: commands, behaviors, and UI available in sessions.
 - Business rules: M0 plugins are compiled into the servo binary; any-language plugins arrive in M1.
 - Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → servo names the plugin and refuses to start.
@@ -220,13 +219,13 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### F4. Session persistence and resume
 - Serves: resume after crash or close.
 - Priority: P1.
-- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo resume` shows every message before the kill plus an interrupted marker, and the next message continues the conversation.
+- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo session resume` shows every message before the kill plus an interrupted marker, and the next message continues the conversation.
 - Description: every session is saved continuously and can be listed and resumed from the terminal UI or headless mode.
 - Acceptance criteria:
   - [ ] Every message, command, and result is saved as it happens, not at exit.
   - [ ] A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
-  - [ ] `servo sessions` lists sessions with directory, start time, title, and last activity.
-  - [ ] `servo resume` with no id resumes the most recent session started in the current directory.
+  - [ ] `servo session ls` lists sessions with directory, start time, title, and last activity.
+  - [ ] `servo session resume` with no id resumes the most recent session started in the current directory.
   - [ ] A session open in one servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.

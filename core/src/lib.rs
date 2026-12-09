@@ -5,5 +5,40 @@
 //! future desktop app, the headless `run` subcommand) drive a session through a
 //! single handle, which is the only entry point the harness exposes.
 //!
-//! The design lives in `spec/tech-spec.md`; this crate currently holds the
-//! module layout only.
+//! The design lives in `spec/tech-spec.md`; this crate holds the module layout,
+//! the configuration loader, the system prompt builder, the local executor and
+//! shell manager, the `chat-completions` encoder, and the retry wrapper so far.
+
+mod clock;
+mod config;
+mod events;
+mod exec;
+mod fold;
+mod hash;
+mod prompt;
+mod provider;
+mod retry;
+mod session;
+mod shell;
+
+pub use clock::{rfc3339_millis, today};
+pub use config::{
+    AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
+    DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, ProviderConfig, ResolvedModel, SandboxConfig,
+    Sources, load, load_prompt_config,
+};
+pub use events::{DiscardEvents, Emitter, EventSink};
+pub use exec::LocalExecutor;
+pub use fold::{SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
+pub use hash::sha256_hex;
+pub use prompt::{
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, IndexEntry, Prompt, SOFT_BUDGET_TOKENS, Size,
+    estimate_tokens, render,
+};
+pub use provider::ChatCompletions;
+pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
+pub use session::{SCHEMA_VERSION, Session, SessionSettings, Turn};
+pub use shell::{
+    DEFAULT_GRACE, DRAIN, Outcome, Shell, ShellCall, ShellError, ShellSettings, Stop, Truncation,
+    command_env, result_header,
+};

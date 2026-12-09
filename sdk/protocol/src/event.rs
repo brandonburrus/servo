@@ -1,0 +1,394 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{ContentPart, FinishReason, ToolCall, Usage, id_type};
+
+id_type! {
+    /// Identifies a session; also its directory name.
+    SessionId
+}
+id_type! {
+    /// Identifies a message in the transcript.
+    MsgId
+}
+id_type! {
+    /// Identifies a turn: one user message plus every model round it causes.
+    TurnId
+}
+id_type! {
+    /// Identifies one attempt to call the model. A retry gets a new `req_id`.
+    ReqId
+}
+id_type! {
+    /// Identifies a tool call, and names its saved output file.
+    CallId
+}
+
+/// Hex-encoded sha256. A stored hash must keep verifying, so this is only ever
+/// derived from the bytes themselves.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Sha256Hex(String);
+
+impl Sha256Hex {
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Sha256Hex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Content address of a blob. Blobs are not written until F4, so until then this
+/// names content that is rebuilt on demand.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BlobRef(String);
+
+impl BlobRef {
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for BlobRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginRef {
+    pub id: String,
+    pub version: String,
+}
+
+/// Why a turn ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnReason {
+    Completed,
+    Interrupted,
+    Error,
+    /// A plugin returned `Stop` from a hook.
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoppedBy {
+    pub plugin: String,
+    pub reason: String,
+}
+
+/// The class of a model-endpoint failure. The spec does not enumerate these, so
+/// it is an open string: a new class must not break stored logs.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ErrorKind(String);
+
+impl ErrorKind {
+    pub const CONNECT: &'static str = "connect";
+    pub const TIMEOUT: &'static str = "timeout";
+    pub const HTTP_STATUS: &'static str = "http_status";
+    pub const STREAM: &'static str = "stream";
+    pub const DECODE: &'static str = "decode";
+    /// A failure the provider could not classify. Never retried.
+    pub const OTHER: &'static str = "other";
+
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One line of `events.jsonl` and of the live broadcast.
+///
+/// `seq` is present exactly when the event was committed to the log, so a
+/// transient delta carries neither `seq` nor `ts`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+    /// RFC 3339 UTC with millisecond precision. The core stamps it, so this
+    /// crate stays clock-free.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ts: Option<String>,
+    #[serde(flatten)]
+    pub payload: EventPayload,
+}
+
+impl Event {
+    /// An event the log will keep. `seq` starts at 1 and is gap-free.
+    #[must_use]
+    pub fn committed(seq: u64, ts: impl Into<String>, payload: EventPayload) -> Self {
+        Self {
+            seq: Some(seq),
+            ts: Some(ts.into()),
+            payload,
+        }
+    }
+
+    /// An event that is broadcast only. Streamed deltas will be folded into a
+    /// later committed event, so persisting them would grow the log for nothing.
+    #[must_use]
+    pub fn transient(payload: EventPayload) -> Self {
+        Self {
+            seq: None,
+            ts: None,
+            payload,
+        }
+    }
+
+    #[must_use]
+    pub fn is_committed(&self) -> bool {
+        self.seq.is_some()
+    }
+}
+
+/// The event vocabulary this slice can emit. Names and fields come from
+/// `spec/tech/protocols.md`; renaming one breaks stored logs.
+///
+/// Types the slice cannot produce yet (resume, hooks, commands, children,
+/// context edits, approvals) are deliberately absent: the range of an enum
+/// should be the states the program can reach.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum EventPayload {
+    #[serde(rename = "session.created")]
+    SessionCreated {
+        schema_version: u32,
+        session_id: SessionId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_id: Option<SessionId>,
+        cwd: String,
+        model: String,
+        /// The configured endpoint name, not the encoder.
+        provider: String,
+        /// The encoder implementation serving `provider`.
+        api: String,
+        executor: String,
+        servo_version: String,
+        plugins: Vec<PluginRef>,
+        system_prompt_sha256: Sha256Hex,
+        system_prompt_blob: BlobRef,
+    },
+    #[serde(rename = "user.message")]
+    UserMessage {
+        msg_id: MsgId,
+        content: Vec<ContentPart>,
+    },
+    #[serde(rename = "turn.started")]
+    TurnStarted { turn_id: TurnId },
+    #[serde(rename = "model.request")]
+    ModelRequest {
+        turn_id: TurnId,
+        req_id: ReqId,
+        attempt: u32,
+        provider: String,
+        api: String,
+        encoder_version: u32,
+        model: String,
+        message_ids: Vec<MsgId>,
+        params: Map<String, Value>,
+        system_prompt_sha256: Sha256Hex,
+        body_sha256: Sha256Hex,
+        body_len: u64,
+    },
+    /// Broadcast only: the streamed text and tool-call fragments.
+    #[serde(rename = "model.delta")]
+    ModelDelta {
+        req_id: ReqId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_delta: Option<ToolCallDelta>,
+    },
+    #[serde(rename = "model.retry")]
+    ModelRetry {
+        req_id: ReqId,
+        attempt: u32,
+        error_kind: ErrorKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        retry_in_ms: u64,
+    },
+    #[serde(rename = "model.response")]
+    ModelResponse {
+        req_id: ReqId,
+        msg_id: MsgId,
+        text: String,
+        tool_calls: Vec<ToolCall>,
+        finish_reason: FinishReason,
+        usage: Usage,
+        latency_ms: u64,
+        raw_blob: BlobRef,
+        interrupted: bool,
+    },
+    #[serde(rename = "model.error")]
+    ModelError {
+        req_id: ReqId,
+        error_kind: ErrorKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<u16>,
+        message: String,
+    },
+    #[serde(rename = "tool.started")]
+    ToolStarted {
+        call_id: CallId,
+        /// The model's one-line, human-readable label for the command. It is what
+        /// a person reads instead of the command text.
+        description: String,
+        command: String,
+        timeout_s: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shell: Option<String>,
+    },
+    /// Broadcast only: output as it arrives.
+    #[serde(rename = "tool.output")]
+    ToolOutput { call_id: CallId, data: String },
+    #[serde(rename = "tool.finished")]
+    ToolFinished {
+        call_id: CallId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i32>,
+        /// POSIX signal number when the command was killed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+        timed_out: bool,
+        interrupted: bool,
+        shell_reset: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        duration_ms: u64,
+        output_inline: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_path: Option<String>,
+        output_bytes: u64,
+        output_lines: u64,
+        binary: bool,
+    },
+    #[serde(rename = "turn.finished")]
+    TurnFinished {
+        turn_id: TurnId,
+        reason: TurnReason,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped_by: Option<StoppedBy>,
+    },
+    #[serde(rename = "warning")]
+    Warning { code: String, message: String },
+}
+
+/// One fragment of a streamed tool call. Providers send the name and arguments
+/// as deltas, so every field but the index is optional.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ToolCallDelta {
+    pub index: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<CallId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arguments: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warning() -> EventPayload {
+        EventPayload::Warning {
+            code: "truncated".to_owned(),
+            message: "reply hit the token limit".to_owned(),
+        }
+    }
+
+    /// The log is one flat object per line: `seq` and `ts` sit beside the
+    /// fields, not under a nested payload.
+    #[test]
+    fn committed_events_are_flat_lines() {
+        let event = Event::committed(7, "2026-12-09T10:00:00.000Z", warning());
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "seq": 7,
+                "ts": "2026-12-09T10:00:00.000Z",
+                "type": "warning",
+                "code": "truncated",
+                "message": "reply hit the token limit"
+            })
+        );
+        assert_eq!(serde_json::from_value::<Event>(json).unwrap(), event);
+    }
+
+    /// The spec names types with dots; `snake_case` would silently produce
+    /// `user_message` and break every existing log.
+    #[test]
+    fn type_names_are_dotted() {
+        let payload = EventPayload::UserMessage {
+            msg_id: MsgId::from("msg_1"),
+            content: vec![ContentPart::Text {
+                text: "hello".to_owned(),
+            }],
+        };
+        let line = serde_json::to_string(&Event::committed(1, "2026-12-09T10:00:00.000Z", payload))
+            .unwrap();
+        assert_eq!(
+            line,
+            r#"{"seq":1,"ts":"2026-12-09T10:00:00.000Z","type":"user.message","msg_id":"msg_1","content":[{"type":"text","text":"hello"}]}"#
+        );
+    }
+
+    /// Transient events are broadcast only, so they carry no `seq`.
+    #[test]
+    fn transient_events_omit_seq_and_ts() {
+        assert!(!Event::transient(warning()).is_committed());
+        let json = serde_json::to_value(Event::transient(warning())).unwrap();
+        assert!(json.get("seq").is_none());
+        assert!(json.get("ts").is_none());
+    }
+
+    #[test]
+    fn optional_fields_are_omitted() {
+        let payload = EventPayload::ModelRetry {
+            req_id: ReqId::from("req_1"),
+            attempt: 1,
+            error_kind: ErrorKind::new(ErrorKind::CONNECT),
+            status: None,
+            retry_in_ms: 1000,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert!(json.get("status").is_none());
+        assert_eq!(json["type"], "model.retry");
+        assert_eq!(json["error_kind"], "connect");
+    }
+
+    #[test]
+    fn ids_are_transparent_strings() {
+        assert_eq!(
+            serde_json::to_value(CallId::from("call_1")).unwrap(),
+            serde_json::json!("call_1")
+        );
+        assert_eq!(CallId::from("call_1").as_str(), "call_1");
+    }
+}

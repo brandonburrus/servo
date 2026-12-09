@@ -1,0 +1,747 @@
+//! The shell manager: one `bash -c` per call, wrapped in the rules every executor
+//! has to obey.
+//!
+//! An executor only starts and signals a process. Everything the model can observe
+//! about how a command ran is decided here, so a sandboxed and an unsandboxed
+//! session behave identically: the timeout and the process-group kill that enforces
+//! it, the truncation of long output, the bounded drain that stops `foo &` from
+//! holding the call open, and the one-line header a result begins with.
+//!
+//! A call carries no state. Every one starts a fresh `bash`, so nothing survives
+//! from the previous call except what a command wrote to disk.
+
+use std::collections::BTreeMap;
+use std::fmt::{self, Write as _};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Signal, SpawnSpec, Stdin};
+use servo_protocol::resolve_dir;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio_util::sync::CancellationToken;
+
+use crate::config::{BashConfig, Config};
+
+/// How long output keeps being collected once the shell has exited.
+///
+/// A command that backgrounds a child (`foo &`) hands the pipe to it, so the end of
+/// the pipe can arrive much later or never at all. The call is complete when `bash`
+/// exits; this window only collects what the child already wrote.
+pub const DRAIN: Duration = Duration::from_millis(100);
+
+/// How long a stopped command gets between SIGINT and SIGKILL.
+pub const DEFAULT_GRACE: Duration = Duration::from_secs(2);
+
+/// How much of the pipe is read at a time.
+const CHUNK: usize = 8 * 1024;
+
+/// What the manager needs that the model does not supply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShellSettings {
+    /// Where a command runs when it names no `dir`.
+    pub workspace_root: PathBuf,
+    /// The home directory `~` in `dir` expands to.
+    pub home: Option<PathBuf>,
+    /// The timeout when the model names none.
+    pub default_timeout_s: u64,
+    /// The ceiling a requested timeout is clamped to.
+    pub max_timeout_s: u64,
+    /// Output bytes returned inline before truncation.
+    pub inline_output_bytes: usize,
+    /// Output lines returned inline before truncation.
+    pub inline_output_lines: usize,
+    /// Variables removed from every command's environment.
+    pub strip: Vec<String>,
+    /// Variables added on top of the caller's environment.
+    pub extra_env: Vec<(String, String)>,
+    /// How long a stopped command gets between SIGINT and SIGKILL.
+    pub grace: Duration,
+}
+
+impl ShellSettings {
+    /// The defaults from `spec/tech-spec.md`, rooted at `workspace_root`.
+    pub fn new(workspace_root: impl Into<PathBuf>) -> Self {
+        let bash = BashConfig::default();
+        Self {
+            workspace_root: workspace_root.into(),
+            home: None,
+            default_timeout_s: bash.default_timeout_s,
+            max_timeout_s: bash.max_timeout_s,
+            inline_output_bytes: bash.inline_output_bytes,
+            inline_output_lines: bash.inline_output_lines,
+            strip: bash.env_strip,
+            extra_env: Vec::new(),
+            grace: DEFAULT_GRACE,
+        }
+    }
+
+    /// The settings a session runs with: the spec's defaults, plus a withholding
+    /// entry for every variable a provider named as its key.
+    ///
+    /// A command inherits the environment, so without this a `bash -c env` would
+    /// hand the model the key servo itself uses.
+    #[must_use]
+    pub fn from_config(config: &Config, workspace_root: impl Into<PathBuf>) -> Self {
+        let mut settings = Self::new(workspace_root);
+        settings.strip.extend(config.secret_env_names());
+        settings.strip.sort();
+        settings.strip.dedup();
+        settings
+    }
+}
+
+/// One `bash` call, as the model wrote it and as the loop has defaulted it.
+#[derive(Clone, Copy, Debug)]
+pub struct ShellCall<'a> {
+    /// The command text, handed to `bash -c`.
+    pub command: &'a str,
+    /// Where to run it. `None` is the workspace root.
+    pub dir: Option<&'a str>,
+    /// The requested timeout. `None` is `bash.default_timeout_s`.
+    pub timeout_s: Option<u64>,
+}
+
+/// Why the manager stopped a command itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// The timeout expired.
+    Timeout,
+    /// The turn was cancelled.
+    Cancelled,
+}
+
+/// What one call produced.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// How the shell exited.
+    pub status: ExitStatus,
+    /// Set when the manager stopped it rather than it finishing on its own.
+    pub stopped: Option<Stop>,
+    /// Wall time from spawn to exit.
+    pub duration: Duration,
+    /// The directory the command actually ran in.
+    pub cwd: PathBuf,
+    /// The output, decoded and truncated to the inline limits.
+    pub output: String,
+    /// Set when `output` is a shortened view of what the command wrote.
+    pub truncation: Option<Truncation>,
+}
+
+impl Outcome {
+    /// The one-line header a tool result starts with.
+    ///
+    /// `exit=0 1.2s` is the common shape; a signal and a timeout appear only when
+    /// they happened. A cancelled call never produces a result at all — the loop
+    /// ends the turn instead — so cancellation has no spelling here.
+    pub fn header(&self) -> String {
+        result_header(
+            self.status.code_or_signal(),
+            self.status.signal,
+            self.stopped == Some(Stop::Timeout),
+            self.duration.as_millis() as u64,
+        )
+    }
+
+    /// The text the model reads: the header, then the output.
+    pub fn result(&self) -> String {
+        let mut text = self.header();
+        if !self.output.is_empty() {
+            text.push('\n');
+            text.push_str(&self.output);
+        }
+        text
+    }
+}
+
+/// How much of a command's output was left out of the result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Truncation {
+    /// Lines dropped from the middle.
+    pub omitted_lines: usize,
+    /// Bytes dropped from the middle.
+    pub omitted_bytes: usize,
+}
+
+/// The header a tool result starts with, built from the fields the log records
+/// rather than from an [`Outcome`], so a folded result and a live one read the
+/// same.
+#[must_use]
+pub fn result_header(
+    exit_code: i32,
+    signal: Option<i32>,
+    timed_out: bool,
+    duration_ms: u64,
+) -> String {
+    let mut header = format!("exit={exit_code}");
+    if let Some(signal) = signal {
+        let _ = write!(header, " signal={signal}");
+    }
+    if timed_out {
+        header.push_str(" timeout");
+    }
+    let _ = write!(header, " {:.1}s", duration_ms as f64 / 1000.0);
+    header
+}
+
+/// Why a call produced no result at all.
+#[derive(Debug)]
+pub enum ShellError {
+    /// `dir` is not an existing directory, so nothing ran.
+    NoSuchDirectory(PathBuf),
+    /// The executor could not start, signal, or wait on the process.
+    Executor(Error),
+}
+
+impl fmt::Display for ShellError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchDirectory(path) => write!(
+                f,
+                "`{}` is not a directory, so the command did not run",
+                path.display()
+            ),
+            Self::Executor(error) => write!(f, "the command could not be run: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for ShellError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::NoSuchDirectory(_) => None,
+            Self::Executor(error) => Some(error),
+        }
+    }
+}
+
+/// Runs one `bash` call through an executor.
+pub struct Shell {
+    executor: Arc<dyn Executor>,
+    settings: ShellSettings,
+    env: Vec<(String, String)>,
+}
+
+impl fmt::Debug for Shell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Shell")
+            .field("executor", &self.executor.id())
+            .field("settings", &self.settings)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Shell {
+    /// A shell over `executor`, with the environment servo was started with.
+    pub fn new(executor: Arc<dyn Executor>, settings: ShellSettings) -> Self {
+        Self::with_env(executor, settings, std::env::vars())
+    }
+
+    /// A shell over `executor` with an explicit base environment.
+    ///
+    /// A test passes its own so a variable on the machine running the tests cannot
+    /// change the result; a session passes what it inherited.
+    pub fn with_env(
+        executor: Arc<dyn Executor>,
+        settings: ShellSettings,
+        base: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        let env = command_env(base, &settings.strip, &settings.extra_env);
+        Self {
+            executor,
+            settings,
+            env,
+        }
+    }
+
+    /// What one call needs to know: the directory it runs in and how long it gets.
+    pub fn settings(&self) -> &ShellSettings {
+        &self.settings
+    }
+
+    /// The timeout a call actually gets, after the clamp.
+    ///
+    /// The same number `run` enforces, so the log records the budget that was in
+    /// force rather than the one the model asked for.
+    #[must_use]
+    pub fn applied_timeout_s(&self, requested: Option<u64>) -> u64 {
+        applied_timeout(
+            requested,
+            self.settings.default_timeout_s,
+            self.settings.max_timeout_s,
+        )
+    }
+
+    /// Run one call and wait for it.
+    ///
+    /// `cancel` is the turn's token. When it fires the command is stopped the same
+    /// way a timeout stops it, and the outcome says so.
+    pub async fn run(
+        &self,
+        call: ShellCall<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Outcome, ShellError> {
+        let cwd = resolve_dir(
+            &self.settings.workspace_root,
+            call.dir,
+            self.settings.home.as_deref(),
+        );
+        if !cwd.is_dir() {
+            return Err(ShellError::NoSuchDirectory(cwd));
+        }
+        let budget = Duration::from_secs(self.applied_timeout_s(call.timeout_s));
+
+        let mut child = self
+            .executor
+            .spawn(SpawnSpec {
+                program: "bash".to_owned(),
+                args: vec!["-c".to_owned(), call.command.to_owned()],
+                cwd: cwd.clone(),
+                env: self.env.clone(),
+                stdin: Stdin::Null,
+            })
+            .map_err(ShellError::Executor)?;
+        let mut output = child.output();
+        let started = Instant::now();
+
+        let mut raw = Vec::new();
+        let (status, stopped) =
+            match run_to_exit(child.as_mut(), output.as_mut(), &mut raw, budget, cancel).await? {
+                Ended::Exited(status) => (status, None),
+                Ended::Stopped(stop) => (self.stop(child.as_mut()).await?, Some(stop)),
+            };
+        drain(output.as_mut(), &mut raw).await;
+        let duration = started.elapsed();
+
+        let (text, truncation) = render(
+            &raw,
+            self.settings.inline_output_bytes,
+            self.settings.inline_output_lines,
+        );
+        Ok(Outcome {
+            status,
+            stopped,
+            duration,
+            cwd,
+            output: text,
+            truncation,
+        })
+    }
+
+    /// Stop a command that outlived its budget or its turn, and reap it.
+    ///
+    /// SIGINT first, because a shell and most tools treat it as "stop what you are
+    /// doing" and a command that is mid-write gets a chance to finish; SIGKILL after
+    /// the grace period, because the call has to end. A failed SIGINT is ignored: it
+    /// usually means the command exited while the timer was winning the race, and the
+    /// wait below reports what actually happened.
+    async fn stop(&self, child: &mut dyn ExecChild) -> Result<ExitStatus, ShellError> {
+        let _ = child.signal_group(Signal::Int);
+        if let Ok(status) = tokio::time::timeout(self.settings.grace, child.wait()).await {
+            return status.map_err(ShellError::Executor);
+        }
+        child
+            .signal_group(Signal::Kill)
+            .map_err(ShellError::Executor)?;
+        child.wait().await.map_err(ShellError::Executor)
+    }
+}
+
+/// How a call ended before the manager took over.
+enum Ended {
+    /// The shell exited on its own.
+    Exited(ExitStatus),
+    /// The manager is stopping it.
+    Stopped(Stop),
+}
+
+/// Read output until the shell exits, the budget expires, or the turn is cancelled.
+async fn run_to_exit(
+    child: &mut dyn ExecChild,
+    output: &mut (dyn AsyncRead + Send + Unpin),
+    raw: &mut Vec<u8>,
+    budget: Duration,
+    cancel: &CancellationToken,
+) -> Result<Ended, ShellError> {
+    let deadline = tokio::time::sleep(budget);
+    tokio::pin!(deadline);
+    let mut chunk = [0u8; CHUNK];
+    // Once the pipe ends there is nothing left to read; the shell may still be
+    // running, so the wait stays armed and the read does not.
+    let mut open = true;
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Ok(Ended::Stopped(Stop::Cancelled)),
+            _ = &mut deadline => return Ok(Ended::Stopped(Stop::Timeout)),
+            status = child.wait() => {
+                return status.map(Ended::Exited).map_err(ShellError::Executor);
+            }
+            read = output.read(&mut chunk), if open => match read {
+                Ok(0) | Err(_) => open = false,
+                Ok(count) => raw.extend_from_slice(&chunk[..count]),
+            },
+        }
+    }
+}
+
+/// Collect what is already buffered, then stop listening.
+async fn drain(output: &mut (dyn AsyncRead + Send + Unpin), raw: &mut Vec<u8>) {
+    let window = tokio::time::sleep(DRAIN);
+    tokio::pin!(window);
+    let mut chunk = [0u8; CHUNK];
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut window => return,
+            read = output.read(&mut chunk) => match read {
+                Ok(0) | Err(_) => return,
+                Ok(count) => raw.extend_from_slice(&chunk[..count]),
+            },
+        }
+    }
+}
+
+/// The timeout one call actually gets, in seconds.
+///
+/// `0` means "as short as possible", not "no limit", and nothing exceeds
+/// `bash.max_timeout_s`. A config whose default is above its ceiling keeps the
+/// default, because a default the user chose should not silently shrink.
+fn applied_timeout(requested: Option<u64>, default_s: u64, max_s: u64) -> u64 {
+    let ceiling = max_s.max(1);
+    let fallback = default_s.clamp(1, ceiling);
+    requested.unwrap_or(fallback).clamp(1, ceiling)
+}
+
+/// The environment one command sees.
+///
+/// The caller's environment, minus every variable the harness withholds, plus the
+/// pager and terminal variables that keep a command non-interactive, plus the
+/// session's own. Sorted, so a spawn does not depend on hash order.
+pub fn command_env(
+    base: impl IntoIterator<Item = (String, String)>,
+    strip: &[String],
+    extra: &[(String, String)],
+) -> Vec<(String, String)> {
+    let mut env: BTreeMap<String, String> = base.into_iter().collect();
+    for name in strip {
+        env.remove(name);
+    }
+    // A command that pages its output would wait for a keypress nobody can send.
+    for (name, value) in [("PAGER", "cat"), ("GIT_PAGER", "cat"), ("TERM", "dumb")] {
+        env.insert(name.to_owned(), value.to_owned());
+    }
+    for (name, value) in extra {
+        env.insert(name.clone(), value.clone());
+    }
+    env.into_iter().collect()
+}
+
+/// Turn the raw bytes into the text the model reads.
+///
+/// Output that is more than 1% NULs or invalid bytes is reported by size instead of
+/// being pasted in, so a binary file cannot eat the context window.
+fn render(raw: &[u8], max_bytes: usize, max_lines: usize) -> (String, Option<Truncation>) {
+    let text = String::from_utf8_lossy(raw);
+    let junk = text
+        .chars()
+        .filter(|character| *character == '\0' || *character == char::REPLACEMENT_CHARACTER)
+        .count();
+    if junk * 100 > text.chars().count() {
+        return (format!("[binary output, {} bytes]", raw.len()), None);
+    }
+    truncate(&text, max_bytes, max_lines)
+}
+
+/// Shorten output to the inline limits, keeping both ends.
+///
+/// The budget goes 40% to the beginning and 60% to the end: a command's own name and
+/// arguments are at the top, and what went wrong is almost always at the bottom.
+fn truncate(text: &str, max_bytes: usize, max_lines: usize) -> (String, Option<Truncation>) {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if lines.len() <= max_lines && text.len() <= max_bytes {
+        return (text.to_owned(), None);
+    }
+
+    let head_lines = max_lines * 2 / 5;
+    let tail_lines = max_lines - head_lines;
+    let head_bytes = max_bytes * 2 / 5;
+    let tail_bytes = max_bytes - head_bytes;
+
+    let mut head = String::new();
+    let mut kept_head = 0;
+    for line in lines.iter().take(head_lines) {
+        if head.len() + line.len() > head_bytes {
+            break;
+        }
+        head.push_str(line);
+        kept_head += 1;
+    }
+
+    let mut tail: Vec<&str> = Vec::new();
+    let mut tail_len = 0;
+    for line in lines.iter().rev().take(tail_lines) {
+        if tail_len + line.len() > tail_bytes {
+            break;
+        }
+        tail.push(line);
+        tail_len += line.len();
+    }
+    let kept_tail = tail.len();
+    tail.reverse();
+
+    let truncation = Truncation {
+        omitted_lines: lines.len().saturating_sub(kept_head + kept_tail),
+        omitted_bytes: text.len().saturating_sub(head.len() + tail_len),
+    };
+    let mut out = head;
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let _ = writeln!(
+        out,
+        "[… {} lines / {} bytes omitted]",
+        truncation.omitted_lines, truncation.omitted_bytes
+    );
+    for line in tail {
+        out.push_str(line);
+    }
+    (out, Some(truncation))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::exec::LocalExecutor;
+
+    /// A shell that runs in `root` with only `PATH` inherited, so the machine
+    /// running the test cannot change what these assert.
+    fn shell(root: &Path) -> Shell {
+        Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(root),
+            [(
+                "PATH".to_owned(),
+                std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".to_owned()),
+            )],
+        )
+    }
+
+    fn call(command: &str, timeout_s: u64) -> ShellCall<'_> {
+        ShellCall {
+            command,
+            dir: None,
+            timeout_s: Some(timeout_s),
+        }
+    }
+
+    #[test]
+    fn a_timeout_below_the_floor_is_one_second() {
+        assert_eq!(applied_timeout(Some(0), 120, 3600), 1);
+        assert_eq!(applied_timeout(None, 0, 3600), 1);
+    }
+
+    #[test]
+    fn a_timeout_above_the_ceiling_is_the_ceiling() {
+        assert_eq!(applied_timeout(Some(99_999), 120, 3600), 3600);
+    }
+
+    #[test]
+    fn no_timeout_is_the_default() {
+        assert_eq!(applied_timeout(None, 120, 3600), 120);
+    }
+
+    #[test]
+    fn a_default_above_the_ceiling_keeps_the_default() {
+        assert_eq!(applied_timeout(None, 9000, 3600), 3600);
+        assert_eq!(applied_timeout(None, 9000, 10_000), 9000);
+    }
+
+    #[test]
+    fn output_within_the_limits_is_untouched() {
+        let (text, truncation) = truncate("one\ntwo\n", 1024, 400);
+        assert_eq!(text, "one\ntwo\n");
+        assert_eq!(truncation, None);
+    }
+
+    #[test]
+    fn long_output_keeps_the_head_and_the_tail() {
+        let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
+        let (kept, truncation) = truncate(&text, 16384, 400);
+        let truncation = truncation.expect("1000 lines are over the 400 line limit");
+        assert!(truncation.omitted_lines > 0);
+        assert!(truncation.omitted_bytes > 0);
+        assert!(kept.starts_with("line 0\n"), "the start is kept");
+        assert!(kept.ends_with("line 999\n"), "the end is kept");
+        assert!(kept.contains("lines /"), "the gap is marked");
+    }
+
+    #[test]
+    fn one_enormous_line_is_cut_by_bytes() {
+        let text = "x".repeat(64 * 1024);
+        let (kept, truncation) = truncate(&text, 16384, 400);
+        assert!(truncation.is_some());
+        assert!(kept.len() < text.len());
+    }
+
+    #[test]
+    fn binary_output_is_reported_by_size() {
+        let (text, truncation) = render(&[0u8; 64], 16384, 400);
+        assert_eq!(text, "[binary output, 64 bytes]");
+        assert_eq!(truncation, None);
+    }
+
+    #[test]
+    fn the_environment_is_stripped_and_augmented() {
+        let env = command_env(
+            [
+                ("HOME".to_owned(), "/home/u".to_owned()),
+                ("SERVO_TOKEN".to_owned(), "secret".to_owned()),
+                ("TERM".to_owned(), "xterm".to_owned()),
+            ],
+            &["HOME".to_owned()],
+            &[("SERVO_SESSION_ID".to_owned(), "abc".to_owned())],
+        );
+        let env: BTreeMap<_, _> = env.into_iter().collect();
+        assert!(
+            !env.contains_key("HOME"),
+            "a stripped variable never reaches the command"
+        );
+        assert_eq!(env.get("SERVO_TOKEN").map(String::as_str), Some("secret"));
+        assert_eq!(env.get("TERM").map(String::as_str), Some("dumb"));
+        assert_eq!(env.get("PAGER").map(String::as_str), Some("cat"));
+        assert_eq!(env.get("GIT_PAGER").map(String::as_str), Some("cat"));
+        assert_eq!(env.get("SERVO_SESSION_ID").map(String::as_str), Some("abc"));
+    }
+
+    #[tokio::test]
+    async fn a_command_runs_in_the_workspace_root() {
+        let root = std::env::temp_dir();
+        let outcome = shell(&root)
+            .run(call("pwd", 30), &CancellationToken::new())
+            .await
+            .expect("a command in an existing directory runs");
+        assert!(outcome.status.success());
+        assert_eq!(outcome.cwd, root);
+        assert_eq!(outcome.stopped, None);
+        assert!(
+            outcome.header().starts_with("exit=0 "),
+            "{}",
+            outcome.header()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_dir_runs_nothing() {
+        let root = std::env::temp_dir();
+        let error = shell(&root)
+            .run(
+                ShellCall {
+                    command: "exit 7",
+                    dir: Some("definitely/not/here"),
+                    timeout_s: None,
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("a directory that does not exist is refused");
+        assert!(matches!(error, ShellError::NoSuchDirectory(_)));
+    }
+
+    #[tokio::test]
+    async fn a_tilde_dir_expands_to_the_home_directory() {
+        let root = std::env::temp_dir();
+        let home = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.home = Some(home.clone());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(
+                ShellCall {
+                    command: "pwd",
+                    dir: Some("~"),
+                    timeout_s: Some(30),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the home directory exists");
+        assert_eq!(outcome.cwd, home);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_outlives_its_timeout_is_killed() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.grace = Duration::from_millis(200);
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(call("sleep 30", 1), &CancellationToken::new())
+            .await
+            .expect("a timed out command still reports");
+        assert_eq!(outcome.stopped, Some(Stop::Timeout));
+        assert!(
+            outcome.header().contains(" timeout "),
+            "{}",
+            outcome.header()
+        );
+        assert!(!outcome.status.success());
+        assert!(
+            outcome.duration < Duration::from_secs(20),
+            "the wait was not the command's"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backgrounded_child_does_not_hold_the_call_open() {
+        let root = std::env::temp_dir();
+        let started = Instant::now();
+        let outcome = shell(&root)
+            .run(
+                call("sleep 30 & echo started", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a backgrounded child is the caller's problem, not the call's");
+        assert!(outcome.status.success());
+        assert!(outcome.output.contains("started"), "{}", outcome.output);
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the call ended when bash did, not when the child does"
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_stops_the_command() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.grace = Duration::from_millis(200);
+        let cancel = CancellationToken::new();
+        let token = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            token.cancel();
+        });
+        // A shell owns no state, so it can be borrowed across the await.
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(call("sleep 30", 30), &cancel)
+            .await
+            .expect("a cancelled command still reports");
+        assert_eq!(outcome.stopped, Some(Stop::Cancelled));
+        assert!(outcome.duration < Duration::from_secs(20));
+    }
+
+    #[tokio::test]
+    async fn a_nonzero_exit_is_a_result() {
+        let root = std::env::temp_dir();
+        let outcome = shell(&root)
+            .run(call("exit 3", 30), &CancellationToken::new())
+            .await
+            .expect("a nonzero exit is a result");
+        assert_eq!(outcome.status.code, Some(3));
+        assert_eq!(outcome.header().split(' ').next(), Some("exit=3"));
+    }
+}

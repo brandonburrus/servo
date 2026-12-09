@@ -26,10 +26,46 @@ servo-plugin-api = { path = "sdk/plugin-api" }
 servo-protocol = { path = "sdk/protocol" }
 servo-testkit = { path = "testing/testkit" }
 
-# Only the two crates below are third-party so far. Everything else the harness
+# Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/tech-spec.md).
+# `serde_json` must stay without `preserve_order`: wire objects sort their keys,
+# which is what makes `encode` byte-deterministic.
+# The end-to-end suite's mock model server. The spec names it, and only
+# `servo-e2e` dev-depends on it: nothing the binary builds pulls it in.
+axum = "0.8"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+futures = { version = "0.3", default-features = false, features = ["std"] }
 insta = "1"
+# RFC 3339 timestamps and the prompt's date. Hand-rolling the calendar is the
+# kind of code that is right until it is not; `jiff` is the maintained clock and
+# has no dependencies of its own beyond its core crate.
+jiff = "1"
+# Argument parsing. The spec fixes the `error:`/`hint:` shape and the help text,
+# and a framework's own layout fights that; `lexopt` is a tokenizer that leaves
+# both to us. Measured: one dependency, against clap's six at its trimmest.
+lexopt = "0.3"
+# `nix` is here for one thing: `killpg` on a timed-out command's process group.
+# `unsafe_code` is forbidden, so the libc call needs a wrapper.
+nix = { version = "0.31", default-features = false }
+# The HTTP client for the built-in providers. `rustls-tls-webpki-roots` keeps the
+# TLS stack pure Rust and the trust store compiled in, so a provider needs no
+# OpenSSL and no system certificate store.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+# Scenario assertions match a tool result by pattern, which is how the spec
+# describes them. Already in the graph through `cargo deny`.
+regex = "1"
+# `sha256` digests are the identity of a blob (`body_sha256`, `system_prompt_blob`).
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Scenario files are YAML, so a case can be read and edited without reading Rust,
+# and a test cannot quietly stop describing what its name says. This parser is
+# safe Rust: every other YAML crate for serde still carries `unsafe-libyaml`, the
+# archived machine translation of libyaml's C, which `cargo deny` refuses.
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
+tempfile = "3"
+tokio = { version = "1", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
