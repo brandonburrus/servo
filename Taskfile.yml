@@ -1,0 +1,133 @@
+version: "3"
+
+includes:
+  evals:
+    taskfile: ./evals/benchmark/Taskfile.yml
+    dir: ./evals/benchmark
+
+vars:
+  RUST_VERSION: "1.94.0"
+  MUSL_TARGETS:
+    - aarch64-unknown-linux-musl
+    - x86_64-unknown-linux-musl
+  # cargo-deny 0.22+ requires rustc 1.95, which is ahead of the pinned
+  # toolchain. Drop the pin once rust-toolchain.toml moves.
+  CARGO_DENY: cargo-deny@^0.21
+
+tasks:
+  default:
+    desc: List the available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  setup:
+    desc: Install the pinned toolchain, cargo tools, and eval dependencies
+    cmds:
+      - rustup toolchain install {{.RUST_VERSION}} --profile minimal --component clippy --component rustfmt --target {{.MUSL_TARGETS | join ","}}
+      - cmd: command -v cargo-nextest >/dev/null || cargo install --locked cargo-nextest
+        silent: true
+      - cmd: command -v cargo-deny >/dev/null || cargo install --locked {{.CARGO_DENY}}
+        silent: true
+      - cmd: command -v cargo-insta >/dev/null || cargo install --locked cargo-insta
+        silent: true
+      - cmd: command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild
+        silent: true
+      - cmd: 'command -v zig >/dev/null || echo "note: zig is not installed; run brew install zig before task build:musl"'
+        silent: true
+      - task: evals:sync
+
+  fmt:
+    desc: Format the workspace
+    cmds:
+      - cargo fmt --all
+
+  fmt:check:
+    desc: Verify formatting without writing
+    cmds:
+      - cargo fmt --all --check
+
+  lint:
+    desc: Clippy across all targets, warnings denied
+    cmds:
+      - cargo clippy --workspace --all-targets -- -D warnings
+
+  check:
+    desc: Type-check the workspace
+    cmds:
+      - cargo check --workspace --all-targets
+
+  build:
+    desc: Build the workspace in debug
+    cmds:
+      - cargo build --workspace
+
+  build:release:
+    desc: Build the workspace in release
+    cmds:
+      - cargo build --workspace --release
+
+  build:musl:
+    desc: Cross-compile the servo binary for static Linux (needs zig)
+    preconditions:
+      - sh: command -v zig
+        msg: "zig is required for musl cross-builds: brew install zig"
+      - sh: for t in {{.MUSL_TARGETS | join " "}}; do test -d "$(rustc --print sysroot)/lib/rustlib/$t" || exit 1; done
+        msg: >-
+          the active rustc has no musl std for {{.MUSL_TARGETS | join " "}}.
+          Run `rustup target add {{.MUSL_TARGETS | join " "}}`; if Homebrew rust
+          shadows rustup on PATH, put ~/.cargo/bin first and retry.
+    cmds:
+      - for: { var: MUSL_TARGETS }
+        cmd: cargo zigbuild --release -p servo-cli --target {{.ITEM}}
+
+  test:
+    desc: Run all tests, including doctests
+    cmds:
+      - cargo nextest run --workspace --no-fail-fast --no-tests=pass
+      - cargo test --workspace --doc
+
+  test:e2e:
+    desc: Run only the end-to-end suite
+    cmds:
+      - cargo nextest run -p servo-e2e --no-tests=pass
+
+  snap:
+    desc: Review pending insta snapshots
+    cmds:
+      - cargo insta review
+
+  bench:
+    desc: Run benchmarks
+    cmds:
+      - cargo bench --workspace
+
+  deny:
+    desc: Check advisories, licenses, and dependency sources
+    cmds:
+      - cargo deny check
+
+  deps:rule:
+    desc: Assert plugins depend only on the public contracts
+    cmds:
+      - python3 scripts/check-plugin-deps.py
+
+  verify:
+    desc: Everything that must pass before a commit
+    cmds:
+      - task: fmt:check
+      - task: lint
+      - task: test
+      - task: deny
+      - task: deps:rule
+
+  run:
+    desc: 'Run the servo binary (task run -- --help)'
+    cmds:
+      - cargo run -p servo-cli -- {{.CLI_ARGS}}
+
+  evals:run:
+    desc: Build the musl binary, then run the fixed eval subset
+    cmds:
+      - task: build:musl
+      - task: evals:bench

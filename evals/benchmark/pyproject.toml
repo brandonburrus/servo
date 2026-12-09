@@ -1,0 +1,24 @@
+[project]
+name = "servo-bench"
+version = "0.0.0"
+description = "Benchmark adapter that runs servo against the fixed Harbor task subset"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["harbor>=0.28"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.12"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP"]

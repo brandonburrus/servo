@@ -1,0 +1,18 @@
+/target
+**/*.rs.bk
+
+# evals
+evals/benchmark/.venv
+evals/benchmark/.pytest_cache
+evals/benchmark/.ruff_cache
+evals/benchmark/results/*
+!evals/benchmark/results/.gitkeep
+
+# e2e run artifacts
+testing/e2e/target/
+testing/e2e/scenarios/.tmp/
+
+# editor / os
+.DS_Store
+.idea/
+*.snap.new

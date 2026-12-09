@@ -1,0 +1,16 @@
+[package]
+name = "servo-tui"
+description = "The terminal frontend plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+license = "FSL-1.1-MIT"
+
+[dependencies]
+servo-plugin-api.workspace = true
+
+[lints]
+workspace = true

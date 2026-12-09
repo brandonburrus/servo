@@ -1,0 +1,19 @@
+[package]
+name = "servo-e2e"
+description = "End-to-end tests that drive the servo binary over real sessions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+license = "FSL-1.1-MIT"
+
+[dependencies]
+servo-testkit.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "servo-plugin-hello"
+description = "Example plugin used as documentation and as a compile-checked template"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+servo-plugin-api.workspace = true
+
+[lints]
+workspace = true
