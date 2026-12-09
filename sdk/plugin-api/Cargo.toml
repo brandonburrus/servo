@@ -10,7 +10,10 @@ publish.workspace = true
 license = "MIT"
 
 [dependencies]
+futures.workspace = true
 servo-protocol.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-util = { workspace = true, features = ["rt"] }
 
 [lints]
 workspace = true
