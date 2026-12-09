@@ -192,11 +192,38 @@ impl RecordingSink {
 }
 
 impl EventSink for RecordingSink {
-    fn write(&self, event: Event) {
+    fn write(&self, event: Event) -> std::io::Result<()> {
         self.events
             .lock()
             .expect("the event record is only locked here")
             .push(event);
+        Ok(())
+    }
+}
+
+/// A sink that refuses every write, standing in for a disk that is full.
+///
+/// A store that cannot record an event stops the turn; this is how a test makes
+/// that happen without filling a real filesystem.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FullSink;
+
+impl FullSink {
+    /// An emitter over this sink, with pinned timestamps.
+    #[must_use]
+    pub fn emitter() -> Emitter {
+        Emitter::with_clock(Arc::new(Self) as Arc<dyn EventSink>, || {
+            "1970-01-01T00:00:00.000Z".to_owned()
+        })
+    }
+}
+
+impl EventSink for FullSink {
+    fn write(&self, _event: Event) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::StorageFull,
+            "no space left on device",
+        ))
     }
 }
 

@@ -27,7 +27,7 @@ pub use config::{
     DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, ProviderConfig, ResolvedModel, SandboxConfig,
     Sources, load, load_prompt_config,
 };
-pub use events::{DiscardEvents, Emitter, EventSink};
+pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
 pub use exec::LocalExecutor;
 pub use fold::{SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
 pub use hash::sha256_hex;

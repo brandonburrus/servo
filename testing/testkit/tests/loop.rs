@@ -12,7 +12,9 @@ use servo_plugin_api::{Error, Provider};
 use servo_protocol::{
     EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
 };
-use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_testkit::{
+    FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
+};
 use tokio_util::sync::CancellationToken;
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -496,4 +498,30 @@ fn tempdir() -> PathBuf {
     ));
     std::fs::create_dir_all(&path).expect("a temporary directory");
     path
+}
+
+/// A log that cannot be written ends the turn before the model is asked: a
+/// request built on top of a hole in the record would resume wrong.
+#[tokio::test]
+async fn a_failing_log_stops_the_turn_before_the_model_is_asked() {
+    let dir = tempdir();
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("done")));
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider.clone(),
+        shell(&dir),
+        FullSink::emitter(),
+    );
+
+    let error = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect_err("a session that cannot record its turn does not run one");
+
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(
+        provider.requests().is_empty(),
+        "the model must not be asked when the log is gone"
+    );
 }

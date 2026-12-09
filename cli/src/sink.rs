@@ -48,7 +48,10 @@ impl StreamSink {
 }
 
 impl EventSink for StreamSink {
-    fn write(&self, event: Event) {
+    /// A frontend is a viewer, not the record: the store's sink is what can fail
+    /// durably, and a closed stdout is the operator's problem, not the session's.
+    /// Reporting it here would stop a turn because a pipe went away.
+    fn write(&self, event: Event) -> std::io::Result<()> {
         match self.mode {
             Mode::Jsonl => {
                 if let Ok(line) = serde_json::to_string(&event) {
@@ -63,6 +66,7 @@ impl EventSink for StreamSink {
             }
             Mode::Human { quiet } => self.human(&event, quiet),
         }
+        Ok(())
     }
 }
 

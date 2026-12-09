@@ -19,7 +19,7 @@ use servo_protocol::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::events::Emitter;
+use crate::events::{Emitter, SinkError};
 use crate::fold::tool_result_text;
 use crate::hash::sha256_hex;
 use crate::prompt::Prompt;
@@ -157,6 +157,12 @@ impl Session {
         });
 
         loop {
+            // Before the model is asked again, not after: a log with a hole in it
+            // must not be extended with a request built on top of the hole.
+            if let Some(error) = self.emitter.failure() {
+                return Err(store_error(error));
+            }
+
             let reply = match self.round(&turn_id, cancel).await {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
@@ -250,7 +256,7 @@ impl Session {
             }
 
             for call in &calls {
-                if cancel.is_cancelled() {
+                if cancel.is_cancelled() || self.emitter.failure().is_some() {
                     break;
                 }
                 self.run_call(call, cancel).await;
@@ -611,6 +617,15 @@ enum Round {
     /// The turn was cancelled while the reply was streaming.
     Interrupted(Reply),
     Failed(Error),
+}
+
+/// A sink failure that has to reach the person running the turn.
+///
+/// The turn is not closed: the log cannot take a `turn.finished` it would trust
+/// either, so the session stops mid-turn and recovery finishes it the next time
+/// the session is opened.
+fn store_error(error: SinkError) -> Error {
+    Error::Other(format!("the session log could not be written: {error}"))
 }
 
 /// What the model said, assembled from its deltas.
