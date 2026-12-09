@@ -227,6 +227,70 @@ impl EventSink for FullSink {
     }
 }
 
+/// A sink that records events until one of them meets a condition, then refuses
+/// every write like [`FullSink`].
+///
+/// This is the log that worked for the start of a turn and died partway through
+/// it, which is the case a turn has to survive without leaving a resumable hole:
+/// the events before the failure are real, so a recovery would replay them.
+#[derive(Debug)]
+pub struct DyingSink {
+    dies_on: fn(&EventPayload) -> bool,
+    events: Mutex<Vec<Event>>,
+}
+
+impl DyingSink {
+    /// A sink that accepts events until `dies_on` matches one of their payloads.
+    #[must_use]
+    pub fn when(dies_on: fn(&EventPayload) -> bool) -> Arc<Self> {
+        Arc::new(Self {
+            dies_on,
+            events: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// An emitter over this sink, with pinned timestamps.
+    #[must_use]
+    pub fn emitter(self: &Arc<Self>) -> Emitter {
+        let sink: Arc<dyn EventSink> = Arc::clone(self) as Arc<dyn EventSink>;
+        Emitter::with_clock(sink, || "1970-01-01T00:00:00.000Z".to_owned())
+    }
+
+    /// Only the events that went to the log, before it stopped taking them.
+    #[must_use]
+    pub fn committed(&self) -> Vec<Event> {
+        self.events
+            .lock()
+            .expect("the event record is only locked here")
+            .iter()
+            .filter(|event| event.seq.is_some())
+            .cloned()
+            .collect()
+    }
+
+    /// The dotted type name of every committed event, in order.
+    #[must_use]
+    pub fn types(&self) -> Vec<String> {
+        self.committed().iter().map(event_type).collect()
+    }
+}
+
+impl EventSink for DyingSink {
+    fn write(&self, event: Event) -> std::io::Result<()> {
+        if (self.dies_on)(&event.payload) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "no space left on device",
+            ));
+        }
+        self.events
+            .lock()
+            .expect("the event record is only locked here")
+            .push(event);
+        Ok(())
+    }
+}
+
 /// The wire name of an event, e.g. `tool.finished`.
 #[must_use]
 pub fn event_type(event: &Event) -> String {

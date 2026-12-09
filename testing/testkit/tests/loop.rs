@@ -13,7 +13,7 @@ use servo_protocol::{
     EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
 };
 use servo_testkit::{
-    FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
+    DyingSink, FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -523,5 +523,52 @@ async fn a_failing_log_stops_the_turn_before_the_model_is_asked() {
     assert!(
         provider.requests().is_empty(),
         "the model must not be asked when the log is gone"
+    );
+}
+
+/// A log that works for the start of a turn and dies partway through stops the
+/// turn too: the next request would be built on a record that lost the tool it
+/// answered, and a resume would replay that hole.
+#[tokio::test]
+async fn a_log_that_dies_mid_turn_stops_before_the_next_request() {
+    let dir = tempdir();
+    let arguments = serde_json::json!({
+        "command": "printf hello",
+        "description": "Print a greeting",
+        "dir": dir.display().to_string(),
+    })
+    .to_string();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let sink = DyingSink::when(|payload| matches!(payload, EventPayload::ToolFinished { .. }));
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider.clone(),
+        shell(&dir),
+        sink.emitter(),
+    );
+
+    let error = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect_err("a turn whose result cannot be recorded does not continue");
+
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(
+        error.to_string().contains("could not be written"),
+        "{error}"
+    );
+    assert_eq!(
+        provider.requests().len(),
+        1,
+        "the turn stops before the second request, which would sit on a lost tool result"
+    );
+    assert_eq!(
+        sink.types().last().map(String::as_str),
+        Some("tool.started"),
+        "the failure lands between the call and its result"
     );
 }
