@@ -25,7 +25,7 @@ pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
     DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, ProviderConfig, ResolvedModel, SandboxConfig,
-    Sources, load,
+    Sources, load, load_prompt_config,
 };
 pub use events::{DiscardEvents, Emitter, EventSink};
 pub use exec::LocalExecutor;

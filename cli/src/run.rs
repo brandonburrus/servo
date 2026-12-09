@@ -28,7 +28,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 
     let task = read_task(task)?;
     let prepared = app::prepare(model.as_deref())?;
-    if let Some(warning) = prepared.budget_warning() {
+    if let Some(warning) = app::budget_warning(&prepared.prompt) {
         eprintln!("warning: {warning}");
     }
     let provider = prepared.provider()?;

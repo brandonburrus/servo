@@ -240,24 +240,7 @@ impl Sources {
 
 /// Load and validate the configuration for `sources`, with the `-m` value if given.
 pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, ConfigError> {
-    let mut merged = Value::Object(Map::new());
-    let mut model: Option<(String, String)> = None;
-
-    if let Some(path) = &sources.user_config
-        && let Some(layer) = files::read_layer(path, false)?
-    {
-        model = model_from(&layer, path);
-        files::merge(&mut merged, layer);
-    }
-
-    for path in files::project_files(&sources.cwd) {
-        if let Some(layer) = files::read_layer(&path, true)? {
-            if let Some(found) = model_from(&layer, &path) {
-                model = Some(found);
-            }
-            files::merge(&mut merged, layer);
-        }
-    }
+    let (merged, mut model) = read_layers(sources)?;
 
     if let Some(value) = sources.env.get("SERVO_MODEL") {
         model = Some((value.clone(), "$SERVO_MODEL".to_owned()));
@@ -295,6 +278,48 @@ pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, Confi
         prompt: extract_prompt(&merged)?,
         plugin: extract_plugin(&merged),
     })
+}
+
+/// The keys a rendered prompt depends on, read and validated without resolving
+/// a model.
+///
+/// `servo inspect --system-prompt` has to answer on a machine that has not been
+/// pointed at an endpoint yet: the prompt is the same whichever model serves it,
+/// and asking for its size should not cost an API key. Every other key is still
+/// validated, so a config that would fail a session fails inspection too.
+pub fn load_prompt_config(sources: &Sources) -> Result<PromptConfig, ConfigError> {
+    let (merged, _) = read_layers(sources)?;
+    // The other keys are validated and discarded: only the prompt's own budget
+    // reaches the caller.
+    extract_providers(&merged);
+    extract_sandbox(&merged)?;
+    extract_bash(&merged)?;
+    extract_plugin(&merged);
+    extract_prompt(&merged)
+}
+
+/// Read every layer, oldest first, and the model the newest one to name one named.
+fn read_layers(sources: &Sources) -> Result<(Value, Option<(String, String)>), ConfigError> {
+    let mut merged = Value::Object(Map::new());
+    let mut model: Option<(String, String)> = None;
+
+    if let Some(path) = &sources.user_config
+        && let Some(layer) = files::read_layer(path, false)?
+    {
+        model = model_from(&layer, path);
+        files::merge(&mut merged, layer);
+    }
+
+    for path in files::project_files(&sources.cwd) {
+        if let Some(layer) = files::read_layer(&path, true)? {
+            if let Some(found) = model_from(&layer, &path) {
+                model = Some(found);
+            }
+            files::merge(&mut merged, layer);
+        }
+    }
+
+    Ok((merged, model))
 }
 
 fn model_from(layer: &Value, path: &Path) -> Option<(String, String)> {
@@ -620,6 +645,36 @@ mod tests {
         let error = error(&sources, None);
         assert_eq!(error.problem(), "model is not set");
         assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_prompt_config_loads_without_a_model() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"prompt": {"soft_budget_tokens": 3000}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        assert_eq!(
+            load_prompt_config(&sources)
+                .expect("loads")
+                .soft_budget_tokens,
+            3000
+        );
+    }
+
+    #[test]
+    fn a_prompt_config_still_rejects_the_other_keys() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"bash": {"max_timeout_s": 0}, "model": "openai/gpt-5"}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        assert_eq!(
+            load_prompt_config(&sources).expect_err("rejects").problem(),
+            "bash.max_timeout_s is 0, which would kill every command immediately"
+        );
     }
 
     #[test]

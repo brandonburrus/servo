@@ -531,6 +531,11 @@ help text and the error messages are written out here rather than generated, bec
 product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable
 from M0. All errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
 
+The rendered prompt does not depend on which model serves it, so
+`servo inspect --system-prompt` renders with no model set: on a machine that has not
+been pointed at an endpoint yet it still validates the rest of the configuration and
+answers. `servo run` and every command that makes a session still require a model.
+
 A command whose surface is not in the build yet — the session store for `resume`, `sessions`, and
 `inspect request`, the registry for `plugins`, the command runtime for `cmd`, the terminal for a
 bare `servo` — parses and then exits 2 with a hint naming what does work today. A missing feature

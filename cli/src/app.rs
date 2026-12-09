@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, DEFAULT_SANDBOX_MODE,
-    LocalExecutor, Prompt, Shell, ShellSettings, Sources, load, render, today,
+    LocalExecutor, Prompt, Shell, ShellSettings, Sources, load, load_prompt_config, render, today,
 };
 use servo_protocol::PromptEnv;
 
@@ -25,21 +25,32 @@ pub(crate) struct Prepared {
 pub(crate) fn prepare(model: Option<&str>) -> Result<Prepared, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let config = load(&sources, model).map_err(fail_from)?;
-    let cwd = sources.cwd.clone();
+    let prompt = render_for(&sources, config.prompt.soft_budget_tokens);
+    Ok(Prepared {
+        config,
+        prompt,
+        cwd: sources.cwd,
+    })
+}
+
+/// The prompt alone, which needs no model: `inspect` has to answer on a machine
+/// that has not been pointed at an endpoint yet.
+pub(crate) fn render_prompt() -> Result<Prompt, Fail> {
+    let sources = Sources::from_process().map_err(fail_from)?;
+    let config = load_prompt_config(&sources).map_err(fail_from)?;
+    Ok(render_for(&sources, config.soft_budget_tokens))
+}
+
+fn render_for(sources: &Sources, soft_budget_tokens: u64) -> Prompt {
     let env = PromptEnv::new(
         std::env::consts::OS,
         std::env::consts::ARCH,
-        cwd.to_string_lossy(),
+        sources.cwd.to_string_lossy(),
         today(),
     );
     // M0 installs no commands: the index section is omitted entirely until a
     // plugin contributes one.
-    let prompt = render(&env, &[], config.prompt.soft_budget_tokens);
-    Ok(Prepared {
-        config,
-        prompt,
-        cwd,
-    })
+    render(&env, &[], soft_budget_tokens)
 }
 
 impl Prepared {
@@ -79,20 +90,22 @@ impl Prepared {
             ShellSettings::from_config(&self.config, &self.cwd),
         ))
     }
+}
 
-    /// The base prompt's own budget, as a line for stderr when it is blown.
-    pub(crate) fn budget_warning(&self) -> Option<String> {
-        self.prompt.budget_warning().or_else(|| {
-            let over_base = self.prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS;
-            over_base.then(|| {
-                format!(
-                    "{CORE_BASE} is {} tokens, over its {} token budget",
-                    self.prompt.base_tokens(),
-                    servo_core::BASE_PROMPT_MAX_TOKENS
-                )
-            })
+/// The soft budget's own warning, or the one `Prompt` does not raise for the
+/// base contribution: nothing else checks it, and it is the one that grows with
+/// edits to `servo-core`.
+pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
+    prompt.budget_warning().or_else(|| {
+        let over_base = prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS;
+        over_base.then(|| {
+            format!(
+                "{CORE_BASE} is {} tokens, over its {} token budget",
+                prompt.base_tokens(),
+                servo_core::BASE_PROMPT_MAX_TOKENS
+            )
         })
-    }
+    })
 }
 
 fn fail_from(error: ConfigError) -> Fail {
