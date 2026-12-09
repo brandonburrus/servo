@@ -161,12 +161,14 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### Build order
 
 The features are numbered F1–F7 for reading, not for building. They ship in
-dependency order: **F1 (built) → F4 → F2 → F3 → F6 → F5 → F7.** F3 needs F2 (the
-prompt seam and its commands) and F4 (`/resume` and `session resume` open a
-stored session in the frontend, so the store must exist). F5 needs F4 (request
-recipes are read from the stored log). F6 is a command plugin, so it needs F2.
-F7 covers every other feature's criteria, so it is written last. Hooks belong to
-F2, because the hook chain is a registry contribution.
+dependency order: **F1 (built) → F4 → F3 → F2 → F6 → F5 → F7.** F4 comes first
+because the store needs nothing from anything else. F3 needs F4 (`/resume` and
+`session resume` open a stored session in the frontend, so the store must exist)
+and drives `bash` alone, so it needs no registry. F2 comes after F3, because the
+TUI is how its commands are exercised. F5 needs F4 (request recipes are read from
+the stored log). F6 is a command plugin, so it needs F2. F7 covers every other
+feature's criteria, so it is written last. Hooks belong to F2, because the hook
+chain is a registry contribution.
 
 ### F1. Agent loop with a single bash tool
 - Serves: interactive session, headless task.
@@ -211,7 +213,7 @@ F2, because the hook chain is a registry contribution.
 ### F3. Interactive terminal UI
 - Serves: interactive session.
 - Priority: P1.
-- Independent test: with F1 and F2 only, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
+- Independent test: with F1 and F4 only, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
 - Description: a full-screen terminal interface modeled on Claude Code's interactive mode.
 - Acceptance criteria:
   - [ ] Multi-line input with history recall.
@@ -224,7 +226,7 @@ F2, because the hook chain is a registry contribution.
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
-- Dependencies: F1, F2, F4 (`/resume` and `session resume` read the store).
+- Dependencies: F1, F4 (`/resume` and `session resume` read the store). Its plugin-facing pieces — slash commands contributed by plugins, and disabling the UI plugin — land with F2.
 
 ### F4. Session persistence and resume
 - Serves: resume after crash or close.

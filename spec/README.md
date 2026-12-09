@@ -29,16 +29,18 @@ once everything it cannot be tested without exists.
 |---|---|---|---|
 | 1 | F1 loop + bash | — | done: the skeleton every later step drives |
 | 2 | F4 sessions | F1 | the store, `session ls`, `run --resume`, crash recovery; no UI needed |
-| 3 | F2 plugin registry | F1 | commands and the index, the dispatcher socket and shims, hooks |
-| 4 | F3 terminal UI | F1, F2, F4 | bare `servo`, streaming, command blocks; resume is a frontend over the store |
+| 3 | F3 terminal UI | F1, F4 | bare `servo`, streaming, command blocks, `/resume`; it drives `bash` alone, so it needs no registry |
+| 4 | F2 plugin registry | F1 | commands and the index, the dispatcher socket and shims, hooks; it fills in F3's plugin slash commands and UI toggle |
 | 5 | F6 jobs | F1, F2 | a command plugin, so it needs the registry |
 | 6 | F5 inspectability | F1, F4 | request recipes live in the stored log |
 | 7 | F7 evals | F1–F6 | it covers every other feature's criteria, so it is last |
 
-F4 before F2 because the store needs nothing from the registry and F5 cannot
-start without it. F3 before F6 because the TUI is what makes jobs visible while
-they run, and F6 is small once F2 exists. Hooks are part of F2, because the hook
-chain is a registry contribution, not a feature of its own.
+F4 comes first because the store needs nothing from anything else and both the
+TUI and F5 read it. The TUI comes before the registry because it only needs the
+loop and the store to open a session, stream a reply, and render a command block,
+and because it is the surface the registry's commands are then exercised through.
+Hooks are part of F2, because the hook chain is a registry contribution, not a
+feature of its own. F6 follows F2 because jobs is a command plugin.
 
 ## M0 done when
 
@@ -62,9 +64,9 @@ written. What exists today:
 - An offline suite: an axum mock endpoint plus YAML scenarios driven against the real binary in `servo-e2e` (`task test:e2e`).
 
 Not built yet, in [build order](#build-order): sessions, persistence, and
-resuming them (F4); the plugin registry and command index (F2 — the traits and
-prompt seam exist, but nothing contributes a command, and hooks land with it);
-the TUI (F3); jobs (F6); evals (F7); any sandbox other than `none`; and
+resuming them (F4); the TUI (F3); the plugin registry and command index (F2 — the
+traits and prompt seam exist, but nothing contributes a command, and hooks land
+with it); jobs (F6); evals (F7); any sandbox other than `none`; and
 persistent shells. The CLI surfaces those need — `session ls`,
 `session resume`, `session inspect request`, `run --cmd`, `run --resume`, and
 bare `servo` — parse and then exit 2 naming the surface they are waiting on.
