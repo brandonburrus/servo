@@ -48,8 +48,8 @@ impl std::fmt::Display for Sha256Hex {
     }
 }
 
-/// Content address of a blob. Blobs are not written until F4, so until then this
-/// names content that is rebuilt on demand.
+/// Content address of a blob. The store writes each blob once, under its own
+/// hash, so a reference resolves for as long as the session directory exists.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct BlobRef(String);
@@ -168,9 +168,9 @@ impl Event {
 /// The event vocabulary this slice can emit. Names and fields come from
 /// `spec/tech/protocols.md`; renaming one breaks stored logs.
 ///
-/// Types the slice cannot produce yet (resume, hooks, commands, children,
-/// context edits, approvals) are deliberately absent: the range of an enum
-/// should be the states the program can reach.
+/// Types the slice cannot produce yet (hooks, commands, children, context edits,
+/// approvals) are deliberately absent: the range of an enum should be the states
+/// the program can reach.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum EventPayload {
@@ -191,6 +191,26 @@ pub enum EventPayload {
         plugins: Vec<PluginRef>,
         system_prompt_sha256: Sha256Hex,
         system_prompt_blob: BlobRef,
+    },
+    /// A stored session was opened again. It carries everything the rest of the
+    /// log cannot be trusted for after a crash: what was recovered, and the
+    /// prompt and model this run is using.
+    #[serde(rename = "session.resumed")]
+    SessionResumed {
+        /// Committed events the log held when it was opened, including the ones
+        /// recovery synthesized.
+        recovered_events: u64,
+        /// Bytes dropped from a torn tail, so a reader can say a line was lost.
+        dropped_bytes: u64,
+        servo_version: String,
+        system_prompt_sha256: Sha256Hex,
+        system_prompt_blob: BlobRef,
+        /// Present only when this run's model differs from the one the log
+        /// recorded, which is what `-m` on a resume does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
     },
     #[serde(rename = "user.message")]
     UserMessage {
@@ -381,6 +401,51 @@ mod tests {
         assert!(json.get("status").is_none());
         assert_eq!(json["type"], "model.retry");
         assert_eq!(json["error_kind"], "connect");
+    }
+
+    /// A resume before anything was recovered, and without a model override, is
+    /// the common shape: the two optional fields must not appear as `null`.
+    #[test]
+    fn a_resume_event_round_trips() {
+        let payload = EventPayload::SessionResumed {
+            recovered_events: 12,
+            dropped_bytes: 0,
+            servo_version: "0.1.0".to_owned(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+            model: None,
+            provider: None,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["type"], "session.resumed");
+        assert!(json.get("model").is_none());
+        assert!(json.get("provider").is_none());
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    /// `-m` on a resume has to be readable from the log, or a reader cannot tell
+    /// which model produced the turns that follow.
+    #[test]
+    fn a_resume_event_keeps_the_model_override() {
+        let payload = EventPayload::SessionResumed {
+            recovered_events: 3,
+            dropped_bytes: 17,
+            servo_version: "0.1.0".to_owned(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+            model: Some("gpt-5".to_owned()),
+            provider: Some("local".to_owned()),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["model"], "gpt-5");
+        assert_eq!(json["dropped_bytes"], 17);
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
     }
 
     #[test]

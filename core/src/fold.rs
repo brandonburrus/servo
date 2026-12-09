@@ -134,6 +134,27 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     system_prompt_sha256,
                 });
             }
+            EventPayload::SessionResumed {
+                servo_version,
+                system_prompt_sha256,
+                model,
+                provider,
+                ..
+            } => {
+                // A resume restates what the log cannot be trusted for: the
+                // prompt this run sends, and the model, which `-m` may have
+                // changed. Everything else is `session.created`'s.
+                if let Some(session) = snapshot.session.as_mut() {
+                    session.servo_version = servo_version;
+                    session.system_prompt_sha256 = system_prompt_sha256;
+                    if let Some(model) = model {
+                        session.model = model;
+                    }
+                    if let Some(provider) = provider {
+                        session.provider = provider;
+                    }
+                }
+            }
             EventPayload::UserMessage { msg_id, content } => {
                 snapshot.last_message_id = Some(msg_id);
                 snapshot.messages.push(Message::User { content });
@@ -481,5 +502,60 @@ mod tests {
     #[test]
     fn an_empty_log_folds_to_an_empty_snapshot() {
         assert_eq!(fold(Vec::new()), SessionSnapshot::default());
+    }
+
+    /// A resume replaces the prompt hash and whatever model this run is using;
+    /// the rest of the session's identity is still `session.created`'s.
+    #[test]
+    fn a_resume_replaces_the_prompt_hash_and_the_model() {
+        let events = vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::SessionResumed {
+                    recovered_events: 1,
+                    dropped_bytes: 9,
+                    servo_version: "9.9.9".to_owned(),
+                    system_prompt_sha256: Sha256Hex::new("resumed"),
+                    system_prompt_blob: BlobRef::new("sha256:resumed"),
+                    model: Some("other".to_owned()),
+                    provider: Some("elsewhere".to_owned()),
+                },
+            ),
+        ];
+
+        let session = fold(events).session.unwrap();
+        assert_eq!(session.system_prompt_sha256, Sha256Hex::new("resumed"));
+        assert_eq!(session.model, "other");
+        assert_eq!(session.provider, "elsewhere");
+        assert_eq!(session.servo_version, "9.9.9");
+        // Not the resume's to change: it is a directory and an encoder, not a
+        // choice this run makes.
+        assert_eq!(session.cwd, "/work");
+        assert_eq!(session.api, "chat-completions");
+    }
+
+    /// A resume with no override leaves the stored model alone.
+    #[test]
+    fn a_resume_without_an_override_keeps_the_stored_model() {
+        let events = vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::SessionResumed {
+                    recovered_events: 1,
+                    dropped_bytes: 0,
+                    servo_version: "0.0.0".to_owned(),
+                    system_prompt_sha256: Sha256Hex::new("abc"),
+                    system_prompt_blob: BlobRef::new("sha256:abc"),
+                    model: None,
+                    provider: None,
+                },
+            ),
+        ];
+
+        let session = fold(events).session.unwrap();
+        assert_eq!(session.model, "m");
+        assert_eq!(session.provider, "p");
     }
 }
