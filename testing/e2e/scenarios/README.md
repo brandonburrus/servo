@@ -42,7 +42,7 @@ expect:
   processes:                      # one per action, in order
     - exit: 0                     # a signal death is reported as 128 + signal
       stdout_contains: ["the answer"]
-      stderr_contains: ["session "]
+      stderr_contains: ["- Print a line"]
   events:                         # in order, in the `--events jsonl` stream
     - type: turn.started
     - type: turn.finished

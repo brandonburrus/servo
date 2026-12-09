@@ -378,6 +378,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **headless** (in `servo-cli`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
+  - A tool call is one block on stderr, set off by a blank line: `- <description>`, then `$: <command>` per command line, then `> <output>` per output line. A failed call adds one `!` line saying how it failed (exit code, signal, timeout, interruption); a call that succeeded says nothing beyond its output. Nothing else stands in front of the block.
   - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` cap reached (M1).
   - The task can be read from stdin with `-`.

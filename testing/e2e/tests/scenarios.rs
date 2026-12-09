@@ -30,3 +30,8 @@ fn ctrl_c_interrupts_the_turn_and_exits_three() {
 fn a_status_failure_names_the_url_and_the_config_key() {
     common::run("wrong-path");
 }
+
+#[test]
+fn a_tool_call_reads_as_a_description_a_command_and_its_output() {
+    common::run("tool-progress");
+}

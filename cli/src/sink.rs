@@ -2,7 +2,8 @@
 //!
 //! `--events jsonl` writes each event to stdout as one JSON line, which is what
 //! the evals read; otherwise a person gets a short progress line per interesting
-//! event on stderr, and the answer alone on stdout.
+//! event on stderr, and the answer alone on stdout. A tool call reads as a block
+//! of its own: the description, the command, and what it printed.
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,46 +70,37 @@ impl StreamSink {
     fn human(&self, event: &Event, quiet: bool) {
         let mut stderr = std::io::stderr().lock();
         match &event.payload {
-            EventPayload::SessionCreated {
-                session_id,
-                model,
-                cwd,
-                ..
-            } => {
-                if !quiet {
-                    let _ = writeln!(stderr, "session {session_id}  model {model}  {cwd}");
-                }
-            }
             EventPayload::ToolStarted {
                 description,
                 command,
                 ..
             } => {
                 if !quiet {
-                    let command = command.lines().next().unwrap_or("");
-                    let _ = writeln!(stderr, "bash: {description}\n  {command}");
+                    // The block opens here so a long command shows what it is
+                    // while it runs; `tool.finished` closes it with the output.
+                    let _ = writeln!(stderr, "\n- {description}");
+                    for line in command.lines() {
+                        write_line(&mut stderr, "$: ", line);
+                    }
                 }
             }
             EventPayload::ToolFinished {
                 exit_code,
                 signal,
                 timed_out,
-                duration_ms,
+                interrupted,
+                output_inline,
                 ..
             } => {
                 if !quiet {
-                    let status = match (exit_code, signal) {
-                        (Some(code), _) => format!("exit={code}"),
-                        (None, Some(signal)) => format!("signal={signal}"),
-                        (None, None) => "no status".to_owned(),
-                    };
-                    let timed_out = if *timed_out { " timed out" } else { "" };
-                    let _ = writeln!(
-                        stderr,
-                        "  {status}{timed_out} {}.{:03}s",
-                        duration_ms / 1000,
-                        duration_ms % 1000
-                    );
+                    for line in output_inline.lines() {
+                        write_line(&mut stderr, "> ", line);
+                    }
+                    if let Some(line) = failure_line(*exit_code, *signal, *timed_out, *interrupted)
+                    {
+                        let _ = writeln!(stderr, "{line}");
+                    }
+                    let _ = writeln!(stderr);
                 }
             }
             EventPayload::ModelRetry {
@@ -147,5 +139,90 @@ impl StreamSink {
             }
             _ => {}
         }
+    }
+}
+
+/// One prefixed line. An empty line keeps a bare prefix, so a blank line of
+/// output still reads as part of the block.
+fn write_line(out: &mut impl Write, prefix: &str, line: &str) {
+    let line = line.trim_end_matches('\r');
+    if line.is_empty() {
+        let _ = writeln!(out, "{}", prefix.trim_end());
+    } else {
+        let _ = writeln!(out, "{prefix}{line}");
+    }
+}
+
+/// How a call failed, when it did. A call that did its job says nothing beyond
+/// its output, so a duration or a zero exit code never reaches the screen.
+fn failure_line(
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    timed_out: bool,
+    interrupted: bool,
+) -> Option<String> {
+    if interrupted {
+        Some("! interrupted".to_owned())
+    } else if timed_out {
+        Some("! timed out".to_owned())
+    } else if let Some(signal) = signal {
+        Some(format!("! signal {signal}"))
+    } else {
+        exit_code
+            .filter(|code| *code != 0)
+            .map(|code| format!("! exit {code}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{failure_line, write_line};
+
+    fn rendered(prefix: &str, lines: &str) -> String {
+        let mut out = Vec::new();
+        for line in lines.lines() {
+            write_line(&mut out, prefix, line);
+        }
+        String::from_utf8(out).expect("utf-8")
+    }
+
+    #[test]
+    fn a_line_keeps_its_prefix_and_its_trailing_newline_is_not_doubled() {
+        assert_eq!(rendered("> ", "one\ntwo\n"), "> one\n> two\n");
+    }
+
+    #[test]
+    fn a_blank_line_of_output_keeps_a_bare_prefix() {
+        assert_eq!(rendered("> ", "one\n\ntwo"), "> one\n>\n> two\n");
+    }
+
+    #[test]
+    fn a_call_that_worked_gets_no_status_line() {
+        assert_eq!(failure_line(Some(0), None, false, false), None);
+    }
+
+    #[test]
+    fn a_failed_call_says_how_it_failed() {
+        assert_eq!(
+            failure_line(Some(3), None, false, false).as_deref(),
+            Some("! exit 3")
+        );
+        assert_eq!(
+            failure_line(None, Some(9), false, false).as_deref(),
+            Some("! signal 9")
+        );
+        assert_eq!(
+            failure_line(Some(3), None, true, false).as_deref(),
+            Some("! timed out")
+        );
+        assert_eq!(
+            failure_line(Some(3), None, true, true).as_deref(),
+            Some("! interrupted")
+        );
+    }
+
+    #[test]
+    fn carriage_returns_do_not_reach_the_terminal() {
+        assert_eq!(rendered("> ", "one\r\ntwo\r\n"), "> one\n> two\n");
     }
 }
