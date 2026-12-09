@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
+use crate::hint;
 use crate::id::session_id;
 use crate::sink::{Mode, StreamSink};
 
@@ -39,7 +40,13 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     } else {
         Mode::Human { quiet }
     };
-    let sink = Arc::new(StreamSink::new(mode));
+    let context = hint::Context {
+        provider: prepared.config.model.provider.clone(),
+        api: prepared.config.endpoint.api.clone(),
+        base_url: prepared.config.endpoint.base_url.clone(),
+        api_key_env: prepared.config.endpoint.api_key_env.clone(),
+    };
+    let sink = Arc::new(StreamSink::new(mode, context));
     let emitter = Emitter::new(sink.clone());
     let settings = SessionSettings {
         session_id: session_id().into(),

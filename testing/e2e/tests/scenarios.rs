@@ -25,3 +25,8 @@ fn a_failing_endpoint_is_retried_and_the_run_still_finishes() {
 fn ctrl_c_interrupts_the_turn_and_exits_three() {
     common::run("interrupt");
 }
+
+#[test]
+fn a_status_failure_names_the_url_and_the_config_key() {
+    common::run("wrong-path");
+}

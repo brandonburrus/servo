@@ -1,0 +1,16 @@
+# A 404 is almost always the URL, so the failure names the URL it asked for and
+# the hint names the config key that decides it. A model failure must not leave
+# the person with a bare status.
+reply:
+  - status: 404
+actions:
+  - run: ["run", "say hello"]
+expect:
+  requests: 1
+  processes:
+    - exit: 1
+      stderr_contains:
+        - "error: http 404: "
+        - "/v1/chat/completions"
+        - "hint:"
+        - "base_url"

@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use servo_core::EventSink;
 use servo_protocol::{Event, EventPayload, TurnReason};
 
+use crate::hint;
+
 /// What the sink does with each event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -23,14 +25,17 @@ pub(crate) enum Mode {
 #[derive(Debug)]
 pub(crate) struct StreamSink {
     mode: Mode,
+    /// What a model failure's hint is written against.
+    context: hint::Context,
     /// Set once a problem has been shown, so the caller does not repeat it.
     told: AtomicBool,
 }
 
 impl StreamSink {
-    pub(crate) fn new(mode: Mode) -> Self {
+    pub(crate) fn new(mode: Mode, context: hint::Context) -> Self {
         Self {
             mode,
+            context,
             told: AtomicBool::new(false),
         }
     }
@@ -48,6 +53,11 @@ impl EventSink for StreamSink {
                 if let Ok(line) = serde_json::to_string(&event) {
                     let mut stdout = std::io::stdout().lock();
                     let _ = writeln!(stdout, "{line}");
+                }
+                // The log goes to stdout; a failure still deserves to be said
+                // once, in words, on stderr.
+                if let EventPayload::ModelError { .. } = &event.payload {
+                    self.human(&event, false);
                 }
             }
             Mode::Human { quiet } => self.human(&event, quiet),
@@ -115,9 +125,17 @@ impl StreamSink {
                     );
                 }
             }
-            EventPayload::ModelError { message, .. } => {
+            EventPayload::ModelError {
+                error_kind,
+                status,
+                message,
+                ..
+            } => {
                 self.told.store(true, Ordering::Relaxed);
                 let _ = writeln!(stderr, "error: {message}");
+                if let Some(hint) = hint::model_error(error_kind.as_str(), *status, &self.context) {
+                    let _ = writeln!(stderr, "  hint: {hint}");
+                }
             }
             EventPayload::Warning { message, .. } => {
                 let _ = writeln!(stderr, "warning: {message}");

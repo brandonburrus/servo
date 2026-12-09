@@ -8,6 +8,7 @@
 
 mod app;
 mod args;
+mod hint;
 mod id;
 mod inspect;
 mod run;

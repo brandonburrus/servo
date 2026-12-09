@@ -284,6 +284,7 @@ pub trait Provider: Send + Sync {
 ```
 
 - `encode` must be deterministic. Structs serialize in field order and `HashMap` is forbidden in wire types, so the stored hash can be checked by re-encoding.
+- **A failure names what it was talking to.** A non-2xx answer records the URL it earned alongside the excerpt of the body, because a status alone does not say whether the host, the path, or the model was wrong — and a 404 is almost always the path. A transport failure keeps the client's own message, which already carries the URL.
 - **Headers are transport, not encoded content.** The encoder sets `authorization`, `content-type`, and `accept`, and an endpoint may add more from `providers.<name>.headers`; none of them enter `encode`'s bytes, so the stored body hash stays verifiable and a header can never change what the transcript records. Names and values are checked when the provider is built at startup, so a malformed one fails there instead of on the first request.
 - **Retry** (core, wrapping `send`):
   - Retries on connect/timeout errors and HTTP 408, 409, 429, 5xx, and 529.
@@ -533,6 +534,8 @@ Arguments are parsed with `lexopt`, a single-dependency iterator with no derive 
 help text and the error messages are written out here rather than generated, because both are
 product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable
 from M0. All errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
+
+A model failure is the one error that is not a usage error: it exits 1, and the `error:` line is the `model.error` message. When the failure points at a key the person can change, one `hint:` line follows it naming that key — the auth variable for a 401 or 403, `base_url` for a 404 or 405 and for a connect failure, the model for a rejected body. A failure that says nothing about the configuration gets no hint rather than a wrong one. `--events jsonl` still writes the log to stdout, and the `error:` and `hint:` lines still go to stderr.
 
 Help discloses progressively, because it is context a model reads and pays for. `servo --help`
 (and `servo help`, and `-h`) is the index only: a usage line, the command list, and the pointer to

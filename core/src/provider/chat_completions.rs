@@ -170,9 +170,10 @@ impl Provider for ChatCompletions {
         cancel: CancellationToken,
     ) -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>> {
         Box::pin(async move {
+            let url = self.url();
             let request = self
                 .client
-                .post(self.url())
+                .post(&url)
                 .headers(self.headers.clone())
                 .header("authorization", format!("Bearer {}", self.api_key))
                 .header("content-type", "application/json")
@@ -193,9 +194,14 @@ impl Provider for ChatCompletions {
                 })?,
             };
             if !status.is_success() {
+                // A status alone does not say which URL earned it, and a 404 is
+                // almost always the URL. Name it here, where it is known.
                 return Err(Error::Status {
                     status: status.as_u16(),
-                    message: excerpt(&body),
+                    message: match excerpt(&body).trim() {
+                        "" => url,
+                        detail => format!("{url}: {detail}"),
+                    },
                     retry_after_ms,
                 });
             }
@@ -833,6 +839,29 @@ mod tests {
         assert!(error.is_retryable());
         assert_eq!(error.retry_after(), Some(Duration::from_secs(2)));
         assert!(error.to_string().contains("slow down!"), "{error}");
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_status_failure_names_the_url_it_earned() {
+        let (base_url, server) = serve_once(
+            "HTTP/1.1 404 Not Found\r\ncontent-length: 9\r\nconnection: close\r\n\r\nNot Found"
+                .to_owned(),
+        )
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        // The status alone does not say which URL was asked for, and a 404 is
+        // almost always the URL.
+        let shown = error.to_string();
+        assert!(shown.starts_with("http 404: "), "{shown}");
+        assert!(shown.contains("/chat/completions"), "{shown}");
+        assert!(shown.contains("Not Found"), "{shown}");
+        assert!(
+            shown.contains(&format!("{base_url}/chat/completions")),
+            "{shown}"
+        );
         server.await.expect("the server finishes");
     }
 
