@@ -3,7 +3,7 @@
 Each file here describes one behavior the suite must prove about a *real*
 `servo` process: what the model is scripted to say, what the user types, and
 what the resulting session log must contain. The Rust driver for them lives in
-`servo-testkit` (mock Chat Completions server) and `../tests/` (assertions).
+this crate: `../src/` (mock Chat Completions server) and `../tests/` (assertions).
 
 A scenario is YAML with three top-level keys:
 
@@ -20,7 +20,8 @@ expect: []
 ```
 
 Only write a scenario when the thing under test is process behavior: signals,
-kill and resume, sandboxing, the dispatcher socket, or a surface's rendering.
+kill and resume, sandboxing, the dispatcher socket, HTTP retry on the wire, or a
+surface's rendering.
 Anything expressible against an in-process fake belongs in a unit test.
 
 Scenarios land with the features they cover; the list of required coverage is in

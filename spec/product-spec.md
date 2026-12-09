@@ -32,7 +32,7 @@ Other people using servo is possible later (source-available license), but no v1
 |---|---|---|
 | M0 dogfood | The owner completes at least one real multi-file change to the servo repository entirely inside servo's terminal UI | Session log for that change exists; the change is merged |
 | Core stability under extension | After M0, zero features in M1–M3 require changes to the agent loop itself (additions to the plugin interface are allowed) | Review of each feature's change set |
-| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 400 tokens | `servo prompt` output, measured per release |
+| Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 400 tokens | `servo inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline (M0) | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
 | Eval parity (M1) | On the same 10-task subset and model, servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
@@ -77,7 +77,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 | Install and first setup | Get a working binary pointed at a model | `cargo install`, release binary, config file, API key environment variable | Eager, impatient | Unclear config errors; a missing key that fails only on the first request |
 | First value (activation) | Finish one real repository change in the terminal UI without switching tools | Terminal UI, bash tool output, session log | Testing whether minimal really works | The model flails without a capability it needed; output floods the screen |
 | Habitual use | Reach for servo first for every coding task | Resume, command index, plugins | Confident or frustrated depending on feature gaps | A missing parity feature (sandbox, AGENTS.md, subagents) sends the owner back to Claude Code |
-| Extension | Add a capability in an afternoon | Plugin interface, `servo prompt`, tests | Ownership | The plugin interface lacks a needed extension point and forces a core change |
+| Extension | Add a capability in an afternoon | Plugin interface, `servo inspect --system-prompt`, tests | Ownership | The plugin interface lacks a needed extension point and forces a core change |
 | Churn | Quietly stop using servo | Returning to Claude Code / the Copilot app | Resigned | Parity gaps not closed fast enough; eval results worse than FreeHand |
 
 - **Activation moment**: the first real repository change completed end to end inside servo's terminal UI.
@@ -126,7 +126,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Steps:
   1. Write a plugin that declares a command with a name, a description saying when to use it, and help text.
   2. Enable it in the build and configuration.
-  3. Run `servo prompt` to see the command in the index and the prompt size.
+  3. Run `servo inspect --system-prompt` to see the command in the index and the prompt size.
   4. Start a session; the model runs `<command> --help`, then uses it.
 - Error states: the name collides with another plugin's command → servo refuses to start and names both plugins; the prompt exceeds the soft budget → a warning shows the size and the largest contributors.
 - Completion signal: the model successfully uses the command in a session.
@@ -135,7 +135,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### Strip a built-in (daily driver)
 - Trigger: the owner dislikes a built-in behavior.
 - Goal: "Turn it off without forking."
-- Steps: disable the plugin in configuration; restart; `servo plugins` shows it disabled and `servo prompt` shows its commands gone.
+- Steps: disable the plugin in configuration; restart; `servo plugins` shows it disabled and `servo inspect --system-prompt` shows its commands gone.
 - Error states: disabling something the session cannot run without (the only executor, the only model provider, or the only interface in interactive mode) → servo names the missing capability and which plugins could provide it.
 - Completion signal: the behavior is gone.
 - Exit: none.
@@ -143,7 +143,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### See what the model sees (daily driver, evaluator)
 - Trigger: the model behaved strangely or a change to a plugin needs checking.
 - Goal: "Show me exactly what went to the model."
-- Steps: `/prompt` in the terminal UI or `servo prompt` shows the current system prompt and command index with sizes; the session log holds every request and response exactly as sent; traces can be exported to a tracing backend.
+- Steps: `/prompt` in the terminal UI or `servo inspect --system-prompt` shows the current system prompt and command index with sizes; the session log holds every request and response exactly as sent; traces can be exported to a tracing backend.
 - Error states: tracing endpoint unreachable → the session continues and a single warning is shown.
 - Completion signal: the owner finds the request that explains the behavior.
 - Exit: none.
@@ -182,14 +182,14 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### F2. Plugin system and command index
 - Serves: add a command with a plugin, strip a built-in.
 - Priority: P1.
-- Independent test: build servo with a sample plugin that adds a `hello` command; `servo prompt` lists it; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output. No core changes are needed to add it.
+- Independent test: build servo with a sample plugin that adds a `hello` command; `servo inspect --system-prompt` lists it; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output. No core changes are needed to add it.
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - [ ] A plugin adds a command without any change to the core.
   - [ ] Every built-in plugin, including the terminal UI, can be disabled in configuration.
   - [ ] Two plugins registering the same command name stop startup with an error naming both.
   - [ ] Only each command's name and short description appear in the prompt; its help text does not.
-  - [ ] `servo prompt` shows the full prompt, its estimated size, and each plugin's share.
+  - [ ] `servo inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.
   - [ ] Exceeding the configurable soft prompt budget shows a warning but does not block the session.
   - [ ] A plugin can block a command before it runs; the model receives the plugin's reason.
   - [ ] A plugin can start a child session and read its result.

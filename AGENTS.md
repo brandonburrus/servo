@@ -68,6 +68,12 @@ means `~/.cargo/bin` is not first on `PATH` (see README).
   `main`. If a change is not on the M0 path, say so in the PR description.
 - Update the spec in the same change as the code when behavior moves. The spec is
   the source of truth, not a historical record.
+- Resolve spec drift (spec vs code, or spec vs spec) directly and immediately when
+  you find it. If the correct resolution is unclear, stop and raise it with the
+  owner before continuing.
+- During planning, review every CLI command, API integration, and data schema
+  contract (flags, config keys, wire types, events, trait signatures) with the
+  owner before implementing it.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org):
   `type(scope)!: summary` in the imperative mood, lower-case summary, no trailing
   period. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`,

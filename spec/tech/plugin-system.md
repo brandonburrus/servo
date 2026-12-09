@@ -45,8 +45,8 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
-/// `[plugin.<id>]` table, deserializable into the plugin's own config type.
-pub struct PluginConfig { /* toml::Table */ }
+/// `plugin.<id>` object, deserializable into the plugin's own config type.
+pub struct PluginConfig { /* serde_json::Map */ }
 impl PluginConfig { pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>; }
 
 pub struct Registry { /* opaque */ }
@@ -136,7 +136,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
-**Fault isolation:** a hook gets 5s (configurable as `[plugin.<id>] hook_timeout_s`). If it returns `Err`, panics (caught with `catch_unwind` around the future via `FutureExt::catch_unwind`), or times out, that plugin's hooks are disabled for the rest of the session and a `plugin.error` event is emitted. The loop continues as if the hook returned `Continue`.
+**Fault isolation:** a hook gets 5s (configurable as `plugin.<id>.hook_timeout_s`). If it returns `Err`, panics (caught with `catch_unwind` around the future via `FutureExt::catch_unwind`), or times out, that plugin's hooks are disabled for the rest of the session and a `plugin.error` event is emitted. The loop continues as if the hook returned `Continue`.
 
 ## Other contribution traits
 
@@ -169,7 +169,7 @@ pub trait Frontend: Send + Sync {
 
 - **Prompt contributions** are rendered once per session (tech spec A5). The base prompt and the command index are core contributions with ids `core.base` and `core.index`.
 - **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, and `open_view(view)` (M2). Each frontend implements those its own way. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/prompt`, `/quit`) are registered by the TUI plugin itself.
-- **Context policy:** exactly one is active. It is chosen by `context_policy = "<id>"`, default `core.identity` in M0. Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
+- **Context policy:** exactly one is active. M0 has only `core.identity`. How a policy is selected is decided with the context management work (M1). Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
 
 ## Session API
 
@@ -205,11 +205,11 @@ pub struct ForkSpec {
 
 | Plugin id | Crate | Milestone | Contributes |
 |---|---|---|---|
-| `core.*` (not disableable) | servo-core | M0 | `openai-chat` provider, `local` executor, `core.base` + `core.index` prompt, `core.identity` context policy |
+| `core.*` (not disableable) | servo-core | M0 | `openai-chat` provider, `none` executor, `core.base` + `core.index` prompt, `core.identity` context policy |
 | `headless` (not disableable) | servo-cli | M0 | `headless` frontend |
 | `tui` | servo-tui | M0 | `tui` frontend, TUI slash commands |
 | `jobs` | servo-plugin-jobs | M0 | `job` command, `SessionEnd` hook (kills jobs) |
-| `hello` | servo-plugin-hello | M0 | `hello` command (fixture; disabled by default in release config) |
+| `hello` | servo-plugin-hello | M0 | `hello` command (fixture; release config sets `plugin.hello.disabled`) |
 | `seatbelt` | servo-plugin-seatbelt | M1 | `seatbelt` executor, escalation `ToolAfter` hook |
 | `agents-md` | servo-plugin-agents-md | M1 | Prompt contribution |
 | `skills` | servo-plugin-skills | M1 | `skill` command, per-skill index lines via a prompt contribution |

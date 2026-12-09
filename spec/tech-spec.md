@@ -40,10 +40,10 @@ These were decided without a question round to finish the design. Each one is ch
 | A1 | Background jobs are a `job` **command** from the jobs plugin. They are not a `background` field on the bash tool. | Keeps the tool schema at three fields. Jobs become disableable like every other feature, consistent with "everything is a command". | Evals show models reaching for `nohup … &` despite the index line |
 | A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. Persistent shells stay simple. | A plugin needs separated streams |
 | A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
-| A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256) by default. Full bodies are opt-in (`log.request_bodies = "full"`). | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice |
+| A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching. Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
 | A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, clap, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), ulid, sha2, fs4 (flock), axum (test mock server only) | Mainstream and maintained. Fits a static musl build. | |
-| A7 | Config is TOML at `~/.servo/config.toml`, global only in M0 | Project config can redirect commands and providers, so it needs a trust model (M1) | |
+| A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see Configuration). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | A project needs a user-only key, which calls for the M1 trust prompt |
 | A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo sessions` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
 
@@ -83,13 +83,13 @@ flowchart LR
 |---|---|---|---|---|
 | `sdk/protocol` | `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
 | `sdk/plugin-api` | `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
-| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `local` executor, retry, tracing | api, protocol |
+| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `none` executor, retry, tracing | api, protocol |
 | `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
 | `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
 | `plugins/hello` | `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
 | `cli` | `servo-cli` | FSL | `servo` binary: composition root, clap CLI, headless runner, shim-client mode | core, all plugins |
-| `testing/testkit` | `servo-testkit` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), test helpers | protocol |
-| `testing/e2e` | `servo-e2e` | FSL | Real-binary end-to-end tests and scenario files | testkit |
+| `testing/testkit` | `servo-testkit` | FSL | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, api, protocol |
+| `testing/e2e` | `servo-e2e` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
 | `evals/benchmark` | `servo-bench` | FSL | Python Harbor agent adapter and the task subset list | — |
 
 Crates use `servo-*` names internally and stay unpublished in M0. Publishing needs a prefix because `servo` belongs to Mozilla on crates.io (see Open Questions).
@@ -239,13 +239,13 @@ the user should check.
 ```
 
 - Budget:
-  - Base contribution: ≤400 tokens (checked by `servo prompt --json` in `task verify`).
-  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo prompt`, listing the top contributors.
-- `servo prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
+  - Base contribution: ≤400 tokens (checked by `servo inspect --system-prompt --json` in `task verify`).
+  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo inspect --system-prompt`, listing the top contributors.
+- `servo inspect --system-prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
 
 ### Providers
 
-The core ships one provider, `openai-chat`, for any OpenAI-compatible `/v1/chat/completions` endpoint with SSE streaming and `tools` ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait:
+The core ships one provider, `openai-chat`, for any OpenAI-compatible `/v1/chat/completions` endpoint with SSE streaming and `tools` ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
 
 ```rust
 pub trait Provider: Send + Sync {
@@ -285,30 +285,32 @@ pub trait ExecChild: Send {
 }
 ```
 
-- M0 has `local` only: `tokio::process::Command` with `process_group(0)` and `killpg` for signals.
-- `executor = "<id>"` in config selects one executor.
+- `sandbox.mode` in config names the executor. Each mode is an executor with the same id:
+  - `none` (M0, the default): no sandbox. `tokio::process::Command` with `process_group(0)` and `killpg` for signals.
+  - `seatbelt` (M1): described below.
+  - `docker` (M3): the loop stays on the host and bash runs in a container.
 - In M1 the `seatbelt` plugin wraps spawns in `sandbox-exec` with a generated profile. The policy follows Codex's workspace-write model:
   - Writes are allowed to the workspace, `$TMPDIR`, and the session directory.
-  - Reads are allowed everywhere except a deny list (`~/.ssh`, keychains, `~/.servo/config.toml`).
+  - Reads are allowed everywhere except a deny list (`~/.ssh`, keychains, `~/.servo/config.json`).
   - Network is off.
   - Unix-socket connections are allowed only to `SERVO_SOCKET`.
-- **Escalation on denial** is a `tool_after` hook. It detects sandbox denials and asks the user, through the session's approval request API, to rerun that one command with the `local` executor. In headless mode, approval follows `--approve never|always` (default `never`).
+- **Escalation on denial** is a `tool_after` hook. It detects sandbox denials and asks the user, through the session's approval request API, to rerun that one command with the `none` executor. In headless mode, approval follows `--approve never|always` (default `never`).
 
 ### Plugin system
 
 Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
-- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). They are enabled unless named in `[plugins] disabled`. Each gets a `[plugin.<id>]` config table.
+- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; `core` cannot be disabled.
 - Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
   - A hook that errors or panics disables that plugin's hooks **for the session** and emits a warning event. A hook timeout (default 5s) counts as an error.
 - **Required capabilities** are checked at startup, with errors that name the candidate plugins:
-  - at least one provider matching `provider`
-  - exactly one executor matching `executor`
-  - for bare `servo`, one frontend matching `ui`
+  - a `Provider` implementation matching the resolved provider's `api`
+  - exactly one executor matching `sandbox.mode`
+  - for bare `servo`, the `tui` frontend (disabling the `tui` plugin makes bare `servo` an error; `servo run` still works)
 
 ### Session API
 
@@ -347,7 +349,7 @@ How later features map onto the API (validation of "zero loop changes"):
 
 - **headless** (in `servo-cli`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
-  - The final assistant text goes to stdout. Progress lines go to stderr unless `--quiet`.
+  - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
   - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` cap reached (M1).
   - The task can be read from stdin with `-`.
@@ -363,11 +365,11 @@ How later features map onto the API (validation of "zero loop changes"):
 
 ```text
 ~/.servo/                         # SERVO_HOME overrides
-  config.toml
+  config.json
   history                         # TUI input history
   logs/servo.log                  # tracing log, daily rotation, 7 kept
   sessions/<ulid>/
-    meta.json                     # id, cwd, title, created_at, updated_at, model, provider,
+    meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
@@ -388,7 +390,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
 - **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and may open it read-only.
 - **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
-- **Request recipe** (`model.request`): `provider`, `encoder_version`, `model`, `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, `body_len`, and `body_blob` (present only when `log.request_bodies = "full"`). `servo inspect request <session> <seq>` re-encodes and verifies the hash.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. `servo inspect request <session> <seq>` re-encodes and verifies the hash.
 - **Response:** the raw response bytes (SSE stream or JSON body) are stored as a blob and referenced from `model.response`, alongside the parsed fields.
 
 ### Resume and recovery
@@ -407,44 +409,81 @@ Tool-call/result pairing invariant: after step 4, every assistant `tool_call` id
 
 ### Configuration
 
-```toml
-model = "gpt-5"                  # passed through to the provider
-provider = "openai-chat"
-executor = "local"
-ui = "tui"
+Config is JSON, loaded in layers. Each layer overrides the ones before it:
 
-[provider.openai-chat]
-base_url = "https://api.openai.com/v1"
-api_key_env = "OPENAI_API_KEY"   # secret read from env in M0; keychain in M1
-extra_body = {}                  # merged into every request body (e.g. reasoning params)
-pricing = { input_per_mtok = 0.0, output_per_mtok = 0.0 }   # used by cost display/evals
+| Order | Source | Notes |
+|---|---|---|
+| 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
+| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
+| 4 (highest) | CLI flags: `-m/--model` | Same syntax as `model` |
 
-[plugins]
-disabled = []                    # plugin ids
-
-[prompt]
-soft_budget_tokens = 2000
-
-[bash]
-default_timeout_s = 120
-max_timeout_s = 3600
-inline_output_bytes = 16384
-inline_output_lines = 400
-env_strip = []
-
-[log]
-request_bodies = "hashed"        # "hashed" | "full"
-
-[telemetry.otlp]                 # absent = disabled
-endpoint = "http://localhost:4317"
-include_content = false
-
-[plugin.jobs]
-max_log_bytes = 52428800
+```json
+{
+  "model": "openai/gpt-5",
+  "providers": {
+    "openai": {
+      "api": "openai-chat",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "extra_body": {},
+      "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
+    },
+    "github": {
+      "base_url": "https://models.github.ai/inference",
+      "api_key_env": "GITHUB_TOKEN"
+    }
+  },
+  "sandbox": { "mode": "none" },
+  "prompt": { "soft_budget_tokens": 2000 },
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "env_strip": []
+  },
+  "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } },
+  "plugin": {
+    "jobs": { "max_log_bytes": 52428800 },
+    "hello": { "disabled": true }
+  }
+}
 ```
 
-- Unknown top-level keys are errors. Unknown keys inside `[plugin.<id>]` are left for the plugin to validate.
-- `SERVO_CONFIG` overrides the path. CLI flags (`--model`, `--provider`) override config.
+- **Providers are named endpoints.** `providers.<name>` holds:
+  - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
+  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `openai-chat`, the only one in core.
+  - `extra_body`: merged into every request body (for example, reasoning params).
+  - `pricing`: feeds cost display and evals.
+
+  Two names can share an `api`. For example, `openai` and `github` both use `openai-chat`. servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
+- **Model resolution.** `model` is `<provider>/<model-id>` or a bare `<model-id>`:
+  - With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
+  - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
+  - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
+- **Environment overrides.**
+  - `SERVO_MODEL` overrides `model`.
+  - `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`.
+  - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file.
+- **Merge:** objects merge key by key; scalars and arrays replace.
+- `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables telemetry.
+- **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
+- **User-only keys:** a project `.servo.json` may not set:
+  - `providers.*.base_url`, `providers.*.api_key_env`, or `providers.*.api`
+  - anything under `sandbox`
+  - `plugin.*.disabled`
+  - `bash.env_strip`
+  - anything under `telemetry`
+
+  A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
+- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled.
+- **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
+
+```text
+error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+  hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```
 
 ## Interfaces
 
@@ -452,12 +491,12 @@ max_log_bytes = 52428800
 
 | Command | Behavior |
 |---|---|
-| `servo` | Start a new interactive session with the configured `ui` frontend |
-| `servo run [--events jsonl] [--no-stream] [--quiet] [--model M] <task\|->` | Headless run (see Frontends) |
+| `servo` | Start a new interactive session in the TUI |
+| `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] <task\|->` | Headless run (see Frontends) |
 | `servo resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo sessions [--all] [--json]` | List sessions for the current directory (or all of them), newest first |
-| `servo prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo plugins [--json]` | List plugins, their enabled state, and their contributions |
+| `servo inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
 | `servo cmd <name> [args…]` | Explicit shim-client form (debugging) |
 
@@ -487,7 +526,7 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling before a release |
 | `servo sessions` with 1k sessions | ≤200ms p95 | criterion bench |
 
-The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo prompt --json`, wired into `task verify`.
+The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo inspect --system-prompt --json`, wired into `task verify`.
 
 ## Failure Modes
 
@@ -517,7 +556,8 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Secrets:**
   - Provider keys come from env (M0) or the OS keychain (M1).
   - Keys are stripped from the bash env. The request log stores bodies only, never headers.
-  - `~/.servo/config.toml` must not contain keys. Config loading rejects `api_key = …` with a hint to use `api_key_env`.
+  - Config files must not contain keys. Config loading rejects an `api_key` field with a hint to use `api_key_env`.
+  - Project `.servo.json` files cannot set user-only keys (see Configuration), so a cloned repository cannot redirect the API key or telemetry, weaken the sandbox, or disable plugins.
 - **Dispatcher socket:**
   - The socket directory is 0700 and the socket is 0600. The 256-bit token is per session, compared in constant time, and lives only in the session's process env.
   - Any process the session spawns can call hosted commands. That is the design.
@@ -525,7 +565,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Plugins:**
   - Compiled-in plugins are trusted code.
   - M1 external plugins are trusted by being listed in global config.
-  - Project-level config (M1) needs the user to trust the directory once, because it can register commands and providers.
+  - Project-level config cannot define provider endpoints or change the sandbox (user-only keys). Letting it register commands or external plugins (M1) requires trusting the directory once.
 
 ## Decisions
 
@@ -547,10 +587,13 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Property tests (proptest):**
   - Any event sequence cut at any byte and then recovered yields a valid snapshot where every tool call has exactly one result.
   - `encode` is deterministic.
-- **Integration, against `servo-testkit`:**
+- **Integration, in-process against `servo-testkit`:**
+  - The scripted provider and fake executor drive real sessions with real bash in a temp workspace.
+  - Coverage: every non-human F1–F7 acceptance criterion whose behavior is not process-level.
+- **End-to-end, against the `servo-e2e` mock server:**
+  - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
   - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors.
   - Tests run the real `servo` binary with real bash.
-  - Coverage: every non-human F1–F7 acceptance criterion, including retry (scripted 429/500/disconnect) and the extensibility test (the `hello` plugin via shim).
 - **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo resume` headless with a follow-up, and asserts the history and pairing.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
 - **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
