@@ -1,0 +1,274 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{CallId, ToolDefinition};
+
+/// A piece of user content.
+///
+/// Image input is M1, but the variant exists now because the event schema
+/// already defines it: adding a case later would make old logs unreadable.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentPart {
+    Text {
+        text: String,
+    },
+    Image {
+        media_type: String,
+        /// Base64 image bytes, or a blob ref once blobs exist (F4).
+        blob: String,
+    },
+}
+
+/// A tool call the assistant made, with its arguments unparsed on purpose: a
+/// parse failure is reported back to the model instead of failing the turn.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub call_id: CallId,
+    pub name: String,
+    pub arguments_raw: String,
+}
+
+/// A message in the canonical transcript.
+///
+/// There is no system variant: the system prompt is a field of
+/// [`ModelRequest`] and never part of the message list.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum Message {
+    User {
+        content: Vec<ContentPart>,
+    },
+    Assistant {
+        content: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tool_calls: Vec<ToolCall>,
+    },
+    Tool {
+        tool_call_id: CallId,
+        content: String,
+    },
+}
+
+impl Message {
+    #[must_use]
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::User {
+            content: vec![ContentPart::Text { text: text.into() }],
+        }
+    }
+
+    #[must_use]
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self::Assistant {
+            content: text.into(),
+            tool_calls: Vec::new(),
+        }
+    }
+
+    /// The text of a message. Image parts contribute nothing, since there is no
+    /// faithful text rendering of them.
+    #[must_use]
+    pub fn text(&self) -> String {
+        match self {
+            Self::User { content } => content
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::Text { text } => Some(text.as_str()),
+                    ContentPart::Image { .. } => None,
+                })
+                .collect(),
+            Self::Assistant { content, .. } => content.clone(),
+            Self::Tool { content, .. } => content.clone(),
+        }
+    }
+}
+
+/// Token counts reported by the provider.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_tokens: Option<u64>,
+}
+
+/// Why the model stopped. Providers report reasons servo does not enumerate, so
+/// this is an open string rather than an enum that would reject them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FinishReason(String);
+
+impl FinishReason {
+    pub const STOP: &'static str = "stop";
+    pub const LENGTH: &'static str = "length";
+    pub const TOOL_CALLS: &'static str = "tool_calls";
+
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// A truncated reply ends the turn with a warning: continuation is the
+    /// model's or the user's choice.
+    #[must_use]
+    pub fn is_length(&self) -> bool {
+        self.0 == Self::LENGTH
+    }
+}
+
+/// The whole request the model answers, in servo's own shape.
+///
+/// `params` holds provider knobs (temperature, reasoning effort) and is the only
+/// open-ended field, so it stays a sorted map to keep encoding deterministic.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelRequest {
+    pub system_prompt: String,
+    pub messages: Vec<Message>,
+    pub tools: Vec<ToolDefinition>,
+    pub params: Map<String, Value>,
+}
+
+/// Bytes ready to put on the wire. The provider owns the URL, headers, and
+/// auth, so nothing about transport appears here.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WireRequest {
+    pub body: Vec<u8>,
+}
+
+impl std::fmt::Debug for WireRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WireRequest")
+            .field("body_len", &self.body.len())
+            .finish()
+    }
+}
+
+/// One piece of a model reply, streamed. A non-streaming reply yields a single
+/// `Text`, one `ToolCall` per call, then `Finish`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ModelDelta {
+    Text {
+        text: String,
+    },
+    ToolCall {
+        index: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<CallId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        arguments: Option<String>,
+    },
+    Finish {
+        finish_reason: FinishReason,
+        usage: Usage,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assistant_tool_calls_round_trip() {
+        let message = Message::Assistant {
+            content: "checking".to_owned(),
+            tool_calls: vec![ToolCall {
+                call_id: CallId::from("call_1"),
+                name: "bash".to_owned(),
+                arguments_raw: r#"{"command":"ls"}"#.to_owned(),
+            }],
+        };
+        let json = serde_json::to_value(&message).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "role": "assistant",
+                "content": "checking",
+                "tool_calls": [{
+                    "call_id": "call_1",
+                    "name": "bash",
+                    "arguments_raw": "{\"command\":\"ls\"}"
+                }]
+            })
+        );
+        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), message);
+    }
+
+    /// A text-only assistant message must not grow an empty `tool_calls` key,
+    /// because that changes the encoded bytes.
+    #[test]
+    fn assistant_without_tool_calls_omits_the_key() {
+        let json = serde_json::to_value(Message::assistant("done")).unwrap();
+        assert!(json.get("tool_calls").is_none());
+    }
+
+    #[test]
+    fn user_message_wraps_text_in_content_parts() {
+        let json = serde_json::to_value(Message::user("hi")).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "role": "user",
+                "content": [{"type": "text", "text": "hi"}]
+            })
+        );
+    }
+
+    /// Params are the only open-ended field in a request, so their order must
+    /// come from the map itself rather than insertion order.
+    #[test]
+    fn request_params_serialize_sorted() {
+        let mut params = Map::new();
+        params.insert("temperature".to_owned(), Value::from(0.2));
+        params.insert("effort".to_owned(), Value::from("high"));
+        let request = ModelRequest {
+            system_prompt: "sys".to_owned(),
+            messages: vec![Message::user("hi")],
+            tools: Vec::new(),
+            params,
+        };
+        let body = serde_json::to_string(&request).unwrap();
+        let effort = body.find("effort").unwrap();
+        let temperature = body.find("temperature").unwrap();
+        assert!(effort < temperature, "{body}");
+    }
+
+    #[test]
+    fn finish_reason_is_an_open_string() {
+        assert!(FinishReason::new(FinishReason::LENGTH).is_length());
+        assert!(!FinishReason::new(FinishReason::TOOL_CALLS).is_length());
+        assert_eq!(
+            serde_json::to_value(FinishReason::new("content_filter")).unwrap(),
+            serde_json::json!("content_filter")
+        );
+    }
+
+    #[test]
+    fn deltas_round_trip() {
+        let delta = ModelDelta::ToolCall {
+            index: 0,
+            id: Some(CallId::from("call_1")),
+            name: Some("bash".to_owned()),
+            arguments: None,
+        };
+        let json = serde_json::to_value(&delta).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "type": "tool_call",
+                "index": 0,
+                "id": "call_1",
+                "name": "bash"
+            })
+        );
+        assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
+    }
+}

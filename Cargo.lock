@@ -468,6 +468,10 @@ dependencies = [
 [[package]]
 name = "servo-protocol"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "servo-testkit"

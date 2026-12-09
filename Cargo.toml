@@ -26,10 +26,14 @@ servo-plugin-api = { path = "sdk/plugin-api" }
 servo-protocol = { path = "sdk/protocol" }
 servo-testkit = { path = "testing/testkit" }
 
-# Only the two crates below are third-party so far. Everything else the harness
+# Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/tech-spec.md).
+# `serde_json` must stay without `preserve_order`: wire objects sort their keys,
+# which is what makes `encode` byte-deterministic.
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 insta = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

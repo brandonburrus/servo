@@ -181,6 +181,8 @@ The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-d
 }
 ```
 
+`session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
+
 **Semantics**
 
 | Concern | Behavior |
