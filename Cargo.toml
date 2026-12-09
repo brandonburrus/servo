@@ -37,6 +37,10 @@ insta = "1"
 # kind of code that is right until it is not; `jiff` is the maintained clock and
 # has no dependencies of its own beyond its core crate.
 jiff = "1"
+# Argument parsing. The spec fixes the `error:`/`hint:` shape and the help text,
+# and a framework's own layout fights that; `lexopt` is a tokenizer that leaves
+# both to us. Measured: one dependency, against clap's six at its trimmest.
+lexopt = "0.3"
 # `nix` is here for one thing: `killpg` on a timed-out command's process group.
 # `unsafe_code` is forbidden, so the libc call needs a wrapper.
 nix = { version = "0.31", default-features = false }

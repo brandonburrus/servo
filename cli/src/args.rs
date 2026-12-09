@@ -1,0 +1,492 @@
+//! The command line, parsed by hand.
+//!
+//! `lexopt` only tells us which token came next; the grammar below is the
+//! product surface, so it is written out rather than generated. Every failure
+//! here is a usage error: two lines, `error:` and `hint:`, exit 2.
+
+use std::ffi::OsString;
+use std::fmt;
+
+use lexopt::prelude::*;
+
+/// What the user asked for, fully resolved.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Command {
+    /// Bare `servo`: the terminal frontend.
+    Tui,
+    Run(RunArgs),
+    Resume {
+        id: Option<String>,
+    },
+    Sessions {
+        all: bool,
+        json: bool,
+    },
+    Plugins {
+        json: bool,
+    },
+    Inspect(InspectArgs),
+    Cmd(Vec<String>),
+    Help,
+}
+
+/// `servo run`: one task, headless.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RunArgs {
+    pub task: Task,
+    /// Write every event as a JSON line to stdout instead of a summary.
+    pub events_jsonl: bool,
+    /// Accepted and remembered; the built-in provider does not stream yet.
+    pub no_stream: bool,
+    /// Suppress progress lines on stderr.
+    pub quiet: bool,
+    /// `-m/--model`, which outranks the config layers.
+    pub model: Option<String>,
+}
+
+/// Where the task text comes from.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum Task {
+    /// Nothing was given.
+    #[default]
+    Missing,
+    Text(String),
+    /// `-`: read it from stdin.
+    Stdin,
+}
+
+/// The two `inspect` forms.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum InspectArgs {
+    SystemPrompt { json: bool },
+    Request { session: String, seq: u64 },
+}
+
+/// A usage error, rendered the way every other servo error is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fail {
+    problem: String,
+    hint: String,
+}
+
+impl Fail {
+    pub(crate) fn new(problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: hint.into(),
+        }
+    }
+
+    pub(crate) fn print(&self) {
+        eprintln!("error: {}", self.problem);
+        eprintln!("  hint: {}", self.hint);
+    }
+}
+
+impl fmt::Display for Fail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.problem)
+    }
+}
+
+impl From<lexopt::Error> for Fail {
+    fn from(error: lexopt::Error) -> Self {
+        let hint = match &error {
+            lexopt::Error::UnexpectedOption(_)
+            | lexopt::Error::UnexpectedArgument(_)
+            | lexopt::Error::UnexpectedValue { .. }
+            | lexopt::Error::ParsingFailed { .. } => {
+                "run `servo --help` to see the commands and their options"
+            }
+            lexopt::Error::MissingValue { .. } => "give it a value",
+            lexopt::Error::NonUnicodeValue(_) | lexopt::Error::Custom(_) => {
+                "values have to be text"
+            }
+        };
+        Self::new(error.to_string(), hint)
+    }
+}
+
+/// Parse the arguments after `argv[0]`.
+pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Fail> {
+    let mut parser = lexopt::Parser::from_args(args);
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Tui);
+    };
+    let name = match arg {
+        Short('h') | Long("help") => return Ok(Command::Help),
+        Value(value) => value,
+        other => return Err(other.unexpected().into()),
+    };
+    let name = name
+        .into_string()
+        .map_err(|_| Fail::new("a command has to be text", "run `servo --help`"))?;
+    match name.as_str() {
+        "run" => run_args(&mut parser),
+        "resume" => resume_args(&mut parser),
+        "sessions" => sessions_args(&mut parser),
+        "plugins" => plugins_args(&mut parser),
+        "inspect" => inspect_args(&mut parser),
+        "cmd" => cmd_args(&mut parser),
+        "help" => Ok(Command::Help),
+        other => Err(Fail::new(
+            format!("`{other}` is not a command"),
+            "run `servo --help` to see the commands",
+        )),
+    }
+}
+
+fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut args = RunArgs {
+        task: Task::Missing,
+        events_jsonl: false,
+        no_stream: false,
+        quiet: false,
+        model: None,
+    };
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('q') | Long("quiet") => args.quiet = true,
+            Long("no-stream") => args.no_stream = true,
+            Long("events") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new("`--events` takes text", "the only format is `jsonl`")
+                })?;
+                if value != "jsonl" {
+                    return Err(Fail::new(
+                        format!("`--events {value}` is not a format"),
+                        "the only format is `jsonl`",
+                    ));
+                }
+                args.events_jsonl = true;
+            }
+            Short('m') | Long("model") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`--model` takes text",
+                        "use `provider/model`, or just `model`",
+                    )
+                })?;
+                args.model = Some(value);
+            }
+            Short('h') | Long("help") => return Ok(Command::Help),
+            Value(value) => {
+                if args.task != Task::Missing {
+                    return Err(Fail::new(
+                        "`run` takes one task",
+                        "quote a task with spaces, or pass `-` to read it from stdin",
+                    ));
+                }
+                let value = value.into_string().map_err(|_| {
+                    Fail::new("the task has to be text", "pass `-` to read it from stdin")
+                })?;
+                args.task = if value == "-" {
+                    Task::Stdin
+                } else {
+                    Task::Text(value)
+                };
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Run(args))
+}
+
+fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut id = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help),
+            Value(value) => {
+                if id.is_some() {
+                    return Err(Fail::new(
+                        "`resume` takes one session id",
+                        "the id is what `servo sessions` prints",
+                    ));
+                }
+                id = Some(value.into_string().map_err(|_| {
+                    Fail::new("a session id has to be text", "see `servo sessions`")
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Resume { id })
+}
+
+fn sessions_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut all = false;
+    let mut json = false;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Long("all") => all = true,
+            Long("json") => json = true,
+            Short('h') | Long("help") => return Ok(Command::Help),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Sessions { all, json })
+}
+
+fn plugins_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut json = false;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Long("json") => json = true,
+            Short('h') | Long("help") => return Ok(Command::Help),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Plugins { json })
+}
+
+fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Err(Fail::new(
+            "`inspect` needs a subject",
+            "the subjects are `--system-prompt` and `request`",
+        ));
+    };
+    match arg {
+        Long("system-prompt") => {
+            let mut json = false;
+            while let Some(arg) = parser.next()? {
+                match arg {
+                    Long("json") => json = true,
+                    Short('h') | Long("help") => return Ok(Command::Help),
+                    other => return Err(other.unexpected().into()),
+                }
+            }
+            Ok(Command::Inspect(InspectArgs::SystemPrompt { json }))
+        }
+        Value(value) => {
+            let subject = value
+                .into_string()
+                .map_err(|_| Fail::new("an inspect subject has to be text", "try `request`"))?;
+            if subject != "request" {
+                return Err(Fail::new(
+                    format!("`inspect {subject}` is not a subject"),
+                    "the subjects are `--system-prompt` and `request`",
+                ));
+            }
+            let mut positionals = Vec::new();
+            while let Some(arg) = parser.next()? {
+                match arg {
+                    Value(value) => positionals.push(value.into_string().map_err(|_| {
+                        Fail::new("arguments have to be text", "see `servo --help`")
+                    })?),
+                    Short('h') | Long("help") => return Ok(Command::Help),
+                    other => return Err(other.unexpected().into()),
+                }
+            }
+            let [session, seq] = <[String; 2]>::try_from(positionals).map_err(|_| {
+                Fail::new(
+                    "`inspect request` takes a session and a seq",
+                    "both come from `servo sessions --json`",
+                )
+            })?;
+            let seq = seq.parse().map_err(|_| {
+                Fail::new(
+                    format!("`{seq}` is not an event number"),
+                    "it is the `seq` of a `model.request` event",
+                )
+            })?;
+            Ok(Command::Inspect(InspectArgs::Request { session, seq }))
+        }
+        other => Err(other.unexpected().into()),
+    }
+}
+
+fn cmd_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let mut args = Vec::new();
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Value(value) => args.push(
+                value
+                    .into_string()
+                    .map_err(|_| Fail::new("arguments have to be text", "see `servo --help`"))?,
+            ),
+            Short('h') | Long("help") => return Ok(Command::Help),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    if args.is_empty() {
+        return Err(Fail::new(
+            "`cmd` needs a command name",
+            "it runs an installed command as the model would",
+        ));
+    }
+    Ok(Command::Cmd(args))
+}
+
+/// The help text, written rather than generated.
+pub(crate) fn help() -> &'static str {
+    "\
+servo — a small coding agent with one tool
+
+Usage: servo [command] [options]
+
+Commands:
+  (none)                              Start an interactive session in the terminal
+  run <task|->                        Run one task headlessly and exit
+  resume [id]                         Resume a session (default: the latest here)
+  sessions [--all] [--json]           List sessions, newest first
+  plugins [--json]                    List plugins, their state, and contributions
+  inspect --system-prompt [--json]    Show the rendered prompt, tool schema, and sizes
+  inspect request <session> <seq>     Re-encode a request and verify its hash
+  cmd <name> [args…]                  Run a command the way the model would
+  help                                Show this text
+
+Run options:
+  --events jsonl      Write every event to stdout as JSON lines
+  --no-stream         Ask for the whole reply instead of a stream
+  -q, --quiet         Suppress progress lines on stderr
+  -m, --model <spec>  Use `provider/model`, or `model` on the default provider
+
+`servo run` prints the final answer on stdout, progress on stderr, and exits 0
+when the turn completed, 1 on a model or tool failure, 2 on a usage or config
+problem, and 3 when interrupted.
+"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_args(args: &[&str]) -> Result<Command, Fail> {
+        parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn no_arguments_is_the_interactive_session() {
+        assert_eq!(parse_args(&[]).unwrap(), Command::Tui);
+    }
+
+    #[test]
+    fn run_takes_a_task_and_its_flags_in_any_order() {
+        let command = parse_args(&[
+            "run",
+            "--events",
+            "jsonl",
+            "-m",
+            "local/llama",
+            "-q",
+            "do it",
+        ])
+        .unwrap();
+        assert_eq!(
+            command,
+            Command::Run(RunArgs {
+                task: Task::Text("do it".to_owned()),
+                events_jsonl: true,
+                no_stream: false,
+                quiet: true,
+                model: Some("local/llama".to_owned()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_dash_reads_the_task_from_stdin() {
+        let command = parse_args(&["run", "-"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert_eq!(args.task, Task::Stdin);
+    }
+
+    #[test]
+    fn a_task_with_spaces_survives_as_one_argument() {
+        let command = parse_args(&["run", "fix the tests"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert_eq!(args.task, Task::Text("fix the tests".to_owned()));
+    }
+
+    #[test]
+    fn a_second_task_is_a_usage_error() {
+        let error = parse_args(&["run", "one", "two"]).unwrap_err();
+        assert!(error.problem.contains("one task"), "{}", error.problem);
+    }
+
+    #[test]
+    fn only_jsonl_is_an_events_format() {
+        let error = parse_args(&["run", "--events", "xml", "x"]).unwrap_err();
+        assert!(error.problem.contains("not a format"), "{}", error.problem);
+        assert_eq!(error.hint, "the only format is `jsonl`");
+    }
+
+    #[test]
+    fn an_unknown_command_points_at_the_help() {
+        let error = parse_args(&["serve"]).unwrap_err();
+        assert!(error.problem.contains("not a command"), "{}", error.problem);
+        assert!(error.hint.contains("--help"));
+    }
+
+    #[test]
+    fn an_unknown_flag_is_a_usage_error_with_the_two_line_hint() {
+        let error = parse_args(&["run", "--bogus", "x"]).unwrap_err();
+        assert!(error.problem.contains("--bogus"), "{}", error.problem);
+        assert!(error.hint.contains("--help"));
+    }
+
+    #[test]
+    fn inspect_wants_a_subject() {
+        let error = parse_args(&["inspect"]).unwrap_err();
+        assert!(
+            error.problem.contains("needs a subject"),
+            "{}",
+            error.problem
+        );
+        assert_eq!(
+            parse_args(&["inspect", "--system-prompt", "--json"]).unwrap(),
+            Command::Inspect(InspectArgs::SystemPrompt { json: true })
+        );
+    }
+
+    #[test]
+    fn inspect_request_needs_a_session_and_a_number() {
+        assert_eq!(
+            parse_args(&["inspect", "request", "01ABC", "7"]).unwrap(),
+            Command::Inspect(InspectArgs::Request {
+                session: "01ABC".to_owned(),
+                seq: 7
+            })
+        );
+        let error = parse_args(&["inspect", "request", "01ABC"]).unwrap_err();
+        assert!(
+            error.problem.contains("takes a session"),
+            "{}",
+            error.problem
+        );
+        let error = parse_args(&["inspect", "request", "01ABC", "seven"]).unwrap_err();
+        assert!(
+            error.problem.contains("not an event number"),
+            "{}",
+            error.problem
+        );
+    }
+
+    #[test]
+    fn sessions_and_plugins_take_their_flags() {
+        assert_eq!(
+            parse_args(&["sessions", "--all", "--json"]).unwrap(),
+            Command::Sessions {
+                all: true,
+                json: true
+            }
+        );
+        assert_eq!(
+            parse_args(&["plugins", "--json"]).unwrap(),
+            Command::Plugins { json: true }
+        );
+    }
+
+    #[test]
+    fn help_is_reachable_bare_and_after_a_command() {
+        assert_eq!(parse_args(&["--help"]).unwrap(), Command::Help);
+        assert_eq!(parse_args(&["help"]).unwrap(), Command::Help);
+        assert_eq!(parse_args(&["run", "--help"]).unwrap(), Command::Help);
+    }
+}

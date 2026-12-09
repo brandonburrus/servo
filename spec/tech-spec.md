@@ -531,6 +531,11 @@ help text and the error messages are written out here rather than generated, bec
 product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable
 from M0. All errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
 
+A command whose surface is not in the build yet — the session store for `resume`, `sessions`, and
+`inspect request`, the registry for `plugins`, the command runtime for `cmd`, the terminal for a
+bare `servo` — parses and then exits 2 with a hint naming what does work today. A missing feature
+and a typo must not look alike.
+
 ### Internal protocols
 
 The specs live in [tech/protocols.md](tech/protocols.md):
