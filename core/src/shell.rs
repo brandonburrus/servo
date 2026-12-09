@@ -12,7 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -51,6 +51,11 @@ pub struct ShellSettings {
     pub inline_output_bytes: usize,
     /// Output lines returned inline before truncation.
     pub inline_output_lines: usize,
+    /// Where the full output of a truncated or binary result is saved.
+    ///
+    /// `None` means nothing is saved, so a result can only name what it left
+    /// out. A session sets this to its own `outputs/` directory.
+    pub outputs_dir: Option<PathBuf>,
     /// Variables removed from every command's environment.
     pub strip: Vec<String>,
     /// Variables added on top of the caller's environment.
@@ -70,6 +75,7 @@ impl ShellSettings {
             max_timeout_s: bash.max_timeout_s,
             inline_output_bytes: bash.inline_output_bytes,
             inline_output_lines: bash.inline_output_lines,
+            outputs_dir: None,
             strip: bash.env_strip,
             extra_env: Vec::new(),
             grace: DEFAULT_GRACE,
@@ -94,6 +100,9 @@ impl ShellSettings {
 /// One `bash` call, as the model wrote it and as the loop has defaulted it.
 #[derive(Clone, Copy, Debug)]
 pub struct ShellCall<'a> {
+    /// The call's id. It names the file the full output is saved to, and
+    /// nothing else.
+    pub call_id: &'a str,
     /// The command text, handed to `bash -c`.
     pub command: &'a str,
     /// Where to run it. `None` is the workspace root.
@@ -122,10 +131,19 @@ pub struct Outcome {
     pub duration: Duration,
     /// The directory the command actually ran in.
     pub cwd: PathBuf,
-    /// The output, decoded and truncated to the inline limits.
+    /// The output, decoded and cut to the inline limits.
     pub output: String,
     /// Set when `output` is a shortened view of what the command wrote.
     pub truncation: Option<Truncation>,
+    /// Where the full output was saved, when anything was left out of `output`.
+    pub output_path: Option<PathBuf>,
+    /// Bytes the command wrote, before the inline limits applied.
+    pub output_bytes: u64,
+    /// Lines the command wrote, before the inline limits applied.
+    pub output_lines: u64,
+    /// The output was mostly NUL or invalid bytes, so `output` describes it
+    /// instead of showing it.
+    pub binary: bool,
 }
 
 impl Outcome {
@@ -313,19 +331,58 @@ impl Shell {
         drain(output.as_mut(), &mut raw).await;
         let duration = started.elapsed();
 
-        let (text, truncation) = render(
+        let view = view(
             &raw,
             self.settings.inline_output_bytes,
             self.settings.inline_output_lines,
         );
+        let output_path = if view.left_something_out() {
+            self.save(call.call_id, &raw).await
+        } else {
+            None
+        };
         Ok(Outcome {
             status,
             stopped,
             duration,
             cwd,
-            output: text,
-            truncation,
+            output: view.text(output_path.as_deref()),
+            truncation: view.truncation,
+            output_path,
+            output_bytes: view.bytes,
+            output_lines: view.lines,
+            binary: view.binary,
         })
+    }
+
+    /// Save the whole output under `outputs/<call_id>.txt` so the model can read
+    /// what the inline limits left out.
+    ///
+    /// The call id comes from the model, so it is reduced to characters a file
+    /// name can hold before it is used as one: a call id like `../../meta.json`
+    /// names a file inside the directory, never a path outside it. A failed
+    /// write is not a failed call; the result then simply names nothing.
+    async fn save(&self, call_id: &str, raw: &[u8]) -> Option<PathBuf> {
+        let dir = self.settings.outputs_dir.as_ref()?;
+        let name: String = call_id
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = if name.is_empty() {
+            "call".to_owned()
+        } else {
+            name
+        };
+        tokio::fs::create_dir_all(dir).await.ok()?;
+        let path = dir.join(format!("{name}.txt"));
+        tokio::fs::write(&path, raw).await.ok()?;
+        Some(path)
     }
 
     /// Stop a command that outlived its budget or its turn, and reap it.
@@ -437,30 +494,99 @@ pub fn command_env(
     env.into_iter().collect()
 }
 
-/// Turn the raw bytes into the text the model reads.
+/// A command's output once it has been classified and cut to the inline limits.
 ///
-/// Output that is more than 1% NULs or invalid bytes is reported by size instead of
-/// being pasted in, so a binary file cannot eat the context window.
-fn render(raw: &[u8], max_bytes: usize, max_lines: usize) -> (String, Option<Truncation>) {
+/// The marker line is written last, by [`View::text`], because it names the file
+/// the full output went to and that is only known after the save.
+struct View {
+    /// The bytes were mostly NUL or invalid UTF-8, so they are described rather
+    /// than shown.
+    binary: bool,
+    /// Lines dropped from the middle, when the output was cut.
+    truncation: Option<Truncation>,
+    /// The text before the marker.
+    head: String,
+    /// The text after the marker.
+    tail: String,
+    /// Bytes the command wrote.
+    bytes: u64,
+    /// Lines the command wrote.
+    lines: u64,
+}
+
+impl View {
+    /// Whether the model is seeing less than the command wrote.
+    fn left_something_out(&self) -> bool {
+        self.binary || self.truncation.is_some()
+    }
+
+    /// The text the model reads, naming `spill` when the full output was saved.
+    fn text(&self, spill: Option<&Path>) -> String {
+        let saved = match spill {
+            Some(path) => format!("; full output: {}", path.display()),
+            None => String::new(),
+        };
+        if self.binary {
+            return format!("[binary output, {} bytes{saved}]", self.bytes);
+        }
+        let Some(dropped) = self.truncation else {
+            return self.head.clone();
+        };
+        let mut out = self.head.clone();
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        let _ = writeln!(
+            out,
+            "[… {} lines / {} bytes omitted{saved}]",
+            dropped.omitted_lines, dropped.omitted_bytes
+        );
+        out.push_str(&self.tail);
+        out
+    }
+}
+
+/// Classify the raw bytes and cut them to the inline limits.
+///
+/// Output that is more than 1% NULs or invalid bytes is classed as binary and
+/// reported by size, so a binary file cannot eat the context window.
+fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
     let text = String::from_utf8_lossy(raw);
     let junk = text
         .chars()
         .filter(|character| *character == '\0' || *character == char::REPLACEMENT_CHARACTER)
         .count();
+    let lines = text.split_inclusive('\n').count() as u64;
     if junk * 100 > text.chars().count() {
-        return (format!("[binary output, {} bytes]", raw.len()), None);
+        return View {
+            binary: true,
+            truncation: None,
+            head: String::new(),
+            tail: String::new(),
+            bytes: raw.len() as u64,
+            lines,
+        };
     }
-    truncate(&text, max_bytes, max_lines)
+    let (head, tail, truncation) = cut(&text, max_bytes, max_lines);
+    View {
+        binary: false,
+        truncation,
+        head,
+        tail,
+        bytes: raw.len() as u64,
+        lines,
+    }
 }
 
 /// Shorten output to the inline limits, keeping both ends.
 ///
 /// The budget goes 40% to the beginning and 60% to the end: a command's own name and
 /// arguments are at the top, and what went wrong is almost always at the bottom.
-fn truncate(text: &str, max_bytes: usize, max_lines: usize) -> (String, Option<Truncation>) {
+/// The two halves come back apart so the marker can be written between them.
+fn cut(text: &str, max_bytes: usize, max_lines: usize) -> (String, String, Option<Truncation>) {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     if lines.len() <= max_lines && text.len() <= max_bytes {
-        return (text.to_owned(), None);
+        return (text.to_owned(), String::new(), None);
     }
 
     let head_lines = max_lines * 2 / 5;
@@ -494,19 +620,11 @@ fn truncate(text: &str, max_bytes: usize, max_lines: usize) -> (String, Option<T
         omitted_lines: lines.len().saturating_sub(kept_head + kept_tail),
         omitted_bytes: text.len().saturating_sub(head.len() + tail_len),
     };
-    let mut out = head;
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    let _ = writeln!(
-        out,
-        "[… {} lines / {} bytes omitted]",
-        truncation.omitted_lines, truncation.omitted_bytes
-    );
+    let mut out_tail = String::new();
     for line in tail {
-        out.push_str(line);
+        out_tail.push_str(line);
     }
-    (out, Some(truncation))
+    (head, out_tail, Some(truncation))
 }
 
 #[cfg(test)]
@@ -531,6 +649,7 @@ mod tests {
 
     fn call(command: &str, timeout_s: u64) -> ShellCall<'_> {
         ShellCall {
+            call_id: "call_test",
             command,
             dir: None,
             timeout_s: Some(timeout_s),
@@ -561,36 +680,63 @@ mod tests {
 
     #[test]
     fn output_within_the_limits_is_untouched() {
-        let (text, truncation) = truncate("one\ntwo\n", 1024, 400);
-        assert_eq!(text, "one\ntwo\n");
-        assert_eq!(truncation, None);
+        let view = view(b"one\ntwo\n", 1024, 400);
+        assert_eq!(view.text(None), "one\ntwo\n");
+        assert_eq!(view.truncation, None);
+        assert!(!view.left_something_out());
     }
 
     #[test]
     fn long_output_keeps_the_head_and_the_tail() {
         let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
-        let (kept, truncation) = truncate(&text, 16384, 400);
-        let truncation = truncation.expect("1000 lines are over the 400 line limit");
+        let view = view(text.as_bytes(), 16384, 400);
+        let truncation = view
+            .truncation
+            .expect("1000 lines are over the 400 line limit");
         assert!(truncation.omitted_lines > 0);
         assert!(truncation.omitted_bytes > 0);
+        assert_eq!(view.lines, 1000);
+        let kept = view.text(None);
         assert!(kept.starts_with("line 0\n"), "the start is kept");
         assert!(kept.ends_with("line 999\n"), "the end is kept");
         assert!(kept.contains("lines /"), "the gap is marked");
+        assert!(!kept.contains("full output"), "nothing was saved to name");
+    }
+
+    #[test]
+    fn a_saved_output_is_named_in_the_marker() {
+        let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
+        let view = view(text.as_bytes(), 16384, 400);
+        let kept = view.text(Some(Path::new("/tmp/outputs/call_1.txt")));
+        assert!(
+            kept.contains("omitted; full output: /tmp/outputs/call_1.txt]"),
+            "{kept}"
+        );
     }
 
     #[test]
     fn one_enormous_line_is_cut_by_bytes() {
         let text = "x".repeat(64 * 1024);
-        let (kept, truncation) = truncate(&text, 16384, 400);
-        assert!(truncation.is_some());
-        assert!(kept.len() < text.len());
+        let view = view(text.as_bytes(), 16384, 400);
+        assert!(view.truncation.is_some());
+        assert!(view.text(None).len() < text.len());
     }
 
     #[test]
     fn binary_output_is_reported_by_size() {
-        let (text, truncation) = render(&[0u8; 64], 16384, 400);
-        assert_eq!(text, "[binary output, 64 bytes]");
-        assert_eq!(truncation, None);
+        let view = view(&[0u8; 64], 16384, 400);
+        assert!(view.binary);
+        assert_eq!(view.text(None), "[binary output, 64 bytes]");
+        assert_eq!(view.truncation, None);
+    }
+
+    #[test]
+    fn binary_output_names_the_saved_file() {
+        let view = view(&[0u8; 64], 16384, 400);
+        assert_eq!(
+            view.text(Some(Path::new("/tmp/outputs/call_1.txt"))),
+            "[binary output, 64 bytes; full output: /tmp/outputs/call_1.txt]"
+        );
     }
 
     #[test]
@@ -639,6 +785,7 @@ mod tests {
         let error = shell(&root)
             .run(
                 ShellCall {
+                    call_id: "call_missing",
                     command: "exit 7",
                     dir: Some("definitely/not/here"),
                     timeout_s: None,
@@ -660,6 +807,7 @@ mod tests {
         let outcome = shell
             .run(
                 ShellCall {
+                    call_id: "call_home",
                     command: "pwd",
                     dir: Some("~"),
                     timeout_s: Some(30),
@@ -732,6 +880,120 @@ mod tests {
             .expect("a cancelled command still reports");
         assert_eq!(outcome.stopped, Some(Stop::Cancelled));
         assert!(outcome.duration < Duration::from_secs(20));
+    }
+
+    /// A shell that saves whatever it leaves out into `outputs`.
+    fn saving_shell(root: &Path, outputs: &Path) -> Shell {
+        let mut settings = ShellSettings::new(root);
+        settings.outputs_dir = Some(outputs.to_owned());
+        settings.inline_output_lines = 20;
+        Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new())
+    }
+
+    /// A directory inside the temp dir, unique to this test process.
+    fn scratch(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("servo-outputs-{name}-{}", std::process::id()))
+    }
+
+    #[tokio::test]
+    async fn a_long_command_saves_the_whole_output() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("long");
+        let outcome = saving_shell(&root, &outputs)
+            .run(
+                call("for i in $(seq 1 100); do echo line $i; done", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a long output still runs");
+        let path = outcome
+            .output_path
+            .clone()
+            .expect("100 lines are over the 20 line limit");
+        assert_eq!(path, outputs.join("call_test.txt"));
+        let saved = std::fs::read_to_string(&path).expect("the whole output is on disk");
+        assert!(saved.contains("line 1\n") && saved.contains("line 100\n"));
+        assert_eq!(outcome.output_lines, 100);
+        assert!(
+            outcome
+                .output
+                .contains(&format!("full output: {}", path.display())),
+            "{}",
+            outcome.output
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn a_short_command_saves_nothing() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("short");
+        let outcome = saving_shell(&root, &outputs)
+            .run(call("echo hi", 30), &CancellationToken::new())
+            .await
+            .expect("a short output runs");
+        assert_eq!(outcome.output_path, None);
+        assert_eq!(outcome.output, "hi\n");
+        assert_eq!(outcome.output_bytes, 3);
+        assert_eq!(outcome.output_lines, 1);
+        assert!(!outputs.exists(), "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn a_binary_output_is_saved_and_named() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("binary");
+        let outcome = saving_shell(&root, &outputs)
+            .run(call("head -c 64 /dev/zero", 30), &CancellationToken::new())
+            .await
+            .expect("a binary output runs");
+        assert!(outcome.binary);
+        let path = outcome.output_path.clone().expect("the bytes are saved");
+        assert_eq!(
+            std::fs::read(&path).expect("the bytes are on disk"),
+            [0u8; 64]
+        );
+        assert!(
+            outcome.output.contains(&format!(
+                "[binary output, 64 bytes; full output: {}",
+                path.display()
+            )),
+            "{}",
+            outcome.output
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn a_call_id_cannot_name_a_file_outside_the_outputs_directory() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("escape");
+        let mut settings = ShellSettings::new(&root);
+        settings.outputs_dir = Some(outputs.clone());
+        // One byte inline, so any output at all is saved.
+        settings.inline_output_bytes = 1;
+        settings.inline_output_lines = 1;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(
+                ShellCall {
+                    call_id: "../../escaped",
+                    command: "echo hi",
+                    dir: None,
+                    timeout_s: Some(30),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the call runs");
+        let path = outcome.output_path.expect("the output was saved");
+        assert_eq!(path, outputs.join("______escaped.txt"));
+        assert_eq!(
+            path.parent(),
+            Some(outputs.as_path()),
+            "the file stayed inside the directory it was named for"
+        );
+        std::fs::remove_dir_all(&outputs).ok();
     }
 
     #[tokio::test]

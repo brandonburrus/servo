@@ -525,6 +525,7 @@ impl Session {
             .shell
             .run(
                 ShellCall {
+                    call_id: call.call_id.as_str(),
                     command: &args.command,
                     dir: args.dir.as_deref(),
                     timeout_s: args.timeout,
@@ -583,10 +584,13 @@ impl Session {
             cwd: Some(outcome.cwd.display().to_string()),
             duration_ms,
             output_inline: outcome.output.clone(),
-            output_path: None,
-            output_bytes: outcome.output.len() as u64,
-            output_lines: outcome.output.lines().count() as u64,
-            binary: false,
+            output_path: outcome
+                .output_path
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            output_bytes: outcome.output_bytes,
+            output_lines: outcome.output_lines,
+            binary: outcome.binary,
         };
         (payload, content)
     }
