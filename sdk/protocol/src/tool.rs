@@ -1,10 +1,12 @@
+use std::path::{Path, PathBuf};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// The one name the model can call. See ADR-0001.
 pub const BASH_TOOL_NAME: &str = "bash";
 
-/// The default `timeout_s`, also stated in the tool description.
+/// The default `timeout`, in seconds, also stated in the tool description.
 pub const DEFAULT_TIMEOUT_S: u64 = 120;
 
 /// A tool offered to the model, in the shape the Chat Completions wire uses.
@@ -38,16 +40,22 @@ seeing the command, so it has to stand alone. Keep simple commands short (about 
 that are hard to read at a glance, for example find . -name \"*.tmp\" -delete -> \"Find and delete temporary \
 files recursively\".";
 
+/// The `dir` parameter's guidance, kept apart so the schema and the test that
+/// pins it read the same text.
+const DIR_PARAM: &str = "Directory to run the command in. A path starting with / is absolute; anything \
+else is relative to the session cwd. No ~ expansion. It must exist and be a directory, or the command is \
+not run.";
+
 /// How the tool works. The system prompt states none of this: the tool definition
 /// is what the model reads when it decides how to call it.
 #[must_use]
 pub fn bash_tool_description() -> &'static str {
     "Run a bash command and return its combined stdout and stderr, then the exit code.\n\n\
 Each call is a fresh `bash -c` at the session cwd: nothing persists between calls, so chain dependent steps \
-with `&&`. Commands run as the user who started servo. The process group is killed after `timeout_s` seconds. \
-Output over the inline limit is truncated in the middle and the full text is saved to a file whose path the \
-truncation marker names; read that file with bash. A long job survives the call if you detach it: \
-`nohup CMD > LOG 2>&1 &`, then read LOG."
+with `&&`. Pass `dir` to run somewhere else. Commands run as the user who started servo. The process group is \
+killed after `timeout` seconds. Output over the inline limit is truncated in the middle and the full text is \
+saved to a file whose path the truncation marker names; read that file with bash. A long job survives the call \
+if you detach it: `nohup CMD > LOG 2>&1 &`, then read LOG."
 }
 
 /// The only tool the model sees (`spec/tech-spec.md`, "Bash tool").
@@ -75,7 +83,11 @@ pub fn bash_tool_schema() -> ToolDefinition {
                         "type": "string",
                         "description": DESCRIPTION_PARAM
                     },
-                    "timeout_s": {
+                    "dir": {
+                        "type": "string",
+                        "description": DIR_PARAM
+                    },
+                    "timeout": {
                         "type": "integer",
                         "description": format!("Seconds before the command is killed. Default {DEFAULT_TIMEOUT_S}.")
                     }
@@ -83,6 +95,21 @@ pub fn bash_tool_schema() -> ToolDefinition {
                 "required": ["command", "description"]
             }),
         },
+    }
+}
+
+/// Resolve a bash call's `dir` argument against the session cwd.
+///
+/// The rule is stated once so the shell manager, the tests and the docs cannot
+/// drift apart: a `dir` that starts with `/` is absolute, anything else is
+/// appended to `cwd`, and a leading `~` is a literal directory name rather than
+/// the home directory.
+#[must_use]
+pub fn resolve_dir(cwd: &Path, dir: Option<&str>) -> PathBuf {
+    match dir {
+        None => cwd.to_path_buf(),
+        Some(dir) if dir.starts_with('/') => PathBuf::from(dir),
+        Some(dir) => cwd.join(dir),
     }
 }
 
@@ -119,7 +146,11 @@ mod tests {
                             "type": "string",
                             "description": DESCRIPTION_PARAM
                         },
-                        "timeout_s": {
+                        "dir": {
+                            "type": "string",
+                            "description": DIR_PARAM
+                        },
+                        "timeout": {
                             "type": "integer",
                             "description": "Seconds before the command is killed. Default 120."
                         }
@@ -129,6 +160,57 @@ mod tests {
             }
         });
         assert_eq!(serde_json::to_value(bash_tool_schema()).unwrap(), expected);
+    }
+
+    #[test]
+    fn dir_is_optional_and_timeout_is_in_seconds() {
+        let schema = serde_json::to_value(bash_tool_schema()).unwrap();
+        let parameters = &schema["function"]["parameters"];
+        assert_eq!(parameters["properties"]["dir"]["type"], "string");
+        assert_eq!(parameters["properties"]["timeout"]["type"], "integer");
+        assert!(
+            parameters["properties"]["timeout_s"].is_null(),
+            "the argument is `timeout`; the unit lives in its description"
+        );
+        assert!(
+            !parameters["required"]
+                .as_array()
+                .expect("required is an array")
+                .iter()
+                .any(|name| name == "dir"),
+            "dir is optional"
+        );
+    }
+
+    #[test]
+    fn a_dir_that_starts_with_a_slash_is_absolute() {
+        let cwd = Path::new("/work/repo");
+        assert_eq!(resolve_dir(cwd, None), PathBuf::from("/work/repo"));
+        assert_eq!(resolve_dir(cwd, Some("/tmp/x")), PathBuf::from("/tmp/x"));
+    }
+
+    #[test]
+    fn a_relative_dir_is_appended_to_the_cwd() {
+        let cwd = Path::new("/work/repo");
+        assert_eq!(
+            resolve_dir(cwd, Some("crates/core")),
+            PathBuf::from("/work/repo/crates/core")
+        );
+        assert_eq!(
+            resolve_dir(cwd, Some("../other")),
+            PathBuf::from("/work/repo/../other")
+        );
+        assert_eq!(resolve_dir(cwd, Some("")), PathBuf::from("/work/repo"));
+    }
+
+    /// `~` is a literal name, not the home directory: expanding it would mean the
+    /// resolved path depends on who is running, which the log could not replay.
+    #[test]
+    fn a_leading_tilde_is_not_expanded() {
+        assert_eq!(
+            resolve_dir(Path::new("/work/repo"), Some("~/src")),
+            PathBuf::from("/work/repo/~/src")
+        );
     }
 
     /// The label is what a person reads instead of the command, so it may not be

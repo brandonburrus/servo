@@ -11,5 +11,4 @@ Environment:
 - date: 2026-12-09
 - shell: bash
 
-When the task is complete, reply with a short summary of what you did and anything
-the user should check.
+When the task is complete, reply with an overview summary of what you did.

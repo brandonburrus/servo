@@ -173,7 +173,8 @@ The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-d
       "properties": {
         "command":     { "type": "string", "description": "Bash command to run." },
         "description": { "type": "string", "description": "Required. One plain sentence, in the user's language, saying what this command does…" },
-        "timeout_s":   { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
+        "timeout":     { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
+        "dir":         { "type": "string", "description": "Directory to run in. `/x` is absolute, anything else is appended to the cwd. No ~ expansion." },
         "session":     { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
       },
       "required": ["command", "description"]
@@ -184,7 +185,9 @@ The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-d
 
 `description` is required: a person reads it instead of the command, so it is also the one arg recorded in `tool.started` and shown by a frontend. A missing one is a model error, not a default, because a label the model did not write says nothing about what it is doing.
 
-The bash tool's mechanics — one fresh process per call, `timeout_s`, truncation and the full-output path, detaching a long job — live in the tool description, not the system prompt. The model reads the tool definition when it decides how to call the tool, and the prompt stops paying for what that definition already says.
+The timeout argument is `timeout`, not `timeout_s`: the unit belongs in the description, where it costs nothing and is read by the model, rather than in a name the model has to decode. The `tool.started` event records it as `timeout_s`, matching the config keys that also name their unit.
+
+The bash tool's mechanics — one fresh process per call, `timeout`, truncation and the full-output path, detaching a long job — live in the tool description, not the system prompt. The model reads the tool definition when it decides how to call the tool, and the prompt stops paying for what that definition already says.
 
 `session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
 
@@ -192,10 +195,11 @@ The bash tool's mechanics — one fresh process per call, `timeout_s`, truncatio
 
 | Concern | Behavior |
 |---|---|
-| Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
+| Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root, unless `dir` names another one. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
 | Persistent call (`session: "x"`) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
 | Shells per session | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
-| Timeout | `timeout_s` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| `dir` | Resolved once, before spawn: a value starting with `/` is used as given, anything else is joined onto the session cwd, and `~` is not expanded. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. `tool.finished.cwd` reports the directory that was used. |
 | Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
 | Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. |
@@ -240,8 +244,7 @@ before first use.
 
 {command_index}
 
-When the task is complete, reply with a short summary of what you did and anything
-the user should check.
+When the task is complete, reply with an overview summary of what you did.
 ```
 
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
@@ -545,7 +548,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
 | Mid-stream disconnect | Stream error or 120s idle | Discard partial, retry whole request | As above |
 | Malformed tool call | JSON parse or schema failure | Tool result `invalid arguments: …` | The model retries itself |
-| Command hangs | `timeout_s` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
+| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
 | Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results | `servo resume` |

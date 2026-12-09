@@ -117,7 +117,7 @@ pub enum HookEvent<'a> {
     UserMessage  { input: &'a mut UserInput },
     ModelRequest { req: &'a mut ModelRequest },
     ModelResponse{ resp: &'a ModelResponse },
-    ToolBefore   { call: &'a mut BashCall },          // command, timeout_s, session
+    ToolBefore   { call: &'a mut BashCall },          // command, description, timeout, dir, session
     ToolAfter    { call: &'a BashCall, out: &'a mut BashOutput },
 }
 

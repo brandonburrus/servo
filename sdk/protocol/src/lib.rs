@@ -28,7 +28,7 @@ pub use message::{
 pub use prompt::PromptEnv;
 pub use tool::{
     BASH_TOOL_NAME, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
-    bash_tool_description, bash_tool_schema,
+    bash_tool_description, bash_tool_schema, resolve_dir,
 };
 
 /// Generates an opaque string id with a distinguishable type, so a tool call id

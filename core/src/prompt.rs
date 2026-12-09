@@ -30,8 +30,7 @@ const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
 before first use.";
 
-const CLOSING: &str = "When the task is complete, reply with a short summary of what you did and anything\n\
-the user should check.";
+const CLOSING: &str = "When the task is complete, reply with an overview summary of what you did.";
 
 /// One line of the command index: what the command is for, in the model's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]

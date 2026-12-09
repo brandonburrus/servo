@@ -10,7 +10,7 @@ Mainstream harnesses (Claude Code, the Copilot app) expose dozens of native tool
 
 ## Decision
 
-The model gets exactly one tool, `bash` (`command`, `timeout_s`, `session`). Every other capability is a command on the bash `PATH`. Each command is listed as one index line in the system prompt and documented on demand through `<name> --help`.
+The model gets exactly one tool, `bash` (`command`, `description`, `timeout`, `dir`, `session`). Every other capability is a command on the bash `PATH`. Each command is listed as one index line in the system prompt and documented on demand through `<name> --help`.
 
 ## Alternatives Considered
 
