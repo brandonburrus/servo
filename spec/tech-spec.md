@@ -79,21 +79,22 @@ flowchart LR
 
 ### Workspace and crates
 
-| Crate | License | Role | Depends on |
-|---|---|---|---|
-| `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
-| `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
-| `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `local` executor, retry, tracing | api, protocol |
-| `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
-| `servo-plugin-jobs` | FSL | `job` command | api |
-| `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
-| `servo-cli` | FSL | `servo` binary: composition root, clap CLI, headless runner, shim-client mode | core, all plugins |
-| `servo-testkit` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), test helpers | protocol |
-| `evals/harbor` | FSL | Python Harbor agent adapter and the task subset list | — |
+| Path | Crate | License | Role | Depends on |
+|---|---|---|---|---|
+| `sdk/protocol` | `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
+| `sdk/plugin-api` | `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
+| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `local` executor, retry, tracing | api, protocol |
+| `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
+| `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
+| `plugins/hello` | `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
+| `cli` | `servo-cli` | FSL | `servo` binary: composition root, clap CLI, headless runner, shim-client mode | core, all plugins |
+| `testing/testkit` | `servo-testkit` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), test helpers | protocol |
+| `testing/e2e` | `servo-e2e` | FSL | Real-binary end-to-end tests and scenario files | testkit |
+| `evals/benchmark` | `servo-bench` | FSL | Python Harbor agent adapter and the task subset list | — |
 
 Crates use `servo-*` names internally and stay unpublished in M0. Publishing needs a prefix because `servo` belongs to Mozilla on crates.io (see Open Questions).
 
-Dependency rule: plugins depend only on `servo-plugin-api` and `servo-protocol`, never on `servo-core`. CI enforces this with a `cargo metadata` check. It keeps the plugin boundary honest and the MIT crates self-contained.
+Dependency rule: plugins depend only on `servo-plugin-api` and `servo-protocol`, never on `servo-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crates self-contained.
 
 ### Process model
 
@@ -238,7 +239,7 @@ the user should check.
 ```
 
 - Budget:
-  - Base contribution: ≤400 tokens (CI-checked).
+  - Base contribution: ≤400 tokens (checked by `servo prompt --json` in `task verify`).
   - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo prompt`, listing the top contributors.
 - `servo prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
 
@@ -483,10 +484,10 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 | Keypress to render | ≤16ms | TUI instrumentation span |
 | Delta arrival to render | ≤50ms p95 | TUI instrumentation span |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
-| Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in CI |
+| Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling before a release |
 | `servo sessions` with 1k sessions | ≤200ms p95 | criterion bench |
 
-The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked in CI through `servo prompt --json`.
+The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo prompt --json`, wired into `task verify`.
 
 ## Failure Modes
 
@@ -553,17 +554,16 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 - **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo resume` headless with a follow-up, and asserts the history and pairing.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
 - **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
-- **Benches:** the Performance Targets above. Regressions over 20% fail CI on the main branch.
+- **Benches:** the Performance Targets above, run with `task bench`. A change that regresses a target by more than 20% is reverted or justified in the commit message.
 - **Evals (manual, not CI):**
-  - `evals/harbor` is a Harbor installed-agent adapter modeled on FreeHand's. It copies the Linux musl `servo` binary into the task container and runs `servo run --no-stream --events jsonl -`. It parses `usage` from events and prices tokens from a fixed table in the adapter config.
+  - `evals/benchmark` is a Harbor installed-agent adapter modeled on FreeHand's. It copies the Linux musl `servo` binary into the task container and runs `servo run --no-stream --events jsonl -`. It parses `usage` from events and prices tokens from a fixed table in the adapter config.
   - Results go to JSON per run: pass/fail/errored per task, tokens, cost, and wall time.
-  - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with a fixed seed and stratified by difficulty. It is committed to `evals/harbor/tasks.txt` before the first baseline and never changed after that. A new subset means a new file and a new baseline.
-- **CI (GitHub Actions):**
-  - macOS and Linux: `fmt`, `clippy -D warnings`, `test`, the dependency-rule check, prompt budget checks, and the `x86_64-unknown-linux-musl` build.
+  - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with a fixed seed and stratified by difficulty. It is committed to `evals/benchmark/tasks.txt` before the first baseline and never changed after that. A new subset means a new file and a new baseline.
+- **Verification gate:** `task verify` runs `fmt:check`, `clippy -D warnings`, `nextest` plus doctests, `cargo deny`, and `task deps:rule`. It is the pre-commit gate; there is no CI yet, so the gate is run locally on every commit and `task build:musl` is run before tagging.
 
 ## Rollout and Observability
 
-- **Distribution:** `cargo install --git`, plus GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64), built by a release workflow on tags.
+- **Distribution:** `cargo install --git`, plus GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64) produced by `task build:musl` and attached to a tag manually.
 - **Versioning:**
   - semver.
   - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.

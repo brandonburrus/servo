@@ -36,13 +36,13 @@ servo is a personal project with source on GitHub. The owner wants the code visi
 
 ### FSL-1.1-MIT core + MIT SDK (chosen)
 - **Pros**: Permits all non-competing use, including commercial use at work. Converts to MIT after two years. Plugin authors depend only on MIT crates.
-- **Cons**: Not OSI-approved, so some contributors and distributions avoid it. "Competing use" is a judgment call. Mixed licenses need per-crate `LICENSE` files and CI checks.
+- **Cons**: Not OSI-approved, so some contributors and distributions avoid it. "Competing use" is a judgment call. Mixed licenses need per-crate `LICENSE` files and an automated check.
 
 ## Consequences
 
 - **Easier**: Plugins can use any license. The protocol can be implemented by others freely.
 - **Harder**: Moving code between MIT and FSL crates needs care. Contributions to the core likely need a lightweight inbound license statement.
-- **Follow-ups**: A `LICENSE` file per crate, `license` fields in each `Cargo.toml`, and a CI license check (`cargo deny`).
+- **Follow-ups**: A `LICENSE` file per crate, `license` fields in each `Cargo.toml`, and a license check (`cargo deny`, run by `task deny`).
 
 ## Revisit When
 
