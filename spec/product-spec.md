@@ -162,11 +162,10 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Serves: interactive session, headless task.
 - Priority: P1. If only one feature ships, it is this one.
 - Independent test: with nothing else built, `servo run "create notes.txt containing hello"` against a scripted fake model creates the file and prints the model's final message.
-- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process by default; the model may name a persistent shell to keep its working directory and environment across commands. The model sets each command's timeout.
+- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process; the model may pass a directory to run it in. The model sets each command's timeout. A persistent shell that keeps its working directory and environment across commands is deferred to M1, so the tool has no parameter that names one until it ships.
 - Acceptance criteria:
   - [ ] The model can only act through bash; no other tool is offered to it.
-  - [ ] Without a shell name, a directory change in one command does not affect the next.
-  - [ ] With the same shell name, a directory change or exported variable carries over to the next command.
+  - [ ] A directory change in one command does not affect the next; the model can name a directory to run a single command in.
   - [ ] A command exceeding its timeout is killed with its child processes, and the model is told it timed out.
   - [ ] Output larger than the inline limit is shortened for the model, with the full output saved and its location given.
   - [ ] Several commands requested in one model reply run in the order given.
