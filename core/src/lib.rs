@@ -18,6 +18,7 @@ mod hash;
 mod id;
 mod prompt;
 mod provider;
+mod recover;
 mod retry;
 mod session;
 mod shell;
@@ -39,6 +40,7 @@ pub use prompt::{
     estimate_tokens, render,
 };
 pub use provider::ChatCompletions;
+pub use recover::{Recovery, StoredLog, recovery};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use session::{SCHEMA_VERSION, Session, SessionSettings, Turn};
 pub use shell::{

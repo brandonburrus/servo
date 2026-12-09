@@ -120,8 +120,16 @@ impl Emitter {
     /// Continue numbering from a resumed log, which already used `events`.
     pub fn resume_from(sink: Arc<dyn EventSink>, events: u64) -> Self {
         let emitter = Self::new(sink);
-        emitter.next_seq.store(events + 1, Ordering::Relaxed);
+        emitter.adopt_seq(events);
         emitter
+    }
+
+    /// Number the next event above `last`, the highest `seq` the log already has.
+    ///
+    /// Idempotent and one-way: a log never shrinks under a live emitter, so an
+    /// earlier number can only be a mistake.
+    pub fn adopt_seq(&self, last: u64) {
+        self.next_seq.fetch_max(last + 1, Ordering::Relaxed);
     }
 
     /// Stamp a payload committed to the log and pass it on.

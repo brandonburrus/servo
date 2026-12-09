@@ -20,7 +20,7 @@ use servo_protocol::{
 use tokio_util::sync::CancellationToken;
 
 use crate::events::{Emitter, SinkError};
-use crate::fold::tool_result_text;
+use crate::fold::{fold, tool_result_text};
 use crate::hash::sha256_hex;
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
@@ -118,6 +118,101 @@ impl Session {
             logged: Vec::new(),
             next_id: AtomicU64::new(1),
         }
+    }
+
+    /// Open a stored session again.
+    ///
+    /// Takes the log as it was found on disk, closes the turn a dead process left
+    /// unfinished, and records the resume. The transcript, the ids a request may
+    /// cite, and the id counter all come from the log rather than from a
+    /// side-channel, so a session that was killed mid-turn continues exactly
+    /// where the record says it stopped.
+    ///
+    /// The log is the one the store found on disk, together with what a torn tail
+    /// cost, which is recorded so a reader can say a line was lost.
+    pub fn resume(
+        settings: SessionSettings,
+        prompt: Prompt,
+        provider: Arc<dyn Provider>,
+        shell: Shell,
+        emitter: Emitter,
+        log: &crate::recover::StoredLog,
+    ) -> Self {
+        let recovery = crate::recover::recovery(&log.events);
+        let dropped_bytes = log.dropped_bytes;
+        emitter.adopt_seq(recovery.last_seq);
+        for payload in recovery.repair.iter().cloned() {
+            emitter.commit(payload);
+        }
+
+        let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
+        let recorded = fold(log.events.iter().cloned()).session;
+        // Only a model the log did not record is worth saying again: the whole
+        // point of the field is that this run differs from the one that was
+        // stored, which is what `-m` on a resume does.
+        let changed = recorded.as_ref().and_then(|info| {
+            (info.model != settings.model).then(|| {
+                let provider =
+                    (info.provider != settings.provider).then(|| settings.provider.clone());
+                (settings.model.clone(), provider)
+            })
+        });
+        let (model, provider_name) = match changed {
+            Some((model, provider)) => (Some(model), provider),
+            None => (None, None),
+        };
+        emitter.commit(EventPayload::SessionResumed {
+            recovered_events: recovery.last_seq + recovery.repair.len() as u64,
+            dropped_bytes,
+            servo_version: settings.servo_version.clone(),
+            system_prompt_sha256: prompt_sha256.clone(),
+            system_prompt_blob: blob_ref(&prompt_sha256),
+            model,
+            provider: provider_name,
+        });
+
+        // `fold` reads payloads only, so the repairs go in unnumbered rather than
+        // through a second clock read to stamp them.
+        let repaired: Vec<servo_protocol::Event> = log
+            .events
+            .iter()
+            .cloned()
+            .chain(
+                recovery
+                    .repair
+                    .iter()
+                    .cloned()
+                    .map(servo_protocol::Event::transient),
+            )
+            .collect();
+        let snapshot = fold(repaired);
+
+        let mut session = Self {
+            settings,
+            prompt,
+            prompt_sha256,
+            provider,
+            shell,
+            emitter,
+            transcript: Vec::new(),
+            logged: Vec::new(),
+            next_id: AtomicU64::new(recovery.last_counter + 1),
+        };
+        for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
+            match id {
+                Some(id) => {
+                    session.logged.push(id.clone());
+                    session.transcript.push((id, message));
+                }
+                // A tool result is cited by its `tool_call_id`, never by a message
+                // id, so a fresh one is enough to keep the pair whole.
+                None => {
+                    let id = MsgId::from(session.mint("msg"));
+                    session.transcript.push((id, message));
+                }
+            }
+        }
+        session
     }
 
     /// The transcript a provider would be sent next.

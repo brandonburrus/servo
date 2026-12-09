@@ -38,6 +38,9 @@ pub struct SessionSnapshot {
     pub session: Option<SessionInfo>,
     /// The transcript a provider would be sent next.
     pub messages: Vec<Message>,
+    /// The id behind each message, parallel to `messages`. A tool result has
+    /// none: the log addresses it by `tool_call_id`.
+    pub ids: Vec<Option<MsgId>>,
     pub turns: Vec<TurnRecord>,
     /// The id of the last message the log records, for resuming numbering.
     pub last_message_id: Option<MsgId>,
@@ -156,7 +159,8 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 }
             }
             EventPayload::UserMessage { msg_id, content } => {
-                snapshot.last_message_id = Some(msg_id);
+                snapshot.last_message_id = Some(msg_id.clone());
+                snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::User { content });
             }
             EventPayload::ModelResponse {
@@ -174,7 +178,8 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 } else {
                     tool_calls
                 };
-                snapshot.last_message_id = Some(msg_id);
+                snapshot.last_message_id = Some(msg_id.clone());
+                snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::Assistant {
                     content: text,
                     tool_calls,
@@ -190,6 +195,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 output_inline,
                 ..
             } => {
+                snapshot.ids.push(None);
                 snapshot.messages.push(Message::Tool {
                     tool_call_id: call_id,
                     content: tool_result_text(

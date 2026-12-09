@@ -32,6 +32,7 @@ use crate::clock::utc_now;
 use crate::events::EventSink;
 use crate::fold::fold;
 use crate::hash::sha256_hex;
+use crate::recover::StoredLog;
 
 /// The index file, rewritten atomically as a session's title or status changes.
 pub const META_FILE: &str = "meta.json";
@@ -343,6 +344,15 @@ impl OpenSession {
     #[must_use]
     pub fn dropped_bytes(&self) -> u64 {
         self.dropped_bytes
+    }
+
+    /// The log as found, in the shape a resume takes.
+    #[must_use]
+    pub fn log(&self) -> StoredLog {
+        StoredLog {
+            events: self.events.clone(),
+            dropped_bytes: self.dropped_bytes,
+        }
     }
 
     /// The sink the session writes through: append and fsync the log, keep the

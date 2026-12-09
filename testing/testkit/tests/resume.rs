@@ -1,0 +1,382 @@
+//! Resuming a stored session: the log as found on disk is what the next turn is
+//! built from, including the turn a dead process left unfinished.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use servo_core::{
+    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
+    Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
+};
+use servo_protocol::{Event, EventPayload, Message, PromptEnv, TurnReason};
+use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use tokio_util::sync::CancellationToken;
+
+fn tempdir(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "servo-resume-{name}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("a temporary directory");
+    path
+}
+
+fn settings(cwd: &Path, model: &str) -> SessionSettings {
+    SessionSettings {
+        session_id: "sess_1".into(),
+        cwd: cwd.display().to_string(),
+        model: model.to_owned(),
+        provider: "test".to_owned(),
+        api: "chat-completions".to_owned(),
+        executor: "none".to_owned(),
+        servo_version: "0.0.0".to_owned(),
+        plugins: Vec::new(),
+        params: serde_json::Map::new(),
+        retry: RetryPolicy::immediate(),
+    }
+}
+
+fn shell(cwd: &Path) -> Shell {
+    Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd))
+}
+
+fn prompt(cwd: &Path) -> Prompt {
+    render(
+        &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &[],
+        SOFT_BUDGET_TOKENS,
+    )
+}
+
+fn listing_call(cwd: &Path) -> String {
+    serde_json::json!({
+        "command": "printf hello",
+        "description": "Print a greeting",
+        "dir": cwd.display().to_string(),
+    })
+    .to_string()
+}
+
+/// The log as a killed process would leave it: everything up to and including the
+/// last event of `until`.
+fn sliced(events: &[Event], until: fn(&EventPayload) -> bool) -> Vec<Event> {
+    let end = events
+        .iter()
+        .position(|event| until(&event.payload))
+        .expect("the event to cut at");
+    events[..=end].to_vec()
+}
+
+fn is_tool_started(payload: &EventPayload) -> bool {
+    matches!(payload, EventPayload::ToolStarted { .. })
+}
+
+#[tokio::test]
+async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
+    let dir = tempdir("interrupted");
+    let cwd = dir.clone();
+    let arguments = listing_call(&dir);
+
+    // A turn that got as far as starting the command, and no further.
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let first = RecordingSink::new();
+    let mut session = Session::start(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell(&cwd),
+        first.emitter(),
+    );
+    session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let log = sliced(&first.committed(), is_tool_started);
+    let recovered = StoredLog {
+        events: log.clone(),
+        dropped_bytes: 17,
+    };
+    drop(session);
+
+    // What the next run sees: the same log, and a model that answers in text.
+    let resumed_provider = ScriptedProvider::always(Script::Deltas(text_reply("resumed")));
+    let second = RecordingSink::new();
+    let mut resumed = Session::resume(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        resumed_provider.clone(),
+        shell(&cwd),
+        second.emitter(),
+        &recovered,
+    );
+
+    // The transcript the dead turn had already produced is back, with the call it
+    // never answered closed as an interrupt.
+    let messages = resumed.messages();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert_eq!(messages[0], Message::user("say hello"));
+    assert!(matches!(&messages[1], Message::Assistant { tool_calls, .. } if tool_calls.len() == 1));
+    assert_eq!(
+        messages[2],
+        Message::Tool {
+            tool_call_id: "call_1".into(),
+            content: "interrupted by user".to_owned(),
+        }
+    );
+
+    // The repair went into the log, numbered after it, and the resume is recorded.
+    let written = second.committed();
+    assert_eq!(
+        written[0].seq,
+        Some(log.len() as u64 + 1),
+        "numbering continues after the log"
+    );
+    assert!(matches!(
+        written[0].payload,
+        EventPayload::ToolFinished {
+            interrupted: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        written[1].payload,
+        EventPayload::TurnFinished {
+            reason: TurnReason::Interrupted,
+            ..
+        }
+    ));
+    match &written[2].payload {
+        EventPayload::SessionResumed {
+            recovered_events,
+            dropped_bytes,
+            model,
+            provider,
+            ..
+        } => {
+            assert_eq!(*recovered_events, log.len() as u64 + 2);
+            assert_eq!(*dropped_bytes, 17);
+            assert_eq!(model, &None, "the model did not change");
+            assert_eq!(provider, &None);
+        }
+        other => panic!("expected session.resumed, got {other:?}"),
+    }
+
+    // And the next turn is a conversation the provider will accept: one result
+    // for every call the assistant announced.
+    resumed
+        .send("go on", &CancellationToken::new())
+        .await
+        .expect("a turn after resuming");
+    let request = resumed_provider.requests();
+    let sent = &request[0].messages;
+    let calls: Vec<_> = sent
+        .iter()
+        .filter_map(|message| match message {
+            Message::Assistant { tool_calls, .. } => Some(tool_calls.iter()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let results: Vec<_> = sent
+        .iter()
+        .filter_map(|message| match message {
+            Message::Tool { tool_call_id, .. } => Some(tool_call_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls.len(), results.len());
+    assert_eq!(results, [&"call_1".into()]);
+}
+
+#[tokio::test]
+async fn a_stored_session_resumes_where_the_log_stopped() {
+    let dir = tempdir("stored");
+    let cwd = dir.clone();
+    let store = SessionStore::at(dir.join("home"));
+    let arguments = listing_call(&dir);
+
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: cwd.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat-completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let id = open.meta().id;
+    let forward = RecordingSink::new();
+    let mut session = Session::start(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider,
+        shell(&cwd),
+        Emitter::new(open.sink(forward.clone())),
+    );
+    session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    let written = forward.committed().len();
+    let transcript = session.messages();
+    drop(session);
+    drop(open);
+
+    // A new process opens the same directory and continues.
+    let open = Arc::new(store.open(&id).expect("the stored session"));
+    assert_eq!(open.events().len(), written, "the log survived the close");
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("again")));
+    let mut resumed = Session::resume(
+        settings(&cwd, "test-model"),
+        prompt(&cwd),
+        provider.clone(),
+        shell(&cwd),
+        Emitter::new(open.sink(Arc::new(DiscardEvents))),
+        &open.log(),
+    );
+    assert_eq!(resumed.messages(), transcript, "the transcript came back");
+    resumed
+        .send("and again", &CancellationToken::new())
+        .await
+        .expect("a turn after resuming");
+    let after = resumed.messages();
+    drop(resumed);
+    drop(open);
+
+    // The folded log agrees with the live transcript, which is what makes a resume
+    // safe to repeat.
+    let open = Arc::new(store.open(&id).expect("the stored session"));
+    let log = open.events();
+    let snapshot = fold(log.iter().cloned());
+    assert_eq!(snapshot.messages, after);
+    assert_eq!(
+        snapshot.turns.last().and_then(|turn| turn.reason),
+        Some(TurnReason::Completed)
+    );
+    // A clean turn needed no repair: the only thing the resume added is the record
+    // of it.
+    let added: Vec<_> = log[written..]
+        .iter()
+        .map(servo_testkit::event_type)
+        .collect();
+    assert_eq!(
+        added,
+        [
+            "session.resumed",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+    // The turn it just ran is finished, so there is nothing in flight.
+    assert_eq!(open.meta().status, servo_protocol::SessionStatus::Idle);
+    assert_eq!(open.meta().title.as_deref(), Some("say hello"));
+}
+
+#[tokio::test]
+async fn a_resume_over_a_clean_log_asks_the_model_for_nothing_extra() {
+    let dir = tempdir("clean");
+    let sink = RecordingSink::new();
+    let events = {
+        let provider = ScriptedProvider::always(Script::Deltas(text_reply("hi")));
+        let mut session = Session::start(
+            settings(&dir, "test-model"),
+            prompt(&dir),
+            provider,
+            shell(&dir),
+            sink.emitter(),
+        );
+        session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        sink.committed()
+    };
+
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("hi again")));
+    let resumed_sink = RecordingSink::new();
+    let resumed = Session::resume(
+        settings(&dir, "other-model"),
+        prompt(&dir),
+        provider,
+        shell(&dir),
+        resumed_sink.emitter(),
+        &StoredLog::from_slice(&events),
+    );
+
+    // The model changed, so the resume records which one this run uses.
+    let written = resumed_sink.committed();
+    assert_eq!(written.len(), 1, "a finished turn needs no repair");
+    match &written[0].payload {
+        EventPayload::SessionResumed { model, .. } => {
+            assert_eq!(model.as_deref(), Some("other-model"));
+        }
+        other => panic!("expected session.resumed, got {other:?}"),
+    }
+    assert_eq!(resumed.messages(), fold(events.clone()).messages);
+}
+
+/// A resume that starts a turn, and a second that starts another, must not reissue
+/// an id the log already used: `turn_2` twice would make the log ambiguous.
+#[tokio::test]
+async fn a_resumed_session_does_not_reissue_an_id() {
+    let dir = tempdir("ids");
+    let sink = RecordingSink::new();
+    let events = {
+        let provider = ScriptedProvider::always(Script::Deltas(text_reply("one")));
+        let mut session = Session::start(
+            settings(&dir, "test-model"),
+            prompt(&dir),
+            provider,
+            shell(&dir),
+            sink.emitter(),
+        );
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        sink.committed()
+    };
+
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("two")));
+    let resumed_sink = RecordingSink::new();
+    let mut resumed = Session::resume(
+        settings(&dir, "test-model"),
+        prompt(&dir),
+        provider,
+        shell(&dir),
+        resumed_sink.emitter(),
+        &StoredLog::from_slice(&events),
+    );
+    resumed
+        .send("second", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let mut turns: Vec<String> = events
+        .iter()
+        .chain(resumed_sink.committed().iter())
+        .filter_map(|event| match &event.payload {
+            EventPayload::TurnStarted { turn_id } => Some(turn_id.to_string()),
+            _ => None,
+        })
+        .collect();
+    let count = turns.len();
+    turns.sort();
+    turns.dedup();
+    assert_eq!(turns.len(), count, "turn ids are unique: {turns:?}");
+}
