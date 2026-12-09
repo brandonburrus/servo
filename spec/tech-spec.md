@@ -603,7 +603,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
 | Process crash / `kill -9` | Next open: partial line, unfinished turn | Truncate, synthesize interrupted results, warn about the dropped bytes | `servo run --resume`, or `servo session resume` in the frontend |
 | Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, exit 2 | User closes the other process or resumes another session |
-| Disk full on append | `ENOSPC` | Session stops before the next model request. Error event shown. | User frees space and retries the turn |
+| Disk full on append | `ENOSPC` | Session stops before the next model request. The failure is reported on stderr, not in a log that cannot be written. | User frees space and retries the turn |
 | Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
 | Plugin startup failure | `register` returns Err | servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |

@@ -82,11 +82,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 
     // A torn final record is dropped rather than guessed at, but the run says so:
     // a session that quietly lost its last command is worse than a noisy one.
-    let dropped = open.dropped_bytes();
-    if dropped > 0 {
-        eprintln!(
-            "warning: {dropped} bytes at the end of the log were incomplete and were dropped"
-        );
+    if let Some(warning) = torn_log_warning(open.dropped_bytes()) {
+        eprintln!("warning: {warning}");
     }
 
     // The prompt is stored as well as hashed, so the one this session ran with
@@ -154,6 +151,15 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             Ok(1)
         }
     }
+}
+
+/// What to say about a log whose last record did not parse.
+///
+/// A torn final record is dropped rather than guessed at, but the run says so: a
+/// session that quietly lost its last command is worse than a noisy one.
+fn torn_log_warning(dropped: u64) -> Option<String> {
+    (dropped > 0)
+        .then(|| format!("{dropped} bytes at the end of the log were incomplete and were dropped"))
 }
 
 /// The task text, from the arguments or from stdin.
@@ -244,4 +250,21 @@ fn watch_interrupt(cancel: CancellationToken) {
             cancel.cancel();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::torn_log_warning;
+
+    #[test]
+    fn a_whole_log_says_nothing() {
+        assert_eq!(torn_log_warning(0), None);
+    }
+
+    #[test]
+    fn a_torn_tail_is_reported_with_what_it_cost() {
+        let warning = torn_log_warning(17).expect("a warning");
+        assert!(warning.starts_with("17 bytes"), "{warning}");
+        assert!(warning.contains("dropped"), "{warning}");
+    }
 }
