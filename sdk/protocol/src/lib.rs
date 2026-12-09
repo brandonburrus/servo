@@ -15,6 +15,7 @@
 
 mod event;
 mod message;
+mod prompt;
 mod tool;
 
 pub use event::{
@@ -24,6 +25,7 @@ pub use event::{
 pub use message::{
     ContentPart, FinishReason, Message, ModelDelta, ModelRequest, ToolCall, Usage, WireRequest,
 };
+pub use prompt::PromptEnv;
 pub use tool::{
     BASH_TOOL_NAME, DEFAULT_TIMEOUT_S, FunctionDefinition, ToolDefinition, ToolKind,
     bash_tool_description, bash_tool_schema,
