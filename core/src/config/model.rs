@@ -153,6 +153,7 @@ mod tests {
                         base_url: Some(format!("https://{name}.test/v1")),
                         api_key_env: Some("KEY".to_owned()),
                         extra_body: Map::new(),
+                        headers: BTreeMap::new(),
                     },
                 )
             })

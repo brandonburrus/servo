@@ -10,12 +10,13 @@
 //! process or a year from now — produces identical bytes, which is what lets a
 //! stored `body_sha256` be re-verified.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use servo_plugin_api::{Error, Provider, Result};
@@ -49,6 +50,7 @@ pub struct ChatCompletions {
     api_key_env: String,
     api_key: String,
     extra_body: Map<String, Value>,
+    headers: HeaderMap,
     client: reqwest::Client,
 }
 
@@ -59,8 +61,30 @@ impl fmt::Debug for ChatCompletions {
             .field("model", &self.model)
             .field("api_key_env", &self.api_key_env)
             .field("extra_body", &self.extra_body)
+            // Values can be credentials, so only the names are printed.
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
+}
+
+/// Turn the configured headers into wire headers once, at startup, so a name or a
+/// value the HTTP layer rejects is a config error rather than a failed request.
+///
+/// Nothing here prints a value: a configured header can be a session token, and
+/// the error text ends up in a terminal.
+fn build_headers(configured: &BTreeMap<String, String>) -> Result<HeaderMap> {
+    let mut headers = HeaderMap::with_capacity(configured.len());
+    for (name, value) in configured {
+        let header = HeaderName::from_bytes(name.as_bytes())
+            .map_err(|_| Error::Invalid(format!("{name} is not a valid header name")))?;
+        let value = HeaderValue::from_str(value).map_err(|_| {
+            Error::Invalid(format!(
+                "the {name} header has a value that is not valid in a header"
+            ))
+        })?;
+        headers.insert(header, value);
+    }
+    Ok(headers)
 }
 
 impl ChatCompletions {
@@ -82,6 +106,7 @@ impl ChatCompletions {
         model: impl Into<String>,
         api_key: impl Into<String>,
     ) -> Result<Self> {
+        let headers = build_headers(&endpoint.headers)?;
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(REQUEST_TIMEOUT_S))
             .build()
@@ -92,6 +117,7 @@ impl ChatCompletions {
             api_key_env: endpoint.api_key_env.clone(),
             api_key: api_key.into(),
             extra_body: endpoint.extra_body.clone(),
+            headers,
             client,
         })
     }
@@ -147,6 +173,7 @@ impl Provider for ChatCompletions {
             let request = self
                 .client
                 .post(self.url())
+                .headers(self.headers.clone())
                 .header("authorization", format!("Bearer {}", self.api_key))
                 .header("content-type", "application/json")
                 .header("accept", "application/json")
@@ -424,6 +451,7 @@ mod tests {
             base_url: "http://127.0.0.1:1/v1".to_owned(),
             api_key_env: "SERVO_TEST_KEY".to_owned(),
             extra_body,
+            headers: BTreeMap::new(),
         }
     }
 
@@ -691,6 +719,7 @@ mod tests {
                 base_url: response.to_owned(),
                 api_key_env: "SERVO_TEST_KEY".to_owned(),
                 extra_body: Map::new(),
+                headers: BTreeMap::new(),
             },
             "test-model",
             "sk-test",
@@ -736,6 +765,55 @@ mod tests {
         assert!(
             captured.ends_with(std::str::from_utf8(&sent).expect("utf-8 body")),
             "{captured}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_configured_header_reaches_the_wire() {
+        let (base_url, server) = serve_once(post(
+            r#"{"choices":[{"message":{"content":"hi","tool_calls":[]},"finish_reason":"stop"}]}"#,
+        ))
+        .await;
+        let mut endpoint = endpoint(Map::new());
+        endpoint.base_url = base_url;
+        endpoint.headers = BTreeMap::from([
+            ("user-agent".to_owned(), "servo/0.0.0".to_owned()),
+            ("x-opencode-session".to_owned(), "ses_123".to_owned()),
+        ]);
+        let provider =
+            ChatCompletions::with_key(&endpoint, "test-model", "sk-test").expect("builds");
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        while let Some(delta) = futures::StreamExt::next(&mut stream).await {
+            delta.expect("a delta");
+        }
+        let captured = server.await.expect("the server finishes");
+        assert!(
+            captured.contains("x-opencode-session: ses_123"),
+            "{captured}"
+        );
+        assert!(captured.contains("user-agent: servo/0.0.0"), "{captured}");
+        // The endpoint's own headers are still exactly one each.
+        assert_eq!(captured.matches("authorization:").count(), 1, "{captured}");
+    }
+
+    #[test]
+    fn a_header_the_http_layer_rejects_fails_at_startup() {
+        let mut bad_name = endpoint(Map::new());
+        bad_name.headers = BTreeMap::from([("no spaces".to_owned(), "v".to_owned())]);
+        assert!(
+            ChatCompletions::with_key(&bad_name, "test-model", "sk-test").is_err(),
+            "a malformed name is a config error, not a failed request"
+        );
+
+        let mut bad_value = endpoint(Map::new());
+        bad_value.headers = BTreeMap::from([("x-session".to_owned(), "a\nb".to_owned())]);
+        assert!(
+            ChatCompletions::with_key(&bad_value, "test-model", "sk-test").is_err(),
+            "a value with a newline would split the request"
         );
     }
 

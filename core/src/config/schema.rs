@@ -37,6 +37,7 @@ static PROVIDER: Node = Node::Object(&[
     ("base_url", Node::String),
     ("api_key_env", Node::String),
     ("extra_body", Node::OpenObject(&[])),
+    ("headers", Node::Map(&Node::String)),
 ]);
 
 static PLUGIN: Node =
@@ -92,7 +93,8 @@ pub(super) fn check_layer(
 /// These are the keys that decide where transcripts go, which key is used, and how
 /// confined a command is, so a cloned repository setting one is an attempt to
 /// exfiltrate. A project file may still set `model`, because it can only choose
-/// among endpoints the user already defined.
+/// among endpoints the user already defined. `headers` is on the list because a
+/// header value can be the credential itself.
 fn user_only_key(value: &Value) -> Option<String> {
     let root = value.as_object()?;
 
@@ -101,7 +103,7 @@ fn user_only_key(value: &Value) -> Option<String> {
             let Some(provider) = provider.as_object() else {
                 continue;
             };
-            for key in ["base_url", "api_key_env", "api"] {
+            for key in ["base_url", "api_key_env", "api", "headers"] {
                 if provider.contains_key(key) {
                     return Some(format!("providers.{name}.{key}"));
                 }

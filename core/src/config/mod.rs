@@ -8,10 +8,10 @@
 //! Two decisions are load-bearing and worth stating here:
 //!
 //! - **A project file cannot choose where the key goes.** `providers.*.base_url`,
-//!   `providers.*.api_key_env`, `providers.*.api`, `sandbox.*`, `plugin.*.disabled`,
-//!   `bash.env_strip`, and `telemetry.*` come only from user config, environment, or
-//!   flags. A cloned repository could otherwise redirect the API key or weaken the
-//!   sandbox.
+//!   `providers.*.api_key_env`, `providers.*.api`, `providers.*.headers`, `sandbox.*`,
+//!   `plugin.*.disabled`, `bash.env_strip`, and `telemetry.*` come only from user
+//!   config, environment, or flags. A cloned repository could otherwise redirect the
+//!   API key, send a header of its choosing, or weaken the sandbox.
 //! - **Nothing fails late.** Every check runs here, at startup, so a missing key or
 //!   an unset variable never turns into a failure on the first request.
 
@@ -21,6 +21,7 @@ mod model;
 mod schema;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -42,11 +43,25 @@ pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API];
 /// What `sandbox.mode` may be.
 pub const AVAILABLE_SANDBOX_MODES: &[&str] = &[DEFAULT_SANDBOX_MODE];
 
+/// The headers the encoder sets for itself, so a configured header may not
+/// replace them. A request carries exactly one auth scheme and one media type;
+/// letting config choose either would be a silent duplicate, and framing headers
+/// belong to the transport.
+pub(crate) const RESERVED_HEADERS: &[&str] = &[
+    "accept",
+    "authorization",
+    "connection",
+    "content-length",
+    "content-type",
+    "host",
+    "transfer-encoding",
+];
+
 /// One configured endpoint, as written.
 ///
 /// `base_url` and `api_key_env` are optional because the environment can supply
 /// them and only the endpoint actually used has to be complete.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
     /// The encoder that speaks this endpoint's dialect.
     pub api: String,
@@ -58,6 +73,23 @@ pub struct ProviderConfig {
     pub api_key_env: Option<String>,
     /// Merged into every request body, for endpoint-specific parameters.
     pub extra_body: Map<String, Value>,
+    /// Extra headers on every request to this endpoint, for gateways that route
+    /// or cache on one. Values can be credentials, so `Debug` prints only names.
+    pub headers: BTreeMap<String, String>,
+}
+
+// A configured header value may be a session token, so the derived `Debug` would
+// put it back in a dump of the config that `api_key_env` deliberately avoids.
+impl fmt::Debug for ProviderConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProviderConfig")
+            .field("api", &self.api)
+            .field("base_url", &self.base_url)
+            .field("api_key_env", &self.api_key_env)
+            .field("extra_body", &self.extra_body)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Default for ProviderConfig {
@@ -67,12 +99,13 @@ impl Default for ProviderConfig {
             base_url: None,
             api_key_env: None,
             extra_body: Map::new(),
+            headers: BTreeMap::new(),
         }
     }
 }
 
 /// The resolved endpoint: everything a request needs, with no options left.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Endpoint {
     /// The `api` value naming the encoder.
     pub api: String,
@@ -82,6 +115,20 @@ pub struct Endpoint {
     pub api_key_env: String,
     /// Merged into every request body.
     pub extra_body: Map<String, Value>,
+    /// Sent with every request, in addition to the ones the encoder sets.
+    pub headers: BTreeMap<String, String>,
+}
+
+impl fmt::Debug for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Endpoint")
+            .field("api", &self.api)
+            .field("base_url", &self.base_url)
+            .field("api_key_env", &self.api_key_env)
+            .field("extra_body", &self.extra_body)
+            .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 /// How confined a command runs.
@@ -257,7 +304,7 @@ pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, Confi
         )
     })?;
 
-    let mut providers = extract_providers(&merged);
+    let mut providers = extract_providers(&merged)?;
     // `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` can define an endpoint no file
     // mentions, so the resolver must not reject a provider name they supply.
     let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
@@ -291,7 +338,7 @@ pub fn load_prompt_config(sources: &Sources) -> Result<PromptConfig, ConfigError
     let (merged, _) = read_layers(sources)?;
     // The other keys are validated and discarded: only the prompt's own budget
     // reaches the caller.
-    extract_providers(&merged);
+    extract_providers(&merged)?;
     extract_sandbox(&merged)?;
     extract_bash(&merged)?;
     extract_plugin(&merged);
@@ -329,9 +376,9 @@ fn model_from(layer: &Value, path: &Path) -> Option<(String, String)> {
         .map(|value| (value.to_owned(), path.display().to_string()))
 }
 
-fn extract_providers(merged: &Value) -> BTreeMap<String, ProviderConfig> {
+fn extract_providers(merged: &Value) -> Result<BTreeMap<String, ProviderConfig>, ConfigError> {
     let Some(providers) = merged.get("providers").and_then(Value::as_object) else {
-        return BTreeMap::new();
+        return Ok(BTreeMap::new());
     };
     providers
         .iter()
@@ -354,15 +401,38 @@ fn extract_providers(merged: &Value) -> BTreeMap<String, ProviderConfig> {
                 .and_then(Value::as_object)
                 .cloned()
                 .unwrap_or_default();
-            (
+            let mut headers = BTreeMap::new();
+            if let Some(configured) = value.get("headers").and_then(Value::as_object) {
+                for (header, header_value) in configured {
+                    // Header names are case-insensitive, so two spellings of one
+                    // name would otherwise survive the merge as two entries.
+                    let header = header.to_ascii_lowercase();
+                    if RESERVED_HEADERS.contains(&header.as_str()) {
+                        return Err(ConfigError::global(
+                            format!(
+                                "provider `{name}` sets the {header} header, which servo sets \
+                                 itself"
+                            ),
+                            format!(
+                                "remove providers.{name}.headers.{header}; servo sends \
+                                 authorization, content-type, and accept, and a different auth \
+                                 scheme is not supported yet"
+                            ),
+                        ));
+                    }
+                    headers.insert(header, header_value.as_str().unwrap_or_default().to_owned());
+                }
+            }
+            Ok((
                 name.clone(),
                 ProviderConfig {
                     api,
                     base_url,
                     api_key_env,
                     extra_body,
+                    headers,
                 },
-            )
+            ))
         })
         .collect()
 }
@@ -450,6 +520,7 @@ fn resolve_endpoint(
         base_url,
         api_key_env,
         extra_body: provider.extra_body.clone(),
+        headers: provider.headers.clone(),
     })
 }
 
@@ -635,6 +706,118 @@ mod tests {
         assert_eq!(config.prompt, PromptConfig::default());
         assert!(config.plugin.is_empty());
         assert_eq!(config.providers.len(), 1);
+    }
+
+    #[test]
+    fn a_provider_sends_the_headers_it_configures() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K",
+                        // Header names are case-insensitive, so they are kept in
+                        // one spelling to keep the map deterministic.
+                        "headers": { "X-OpenCode-Session": "ses_123", "user-agent": "servo" }
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(
+            config.endpoint.headers,
+            BTreeMap::from([
+                ("user-agent".to_owned(), "servo".to_owned()),
+                ("x-opencode-session".to_owned(), "ses_123".to_owned()),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_configured_header_value_stays_out_of_debug_output() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K",
+                        "headers": { "x-session": "ses_secret" }
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let config = load(&sources, None).expect("loads");
+        let rendered = format!("{config:?}");
+        assert!(rendered.contains("x-session"), "{rendered}");
+        assert!(!rendered.contains("ses_secret"), "{rendered}");
+    }
+
+    #[test]
+    fn a_project_file_cannot_set_headers() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": "openai/gpt-5", "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"providers": {"openai": {"headers": {"x-session": "ses_1"}}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        assert_eq!(
+            error(&sources, None).problem(),
+            "sets providers.openai.headers, which only user config may set"
+        );
+    }
+
+    #[test]
+    fn a_header_servo_sets_itself_is_rejected() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K",
+                        // Uppercase on purpose: the check lowercases first, because
+                        // the wire treats both spellings as one name.
+                        "headers": { "Authorization": "Basic abc" }
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let error = error(&sources, None);
+        assert_eq!(
+            error.problem(),
+            "provider `openai` sets the authorization header, which servo sets itself"
+        );
+        assert!(
+            error
+                .hint()
+                .contains("remove providers.openai.headers.authorization"),
+            "{}",
+            error.hint()
+        );
     }
 
     #[test]

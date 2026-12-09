@@ -284,6 +284,7 @@ pub trait Provider: Send + Sync {
 ```
 
 - `encode` must be deterministic. Structs serialize in field order and `HashMap` is forbidden in wire types, so the stored hash can be checked by re-encoding.
+- **Headers are transport, not encoded content.** The encoder sets `authorization`, `content-type`, and `accept`, and an endpoint may add more from `providers.<name>.headers`; none of them enter `encode`'s bytes, so the stored body hash stays verifiable and a header can never change what the transcript records. Names and values are checked when the provider is built at startup, so a malformed one fails there instead of on the first request.
 - **Retry** (core, wrapping `send`):
   - Retries on connect/timeout errors and HTTP 408, 409, 429, 5xx, and 529.
   - Backoff is exponential: base 1s, factor 2, full jitter, at most 60s per wait, at most 6 attempts. `Retry-After` is honored.
@@ -453,6 +454,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY",
       "extra_body": {},
+      "headers": {},
       "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
     },
     "github": {
@@ -481,6 +483,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
   - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
   - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
   - `extra_body`: merged into every request body (for example, reasoning params).
+  - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
   - `pricing`: feeds cost display and evals.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
@@ -496,7 +499,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
 - `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables telemetry.
 - **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
 - **User-only keys:** a project `.servo.json` may not set:
-  - `providers.*.base_url`, `providers.*.api_key_env`, or `providers.*.api`
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
   - anything under `sandbox`
   - `plugin.*.disabled`
   - `bash.env_strip`
