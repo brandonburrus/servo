@@ -1,0 +1,499 @@
+//! The loop, end to end but in-process: a scripted model, a real local executor,
+//! and the event log between them.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use servo_core::{
+    BashConfig, LocalExecutor, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings,
+    Shell, ShellSettings, fold, render,
+};
+use servo_plugin_api::{Error, Provider};
+use servo_protocol::{
+    EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
+};
+use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use tokio_util::sync::CancellationToken;
+
+fn settings(cwd: &Path) -> SessionSettings {
+    SessionSettings {
+        session_id: "sess_1".into(),
+        cwd: cwd.display().to_string(),
+        model: "test-model".to_owned(),
+        provider: "test".to_owned(),
+        api: "chat-completions".to_owned(),
+        executor: "none".to_owned(),
+        servo_version: "0.0.0".to_owned(),
+        plugins: Vec::new(),
+        params: serde_json::Map::new(),
+        retry: RetryPolicy::immediate(),
+    }
+}
+
+fn shell(cwd: &Path) -> Shell {
+    Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd))
+}
+
+fn prompt(cwd: &Path) -> Prompt {
+    render(
+        &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &[],
+        SOFT_BUDGET_TOKENS,
+    )
+}
+
+fn open(cwd: &Path, provider: Arc<dyn Provider>, sink: &Arc<RecordingSink>) -> Session {
+    Session::start(
+        settings(cwd),
+        prompt(cwd),
+        provider,
+        shell(cwd),
+        sink.emitter(),
+    )
+}
+
+#[tokio::test]
+async fn a_turn_runs_the_call_and_asks_the_model_again() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let arguments = serde_json::json!({
+        "command": "printf hello",
+        "description": "Print a greeting",
+        "dir": dir.display().to_string(),
+    })
+    .to_string();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    let turn = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "tool.started",
+            "tool.finished",
+            "model.request",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+
+    let tool = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ToolFinished {
+                exit_code,
+                output_inline,
+                ..
+            } => Some((exit_code, output_inline)),
+            _ => None,
+        })
+        .expect("the call finished");
+    assert_eq!(tool, (Some(0), "hello".to_owned()));
+
+    // The second request carries the tool result: header plus output, exactly as
+    // the fold renders it.
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 2);
+    let last = requests.last().expect("two requests");
+    assert_eq!(last.messages.len(), 3);
+    let result = last.messages[2].text();
+    assert!(result.starts_with("exit=0"), "{result}");
+    assert!(result.contains("hello"), "{result}");
+
+    let snapshot = fold(sink.committed());
+    assert_eq!(snapshot.messages.len(), 4);
+    assert_eq!(snapshot.last_assistant_text().as_deref(), Some("done"));
+}
+
+#[tokio::test]
+async fn several_calls_in_one_reply_run_in_order_and_each_gets_one_result() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let first = serde_json::json!({
+        "command": "printf one",
+        "description": "Print one",
+        "timeout": 999_999,
+    })
+    .to_string();
+    let second = serde_json::json!({
+        "command": "printf two",
+        "description": "Print two",
+    })
+    .to_string();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[
+            ("call_1", "bash", &first),
+            ("call_2", "bash", &second),
+        ])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    let turn = session
+        .send("do two things", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+    let payloads = sink.payloads();
+    let started: Vec<u64> = payloads
+        .iter()
+        .filter_map(|payload| match payload {
+            EventPayload::ToolStarted { timeout_s, .. } => Some(*timeout_s),
+            _ => None,
+        })
+        .collect();
+    // The log records the budget each call actually got, not the one it asked for.
+    assert_eq!(
+        started,
+        [BashConfig::default().max_timeout_s, 120],
+        "an over-long timeout is clamped, an omitted one is the default"
+    );
+
+    let finished: Vec<String> = payloads
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::ToolFinished {
+                call_id,
+                output_inline,
+                ..
+            } => Some(format!("{call_id}:{output_inline}")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(finished, ["call_1:one", "call_2:two"], "in the order given");
+
+    // The next request is one assistant turn with two calls and two results,
+    // which is what makes the conversation valid.
+    let requests = provider.requests();
+    let last = requests.last().expect("two requests");
+    assert_eq!(last.messages.len(), 4);
+    let snapshot = fold(sink.committed());
+    assert_eq!(snapshot.messages.len(), 5);
+
+    let live: Vec<String> = session.messages().iter().map(Message::text).collect();
+    let folded: Vec<String> = snapshot.messages.iter().map(Message::text).collect();
+    assert_eq!(live, folded, "the fold and the live transcript must agree");
+}
+
+#[tokio::test]
+async fn a_truncated_reply_with_calls_runs_them_without_a_warning() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let arguments = serde_json::json!({
+        "command": "printf hi",
+        "description": "Print",
+    })
+    .to_string();
+    let mut deltas = tool_calls_reply(&[("call_1", "bash", &arguments)]);
+    deltas.pop();
+    deltas.push(ModelDelta::Finish {
+        finish_reason: FinishReason::new(FinishReason::LENGTH),
+        usage: Usage::default(),
+    });
+    let provider =
+        ScriptedProvider::new([Script::Deltas(deltas), Script::Deltas(text_reply("done"))]);
+    let mut session = open(&dir, provider, &sink);
+
+    let turn = session
+        .send("run it", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+    let types = sink.types();
+    assert!(
+        !types.contains(&"warning".to_owned()),
+        "a reply that asks for its work is not truncated, got {types:?}"
+    );
+    assert_eq!(
+        types.iter().filter(|kind| *kind == "tool.finished").count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_command_killed_by_a_signal_reaches_the_model_as_a_failure() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let arguments = serde_json::json!({
+        "command": "kill -TERM $$",
+        "description": "Kill the shell",
+    })
+    .to_string();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("it died")),
+    ]);
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    session
+        .send("kill it", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let result = provider.requests().last().expect("two requests").messages[2].text();
+    assert!(result.starts_with("exit=143"), "{result}");
+    assert!(
+        sink.payloads().iter().any(|payload| matches!(
+            payload,
+            EventPayload::ToolFinished {
+                exit_code: None,
+                signal: Some(15),
+                ..
+            }
+        )),
+        "the log keeps the signal"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_with_no_calls_ends_the_turn() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("nothing to do")));
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    let turn = session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(provider.attempts(), 1);
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_truncated_reply_warns_on_its_way_out() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let truncated = vec![
+        ModelDelta::Text {
+            text: "half a".to_owned(),
+        },
+        ModelDelta::Finish {
+            finish_reason: FinishReason::new(FinishReason::LENGTH),
+            usage: Usage::default(),
+        },
+    ];
+    let provider = ScriptedProvider::always(Script::Deltas(truncated));
+    let mut session = open(&dir, provider, &sink);
+
+    let turn = session
+        .send("write an essay", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+    let types = sink.types();
+    assert!(
+        types.contains(&"warning".to_owned()),
+        "expected a warning, got {types:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_retryable_failure_is_retried_and_reported() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::new([
+        Script::Fail(Error::Connect("connection refused".to_owned())),
+        Script::Deltas(text_reply("second time lucky")),
+    ]);
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    let turn = session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(provider.attempts(), 2);
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.retry",
+            "model.request",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+    let attempts: Vec<u32> = sink
+        .payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::ModelRequest { attempt, .. } => Some(attempt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts, [1, 2]);
+}
+
+#[tokio::test]
+async fn a_permanent_failure_ends_the_turn_with_an_error() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::new([Script::Fail(Error::Decode(
+        "the body was not JSON".to_owned(),
+    ))]);
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    let error = session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect_err("a decode failure is permanent");
+
+    assert!(matches!(error, Error::Decode(_)));
+    assert_eq!(provider.attempts(), 1);
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.error",
+            "turn.finished",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_call_that_will_not_parse_becomes_its_own_result() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", "{not json")])),
+        Script::Deltas(text_reply("I will retry")),
+    ]);
+    let mut session = open(&dir, provider.clone(), &sink);
+
+    session
+        .send("run it", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let result = {
+        let requests = provider.requests();
+        requests
+            .last()
+            .expect("two requests")
+            .messages
+            .last()
+            .expect("a tool result")
+            .text()
+    };
+    assert!(
+        result.starts_with("invalid arguments: "),
+        "unexpected result {result}"
+    );
+    assert_eq!(provider.attempts(), 2);
+}
+
+#[tokio::test]
+async fn a_turn_cancelled_before_it_starts_records_no_model_call() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::new([Script::Deltas(tool_calls_reply(&[(
+        "call_1",
+        "bash",
+        r#"{"command":"printf hi","description":"Print"}"#,
+    )]))]);
+    let mut session = open(&dir, provider.clone(), &sink);
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+
+    let turn = session.send("go", &cancel).await.expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Interrupted);
+    assert_eq!(provider.attempts(), 0);
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "turn.finished"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cancelling_between_the_reply_and_its_calls_leaves_a_valid_transcript() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let cancel = CancellationToken::new();
+    let provider = ScriptedProvider::new([Script::DeltasThenCancel(
+        tool_calls_reply(&[(
+            "call_1",
+            "bash",
+            r#"{"command":"printf hi","description":"Print"}"#,
+        )]),
+        cancel.clone(),
+    )]);
+    let mut session = open(&dir, provider, &sink);
+
+    let turn = session.send("go", &cancel).await.expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Interrupted);
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "tool.finished",
+            "turn.finished",
+        ]
+    );
+    // Every call the assistant announced has exactly one result, so the next
+    // provider request would still be a valid conversation.
+    let snapshot = fold(sink.committed());
+    let tool = snapshot
+        .messages
+        .iter()
+        .find(|message| matches!(message, Message::Tool { .. }))
+        .expect("one synthesized tool result");
+    assert_eq!(tool.text(), "interrupted by user");
+}
+
+fn tempdir() -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "servo-loop-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&path).expect("a temporary directory");
+    path
+}

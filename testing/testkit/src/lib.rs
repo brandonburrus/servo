@@ -1,6 +1,250 @@
-//! In-process test doubles for the harness: a scriptable model provider, a fake
-//! executor that never spawns a real process, and helpers to build and fold a
-//! session's event log.
+//! In-process test doubles for the harness: a scriptable model provider and a
+//! sink that records the event log.
 //!
 //! Unit tests that only need a deterministic provider belong here rather than in
 //! `servo-e2e`, which pays for a real process and a real filesystem.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use futures::future::BoxFuture;
+use futures::stream::BoxStream;
+use servo_core::{Emitter, EventSink};
+use servo_plugin_api::{Error, Provider, Result};
+use servo_protocol::{
+    CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest,
+};
+use tokio_util::sync::CancellationToken;
+
+/// One attempt's worth of behaviour.
+#[derive(Clone, Debug)]
+pub enum Script {
+    /// Stream these deltas, in order.
+    Deltas(Vec<ModelDelta>),
+    /// Fail with this error before any delta arrives.
+    Fail(Error),
+    /// Stream these deltas, then cancel: the shape a turn cut short between the
+    /// reply and its calls takes.
+    DeltasThenCancel(Vec<ModelDelta>, CancellationToken),
+}
+
+/// A provider that replies from a script, one step per attempt, and records what
+/// it was asked.
+///
+/// A script that runs out fails, so a loop that calls the model one time too many
+/// is a test failure rather than a hang.
+#[derive(Debug)]
+pub struct ScriptedProvider {
+    id: String,
+    script: Mutex<VecDeque<Script>>,
+    repeat: bool,
+    requests: Mutex<Vec<ModelRequest>>,
+    attempts: AtomicU32,
+}
+
+impl ScriptedProvider {
+    /// A provider that plays `script` in order, then fails.
+    #[must_use]
+    pub fn new(script: impl IntoIterator<Item = Script>) -> Arc<Self> {
+        Arc::new(Self {
+            id: "scripted".to_owned(),
+            script: Mutex::new(script.into_iter().collect()),
+            repeat: false,
+            requests: Mutex::new(Vec::new()),
+            attempts: AtomicU32::new(0),
+        })
+    }
+
+    /// A provider that gives the same reply to every attempt.
+    #[must_use]
+    pub fn always(script: Script) -> Arc<Self> {
+        Arc::new(Self {
+            id: "scripted".to_owned(),
+            script: Mutex::new(VecDeque::from([script])),
+            repeat: true,
+            requests: Mutex::new(Vec::new()),
+            attempts: AtomicU32::new(0),
+        })
+    }
+
+    /// The requests the loop encoded, in order.
+    #[must_use]
+    pub fn requests(&self) -> Vec<ModelRequest> {
+        self.requests
+            .lock()
+            .expect("the request record is only locked here")
+            .clone()
+    }
+
+    /// How many attempts reached `send`.
+    #[must_use]
+    pub fn attempts(&self) -> u32 {
+        self.attempts.load(Ordering::Relaxed)
+    }
+}
+
+impl Provider for ScriptedProvider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
+        self.requests
+            .lock()
+            .expect("the request record is only locked here")
+            .push(request.clone());
+        Ok(WireRequest {
+            body: serde_json::to_vec(request).unwrap_or_default(),
+        })
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    fn send(
+        &self,
+        _wire: WireRequest,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>> {
+        self.attempts.fetch_add(1, Ordering::Relaxed);
+        let next = {
+            let mut script = self.script.lock().expect("the script is only locked here");
+            if self.repeat {
+                script.front().cloned()
+            } else {
+                script.pop_front()
+            }
+        };
+        Box::pin(async move {
+            match next {
+                Some(Script::Deltas(deltas)) => {
+                    let stream = futures::stream::iter(deltas.into_iter().map(Ok));
+                    Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
+                }
+                Some(Script::DeltasThenCancel(deltas, cancel)) => {
+                    let stream = futures::stream::iter(deltas.into_iter().map(Ok));
+                    cancel.cancel();
+                    Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
+                }
+                Some(Script::Fail(error)) => Err(error),
+                None => Err(Error::Other("the scripted provider ran out".to_owned())),
+            }
+        })
+    }
+}
+
+/// A sink that keeps every event it is handed, so a test can assert the exact
+/// order the loop emitted them in.
+#[derive(Debug, Default)]
+pub struct RecordingSink {
+    events: Mutex<Vec<Event>>,
+}
+
+impl RecordingSink {
+    /// An empty recording, shared because the loop and the test both hold it.
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    /// An emitter over this sink, with pinned timestamps so the log is stable.
+    #[must_use]
+    pub fn emitter(self: &Arc<Self>) -> Emitter {
+        let sink: Arc<dyn EventSink> = Arc::clone(self) as Arc<dyn EventSink>;
+        Emitter::with_clock(sink, || "1970-01-01T00:00:00.000Z".to_owned())
+    }
+
+    /// Every event, transient deltas included.
+    #[must_use]
+    pub fn events(&self) -> Vec<Event> {
+        self.events
+            .lock()
+            .expect("the event record is only locked here")
+            .clone()
+    }
+
+    /// Only the events that went to the log.
+    #[must_use]
+    pub fn committed(&self) -> Vec<Event> {
+        self.events()
+            .into_iter()
+            .filter(|event| event.seq.is_some())
+            .collect()
+    }
+
+    /// The payloads that went to the log, in order.
+    #[must_use]
+    pub fn payloads(&self) -> Vec<EventPayload> {
+        self.committed()
+            .into_iter()
+            .map(|event| event.payload)
+            .collect()
+    }
+
+    /// The dotted type name of every committed event, in order: the shortest way
+    /// to state the shape a turn is allowed to have.
+    #[must_use]
+    pub fn types(&self) -> Vec<String> {
+        self.committed().iter().map(event_type).collect()
+    }
+}
+
+impl EventSink for RecordingSink {
+    fn write(&self, event: Event) {
+        self.events
+            .lock()
+            .expect("the event record is only locked here")
+            .push(event);
+    }
+}
+
+/// The wire name of an event, e.g. `tool.finished`.
+#[must_use]
+pub fn event_type(event: &Event) -> String {
+    serde_json::to_value(&event.payload)
+        .ok()
+        .and_then(|value| value.get("type")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+/// A reply that says something and stops.
+#[must_use]
+pub fn text_reply(text: &str) -> Vec<ModelDelta> {
+    vec![
+        ModelDelta::Text {
+            text: text.to_owned(),
+        },
+        ModelDelta::Finish {
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+        },
+    ]
+}
+
+/// A reply that asks for one tool call.
+#[must_use]
+pub fn tool_call_reply(call_id: &str, name: &str, arguments: &str) -> Vec<ModelDelta> {
+    tool_calls_reply(&[(call_id, name, arguments)])
+}
+
+/// A reply that asks for several tool calls, in the order given.
+#[must_use]
+pub fn tool_calls_reply(calls: &[(&str, &str, &str)]) -> Vec<ModelDelta> {
+    let mut deltas: Vec<ModelDelta> = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (call_id, name, arguments))| ModelDelta::ToolCall {
+            index: index.try_into().expect("a handful of calls"),
+            id: Some(CallId::from(*call_id)),
+            name: Some((*name).to_owned()),
+            arguments: Some((*arguments).to_owned()),
+        })
+        .collect();
+    deltas.push(ModelDelta::Finish {
+        finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+        usage: Usage::default(),
+    });
+    deltas
+}

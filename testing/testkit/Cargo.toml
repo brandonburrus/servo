@@ -10,9 +10,15 @@ publish.workspace = true
 license = "FSL-1.1-MIT"
 
 [dependencies]
+futures.workspace = true
+serde_json.workspace = true
 servo-core.workspace = true
 servo-plugin-api.workspace = true
 servo-protocol.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true
