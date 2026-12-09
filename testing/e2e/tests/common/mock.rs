@@ -253,6 +253,11 @@ impl Assert {
                 problems.push(format!("tool schema does not match {pattern:?}"));
             }
         }
+        if let Some(pattern) = &self.body
+            && !pattern_matches(pattern, &request.to_string())
+        {
+            problems.push(format!("request body does not match {pattern:?}"));
+        }
         problems
     }
 }

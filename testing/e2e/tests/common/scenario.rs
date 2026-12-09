@@ -76,6 +76,8 @@ pub struct Assert {
     pub last_tool_result: Option<String>,
     /// A pattern the serialized tool schema must match.
     pub tool_schema: Option<String>,
+    /// A pattern the whole serialized request body must match.
+    pub body: Option<String>,
 }
 
 /// One call the assistant asks for.

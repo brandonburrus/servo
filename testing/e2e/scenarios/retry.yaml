@@ -1,8 +1,9 @@
-# A failing endpoint is retried on the wire, and the retry is reported. The
+# A failing endpoint is retried on the wire, and the retry is reported. Both
+# retryable statuses are covered: a 429 (rate limited) and a 500 (broken). The
 # server asks for no delay so the scenario stays fast; the policy still adds its
 # own jitter, which is why the wait is generous.
 reply:
-  - status: 500
+  - status: 429
     retry_after_s: 0
   - status: 500
     retry_after_s: 0

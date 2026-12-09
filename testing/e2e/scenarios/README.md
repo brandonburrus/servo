@@ -17,6 +17,7 @@ reply:
       tools: true                 # whether the `bash` tool is offered
       last_tool_result: "exit=0"  # regex the newest `tool` message matches
       tool_schema: '"dir"'        # regex the serialized tool schema matches
+      body: '"stream":\s*false'   # regex the whole request body matches
     text: "the answer"            # a prose reply...
     tool_calls:                   # ...or the commands it asks for
       - name: bash
