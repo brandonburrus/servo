@@ -209,6 +209,16 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 | Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
 | Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
 
+These rows are two jobs, deliberately. The shell manager owns everything about a
+single call — spawn, the clamp, the process-group kill, the drain, decoding,
+truncation, the header — so no executor can change how a command looks to the model.
+The session supplies what a call inherits: `SERVO_SESSION_ID`, `SERVO_SOCKET`,
+`SERVO_TOKEN`, the `bin/` entry on `PATH`, and the `outputs/` directory the
+truncation marker points at. Until sessions exist, a truncated result's marker stops
+after the counts, and the parts of the table that need a session — the persistent
+shell behind `session: "x"`, and the `shell=` and `cwd=` fields of the header — are
+not implemented.
+
 ### Commands and progressive disclosure
 
 A command is the unit of model-facing capability. Plugins register `CommandSpec { name, summary, help, kind }`:
