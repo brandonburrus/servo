@@ -49,7 +49,9 @@ pub(crate) fn resume(
 /// A store failure as a person reads it.
 pub(crate) fn fail(error: StoreError) -> Fail {
     let hint = match &error {
-        StoreError::Locked { .. } => "wait for that process to finish, or resume another session",
+        StoreError::SessionLocked { .. } => {
+            "wait for that process to finish, or resume another session"
+        }
         StoreError::NotFound(_) => "`servo session ls` shows what is stored",
         StoreError::NothingToResume(_) => "start one without `--resume`",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {

@@ -54,7 +54,7 @@ pub enum StoreError {
     /// There is no directory for this id.
     NotFound(SessionId),
     /// Another process holds the lock.
-    Locked {
+    SessionLocked {
         id: SessionId,
         /// Who held it, when the holder had written its pid.
         pid: Option<u32>,
@@ -80,13 +80,13 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotFound(id) => write!(f, "no session {id}"),
-            Self::Locked { id, pid: Some(pid) } => {
+            Self::SessionLocked { id, pid: Some(pid) } => {
                 write!(
                     f,
                     "session {id} is open in another servo process (pid {pid})"
                 )
             }
-            Self::Locked { id, pid: None } => {
+            Self::SessionLocked { id, pid: None } => {
                 write!(f, "session {id} is open in another servo process")
             }
             Self::NothingToResume(cwd) => write!(f, "no stored session in {cwd}"),
@@ -297,7 +297,7 @@ impl SessionStore {
                 Ok(lock)
             }
             Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
-                Err(StoreError::Locked {
+                Err(StoreError::SessionLocked {
                     id: id.clone(),
                     pid: read_pid(&path),
                 })
@@ -743,7 +743,7 @@ mod tests {
         let id = open.meta().id.clone();
 
         match store.open(&id) {
-            Err(StoreError::Locked { pid, .. }) => {
+            Err(StoreError::SessionLocked { pid, .. }) => {
                 assert_eq!(pid, Some(std::process::id()));
             }
             other => panic!("expected Locked, got {other:?}"),
