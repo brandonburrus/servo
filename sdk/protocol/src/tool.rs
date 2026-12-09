@@ -42,8 +42,8 @@ files recursively\".";
 
 /// The `dir` parameter's guidance, kept apart so the schema and the test that
 /// pins it read the same text.
-const DIR_PARAM: &str = "Directory to run the command in. A path starting with / is absolute; anything \
-else is relative to the session cwd. No ~ expansion. It must exist and be a directory, or the command is \
+const DIR_PARAM: &str = "Directory to run the command in. A path starting with / is absolute, `~` is your home \
+directory, and anything else is relative to the session cwd. It must exist and be a directory, or the command is \
 not run.";
 
 /// How the tool works. The system prompt states none of this: the tool definition
@@ -100,16 +100,24 @@ pub fn bash_tool_schema() -> ToolDefinition {
 
 /// Resolve a bash call's `dir` argument against the session cwd.
 ///
-/// The rule is stated once so the shell manager, the tests and the docs cannot
-/// drift apart: a `dir` that starts with `/` is absolute, anything else is
-/// appended to `cwd`, and a leading `~` is a literal directory name rather than
-/// the home directory.
+/// A `dir` that starts with `/` is absolute, `~` and `~/…` expand to `home`,
+/// anything else is appended to `cwd`. Only the bare `~` form expands: `~user`
+/// stays a literal name, because resolving it would mean reading the password
+/// database for a guess a shell would not necessarily agree with.
+///
+/// Expansion needs a home directory, so a caller that has none passes `None` and
+/// `~` stays literal. Such a path almost never exists, so the call fails the
+/// existence check rather than running somewhere unexpected.
 #[must_use]
-pub fn resolve_dir(cwd: &Path, dir: Option<&str>) -> PathBuf {
+pub fn resolve_dir(cwd: &Path, dir: Option<&str>, home: Option<&Path>) -> PathBuf {
     match dir {
         None => cwd.to_path_buf(),
         Some(dir) if dir.starts_with('/') => PathBuf::from(dir),
-        Some(dir) => cwd.join(dir),
+        Some("~") => home.map_or_else(|| cwd.join("~"), Path::to_path_buf),
+        Some(dir) => match (dir.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => cwd.join(dir),
+        },
     }
 }
 
@@ -182,33 +190,59 @@ mod tests {
         );
     }
 
+    const CWD: &str = "/work/repo";
+    const HOME: &str = "/home/u";
+
+    fn resolved(dir: Option<&str>) -> PathBuf {
+        resolve_dir(Path::new(CWD), dir, Some(Path::new(HOME)))
+    }
+
     #[test]
     fn a_dir_that_starts_with_a_slash_is_absolute() {
-        let cwd = Path::new("/work/repo");
-        assert_eq!(resolve_dir(cwd, None), PathBuf::from("/work/repo"));
-        assert_eq!(resolve_dir(cwd, Some("/tmp/x")), PathBuf::from("/tmp/x"));
+        assert_eq!(resolved(None), PathBuf::from(CWD));
+        assert_eq!(resolved(Some("/tmp/x")), PathBuf::from("/tmp/x"));
     }
 
     #[test]
     fn a_relative_dir_is_appended_to_the_cwd() {
-        let cwd = Path::new("/work/repo");
         assert_eq!(
-            resolve_dir(cwd, Some("crates/core")),
+            resolved(Some("crates/core")),
             PathBuf::from("/work/repo/crates/core")
         );
         assert_eq!(
-            resolve_dir(cwd, Some("../other")),
+            resolved(Some("../other")),
             PathBuf::from("/work/repo/../other")
         );
-        assert_eq!(resolve_dir(cwd, Some("")), PathBuf::from("/work/repo"));
+        assert_eq!(resolved(Some("")), PathBuf::from(CWD));
     }
 
-    /// `~` is a literal name, not the home directory: expanding it would mean the
-    /// resolved path depends on who is running, which the log could not replay.
     #[test]
-    fn a_leading_tilde_is_not_expanded() {
+    fn a_leading_tilde_expands_to_the_home_directory() {
+        assert_eq!(resolved(Some("~")), PathBuf::from(HOME));
+        assert_eq!(resolved(Some("~/src")), PathBuf::from("/home/u/src"));
+    }
+
+    /// `~user` is left alone: resolving it means reading another user's home out
+    /// of the password database, and a shell would not necessarily agree.
+    #[test]
+    fn another_users_tilde_is_not_expanded() {
         assert_eq!(
-            resolve_dir(Path::new("/work/repo"), Some("~/src")),
+            resolved(Some("~root/src")),
+            PathBuf::from("/work/repo/~root/src")
+        );
+    }
+
+    /// Without a home directory there is nothing to expand to, so the path stays
+    /// literal and later fails the existence check instead of guessing.
+    #[test]
+    fn a_tilde_without_a_home_stays_literal() {
+        let cwd = Path::new(CWD);
+        assert_eq!(
+            resolve_dir(cwd, Some("~"), None),
+            PathBuf::from("/work/repo/~")
+        );
+        assert_eq!(
+            resolve_dir(cwd, Some("~/src"), None),
             PathBuf::from("/work/repo/~/src")
         );
     }

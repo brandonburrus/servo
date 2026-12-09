@@ -174,7 +174,7 @@ The only tool the model sees ([ADR-0001](adr/0001-single-bash-tool-progressive-d
         "command":     { "type": "string", "description": "Bash command to run." },
         "description": { "type": "string", "description": "Required. One plain sentence, in the user's language, saying what this command does…" },
         "timeout":     { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
-        "dir":         { "type": "string", "description": "Directory to run in. `/x` is absolute, anything else is appended to the cwd. No ~ expansion." },
+        "dir":         { "type": "string", "description": "Directory to run in. `/x` is absolute, `~` is your home, anything else is appended to the cwd." },
         "session":     { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
       },
       "required": ["command", "description"]
@@ -189,6 +189,8 @@ The timeout argument is `timeout`, not `timeout_s`: the unit belongs in the desc
 
 The bash tool's mechanics — one fresh process per call, `timeout`, truncation and the full-output path, detaching a long job — live in the tool description, not the system prompt. The model reads the tool definition when it decides how to call the tool, and the prompt stops paying for what that definition already says.
 
+`dir` is a bet to measure, not a settled feature: it costs about 57 tokens of schema and one more way to name a path the model can get wrong. The first benchmark run records how often it is used on tasks that need a second directory, and whether dropping it changes the pass rate. If a `cd` in the command or a plain absolute path does the same job, `dir` is deleted before the tool surface is frozen.
+
 `session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
 
 **Semantics**
@@ -199,7 +201,7 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 | Persistent call (`session: "x"`) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
 | Shells per session | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
 | Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
-| `dir` | Resolved once, before spawn: a value starting with `/` is used as given, anything else is joined onto the session cwd, and `~` is not expanded. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. `tool.finished.cwd` reports the directory that was used. |
+| `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
 | Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
 | Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. |
