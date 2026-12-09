@@ -80,6 +80,15 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         ),
     };
 
+    // A torn final record is dropped rather than guessed at, but the run says so:
+    // a session that quietly lost its last command is worse than a noisy one.
+    let dropped = open.dropped_bytes();
+    if dropped > 0 {
+        eprintln!(
+            "warning: {dropped} bytes at the end of the log were incomplete and were dropped"
+        );
+    }
+
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. Losing that costs a rebuild, not the run.
     if let Err(error) = open.write_blob(prompt.text().as_bytes()) {
