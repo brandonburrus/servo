@@ -35,3 +35,13 @@ fn a_status_failure_names_the_url_and_the_config_key() {
 fn a_tool_call_reads_as_a_description_a_command_and_its_output() {
     common::run("tool-progress");
 }
+
+#[test]
+fn a_session_killed_mid_command_resumes_where_it_stopped() {
+    common::run("resume");
+}
+
+#[test]
+fn a_stored_session_shows_up_in_the_listing() {
+    common::run("session-ls");
+}
