@@ -523,16 +523,22 @@ error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 | Command | Behavior |
 |---|---|
 | `servo` | Start a new interactive session in the TUI |
-| `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] <task\|->` | Headless run (see Frontends) |
+| `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] [--resume[=ID]] <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo session inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
 | `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging) |
+| `servo run --resume[=ID] <task\|->` | Continue a stored session headlessly, with `--resume` alone meaning the latest one in this directory |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
 `session`, and a debugging run of one command is a mode of `run`, not a sibling of it. A
 sub-command is only ever named in its parent's page, so the index stays three lines long.
+
+Resuming splits by surface, so a frontend and a script never contend for one command:
+`session resume` opens the transcript in the frontend, and `run --resume` continues it without
+one. The id rides on the flag (`--resume=01ABC`) rather than the next word, because the next
+word is the task; a bare `--resume` takes the latest session in the current directory.
 
 Arguments are parsed with `lexopt`, a single-dependency iterator with no derive macro; the
 help text and the error messages are written out here rather than generated, because both are
@@ -648,10 +654,10 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - Coverage: every non-human F1–F7 acceptance criterion whose behavior is not process-level.
 - **End-to-end, against the `servo-e2e` mock server:**
   - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
-  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
+  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema, and a regex over the whole body, so the wire's `stream` field and similar are pinned) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
   - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
   - Tests run the real `servo` binary with real bash.
-- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, runs `servo session resume` headless with a follow-up, and asserts the history and pairing.
+- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, then runs `servo run --resume <follow-up>` headless and asserts the history and pairing.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
 - **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
 - **Benches:** the Performance Targets above, run with `task bench`. A change that regresses a target by more than 20% is reverted or justified in the commit message.

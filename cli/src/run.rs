@@ -21,6 +21,9 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         no_stream,
         quiet,
         model,
+        // Answered in `main`: a resume needs the session store, which is not
+        // in this build yet.
+        resume: _,
     } = args;
     // The built-in provider sends `stream: false` today, so this flag cannot
     // change a request yet. It is accepted because the surface is fixed now and

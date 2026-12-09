@@ -28,6 +28,10 @@ fn main() -> ExitCode {
             print!("{}", args::help(topic));
             ExitCode::SUCCESS
         }
+        Command::Run(args) if args.resume.is_some() => missing(
+            "`run --resume` needs stored sessions",
+            "session storage lands next; `servo run <task>` starts a fresh one today",
+        ),
         Command::Run(run_args) => match runtime() {
             Ok(runtime) => match runtime.block_on(run::run(run_args)) {
                 Ok(code) => ExitCode::from(code),

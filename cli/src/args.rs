@@ -59,6 +59,17 @@ pub(crate) struct RunArgs {
     pub quiet: bool,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
+    /// `--resume[=<id>]`: continue a stored session, or the latest one in this
+    /// directory when no id is attached.
+    pub resume: Option<Resume>,
+}
+
+/// Which session `--resume` continues.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Resume {
+    /// `--resume` alone: the latest session in the current directory.
+    Latest,
+    Id(String),
 }
 
 /// Where the task text comes from.
@@ -156,6 +167,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         no_stream: false,
         quiet: false,
         model: None,
+        resume: None,
     };
     let mut cmd: Option<String> = None;
     let mut cmd_args: Vec<String> = Vec::new();
@@ -200,6 +212,20 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 args.model = Some(value);
             }
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
+            Long("resume") => {
+                // The session id rides on the flag (`--resume=<id>`) because a
+                // bare `--resume` means "the latest one here", and a free value
+                // would be mistaken for the task.
+                args.resume = Some(match parser.optional_value() {
+                    Some(value) => Resume::Id(value.into_string().map_err(|_| {
+                        Fail::new(
+                            "the session id has to be text",
+                            "it comes from `servo session ls`",
+                        )
+                    })?),
+                    None => Resume::Latest,
+                });
+            }
             Value(value) => {
                 if cmd.is_some() {
                     cmd_args.push(value.into_string().map_err(|_| {
@@ -229,10 +255,10 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         }
     }
     if let Some(name) = cmd {
-        if args.events_jsonl || args.no_stream || args.model.is_some() {
+        if args.events_jsonl || args.no_stream || args.model.is_some() || args.resume.is_some() {
             return Err(Fail::new(
                 "`--cmd` runs a command, not a task",
-                "`--events`, `--no-stream`, and `--model` only apply to a task",
+                "`--events`, `--no-stream`, `--model`, and `--resume` only apply to a task",
             ));
         }
         let mut command = vec![name];
@@ -419,9 +445,12 @@ Options:
   --cmd <name> [args…]  Run an installed command the way the model would, with
                         no model in the loop
   --events jsonl        Write every event to stdout as JSON lines
-  --no-stream           Ask for the whole reply instead of a stream
+  --no-stream           Ask for the whole reply instead of a stream, which is
+                        already the only mode
   -q, --quiet           Suppress progress lines on stderr
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
+  --resume[=<id>]       Continue a session: the id after `=`, or the latest one
+                        in this directory
 
 `--cmd` takes the command's name, then its arguments. Put `--` first when an
 argument starts with a dash: `servo run --cmd hello -- --loud`.
@@ -552,6 +581,7 @@ mod tests {
                 no_stream: false,
                 quiet: true,
                 model: Some("local/llama".to_owned()),
+                resume: None,
             })
         );
     }
@@ -661,6 +691,26 @@ mod tests {
                 all: true,
                 json: true
             })
+        );
+    }
+
+    #[test]
+    fn resume_takes_its_id_on_the_flag() {
+        let resume = |argv: &[&str]| match parse_args(argv).unwrap() {
+            Command::Run(args) => args.resume,
+            other => panic!("expected run, got {other:?}"),
+        };
+        assert_eq!(resume(&["run", "--resume", "do it"]), Some(Resume::Latest));
+        assert_eq!(
+            resume(&["run", "--resume=01ABC", "do it"]),
+            Some(Resume::Id("01ABC".to_owned()))
+        );
+        let error =
+            parse_args(&["run", "--events", "jsonl", "--resume", "--cmd", "hello"]).unwrap_err();
+        assert!(
+            error.problem.contains("runs a command"),
+            "{}",
+            error.problem
         );
     }
 

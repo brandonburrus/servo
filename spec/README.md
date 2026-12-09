@@ -33,8 +33,8 @@ Every M0 *contract* below is decided. The walking skeleton along F1 is built and
 passes `task verify` and `task test:e2e`; the rest of M0 is specified but not
 written. What exists today:
 
-- `servo run "task"` against any OpenAI-compatible Chat Completions endpoint, streaming or `--no-stream`, with retry on transient failures, `--events jsonl`, and exit codes 0/1/2/3.
-- The single `bash` tool: a fresh process per call, a clamped timeout killed by process group, output truncated to a saved file, an optional `dir`, and a required `description`.
+- `servo run "task"` against any OpenAI-compatible Chat Completions endpoint, with retry on transient failures, `--events jsonl`, and exit codes 0/1/2/3. The request always asks for the whole reply: `--no-stream` is the only mode until SSE lands.
+- The single `bash` tool: a fresh process per call, a header line with the exit code and duration, a clamped timeout killed by process group, output truncated to a head and tail with the dropped counts, an optional `dir`, and a required `description`.
 - Layered configuration (user file, project file, environment, flags) with the error messages the spec asks for.
 - `servo session inspect --system-prompt [--json]`, which renders the prompt without a model, with the tool schema, per-contribution sizes, and the token budget.
 - Ctrl-C cancels the turn, kills the running command, and exits 3.
@@ -45,6 +45,6 @@ persistence and resuming them (F4), the plugin registry and command index (F2 �
 the traits and prompt seam exist, but nothing contributes a command), jobs (F6),
 evals (F7), hooks, any sandbox other than `none`, and persistent shells. The CLI
 surfaces those need — `session ls`, `session resume`, `session inspect request`,
-`run --cmd`, and bare `servo` — parse and then exit 2 naming the surface they are
-waiting on. There is no `plugins` command until the registry exists; `session
-inspect --system-prompt` renders the same information today.
+`run --cmd`, `run --resume`, and bare `servo` — parse and then exit 2 naming the
+surface they are waiting on. There is no `plugins` command until the registry
+exists; `session inspect --system-prompt` renders the same information today.
