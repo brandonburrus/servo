@@ -83,7 +83,7 @@ flowchart LR
 |---|---|---|---|---|
 | `sdk/protocol` | `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
 | `sdk/plugin-api` | `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
-| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `openai-chat` provider, built-in `none` executor, retry, tracing | api, protocol |
+| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | api, protocol |
 | `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
 | `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
 | `plugins/hello` | `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
@@ -247,7 +247,7 @@ the user should check.
 
 ### Providers
 
-The core ships one provider, `openai-chat`, for any OpenAI-compatible `/v1/chat/completions` endpoint with SSE streaming and `tools` ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
+The core ships one provider, `chat-completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
 
 ```rust
 pub trait Provider: Send + Sync {
@@ -425,7 +425,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
   "model": "openai/gpt-5",
   "providers": {
     "openai": {
-      "api": "openai-chat",
+      "api": "chat-completions",
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY",
       "extra_body": {},
@@ -455,11 +455,11 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
-  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `openai-chat`, the only one in core.
+  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
   - `extra_body`: merged into every request body (for example, reasoning params).
   - `pricing`: feeds cost display and evals.
 
-  Two names can share an `api`. For example, `openai` and `github` both use `openai-chat`. servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
 - **Model resolution.** `model` is `<provider>/<model-id>` or a bare `<model-id>`:
   - With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
   - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.

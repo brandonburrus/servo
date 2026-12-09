@@ -205,7 +205,7 @@ pub struct ForkSpec {
 
 | Plugin id | Crate | Milestone | Contributes |
 |---|---|---|---|
-| `core.*` (not disableable) | servo-core | M0 | `openai-chat` provider, `none` executor, `core.base` + `core.index` prompt, `core.identity` context policy |
+| `core.*` (not disableable) | servo-core | M0 | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, `core.identity` context policy |
 | `headless` (not disableable) | servo-cli | M0 | `headless` frontend |
 | `tui` | servo-tui | M0 | `tui` frontend, TUI slash commands |
 | `jobs` | servo-plugin-jobs | M0 | `job` command, `SessionEnd` hook (kills jobs) |
