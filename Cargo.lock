@@ -519,8 +519,10 @@ name = "servo-core"
 version = "0.0.0"
 dependencies = [
  "criterion",
+ "serde_json",
  "servo-plugin-api",
  "servo-protocol",
+ "tempfile",
 ]
 
 [[package]]

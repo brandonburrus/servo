@@ -5,5 +5,12 @@
 //! future desktop app, the headless `run` subcommand) drive a session through a
 //! single handle, which is the only entry point the harness exposes.
 //!
-//! The design lives in `spec/tech-spec.md`; this crate currently holds the
-//! module layout only.
+//! The design lives in `spec/tech-spec.md`; this crate holds the module layout and
+//! the configuration loader so far.
+
+mod config;
+
+pub use config::{
+    AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
+    DEFAULT_SANDBOX_MODE, Endpoint, ProviderConfig, ResolvedModel, SandboxConfig, Sources, load,
+};

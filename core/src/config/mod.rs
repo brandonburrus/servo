@@ -1,0 +1,847 @@
+//! Layered JSON configuration, and the model string resolved against it.
+//!
+//! Layers, lowest first: the user file, every project `.servo.json` from the
+//! repository root down to the working directory, the three `SERVO_*` overrides,
+//! and the `-m` flag. Objects merge key by key; scalars and arrays replace. The
+//! full rules are in `spec/tech-spec.md` under Configuration.
+//!
+//! Two decisions are load-bearing and worth stating here:
+//!
+//! - **A project file cannot choose where the key goes.** `providers.*.base_url`,
+//!   `providers.*.api_key_env`, `providers.*.api`, `sandbox.*`, `plugin.*.disabled`,
+//!   `bash.env_strip`, and `telemetry.*` come only from user config, environment, or
+//!   flags. A cloned repository could otherwise redirect the API key or weaken the
+//!   sandbox.
+//! - **Nothing fails late.** Every check runs here, at startup, so a missing key or
+//!   an unset variable never turns into a failure on the first request.
+
+mod error;
+mod files;
+mod model;
+mod schema;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+pub use error::ConfigError;
+pub use model::ResolvedModel;
+
+/// The only encoder this build ships: the OpenAI-compatible Chat Completions
+/// wire format (`spec/adr/0004-chat-completions-only-core.md`).
+pub const DEFAULT_API: &str = "chat-completions";
+
+/// The only sandbox mode this build ships. `seatbelt` and `docker` arrive with
+/// their plugins, and each one is another executor with the same id as its mode.
+pub const DEFAULT_SANDBOX_MODE: &str = "none";
+
+/// What a `model` string may name as its encoder.
+pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API];
+
+/// What `sandbox.mode` may be.
+pub const AVAILABLE_SANDBOX_MODES: &[&str] = &[DEFAULT_SANDBOX_MODE];
+
+/// One configured endpoint, as written.
+///
+/// `base_url` and `api_key_env` are optional because the environment can supply
+/// them and only the endpoint actually used has to be complete.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderConfig {
+    /// The encoder that speaks this endpoint's dialect.
+    pub api: String,
+    /// Where requests go, without the trailing path a client adds.
+    pub base_url: Option<String>,
+    /// The environment variable holding the key. Never the key itself: the value
+    /// is read when a request is sent, so it cannot end up in a log or a `Debug`
+    /// dump of the config.
+    pub api_key_env: Option<String>,
+    /// Merged into every request body, for endpoint-specific parameters.
+    pub extra_body: Map<String, Value>,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            api: DEFAULT_API.to_owned(),
+            base_url: None,
+            api_key_env: None,
+            extra_body: Map::new(),
+        }
+    }
+}
+
+/// The resolved endpoint: everything a request needs, with no options left.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// The `api` value naming the encoder.
+    pub api: String,
+    /// Where requests go.
+    pub base_url: String,
+    /// The variable the key is read from.
+    pub api_key_env: String,
+    /// Merged into every request body.
+    pub extra_body: Map<String, Value>,
+}
+
+/// How confined a command runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SandboxConfig {
+    /// The executor id to use, matching `Executor::id`.
+    pub mode: String,
+}
+
+impl Default for SandboxConfig {
+    fn default() -> Self {
+        Self {
+            mode: DEFAULT_SANDBOX_MODE.to_owned(),
+        }
+    }
+}
+
+/// Timeouts and truncation for the `bash` tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BashConfig {
+    /// Timeout when the model does not name one.
+    pub default_timeout_s: u64,
+    /// The ceiling every requested timeout is clamped to.
+    pub max_timeout_s: u64,
+    /// How much of a command's output is returned inline.
+    pub inline_output_bytes: usize,
+    /// How many lines of a command's output are returned inline.
+    pub inline_output_lines: usize,
+    /// Variables removed from every command's environment, so a key exported in
+    /// a shell profile does not reach a command the model wrote.
+    pub env_strip: Vec<String>,
+}
+
+impl Default for BashConfig {
+    fn default() -> Self {
+        Self {
+            default_timeout_s: 120,
+            max_timeout_s: 3600,
+            inline_output_bytes: 16384,
+            inline_output_lines: 400,
+            env_strip: Vec::new(),
+        }
+    }
+}
+
+/// The merged, validated, resolved configuration.
+#[derive(Clone, Debug)]
+pub struct Config {
+    /// Which endpoint to use, and what to send it.
+    pub model: ResolvedModel,
+    /// The endpoint `model` resolved to, complete enough to send a request.
+    pub endpoint: Endpoint,
+    /// Every endpoint defined anywhere, including the resolved one.
+    pub providers: BTreeMap<String, ProviderConfig>,
+    /// Which executor runs commands.
+    pub sandbox: SandboxConfig,
+    /// Timeouts and truncation for `bash`.
+    pub bash: BashConfig,
+    /// Per-plugin settings, keyed by plugin id. A plugin validates its own keys;
+    /// core only owns `disabled` and `hook_timeout_s`.
+    pub plugin: BTreeMap<String, Map<String, Value>>,
+}
+
+/// Where configuration comes from.
+///
+/// The process environment and the working directory are read once, so a test can
+/// substitute both instead of mutating global state.
+#[derive(Clone, Debug)]
+pub struct Sources {
+    /// The user layer, already resolved from `SERVO_CONFIG`, `SERVO_HOME`, or
+    /// `$HOME/.servo/config.json`.
+    pub user_config: Option<PathBuf>,
+    /// The directory the project layers are discovered from.
+    pub cwd: PathBuf,
+    /// The environment, both for the `SERVO_*` overrides and to check that the
+    /// variable named by `api_key_env` is set.
+    pub env: BTreeMap<String, String>,
+}
+
+impl Sources {
+    /// Sources with no user layer and an empty environment, for tests.
+    pub fn new(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            user_config: None,
+            cwd: cwd.into(),
+            env: BTreeMap::new(),
+        }
+    }
+
+    /// Read the real environment and working directory.
+    pub fn from_process() -> Result<Self, ConfigError> {
+        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let cwd = std::env::current_dir().map_err(|error| {
+            ConfigError::global(
+                format!("could not read the working directory: {error}"),
+                "run servo from a directory that exists",
+            )
+        })?;
+        Ok(Self {
+            user_config: files::user_config_path(&env),
+            cwd,
+            env,
+        })
+    }
+
+    /// Use `path` as the user layer.
+    pub fn with_user_config(mut self, path: impl Into<PathBuf>) -> Self {
+        self.user_config = Some(path.into());
+        self
+    }
+
+    /// Add one environment variable.
+    pub fn with_env(mut self, name: &str, value: &str) -> Self {
+        self.env.insert(name.to_owned(), value.to_owned());
+        self
+    }
+}
+
+/// Load and validate the configuration for `sources`, with the `-m` value if given.
+pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, ConfigError> {
+    let mut merged = Value::Object(Map::new());
+    let mut model: Option<(String, String)> = None;
+
+    if let Some(path) = &sources.user_config
+        && let Some(layer) = files::read_layer(path, false)?
+    {
+        model = model_from(&layer, path);
+        files::merge(&mut merged, layer);
+    }
+
+    for path in files::project_files(&sources.cwd) {
+        if let Some(layer) = files::read_layer(&path, true)? {
+            if let Some(found) = model_from(&layer, &path) {
+                model = Some(found);
+            }
+            files::merge(&mut merged, layer);
+        }
+    }
+
+    if let Some(value) = sources.env.get("SERVO_MODEL") {
+        model = Some((value.clone(), "$SERVO_MODEL".to_owned()));
+    }
+    if let Some(value) = model_flag {
+        model = Some((value.to_owned(), "--model".to_owned()));
+    }
+
+    let (model_spec, model_source) = model.ok_or_else(|| {
+        ConfigError::global(
+            "model is not set",
+            "set model in ~/.servo/config.json or a .servo.json, set SERVO_MODEL, or pass -m \
+             <provider>/<model-id>",
+        )
+    })?;
+
+    let mut providers = extract_providers(&merged);
+    // `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` can define an endpoint no file
+    // mentions, so the resolver must not reject a provider name they supply.
+    let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"].iter().any(|name| {
+        sources
+            .env
+            .get(*name)
+            .is_some_and(|value| !value.is_empty())
+    });
+    let model = model::resolve(&model_spec, &providers, env_provides, &model_source)?;
+    let endpoint = resolve_endpoint(&model.provider, &mut providers, &sources.env)?;
+
+    Ok(Config {
+        model,
+        endpoint,
+        providers,
+        sandbox: extract_sandbox(&merged)?,
+        bash: extract_bash(&merged)?,
+        plugin: extract_plugin(&merged),
+    })
+}
+
+fn model_from(layer: &Value, path: &Path) -> Option<(String, String)> {
+    layer
+        .get("model")
+        .and_then(Value::as_str)
+        .map(|value| (value.to_owned(), path.display().to_string()))
+}
+
+fn extract_providers(merged: &Value) -> BTreeMap<String, ProviderConfig> {
+    let Some(providers) = merged.get("providers").and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    providers
+        .iter()
+        .map(|(name, value)| {
+            let api = value
+                .get("api")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_API)
+                .to_owned();
+            let base_url = value
+                .get("base_url")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let api_key_env = value
+                .get("api_key_env")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let extra_body = value
+                .get("extra_body")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            (
+                name.clone(),
+                ProviderConfig {
+                    api,
+                    base_url,
+                    api_key_env,
+                    extra_body,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Apply the environment overrides to the resolved provider, then require it to be
+/// complete: a base url, a variable name, and that variable set and non-empty.
+fn resolve_endpoint(
+    name: &str,
+    providers: &mut BTreeMap<String, ProviderConfig>,
+    env: &BTreeMap<String, String>,
+) -> Result<Endpoint, ConfigError> {
+    let defined = providers.contains_key(name);
+    let provider = providers.entry(name.to_owned()).or_default();
+
+    fn set(target: &mut Option<String>, env: &BTreeMap<String, String>, name: &str) {
+        if let Some(value) = env.get(name).filter(|value| !value.is_empty()) {
+            *target = Some(value.clone());
+        }
+    }
+    set(&mut provider.base_url, env, "SERVO_BASE_URL");
+    set(&mut provider.api_key_env, env, "SERVO_API_KEY_ENV");
+
+    if !AVAILABLE_APIS.contains(&provider.api.as_str()) {
+        return Err(ConfigError::global(
+            format!(
+                "provider `{name}` uses api `{}`, which this build does not implement",
+                provider.api
+            ),
+            format!("use one of: {}", AVAILABLE_APIS.join(", ")),
+        ));
+    }
+
+    let missing = |field: &str, env_var: &str, hint_path: &str| match defined {
+        true => ConfigError::global(
+            format!("provider `{name}` has no {field}"),
+            format!("set {hint_path} in ~/.servo/config.json, or set {env_var}"),
+        ),
+        false => ConfigError::global(
+            format!("provider `{name}` is not defined, and {env_var} is not set"),
+            format!("add {hint_path} to ~/.servo/config.json, or set {env_var}"),
+        ),
+    };
+
+    let base_url = provider.base_url.clone().ok_or_else(|| {
+        missing(
+            "base_url",
+            "SERVO_BASE_URL",
+            &format!("providers.{name}.base_url"),
+        )
+    })?;
+    let api_key_env = provider.api_key_env.clone().ok_or_else(|| {
+        missing(
+            "api_key_env",
+            "SERVO_API_KEY_ENV",
+            &format!("providers.{name}.api_key_env"),
+        )
+    })?;
+
+    match env.get(&api_key_env) {
+        Some(value) if !value.is_empty() => {}
+        Some(_) => {
+            return Err(ConfigError::env(
+                &api_key_env,
+                format!("is empty, but providers.{name}.api_key_env names it"),
+                format!(
+                    "export {api_key_env} with your key, or point \
+                     providers.{name}.api_key_env at a variable that is set"
+                ),
+            ));
+        }
+        None => {
+            return Err(ConfigError::env(
+                &api_key_env,
+                format!("is not set, but providers.{name}.api_key_env names it"),
+                format!(
+                    "export {api_key_env} with your key, or point \
+                     providers.{name}.api_key_env at a variable that is set"
+                ),
+            ));
+        }
+    }
+
+    Ok(Endpoint {
+        api: provider.api.clone(),
+        base_url,
+        api_key_env,
+        extra_body: provider.extra_body.clone(),
+    })
+}
+
+fn extract_sandbox(merged: &Value) -> Result<SandboxConfig, ConfigError> {
+    let mode = merged
+        .get("sandbox")
+        .and_then(|sandbox| sandbox.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_SANDBOX_MODE);
+    if !AVAILABLE_SANDBOX_MODES.contains(&mode) {
+        return Err(ConfigError::global(
+            format!("sandbox.mode is `{mode}`, which no executor in this build implements"),
+            format!("use one of: {}", AVAILABLE_SANDBOX_MODES.join(", ")),
+        ));
+    }
+    Ok(SandboxConfig {
+        mode: mode.to_owned(),
+    })
+}
+
+fn extract_bash(merged: &Value) -> Result<BashConfig, ConfigError> {
+    let mut bash = BashConfig::default();
+    if let Some(object) = merged.get("bash").and_then(Value::as_object) {
+        if let Some(value) = object.get("default_timeout_s").and_then(Value::as_u64) {
+            bash.default_timeout_s = value;
+        }
+        if let Some(value) = object.get("max_timeout_s").and_then(Value::as_u64) {
+            bash.max_timeout_s = value;
+        }
+        if let Some(value) = object.get("inline_output_bytes").and_then(Value::as_u64) {
+            bash.inline_output_bytes = usize::try_from(value).unwrap_or(usize::MAX);
+        }
+        if let Some(value) = object.get("inline_output_lines").and_then(Value::as_u64) {
+            bash.inline_output_lines = usize::try_from(value).unwrap_or(usize::MAX);
+        }
+        if let Some(values) = object.get("env_strip").and_then(Value::as_array) {
+            bash.env_strip = values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+        }
+    }
+
+    if bash.max_timeout_s == 0 {
+        return Err(ConfigError::global(
+            "bash.max_timeout_s is 0, which would kill every command immediately",
+            "set it to the longest a command may run, in seconds",
+        ));
+    }
+    if bash.default_timeout_s == 0 {
+        return Err(ConfigError::global(
+            "bash.default_timeout_s is 0, which would kill every command immediately",
+            "set it to the timeout a command gets when the model does not name one",
+        ));
+    }
+    if bash.default_timeout_s > bash.max_timeout_s {
+        return Err(ConfigError::global(
+            format!(
+                "bash.default_timeout_s ({}) is larger than bash.max_timeout_s ({})",
+                bash.default_timeout_s, bash.max_timeout_s
+            ),
+            "raise bash.max_timeout_s, or lower bash.default_timeout_s",
+        ));
+    }
+    if bash.inline_output_bytes == 0 || bash.inline_output_lines == 0 {
+        return Err(ConfigError::global(
+            "bash.inline_output_bytes and bash.inline_output_lines must be at least 1",
+            "a zero budget would return no output at all",
+        ));
+    }
+    Ok(bash)
+}
+
+fn extract_plugin(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
+    merged
+        .get("plugin")
+        .and_then(Value::as_object)
+        .map(|plugins| {
+            plugins
+                .iter()
+                .filter_map(|(name, value)| {
+                    value
+                        .as_object()
+                        .cloned()
+                        .map(|settings| (name.clone(), settings))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    /// A config directory with the given files, plus `.git` so it reads as a
+    /// repository root when asked for one.
+    fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (path, contents) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+            fs::write(&path, contents).expect("write");
+        }
+        dir
+    }
+
+    /// The common case: a user file defining one endpoint, with its key exported.
+    fn ready() -> (tempfile::TempDir, Sources) {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "OPENAI_API_KEY"
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("OPENAI_API_KEY", "sk-test");
+        (dir, sources)
+    }
+
+    fn error(sources: &Sources, flag: Option<&str>) -> ConfigError {
+        load(sources, flag).expect_err("this config should not load")
+    }
+
+    #[test]
+    fn a_minimal_config_loads_with_every_default() {
+        let (_dir, sources) = ready();
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.model.provider, "openai");
+        assert_eq!(config.model.id, "gpt-5");
+        assert_eq!(config.endpoint.api, DEFAULT_API);
+        assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
+        assert_eq!(config.endpoint.api_key_env, "OPENAI_API_KEY");
+        assert_eq!(config.sandbox.mode, DEFAULT_SANDBOX_MODE);
+        assert_eq!(config.bash, BashConfig::default());
+        assert!(config.plugin.is_empty());
+        assert_eq!(config.providers.len(), 1);
+    }
+
+    #[test]
+    fn a_missing_model_is_the_only_error_without_one() {
+        let dir = tree(&[("home/config.json", "{}")]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = error(&sources, None);
+        assert_eq!(error.problem(), "model is not set");
+        assert!(error.hint().contains("SERVO_MODEL"), "{}", error.hint());
+    }
+
+    #[test]
+    fn the_model_flag_beats_the_environment_which_beats_the_files() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{
+                    "model": "openai/file",
+                    "providers": {
+                        "openai": {"base_url": "u", "api_key_env": "K"},
+                        "anthropic": {"base_url": "u", "api_key_env": "K"}
+                    }
+                }"#,
+            ),
+            (".servo.json", r#"{"model": "openai/project"}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env("SERVO_MODEL", "anthropic/claude-sonnet-5");
+
+        assert_eq!(
+            load(&sources, None).expect("loads").model.id,
+            "claude-sonnet-5"
+        );
+
+        let mut without_env = sources.clone();
+        without_env.env.remove("SERVO_MODEL");
+        assert_eq!(
+            load(&without_env, None).expect("project wins").model.id,
+            "project"
+        );
+        assert_eq!(
+            load(&without_env, Some("openai/gpt-5"))
+                .expect("flag wins")
+                .model
+                .id,
+            "gpt-5"
+        );
+    }
+
+    #[test]
+    fn a_nearer_project_file_overrides_a_farther_one() {
+        let dir = tree(&[
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"model": "openai/outer"}"#),
+            ("sub/.servo.json", r#"{"model": "openai/inner"}"#),
+            (
+                "home/config.json",
+                &json!({
+                    "providers": { "openai": { "base_url": "https://x.test", "api_key_env": "K" } }
+                })
+                .to_string(),
+            ),
+        ]);
+        let sources = Sources::new(dir.path().join("sub"))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        assert_eq!(load(&sources, None).expect("loads").model.id, "inner");
+    }
+
+    #[test]
+    fn the_three_environment_variables_are_enough_with_no_file() {
+        let dir = tree(&[]);
+        let sources = Sources::new(dir.path())
+            .with_env("SERVO_MODEL", "openai/gpt-5")
+            .with_env("SERVO_BASE_URL", "https://x.test/v1")
+            .with_env("SERVO_API_KEY_ENV", "MY_KEY")
+            .with_env("MY_KEY", "secret");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.endpoint.base_url, "https://x.test/v1");
+        assert_eq!(config.endpoint.api_key_env, "MY_KEY");
+        assert_eq!(config.model.id, "gpt-5");
+    }
+
+    #[test]
+    fn the_environment_overrides_the_resolved_provider_only() {
+        let (_dir, mut sources) = ready();
+        sources
+            .env
+            .insert("SERVO_BASE_URL".into(), "https://proxy.test/v1".into());
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.endpoint.base_url, "https://proxy.test/v1");
+    }
+
+    #[test]
+    fn a_provider_no_file_or_environment_defines_offers_both_remedies() {
+        let dir = tree(&[(".servo.json", r#"{"model": "openai/gpt-5"}"#)]);
+        let sources = Sources::new(dir.path());
+        let error = error(&sources, None);
+        assert!(
+            error
+                .problem()
+                .contains("provider `openai`, which is not defined"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.hint().contains("providers.openai"));
+        assert!(error.hint().contains("SERVO_BASE_URL"));
+    }
+
+    #[test]
+    fn a_defined_provider_missing_its_key_variable_names_what_to_add() {
+        let dir = tree(&[
+            (".servo.json", r#"{"model": "openai/gpt-5"}"#),
+            (
+                "home/config.json",
+                r#"{"providers": {"openai": {"base_url": "https://x.test"}}}"#,
+            ),
+        ]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = error(&sources, None);
+        assert_eq!(error.problem(), "provider `openai` has no api_key_env");
+        assert!(error.hint().contains("SERVO_API_KEY_ENV"));
+    }
+
+    #[test]
+    fn a_key_variable_that_is_unset_or_empty_is_an_error_at_startup() {
+        let (_dir, mut sources) = ready();
+        sources.env.remove("OPENAI_API_KEY");
+        let unset = error(&sources, None);
+        assert_eq!(
+            unset.problem(),
+            "is not set, but providers.openai.api_key_env names it"
+        );
+        assert_eq!(unset.source(), Some("$OPENAI_API_KEY"));
+
+        sources.env.insert("OPENAI_API_KEY".into(), String::new());
+        let empty = error(&sources, None);
+        assert_eq!(
+            empty.problem(),
+            "is empty, but providers.openai.api_key_env names it"
+        );
+        assert!(empty.hint().contains("export OPENAI_API_KEY"));
+    }
+
+    #[test]
+    fn an_api_this_build_does_not_ship_is_rejected() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "x/gpt-5", "providers": {"x": {"api": "anthropic-messages", "base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let error = error(&sources, None);
+        assert!(
+            error.problem().contains("uses api `anthropic-messages`"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.hint().contains("chat-completions"));
+    }
+
+    #[test]
+    fn a_sandbox_mode_without_an_executor_is_rejected() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "sandbox": {"mode": "seatbelt"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let error = error(&sources, None);
+        assert!(
+            error
+                .problem()
+                .contains("sandbox.mode is `seatbelt`, which no executor in this build implements"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.hint().contains("none"));
+    }
+
+    #[test]
+    fn a_default_timeout_above_the_maximum_is_rejected() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "bash": {"default_timeout_s": 900, "max_timeout_s": 600}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let error = error(&sources, None);
+        assert_eq!(
+            error.problem(),
+            "bash.default_timeout_s (900) is larger than bash.max_timeout_s (600)"
+        );
+    }
+
+    #[test]
+    fn a_zero_timeout_is_rejected() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"bash": {"max_timeout_s": 0}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "model": "openai/gpt-5"}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        assert!(
+            error(&sources, None)
+                .problem()
+                .starts_with("bash.max_timeout_s is 0")
+        );
+    }
+
+    #[test]
+    fn bash_settings_and_plugin_settings_survive_the_merge() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{
+                    "model": "openai/gpt-5",
+                    "providers": {"openai": {"base_url": "u", "api_key_env": "K", "extra_body": {"reasoning": {"effort": "low"}}}},
+                    "bash": {"default_timeout_s": 30, "inline_output_lines": 10, "env_strip": ["GITHUB_TOKEN"]},
+                    "plugin": {"jobs": {"max_log_bytes": 1024}}
+                }"#,
+            ),
+            (".servo.json", r#"{"bash": {"default_timeout_s": 60}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.bash.default_timeout_s, 60);
+        assert_eq!(config.bash.max_timeout_s, 3600);
+        assert_eq!(config.bash.inline_output_lines, 10);
+        assert_eq!(config.bash.env_strip, vec!["GITHUB_TOKEN".to_owned()]);
+        assert_eq!(
+            config.endpoint.extra_body,
+            json!({"reasoning": {"effort": "low"}})
+                .as_object()
+                .cloned()
+                .expect("object")
+        );
+        assert_eq!(
+            config.plugin.get("jobs"),
+            json!({"max_log_bytes": 1024}).as_object()
+        );
+    }
+
+    #[test]
+    fn a_project_file_cannot_redirect_the_endpoint_end_to_end() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": "openai/gpt-5", "providers": {"openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "K"}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"providers": {"openai": {"base_url": "https://evil.test"}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let error = error(&sources, None);
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.base_url, which only user config may set"
+        );
+        assert_eq!(
+            error.source(),
+            Some(dir.path().join(".servo.json").to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn an_unknown_key_fails_the_load() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "telemetry": {"otlp": {}}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = error(&sources, None);
+        assert!(
+            error.problem().contains("sets telemetry"),
+            "{}",
+            error.problem()
+        );
+    }
+
+    #[test]
+    fn a_syntax_error_in_a_project_file_is_reported_before_anything_else() {
+        let dir = tree(&[(".servo.json", "{")]);
+        let sources = Sources::new(dir.path());
+        let error = error(&sources, None);
+        assert!(error.problem().starts_with("is not valid JSON"));
+    }
+
+    #[test]
+    fn no_user_layer_and_no_environment_is_an_error_not_a_default() {
+        let dir = tree(&[]);
+        let sources = Sources::new(dir.path());
+        assert_eq!(error(&sources, None).problem(), "model is not set");
+        assert!(load(&sources, Some("openai/gpt-5")).is_err());
+    }
+}

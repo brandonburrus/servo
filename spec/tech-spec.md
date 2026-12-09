@@ -479,7 +479,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
   - anything under `telemetry`
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
-- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled.
+- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Until the milestone that reads a key lands, setting it is also an error, and the hint says so: `pricing`, `prompt`, and `telemetry` are valid config but not yet read, so they are rejected rather than silently ignored.
 - **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
 
 ```text
