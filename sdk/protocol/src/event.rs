@@ -107,6 +107,8 @@ impl ErrorKind {
     pub const HTTP_STATUS: &'static str = "http_status";
     pub const STREAM: &'static str = "stream";
     pub const DECODE: &'static str = "decode";
+    /// A failure the provider could not classify. Never retried.
+    pub const OTHER: &'static str = "other";
 
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {
