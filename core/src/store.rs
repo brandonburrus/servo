@@ -796,6 +796,40 @@ mod tests {
     }
 
     #[test]
+    fn a_log_cut_at_any_byte_keeps_only_the_whole_events_before_it() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let events = [created(&id, "/work"), user(2, "hello"), user(3, "again")];
+        let log = jsonl(&events);
+        // Where each event's line ends, so a byte offset maps to a count.
+        let mut ends = Vec::new();
+        let mut at = 0;
+        for event in &events {
+            at += serde_json::to_string(event).expect("encode").len() + 1;
+            ends.push(at);
+        }
+
+        // Every cut a crash could leave behind, not a sample of them.
+        for cut in 0..=log.len() {
+            let path = dir.join(EVENTS_FILE);
+            fs::write(&path, &log[..cut]).expect("write the cut log");
+
+            let (read, dropped) = scan(&dir).expect("scan");
+            let whole = ends.iter().filter(|end| **end <= cut).count();
+            let kept = if whole == 0 { 0 } else { ends[whole - 1] };
+            assert_eq!(read.len(), whole, "cut at {cut}");
+            assert_eq!(dropped as usize, cut - kept, "cut at {cut}");
+            // The torn tail is gone from the file, so the next reader agrees.
+            let len = fs::metadata(&path).expect("stat the log").len() as usize;
+            assert_eq!(len, kept, "cut at {cut}");
+        }
+    }
+
+    #[test]
     fn a_lost_index_is_rebuilt_from_the_log() {
         let (_home, store) = store();
         let open = store.create(new_session("/work")).expect("create");
