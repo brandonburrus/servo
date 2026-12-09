@@ -4,16 +4,27 @@
 //! ULID and not a counter: 48 bits of milliseconds, then 80 random bits, in
 //! Crockford's base32. The randomness is not a secret — it keeps two sessions
 //! started in the same millisecond apart — so a hash of the clock is enough.
+//!
+//! The id names a directory, so the store mints it; a caller that made one of
+//! its own could not be sure two processes did not pick the same one.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use servo_protocol::SessionId;
+
 /// Crockford's base32: no `I`, `L`, `O`, or `U`, so an id read aloud survives.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// A new session id for now.
-pub(crate) fn session_id() -> String {
+#[must_use]
+pub fn new_session_id() -> SessionId {
+    SessionId::from(new_id_string())
+}
+
+/// The id as a plain string, for the directory name.
+fn new_id_string() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_millis() as u64)
@@ -75,7 +86,7 @@ mod tests {
 
     #[test]
     fn an_id_is_twenty_six_crockford_characters() {
-        let id = session_id();
+        let id = new_id_string();
         assert_eq!(id.len(), 26);
         assert_eq!(decode_digits(&id).len(), 26);
     }
@@ -105,7 +116,7 @@ mod tests {
 
     #[test]
     fn the_alphabet_skips_the_confusable_letters() {
-        let id = session_id();
+        let id = new_id_string();
         assert!(!id.contains(['I', 'L', 'O', 'U']), "{id}");
     }
 }

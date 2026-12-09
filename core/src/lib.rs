@@ -15,11 +15,13 @@ mod events;
 mod exec;
 mod fold;
 mod hash;
+mod id;
 mod prompt;
 mod provider;
 mod retry;
 mod session;
 mod shell;
+mod store;
 
 pub use clock::{rfc3339_millis, today};
 pub use config::{
@@ -31,6 +33,7 @@ pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
 pub use exec::LocalExecutor;
 pub use fold::{SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
 pub use hash::sha256_hex;
+pub use id::new_session_id;
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, IndexEntry, Prompt, SOFT_BUDGET_TOKENS, Size,
     estimate_tokens, render,
@@ -41,4 +44,8 @@ pub use session::{SCHEMA_VERSION, Session, SessionSettings, Turn};
 pub use shell::{
     DEFAULT_GRACE, DRAIN, Outcome, Shell, ShellCall, ShellError, ShellSettings, Stop, Truncation,
     command_env, result_header,
+};
+pub use store::{
+    BLOBS_DIR, EVENTS_FILE, LOCK_FILE, META_FILE, NewSession, OUTPUTS_DIR, OpenSession,
+    SessionStore, StoreError,
 };

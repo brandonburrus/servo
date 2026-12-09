@@ -3,14 +3,13 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use servo_core::{Emitter, Session, SessionSettings, Turn};
+use servo_core::{Emitter, Session, SessionSettings, Turn, new_session_id};
 use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
 use crate::hint;
-use crate::id::session_id;
 use crate::sink::{Mode, StreamSink};
 
 /// Run one task and return the exit code it earned.
@@ -52,7 +51,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let sink = Arc::new(StreamSink::new(mode, context));
     let emitter = Emitter::new(sink.clone());
     let settings = SessionSettings {
-        session_id: session_id().into(),
+        session_id: new_session_id(),
         cwd: prepared.cwd.to_string_lossy().into_owned(),
         model: prepared.config.model.id.clone(),
         provider: prepared.config.model.provider.clone(),

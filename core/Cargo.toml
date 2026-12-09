@@ -12,7 +12,7 @@ license = "FSL-1.1-MIT"
 [dependencies]
 futures.workspace = true
 jiff.workspace = true
-nix = { workspace = true, features = ["signal", "process"] }
+nix = { workspace = true, features = ["signal", "process", "fs"] }
 reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true
