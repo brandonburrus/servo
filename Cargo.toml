@@ -33,6 +33,10 @@ servo-testkit = { path = "testing/testkit" }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 insta = "1"
+# RFC 3339 timestamps and the prompt's date. Hand-rolling the calendar is the
+# kind of code that is right until it is not; `jiff` is the maintained clock and
+# has no dependencies of its own beyond its core crate.
+jiff = "1"
 # `nix` is here for one thing: `killpg` on a timed-out command's process group.
 # `unsafe_code` is forbidden, so the libc call needs a wrapper.
 nix = { version = "0.31", default-features = false }

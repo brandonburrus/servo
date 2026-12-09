@@ -9,6 +9,7 @@
 //! the configuration loader, the system prompt builder, the local executor and
 //! shell manager, the `chat-completions` encoder, and the retry wrapper so far.
 
+mod clock;
 mod config;
 mod events;
 mod exec;
@@ -20,12 +21,13 @@ mod retry;
 mod session;
 mod shell;
 
+pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
     DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, ProviderConfig, ResolvedModel, SandboxConfig,
     Sources, load,
 };
-pub use events::{DiscardEvents, Emitter, EventSink, rfc3339_millis};
+pub use events::{DiscardEvents, Emitter, EventSink};
 pub use exec::LocalExecutor;
 pub use fold::{SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
 pub use hash::sha256_hex;
