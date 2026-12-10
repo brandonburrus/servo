@@ -80,9 +80,22 @@ impl std::error::Error for PluginError {}
 /// that, so it is immutable by construction.
 #[derive(Debug)]
 pub struct PluginSet {
-    enabled: Vec<Manifest>,
+    installed: Vec<Installed>,
     contributions: Contributions,
     warnings: Vec<String>,
+}
+
+/// One plugin the build links, and whether the settings left it on.
+///
+/// A disabled plugin is still part of the build, so it is still something a
+/// listing has to be able to name: "this build has jobs and you turned it off"
+/// is a different answer from "this build has no jobs".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Installed {
+    /// The plugin's own description of itself.
+    pub manifest: Manifest,
+    /// Whether the settings left it on.
+    pub enabled: bool,
 }
 
 impl PluginSet {
@@ -108,10 +121,14 @@ impl PluginSet {
             decided.push(is_enabled(settings, manifest, required)?);
         }
 
-        let mut enabled = Vec::new();
+        let mut installed = Vec::with_capacity(manifests.len());
         let mut contributions = Contributions::default();
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
+                installed.push(Installed {
+                    manifest: *manifest,
+                    enabled: false,
+                });
                 continue;
             }
             let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
@@ -127,7 +144,10 @@ impl PluginSet {
                 )
             })?;
             contributions.add(registry);
-            enabled.push(*manifest);
+            installed.push(Installed {
+                manifest: *manifest,
+                enabled: true,
+            });
         }
 
         check_command_names(&contributions)?;
@@ -135,16 +155,27 @@ impl PluginSet {
         warnings.extend(builtin_warnings(&contributions));
 
         Ok(Self {
-            enabled,
+            installed,
             contributions,
             warnings,
         })
     }
 
-    /// The enabled plugins, in load order.
+    /// Every plugin the build links, in load order, enabled or not.
+    ///
+    /// This is what a listing walks: a plugin that is off contributes nothing, so
+    /// nothing else in the set remembers it.
     #[must_use]
-    pub fn enabled(&self) -> &[Manifest] {
-        &self.enabled
+    pub fn installed(&self) -> &[Installed] {
+        &self.installed
+    }
+
+    /// The enabled plugins, in load order.
+    pub fn enabled(&self) -> impl Iterator<Item = &Manifest> {
+        self.installed
+            .iter()
+            .filter(|installed| installed.enabled)
+            .map(|installed| &installed.manifest)
     }
 
     /// Every command the enabled plugins install, in registration order.
@@ -162,8 +193,7 @@ impl PluginSet {
     /// The enabled plugins as the log records them.
     #[must_use]
     pub fn refs(&self) -> Vec<PluginRef> {
-        self.enabled
-            .iter()
+        self.enabled()
             .map(|manifest| PluginRef {
                 id: manifest.id.to_owned(),
                 version: manifest.version.to_owned(),
@@ -729,7 +759,7 @@ mod tests {
             &["core"],
         )
         .expect("a disabled plugin does not register");
-        let ids: Vec<&str> = set.enabled().iter().map(|manifest| manifest.id).collect();
+        let ids: Vec<&str> = set.enabled().map(|manifest| manifest.id).collect();
         assert_eq!(ids, ["core"]);
     }
 
@@ -737,7 +767,7 @@ mod tests {
     fn the_enabled_set_is_the_static_list_order() {
         let plugins = arced(vec![TestPlugin::new("zeta"), TestPlugin::new("alpha")]);
         let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
-        let ids: Vec<&str> = set.enabled().iter().map(|manifest| manifest.id).collect();
+        let ids: Vec<&str> = set.enabled().map(|manifest| manifest.id).collect();
         assert_eq!(ids, ["zeta", "alpha"], "priority does not reorder plugins");
     }
 
@@ -778,7 +808,28 @@ mod tests {
             &["core"],
         )
         .unwrap();
-        assert_eq!(set.enabled().len(), 1);
+        assert_eq!(set.enabled().count(), 1);
+    }
+
+    #[test]
+    fn a_disabled_plugin_is_still_installed() {
+        let plugins = arced(vec![TestPlugin::new("core"), TestPlugin::new("jobs")]);
+        let set = PluginSet::load(
+            &plugins,
+            &settings(r#"{"jobs": {"disabled": true}}"#),
+            &["core"],
+        )
+        .unwrap();
+        let installed: Vec<(&str, bool)> = set
+            .installed()
+            .iter()
+            .map(|installed| (installed.manifest.id, installed.enabled))
+            .collect();
+        assert_eq!(
+            installed,
+            [("core", true), ("jobs", false)],
+            "a listing can name what the build has and the settings turned off"
+        );
     }
 
     #[test]
@@ -786,7 +837,7 @@ mod tests {
         let plugins = arced(vec![TestPlugin::new("jobs")]);
         let set =
             PluginSet::load(&plugins, &settings(r#"{"jobs": {"disabled": false}}"#), &[]).unwrap();
-        assert_eq!(set.enabled().len(), 1);
+        assert_eq!(set.enabled().count(), 1);
     }
 
     #[test]

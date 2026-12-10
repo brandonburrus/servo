@@ -204,7 +204,7 @@ chain is a registry contribution.
   - [ ] Exceeding the configurable soft prompt budget shows a warning but does not block the session.
   - [ ] A plugin can block a command before it runs; the model receives the plugin's reason.
   - [ ] A plugin can start a child session and read its result.
-  - [ ] A plugin listing shows each plugin, whether it is enabled, and what it contributes. (Not in the build: the command was withdrawn until the registry lands.)
+  - [ ] A plugin listing shows each plugin, whether it is enabled, and what it contributes. A plugin the settings disabled is still listed, with nothing under it, because it is still in the build.
 - Inputs: plugin build and configuration. Outputs: commands, behaviors, and UI available in sessions.
 - Business rules: M0 plugins are compiled into the servo binary; any-language plugins arrive in M1.
 - Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → servo names the plugin and refuses to start.

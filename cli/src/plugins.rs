@@ -10,8 +10,12 @@
 
 use std::sync::Arc;
 
-use servo_core::CorePlugin;
+use servo_core::{CorePlugin, PluginSet};
 use servo_plugin_api::{Manifest, Plugin, PluginConfig, Registry, Result};
+
+use crate::args::Fail;
+#[cfg(test)]
+use servo_core::PluginSettings;
 
 /// The ids this build cannot start a session without.
 ///
@@ -66,9 +70,172 @@ impl Plugin for Headless {
     }
 }
 
+/// One plugin as a listing shows it.
+#[derive(Debug)]
+struct Row {
+    id: &'static str,
+    version: &'static str,
+    description: &'static str,
+    enabled: bool,
+    required: bool,
+    /// Command names, in registration order.
+    commands: Vec<String>,
+    /// Hook point and priority, in registration order.
+    hooks: Vec<(String, i32)>,
+    /// Prompt block id and order.
+    prompts: Vec<(String, i32)>,
+}
+
+/// `servo plugin ls`: every plugin this build links, in load order.
+///
+/// A plugin the settings turned off is listed too, with nothing under it: "this
+/// build has jobs and you turned it off" is the answer someone debugging a
+/// missing command is looking for, and leaving the row out would read as "this
+/// build has no jobs".
+pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
+    let set = crate::app::load_plugins()?;
+    let rows = rows(&set);
+    if json {
+        for row in &rows {
+            println!("{}", row.json());
+        }
+    } else {
+        print!("{}", render_table(&rows));
+    }
+    Ok(0)
+}
+
+/// What each installed plugin contributes, attributed back to it.
+fn rows(set: &PluginSet) -> Vec<Row> {
+    set.installed()
+        .iter()
+        .map(|installed| {
+            let id = installed.manifest.id;
+            let mut row = Row {
+                id,
+                version: installed.manifest.version,
+                description: installed.manifest.description,
+                enabled: installed.enabled,
+                required: REQUIRED.contains(&id),
+                commands: Vec::new(),
+                hooks: Vec::new(),
+                prompts: Vec::new(),
+            };
+            for registered in set.commands() {
+                if registered.plugin() == id {
+                    row.commands.push(registered.spec().name.clone());
+                }
+            }
+            for registered in set.hooks() {
+                if registered.plugin() == id {
+                    let hook = registered.hook();
+                    row.hooks
+                        .push((hook.point().as_str().to_owned(), hook.priority()));
+                }
+            }
+            for registered in set.contributions().prompts() {
+                if registered.plugin() == id {
+                    let block = registered.contribution();
+                    row.prompts.push((block.id().to_owned(), block.order()));
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+fn render_table(rows: &[Row]) -> String {
+    let headers = [
+        "ID",
+        "VERSION",
+        "STATE",
+        "COMMANDS",
+        "HOOKS",
+        "PROMPTS",
+        "DESCRIPTION",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let body = rows
+        .iter()
+        .map(|row| {
+            vec![
+                row.id.to_owned(),
+                row.version.to_owned(),
+                row.state(),
+                column(&row.commands),
+                column(
+                    &row.hooks
+                        .iter()
+                        .map(|(point, _)| point.as_str())
+                        .collect::<Vec<_>>(),
+                ),
+                column(
+                    &row.prompts
+                        .iter()
+                        .map(|(id, order)| format!("{id}@{order}"))
+                        .collect::<Vec<_>>(),
+                ),
+                row.description.to_owned(),
+            ]
+        })
+        .collect();
+    crate::table::render(headers, body)
+}
+
+/// An empty list as the one character that says so, so a blank column cannot be
+/// mistaken for one that lost its values.
+fn column<S: AsRef<str>>(items: &[S]) -> String {
+    if items.is_empty() {
+        return "-".to_owned();
+    }
+    let items: Vec<&str> = items.iter().map(AsRef::as_ref).collect();
+    items.join(", ")
+}
+
+impl Row {
+    fn state(&self) -> String {
+        let mut state = if self.enabled { "on" } else { "off" }.to_owned();
+        if self.required {
+            state.push_str(" (required)");
+        }
+        state
+    }
+
+    /// The row as one JSON object, on one line.
+    ///
+    /// A hook is its point and priority, a prompt block its id and order: those
+    /// are the fields that decide what the contribution does, and a name alone
+    /// would leave a script to guess where in the sequence it lands.
+    fn json(&self) -> String {
+        let hooks: Vec<serde_json::Value> = self
+            .hooks
+            .iter()
+            .map(|(point, priority)| serde_json::json!({ "point": point, "priority": priority }))
+            .collect();
+        let prompts: Vec<serde_json::Value> = self
+            .prompts
+            .iter()
+            .map(|(id, order)| serde_json::json!({ "id": id, "order": order }))
+            .collect();
+        serde_json::json!({
+            "id": self.id,
+            "version": self.version,
+            "description": self.description,
+            "enabled": self.enabled,
+            "required": self.required,
+            "commands": self.commands,
+            "hooks": hooks,
+            "prompts": prompts,
+        })
+        .to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use servo_plugin_api::Hook;
 
     fn ids() -> Vec<&'static str> {
         builtins()
@@ -99,5 +266,181 @@ mod tests {
     #[test]
     fn the_static_list_leads_with_core() {
         assert_eq!(ids().first(), Some(&"core"), "core sets the prompt base");
+    }
+
+    fn rows_of(settings: &PluginSettings) -> Vec<Row> {
+        let set = PluginSet::load(&builtins(), settings, REQUIRED).expect("the build loads");
+        rows(&set)
+    }
+
+    fn row<'a>(rows: &'a [Row], id: &str) -> &'a Row {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("`{id}` is not listed: {:?}", ids()))
+    }
+
+    /// Attribution is the whole point of the listing: a contribution belongs to
+    /// the plugin that registered it, not to whichever plugin happened to load
+    /// first.
+    #[test]
+    fn a_plugin_lists_its_own_contributions() {
+        let rows = rows_of(&PluginSettings::default());
+        let core = row(&rows, "core");
+        assert!(core.enabled);
+        assert!(core.required);
+        assert_eq!(core.state(), "on (required)");
+        assert_eq!(core.prompts, [("base".to_owned(), 0)]);
+        assert!(core.commands.is_empty(), "core installs no command");
+
+        let headless = row(&rows, "headless");
+        assert!(
+            headless.commands.is_empty()
+                && headless.hooks.is_empty()
+                && headless.prompts.is_empty(),
+            "a plugin that registers nothing still gets a row"
+        );
+    }
+
+    #[test]
+    fn the_table_says_which_column_is_empty() {
+        let text = render_table(&rows_of(&PluginSettings::default()));
+        assert_eq!(
+            text.lines()
+                .next()
+                .expect("a header")
+                .split_whitespace()
+                .collect::<Vec<_>>(),
+            [
+                "ID",
+                "VERSION",
+                "STATE",
+                "COMMANDS",
+                "HOOKS",
+                "PROMPTS",
+                "DESCRIPTION"
+            ]
+        );
+        assert!(text.ends_with('\n'), "one row per line: {text}");
+        let headless = text
+            .lines()
+            .find(|line| line.starts_with("headless"))
+            .expect("headless is listed");
+        assert_eq!(
+            headless.split_whitespace().take(7).collect::<Vec<_>>(),
+            ["headless", "0.0.0", "on", "(required)", "-", "-", "-"],
+            "a column with nothing in it reads as `-`"
+        );
+    }
+
+    #[test]
+    fn the_json_line_carries_what_a_script_needs() {
+        let line = row(&rows_of(&PluginSettings::default()), "core").json();
+        let value: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
+        assert_eq!(value["id"], "core");
+        assert_eq!(value["enabled"], true);
+        assert_eq!(value["required"], true);
+        assert_eq!(value["commands"], serde_json::json!([]));
+        assert_eq!(
+            value["prompts"],
+            serde_json::json!([{ "id": "base", "order": 0 }])
+        );
+    }
+
+    /// A plugin the settings turned off contributes nothing, so the only place it
+    /// can still be named is the installed list. Naming it is the difference
+    /// between "turn jobs back on" and "this build has no jobs".
+    #[cfg(feature = "fixtures")]
+    #[test]
+    fn a_disabled_plugin_is_listed_with_nothing_under_it() {
+        let settings = PluginSettings::from([(
+            "hello".to_owned(),
+            serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
+        )]);
+        let rows = rows_of(&settings);
+        let hello = row(&rows, "hello");
+        assert!(!hello.enabled);
+        assert_eq!(hello.state(), "off");
+        assert!(hello.commands.is_empty(), "{hello:?}");
+        assert!(hello.prompts.is_empty(), "{hello:?}");
+    }
+
+    /// A plugin that registers a hook and nothing else, so the hook column has
+    /// something in it and the priority is not the default one.
+    struct Hooked;
+
+    impl Plugin for Hooked {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("hooked", "1.2.3", "Registers one hook")
+        }
+
+        fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+            registry.hook(Arc::new(First));
+            Ok(())
+        }
+    }
+
+    struct First;
+
+    #[async_trait::async_trait]
+    impl Hook for First {
+        fn point(&self) -> servo_protocol::HookPoint {
+            servo_protocol::HookPoint::ToolBefore
+        }
+
+        fn priority(&self) -> i32 {
+            -5
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_plugin_api::HookEvent<'_>,
+            _ctx: &servo_plugin_api::SessionCtx,
+        ) -> Result<servo_plugin_api::HookOutcome> {
+            Ok(servo_plugin_api::HookOutcome::Continue)
+        }
+    }
+
+    /// A hook is attributed to its plugin like a command is, and the listing
+    /// carries the priority: a point name alone cannot say where in the chain the
+    /// hook runs.
+    #[test]
+    fn a_plugin_is_listed_with_the_hooks_it_registered() {
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
+        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"])
+            .expect("the list loads");
+        let rows = rows(&set);
+        let hooked = row(&rows, "hooked");
+        assert_eq!(hooked.hooks, [("tool_before".to_owned(), -5)]);
+        assert!(
+            row(&rows, "core").hooks.is_empty(),
+            "a hook belongs to the plugin that registered it"
+        );
+
+        let text = render_table(&rows);
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("hooked"))
+            .expect("hooked is listed");
+        assert!(
+            line.split_whitespace().any(|cell| cell == "tool_before"),
+            "the hook reads in its own column: {line}"
+        );
+
+        let line = hooked.json();
+        let value: serde_json::Value = serde_json::from_str(&line).expect("one JSON object");
+        assert_eq!(
+            value["hooks"],
+            serde_json::json!([{ "point": "tool_before", "priority": -5 }])
+        );
+    }
+
+    #[cfg(feature = "fixtures")]
+    #[test]
+    fn a_plugin_is_listed_with_the_commands_it_registered() {
+        let rows = rows_of(&PluginSettings::default());
+        let hello = row(&rows, "hello");
+        assert!(!hello.required, "the fixture plugin is optional");
+        assert_eq!(hello.commands, ["hello", "delegate"]);
+        assert_eq!(hello.prompts, [("rules".to_owned(), 50)]);
     }
 }
