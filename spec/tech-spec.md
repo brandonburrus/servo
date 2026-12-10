@@ -660,6 +660,9 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - Project `.servo.json` files cannot set user-only keys (see Configuration), so a cloned repository cannot redirect the API key or telemetry, weaken the sandbox, or disable plugins.
 - **Dispatcher socket:**
   - The socket directory is 0700 and the socket is 0600. The 256-bit token is per session, compared in constant time, and lives only in the session's process env.
+  - The directory has to be owned by the user and closed to group and other, which matters under the `/tmp` fallback: a directory anyone else can write to could have the socket swapped out from under a shim. A directory that fails the check refuses the start instead of using it.
+  - The socket does not outlive the attempt that bound it: a start that fails while installing shims unlinks it, so the next start does not find a socket nobody serves.
+  - A failed `accept` is retried, not fatal. One descriptor shortage must not leave every shim in the session connecting to a socket with no reader.
   - Any process the session spawns can call hosted commands. That is the design.
 - **Telemetry:** off by default. Message content is excluded unless `include_content = true`. Nothing leaves the machine unless an endpoint is configured.
 - **Plugins:**

@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
+use std::future::Future;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -153,9 +154,22 @@ impl Dispatcher {
         commands: &[RegisteredCommand],
         emitter: Emitter,
     ) -> Result<Self, DispatchError> {
+        Self::start_at(socket_path(), session_id, bin, commands, emitter)
+    }
+
+    /// [`Dispatcher::start`], with the socket's path chosen by the caller.
+    ///
+    /// A test passes a path it can look at, so what a failed start leaves behind
+    /// is observable without reading the shared runtime directory.
+    fn start_at(
+        socket: PathBuf,
+        session_id: Option<SessionId>,
+        bin: Option<PathBuf>,
+        commands: &[RegisteredCommand],
+        emitter: Emitter,
+    ) -> Result<Self, DispatchError> {
         let table = command_table(commands);
         let token = mint_token()?;
-        let socket = socket_path();
 
         let dir = socket.parent().map_or_else(PathBuf::new, Path::to_path_buf);
         crate::store::create_dir_private(&dir).map_err(|error| {
@@ -165,6 +179,19 @@ impl Dispatcher {
                     dir.display()
                 ),
                 "a session needs a place for its socket; check `$XDG_RUNTIME_DIR`",
+            )
+        })?;
+        // The fallback root is `/tmp`, where any user can pre-create a directory
+        // named after this one. A directory that is not ours, or that anyone else
+        // can reach, is one whose socket could be replaced between the bind below
+        // and the shim that connects to it.
+        check_private_dir(&dir).map_err(|error| {
+            DispatchError::new(
+                format!(
+                    "the runtime directory {} is not private to this user: {error}",
+                    dir.display()
+                ),
+                "remove it, or point `$XDG_RUNTIME_DIR` at a directory only you own",
             )
         })?;
         // A socket file at this path is one a dead servo left: the name is minted
@@ -182,15 +209,21 @@ impl Dispatcher {
         let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
 
         let warnings = match &bin {
-            Some(bin) => install_shims(bin, &table_names(&table)).map_err(|error| {
-                DispatchError::new(
-                    format!(
-                        "the command shims in {} could not be installed: {error}",
-                        bin.display()
-                    ),
-                    "the session directory has to be writable",
-                )
-            })?,
+            Some(bin) => match install_shims(bin, &table_names(&table)) {
+                Ok(warnings) => warnings,
+                Err(error) => {
+                    // This dispatcher is never constructed, so its `Drop` will not
+                    // run: the socket the bind above left behind is removed here.
+                    let _ = std::fs::remove_file(&socket);
+                    return Err(DispatchError::new(
+                        format!(
+                            "the command shims in {} could not be installed: {error}",
+                            bin.display()
+                        ),
+                        "the session directory has to be writable",
+                    ));
+                }
+            },
             None => Vec::new(),
         };
 
@@ -328,6 +361,14 @@ enum Frame {
 /// the session's memory with it.
 pub(crate) const OUTPUT_BUFFER: usize = 4 * 1024 * 1024;
 
+/// How many `command.output` notifications may be waiting for that same shim.
+///
+/// The byte budget alone bounds payload, not frames: a command writing one byte at
+/// a time would fill it with four million notifications, each a JSON object with a
+/// base64 payload and the reader's copy of it. This bounds what the reader has to
+/// parse, and small writes are coalesced by the count rather than by the bytes.
+pub(crate) const OUTPUT_FRAMES: usize = 4096;
+
 /// The output queued for one connection, and who is waiting for room in it.
 #[derive(Debug, Default)]
 struct Output {
@@ -337,9 +378,23 @@ struct Output {
 #[derive(Debug, Default)]
 struct OutputState {
     queued: usize,
+    /// The notifications `queued` is spread over.
+    frames: usize,
+    /// Whether the connection that would have read this output is gone. A command
+    /// waiting for room has to learn that, or it waits for a reader that will
+    /// never come.
+    closed: bool,
     /// The task blocked on room. One stream is written by one command, so the
     /// newest waker is the only one worth keeping.
     waker: Option<Waker>,
+}
+
+/// How many notifications `bytes` of output become, at [`OUTPUT_CHUNK`] each.
+///
+/// Charging and releasing both count this way, so the frames taken out of the
+/// budget are exactly the frames the connection queues.
+fn frames_of(bytes: usize) -> usize {
+    bytes.div_ceil(OUTPUT_CHUNK)
 }
 
 impl Output {
@@ -349,26 +404,47 @@ impl Output {
 
     /// Take up to `wanted` bytes of room, or sleep until some is free.
     ///
-    /// `None` means the waker in `cx` was kept and the caller should return
-    /// `Pending`. Checking for room and keeping the waker happen under one lock,
-    /// so a release cannot land between the two and leave the writer asleep.
-    fn reserve(&self, wanted: usize, cx: &Context<'_>) -> Option<usize> {
+    /// `Pending` means the waker in `cx` was kept and the caller should return.
+    /// Checking for room and keeping the waker happen under one lock, so a release
+    /// cannot land between the two and leave the writer asleep. A closed
+    /// connection fails the write instead: the room will never be given back, and
+    /// a command blocked on it would never finish.
+    fn reserve(&self, wanted: usize, cx: &Context<'_>) -> Poll<io::Result<usize>> {
         let mut state = self.lock();
-        let room = OUTPUT_BUFFER.saturating_sub(state.queued);
-        if room == 0 {
-            state.waker = Some(cx.waker().clone());
-            return None;
+        if state.closed {
+            return Poll::Ready(Err(closed()));
         }
-        let taken = wanted.min(room);
+        let room = OUTPUT_BUFFER.saturating_sub(state.queued);
+        let frames = OUTPUT_FRAMES.saturating_sub(state.frames);
+        if room == 0 || frames == 0 {
+            state.waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        let taken = wanted.min(room).min(frames * OUTPUT_CHUNK);
         state.queued += taken;
-        Some(taken)
+        state.frames += frames_of(taken);
+        Poll::Ready(Ok(taken))
     }
 
-    /// Give room back once the frame it was taken for has been written.
+    /// Give room back once the frames it was taken for have been written.
     fn release(&self, bytes: usize) {
         let waker = {
             let mut state = self.lock();
             state.queued = state.queued.saturating_sub(bytes);
+            state.frames = state.frames.saturating_sub(frames_of(bytes));
+            state.waker.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    /// The connection is gone: nothing queued will ever be read, and a command
+    /// waiting for room has to be told so rather than parked.
+    fn close(&self) {
+        let waker = {
+            let mut state = self.lock();
+            state.closed = true;
             state.waker.take()
         };
         if let Some(waker) = waker {
@@ -379,6 +455,11 @@ impl Output {
     fn lock(&self) -> std::sync::MutexGuard<'_, OutputState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The error a command's write earns when the shim reading it is gone.
+fn closed() -> io::Error {
+    io::Error::new(io::ErrorKind::BrokenPipe, "the shim is no longer reading")
 }
 
 /// A command's stream, as the socket sees it: every write becomes one
@@ -399,8 +480,10 @@ impl AsyncWrite for Channel {
             return Poll::Ready(Ok(0));
         }
         let this = self.get_mut();
-        let Some(taken) = this.output.reserve(buf.len(), cx) else {
-            return Poll::Pending;
+        let taken = match this.output.reserve(buf.len(), cx) {
+            Poll::Ready(Ok(taken)) => taken,
+            Poll::Ready(Err(error)) => return Poll::Ready(Err(error)),
+            Poll::Pending => return Poll::Pending,
         };
         for chunk in buf[..taken].chunks(OUTPUT_CHUNK) {
             let frame = Frame::Output {
@@ -413,10 +496,7 @@ impl AsyncWrite for Channel {
             if this.frames.send(frame).is_err() {
                 // The shim stopped reading, so there is nowhere for output to go.
                 this.output.release(taken);
-                return Poll::Ready(Err(io::Error::new(
-                    io::ErrorKind::BrokenPipe,
-                    "the shim is no longer reading",
-                )));
+                return Poll::Ready(Err(closed()));
             }
         }
         Poll::Ready(Ok(taken))
@@ -434,8 +514,17 @@ impl AsyncWrite for Channel {
 
 async fn accept(listener: UnixListener, server: Arc<Server>) {
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            return;
+        let (stream, _) = match listener.accept().await {
+            Ok(accepted) => accepted,
+            // An accept can fail for reasons that say nothing about the session: a
+            // shim that went away before it was accepted, or a descriptor shortage
+            // another command will release. Dropping the listener over one of those
+            // would leave every shim in the session connecting to a socket nobody
+            // answers, silently, for the rest of it.
+            Err(_) => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                continue;
+            }
         };
         let server = server.clone();
         tokio::spawn(async move {
@@ -443,6 +532,21 @@ async fn accept(listener: UnixListener, server: Arc<Server>) {
             // away. Nothing about it may stop the session.
             let _ = serve(stream, server).await;
         });
+    }
+}
+
+/// Resolves when the shim closes its end of the connection.
+///
+/// Anything a shim sends after its request is not part of the protocol and is
+/// read and dropped: what matters is whether the connection is still there.
+async fn hung_up(stream: tokio::net::unix::OwnedReadHalf) {
+    let mut reader = BufReader::new(stream);
+    let mut scratch = [0u8; OUTPUT_CHUNK];
+    loop {
+        match reader.read(&mut scratch).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
     }
 }
 
@@ -465,7 +569,12 @@ async fn serve(stream: UnixStream, server: Arc<Server>) -> io::Result<()> {
         Err(error) => Err(error),
         Ok(_) => match parse(&line) {
             Parsed::Request(id, request) => {
-                server.invoke(id, &request.params, &frames, &output).await
+                // A shim that disconnects has nothing left to read, so the one
+                // thing its command is still running for is gone.
+                let hung_up = hung_up(reader.into_inner().into_inner());
+                server
+                    .invoke(id, &request.params, &frames, &output, hung_up)
+                    .await
             }
             Parsed::Malformed(id, reason) => {
                 reply(&frames, refuse(id, Refusal::Malformed, reason));
@@ -489,6 +598,7 @@ impl Server {
         params: &InvokeParams,
         frames: &mpsc::UnboundedSender<Frame>,
         output: &Arc<Output>,
+        hung_up: impl Future<Output = ()>,
     ) -> io::Result<()> {
         if self.closed.load(Ordering::SeqCst) {
             reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
@@ -540,13 +650,30 @@ impl Server {
             name: params.name.clone(),
             argv: params.argv.clone(),
         });
+        // The record is the invocation's only account of itself, so a command
+        // whose start could not be written does not run: the same rule `run_call`
+        // follows for a tool call.
+        if self.emitter.failure().is_some() {
+            reply(
+                frames,
+                refuse(id, Refusal::Failed, "the invocation could not be recorded"),
+            );
+            return Ok(());
+        }
 
         let started = Instant::now();
         let exit_code = if wants_help(&params.argv) {
             emit(frames, Stream::Stdout, help_text(&spec.help));
             0
         } else {
-            let invocation = invocation_for(params, stdin);
+            let invocation = match invocation_for(params, stdin) {
+                Ok(invocation) => invocation,
+                Err(error) => {
+                    self.finish(&invocation_id, 1, started);
+                    reply(frames, refuse(id, Refusal::Failed, error));
+                    return Ok(());
+                }
+            };
             let io = CommandIo::new(
                 Channel {
                     frames: frames.clone(),
@@ -561,8 +688,21 @@ impl Server {
             );
             // The future is spawned rather than awaited so a plugin that panics
             // fails its own invocation instead of the connection or the session.
-            let ran = tokio::spawn(async move { command.invoke(invocation, io).await }).await;
-            match ran {
+            let mut ran = tokio::spawn(async move { command.invoke(invocation, io).await });
+            let joined = tokio::select! {
+                joined = &mut ran => Some(joined),
+                () = hung_up => None,
+            };
+            let Some(joined) = joined else {
+                // Nothing will read the answer, so the command is stopped rather
+                // than left running for a session that is not watching. Its
+                // record still closes: `command.invoked` was written.
+                ran.abort();
+                let _ = ran.await;
+                self.finish(&invocation_id, 1, started);
+                return Ok(());
+            };
+            match joined {
                 Ok(Ok(code)) => code,
                 Ok(Err(error)) => {
                     self.finish(&invocation_id, 1, started);
@@ -633,10 +773,14 @@ async fn write_frames(
         line.push('\n');
         if out.write_all(line.as_bytes()).await.is_err() {
             // The shim is gone; frames after this one have nowhere to go either.
-            return;
+            break;
         }
     }
     let _ = out.flush().await;
+    // Whatever is still queued will never be read, so a command waiting for room
+    // to write is failed rather than parked. Dropping the receiver says the same
+    // thing to a command that has not started waiting yet.
+    output.close();
 }
 
 fn reply(frames: &mpsc::UnboundedSender<Frame>, frame: Frame) {
@@ -686,6 +830,17 @@ fn parse(line: &str) -> Parsed {
     let Some(id) = raw.get("id").and_then(serde_json::Value::as_u64) else {
         return Parsed::Unreadable;
     };
+    // The version is the one field this socket will not fill in. `Request` defaults
+    // it, which is right for a reader that already trusts its peer and wrong here:
+    // a shim naming another protocol, or none, is not speaking this one, and
+    // answering it as though it were would run a command under a contract it never
+    // accepted.
+    match raw.get("jsonrpc") {
+        Some(serde_json::Value::String(version)) if version == VERSION => {}
+        _ => {
+            return Parsed::Malformed(id, format!("this socket speaks JSON-RPC {VERSION}"));
+        }
+    }
     let Ok(request) = serde_json::from_value::<Request<InvokeParams>>(raw) else {
         return Parsed::Malformed(
             id,
@@ -733,9 +888,13 @@ fn decode_stdin(params: &InvokeParams) -> Result<Option<Vec<u8>>, (Refusal, Stri
     Ok(Some(bytes))
 }
 
-fn invocation_for(params: &InvokeParams, stdin: Option<Vec<u8>>) -> Invocation {
+fn invocation_for(params: &InvokeParams, stdin: Option<Vec<u8>>) -> Result<Invocation, String> {
+    // An empty `cwd` means the caller did not say, and the session's own directory
+    // is the honest answer; a caller that cannot be given one is refused rather
+    // than run somewhere it did not ask for.
     let cwd = if params.cwd.is_empty() {
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        std::env::current_dir()
+            .map_err(|error| format!("the session directory is unavailable: {error}"))?
     } else {
         PathBuf::from(&params.cwd)
     };
@@ -743,7 +902,7 @@ fn invocation_for(params: &InvokeParams, stdin: Option<Vec<u8>>) -> Invocation {
     if let Some(stdin) = stdin {
         invocation = invocation.with_stdin(stdin);
     }
-    invocation
+    Ok(invocation)
 }
 
 fn command_table(
@@ -756,7 +915,7 @@ fn command_table(
         // reach here; keeping the first would still be deterministic if it did.
         table
             .entry(spec.name.clone())
-            .or_insert_with(|| (spec, registered.command()));
+            .or_insert_with(|| (spec.clone(), registered.command()));
     }
     table
 }
@@ -793,17 +952,52 @@ fn socket_path() -> PathBuf {
         .join(name)
 }
 
+/// The directory the per-user socket lives in.
+///
+/// The path reaches a shim as `SERVO_SOCKET`, which is a string, so a runtime
+/// directory whose bytes are not UTF-8 cannot name its own socket: the shim would
+/// connect somewhere that does not exist. Such a root is skipped rather than
+/// spelled lossily, and `/tmp` answers instead.
 fn socket_dir() -> PathBuf {
     let root = ["XDG_RUNTIME_DIR", "TMPDIR"]
         .iter()
         .filter_map(std::env::var_os)
-        .find(|value| !value.is_empty())
+        .find(|value| !value.is_empty() && value.as_os_str().to_str().is_some())
         .map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
     root.join(format!("servo-{}", uid()))
 }
 
 fn uid() -> u32 {
     nix::unistd::Uid::current().as_raw()
+}
+
+/// Whether `dir` is one this user alone can use.
+///
+/// It has to be a real directory, owned by this user, that no group or other user
+/// can write to. A directory this user cannot write to cannot be bound in at all,
+/// so the case left to catch is one that is writable *and* shared: whoever owns it
+/// could unlink this session's socket and answer in its place.
+fn check_private_dir(dir: &Path) -> io::Result<()> {
+    let metadata = std::fs::symlink_metadata(dir)?;
+    if !metadata.is_dir() {
+        return Err(io::Error::other("it is not a directory"));
+    }
+    use std::os::unix::fs::MetadataExt as _;
+    if metadata.uid() != uid() {
+        return Err(io::Error::other(format!(
+            "it is owned by uid {}, not {}",
+            metadata.uid(),
+            uid()
+        )));
+    }
+    let shared = metadata.permissions().mode() & 0o077;
+    if shared != 0 {
+        return Err(io::Error::other(format!(
+            "its mode is {:o}",
+            metadata.permissions().mode() & 0o777
+        )));
+    }
+    Ok(())
 }
 
 /// One symlink per command, named after it and pointing at this executable.
@@ -861,11 +1055,12 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use servo_plugin_api::{Invocation, Registry, Result};
-    use servo_protocol::SessionId;
+    use servo_protocol::{Event, SessionId};
     use tokio::io::AsyncReadExt as _;
+    use tokio::sync::Notify;
 
     use super::*;
-    use crate::events::DiscardEvents;
+    use crate::events::{DiscardEvents, EventSink};
 
     struct Echo;
 
@@ -911,6 +1106,16 @@ mod tests {
 
         async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
             panic!("a plugin bug is not the session's problem");
+        }
+    }
+
+    /// A sink that cannot write, which is the one thing a call must not paper
+    /// over: the record is how the invocation is known to have happened.
+    struct Failing;
+
+    impl EventSink for Failing {
+        fn write(&self, _event: Event) -> std::io::Result<()> {
+            Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
         }
     }
 
@@ -1044,6 +1249,29 @@ mod tests {
         assert_eq!(exit_of(&frames), 0);
     }
 
+    /// A command whose start could not be recorded does not run: the log would
+    /// show a call that announced itself and never began, which is worse than a
+    /// refusal the caller can report.
+    #[tokio::test]
+    async fn an_unrecorded_call_is_refused_before_the_command_runs() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            None,
+            &registered(vec![Arc::new(Echo)]),
+            Emitter::new(Arc::new(Failing)),
+        )
+        .expect("a dispatcher starts");
+        let token = dispatcher.token().to_owned();
+        let frames = call(&dispatcher, "echo", &["hi"], &token).await;
+
+        assert_eq!(frames.len(), 1, "a refusal, and no output: {frames:?}");
+        assert_eq!(frames[0]["error"]["code"], Refusal::Failed.code());
+        let message = frames[0]["error"]["message"].as_str().unwrap();
+        assert!(message.contains("could not be recorded"), "{message}");
+        assert!(home.path().exists());
+    }
+
     #[tokio::test]
     async fn stdin_reaches_the_command() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
@@ -1105,6 +1333,40 @@ mod tests {
         assert_eq!(exit_of(&frames), 0);
     }
 
+    /// A command that never returns is still a command: stopping it needs a
+    /// reason, and a shim that disconnected is one — nothing will read the answer.
+    #[tokio::test]
+    async fn a_command_whose_shim_disconnects_is_stopped() {
+        let started = Arc::new(Notify::new());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Hangs(
+            Arc::clone(&started),
+            Arc::clone(&stopped),
+        ))]);
+        let mut params = InvokeParams::new(dispatcher.token(), "hangs");
+        params.cwd = "/tmp".to_owned();
+        let request = Request {
+            jsonrpc: VERSION.to_owned(),
+            id: 7,
+            method: METHOD_INVOKE.to_owned(),
+            params,
+        };
+        let mut line = serde_json::to_string(&request).unwrap();
+        line.push('\n');
+        let mut stream = UnixStream::connect(dispatcher.socket()).await.unwrap();
+        stream.write_all(line.as_bytes()).await.unwrap();
+        started.notified().await;
+        assert!(!stopped.load(Ordering::SeqCst), "the command is running");
+        drop(stream);
+        for _ in 0..100 {
+            if stopped.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the command was left running after its shim went away");
+    }
+
     /// Anything the shim could get wrong comes back as one refusal naming its id,
     /// so the client reports a protocol problem instead of hanging on a read.
     #[tokio::test]
@@ -1158,6 +1420,202 @@ mod tests {
             & 0o777;
         assert_eq!(bin_mode, 0o700);
         assert!(home.path().exists());
+    }
+
+    /// A start that fails after the bind leaves no socket behind. The dispatcher
+    /// is never constructed, so nothing else would unlink it, and the next start
+    /// would find a socket the session does not serve.
+    #[tokio::test]
+    async fn a_start_that_cannot_install_its_shims_leaves_no_socket() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let blocker = home.path().join("not-a-directory");
+        std::fs::write(&blocker, b"").unwrap();
+        let socket = home.path().join("session.sock");
+        let started = Dispatcher::start_at(
+            socket.clone(),
+            Some(SessionId::from("01J0000000000000000000000A")),
+            Some(blocker.join("bin")),
+            &registered(vec![Arc::new(Echo)]),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        assert!(
+            started.is_err(),
+            "a bin directory under a file cannot be made"
+        );
+        assert!(!socket.exists(), "{}", socket.display());
+    }
+
+    /// `/tmp` is where any user can answer for this one: a directory named for
+    /// this session's uid that another user can write to is refused before
+    /// anything is bound inside it.
+    #[tokio::test]
+    async fn a_runtime_directory_anyone_can_write_to_is_refused() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let shared = home.path().join("servo-shared");
+        std::fs::create_dir(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let socket = shared.join("session.sock");
+        let started = Dispatcher::start_at(
+            socket.clone(),
+            None,
+            None,
+            &registered(vec![Arc::new(Echo)]),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let error = started.expect_err("a shared directory is refused");
+        assert!(error.to_string().contains("not private"), "{error}");
+        assert!(!socket.exists(), "nothing was bound in it");
+
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let ours = Dispatcher::start_at(
+            socket.clone(),
+            None,
+            None,
+            &registered(vec![Arc::new(Echo)]),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        assert!(ours.is_ok(), "the same directory, private, is used");
+    }
+
+    /// A command already waiting for room is woken and failed when the
+    /// connection closes under it, rather than waiting for a reader that is gone.
+    #[tokio::test]
+    async fn closing_the_connection_wakes_a_command_waiting_for_room() {
+        let (frames, _queued) = mpsc::unbounded_channel();
+        let output = Arc::new(Output::new());
+        let channel = Channel {
+            frames,
+            output: Arc::clone(&output),
+            stream: Stream::Stdout,
+        };
+        let bytes = vec![b'x'; OUTPUT_BUFFER * 2];
+        let channel = tokio::spawn(async move {
+            let mut channel = channel;
+            channel.write_all(&bytes).await
+        });
+
+        // Nothing drains the queue, so the second half of the write is parked on
+        // room that will never come back.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while output.lock().queued < OUTPUT_BUFFER {
+            assert!(Instant::now() < deadline, "the queue never filled");
+            tokio::task::yield_now().await;
+        }
+        assert!(!channel.is_finished(), "the write waited for room");
+
+        output.close();
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), channel)
+            .await
+            .expect("the write is woken")
+            .expect("the write task finishes")
+            .expect_err("a closed connection has nowhere to write");
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
+    /// A shim naming another protocol version, or none, is not speaking this
+    /// socket's protocol. The field defaults to `2.0` for a reader that already
+    /// trusts its peer; here the default would run a command under a contract the
+    /// shim never agreed to.
+    #[test]
+    fn a_request_for_another_protocol_version_is_refused() {
+        let params = r#""params":{"token":"t","name":"hello","argv":[]}"#;
+        for line in [
+            format!(r#"{{"jsonrpc":"1.0","id":7,"method":"command.invoke",{params}}}"#),
+            format!(r#"{{"id":7,"method":"command.invoke",{params}}}"#),
+            format!(r#"{{"jsonrpc":2.0,"id":7,"method":"command.invoke",{params}}}"#),
+        ] {
+            match parse(&line) {
+                Parsed::Malformed(id, reason) => {
+                    assert_eq!(id, 7, "{line}");
+                    assert!(reason.contains("JSON-RPC"), "{reason}");
+                }
+                other => panic!("{line} parsed as {}", matches!(other, Parsed::Request(..))),
+            }
+        }
+    }
+
+    /// The version this socket does speak is answered, so the check above is not
+    /// passing everything.
+    #[test]
+    fn a_request_for_this_protocol_version_is_answered() {
+        let line = format!(
+            r#"{{"jsonrpc":"{VERSION}","id":7,"method":"command.invoke","params":{{"token":"t","name":"hello","argv":[]}}}}"#
+        );
+        assert!(matches!(parse(&line), Parsed::Request(7, _)));
+    }
+
+    /// A command that writes its output a byte at a time is bounded by the frame
+    /// count, not by the byte budget: the bytes are not what makes the queue
+    /// expensive, the notifications the reader has to parse are.
+    #[tokio::test]
+    async fn one_byte_writes_are_bounded_by_the_frame_count() {
+        let (frames, queued) = mpsc::unbounded_channel();
+        let output = Arc::new(Output::new());
+        let channel = Channel {
+            frames,
+            output: Arc::clone(&output),
+            stream: Stream::Stdout,
+        };
+        let writer = tokio::spawn(async move {
+            let mut channel = channel;
+            for _ in 0..OUTPUT_FRAMES * 2 {
+                channel.write_all(b"x").await?;
+            }
+            Ok::<(), io::Error>(())
+        });
+
+        // Nothing drains the queue, so the writer parks once it has queued as many
+        // notifications as the count allows, with the byte budget nowhere near full.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while output.lock().frames < OUTPUT_FRAMES {
+            assert!(Instant::now() < deadline, "the queue never filled");
+            tokio::task::yield_now().await;
+        }
+        assert!(!writer.is_finished(), "the write waited for room");
+        assert!(
+            output.lock().queued < OUTPUT_BUFFER,
+            "the frame count stopped it, not the byte budget"
+        );
+        assert_eq!(queued.len(), OUTPUT_FRAMES);
+
+        output.close();
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), writer)
+            .await
+            .expect("the write is woken")
+            .expect("the write task finishes")
+            .expect_err("a closed connection has nowhere to write");
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+    }
+
+    /// A command whose shim goes away while the queue is full is failed rather
+    /// than parked: nothing will ever give its room back.
+    #[tokio::test]
+    async fn a_command_whose_shim_is_gone_is_failed_instead_of_waiting() {
+        let (ours, theirs) = UnixStream::pair().expect("a socket pair");
+        let (_read, write) = ours.into_split();
+        // The shim exits before it reads anything, which is what a killed `servo
+        // run --cmd` looks like from here.
+        drop(theirs);
+        let (frames, queued) = mpsc::unbounded_channel();
+        let output = Arc::new(Output::new());
+        let writer = tokio::spawn(write_frames(queued, write, Arc::clone(&output)));
+        let channel = Channel {
+            frames,
+            output: Arc::clone(&output),
+            stream: Stream::Stdout,
+        };
+        let bytes = vec![b'x'; OUTPUT_BUFFER * 2];
+        let mut channel = channel;
+        let write = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            channel.write_all(&bytes),
+        )
+        .await
+        .expect("the write is failed, not left waiting");
+        let error = write.expect_err("there is nowhere for the output to go");
+        assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+        assert!(output.lock().closed, "the connection is marked closed");
+        writer.await.expect("the writer finishes");
     }
 
     #[tokio::test]
@@ -1218,6 +1676,31 @@ mod tests {
             socket
         };
         assert!(!socket.exists(), "{}", socket.display());
+    }
+
+    /// Never returns, and says so when its future is dropped.
+    struct Hangs(Arc<Notify>, Arc<AtomicBool>);
+
+    struct Stopped(Arc<AtomicBool>);
+
+    impl Drop for Stopped {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Command for Hangs {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("hangs", "never returns", "hangs")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            let _stopped = Stopped(Arc::clone(&self.1));
+            self.0.notify_one();
+            std::future::pending::<()>().await;
+            Ok(0)
+        }
     }
 
     /// The counter the dispatcher's own tests share: a plugin that records how

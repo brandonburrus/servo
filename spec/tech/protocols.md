@@ -38,7 +38,7 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 
 `stream` is `stdout` or `stderr`. The shim writes the data to its own fd 1 or 2 as it arrives.
 
-Output travels in frames of at most 64 KiB, one per write of that size, so a command that writes a large buffer does not need it all in one frame. No more than 4 MiB is queued for a shim that is not reading: past that the command's write waits, the way a process writing to a full pipe waits, so a command whose reader stopped cannot grow the session's memory without bound.
+Output travels in frames of at most 64 KiB, one per write of that size, so a command that writes a large buffer does not need it all in one frame. No more than 4 MiB is queued for a shim that is not reading: past that the command's write waits, the way a process writing to a full pipe waits, so a command whose reader stopped cannot grow the session's memory without bound. A command waiting that way is failed with `BrokenPipe` when the connection closes, rather than waiting for room that will never be given back.
 
 ### Response (server → client)
 
@@ -101,6 +101,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `model.response` | `{role:"assistant", content: text, tool_calls}`. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
+| `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 
 The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`.
 
