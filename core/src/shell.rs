@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Signal, SpawnSpec, Stdin};
 use servo_protocol::resolve_dir;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{BashConfig, Config};
@@ -137,6 +137,9 @@ pub struct Outcome {
     pub truncation: Option<Truncation>,
     /// Where the full output was saved, when anything was left out of `output`.
     pub output_path: Option<PathBuf>,
+    /// Set when `output` is a shortened view and the full output could not be
+    /// saved. The command still ran; `output` carries the reason inline.
+    pub output_warning: Option<String>,
     /// Bytes the command wrote, before the inline limits applied.
     pub output_bytes: u64,
     /// Lines the command wrote, before the inline limits applied.
@@ -336,34 +339,50 @@ impl Shell {
             self.settings.inline_output_bytes,
             self.settings.inline_output_lines,
         );
-        let output_path = if view.left_something_out() {
-            self.save(call.call_id, &raw).await
+        let (output_path, output_warning) = if view.left_something_out() {
+            match self.save(call.call_id, &raw).await {
+                Ok(path) => (path, None),
+                Err(error) => (
+                    None,
+                    Some(format!("full output could not be saved: {error}")),
+                ),
+            }
         } else {
-            None
+            (None, None)
         };
         Ok(Outcome {
             status,
             stopped,
             duration,
             cwd,
-            output: view.text(output_path.as_deref()),
+            output: view.text(output_path.as_deref(), output_warning.as_deref()),
             truncation: view.truncation,
             output_path,
+            output_warning,
             output_bytes: view.bytes,
             output_lines: view.lines,
             binary: view.binary,
         })
     }
 
-    /// Save the whole output under `outputs/<call_id>.txt` so the model can read
+    /// Save the whole output as `outputs/<call_id>.txt` so the model can read
     /// what the inline limits left out.
     ///
     /// The call id comes from the model, so it is reduced to characters a file
     /// name can hold before it is used as one: a call id like `../../meta.json`
-    /// names a file inside the directory, never a path outside it. A failed
-    /// write is not a failed call; the result then simply names nothing.
-    async fn save(&self, call_id: &str, raw: &[u8]) -> Option<PathBuf> {
-        let dir = self.settings.outputs_dir.as_ref()?;
+    /// names a file inside the directory, never a path outside it. The name is
+    /// not unique — different ids can sanitize to the same one and an id can be
+    /// reused — so an existing file is never overwritten: a fresh suffix is
+    /// allocated instead, leaving every earlier result's path pointing at what it
+    /// saw.
+    ///
+    /// `Ok(None)` means no output directory was configured, so nothing is saved
+    /// and the result simply names nothing. An `Err` means the caller asked for a
+    /// spill and storage failed; that is reported, not swallowed.
+    async fn save(&self, call_id: &str, raw: &[u8]) -> std::io::Result<Option<PathBuf>> {
+        let Some(dir) = self.settings.outputs_dir.as_ref() else {
+            return Ok(None);
+        };
         let name: String = call_id
             .chars()
             .map(|character| {
@@ -379,10 +398,8 @@ impl Shell {
         } else {
             name
         };
-        tokio::fs::create_dir_all(dir).await.ok()?;
-        let path = dir.join(format!("{name}.txt"));
-        tokio::fs::write(&path, raw).await.ok()?;
-        Some(path)
+        tokio::fs::create_dir_all(dir).await?;
+        create_new_file(dir, &name, raw).await.map(Some)
     }
 
     /// Stop a command that outlived its budget or its turn, and reap it.
@@ -494,6 +511,52 @@ pub fn command_env(
     env.into_iter().collect()
 }
 
+/// How many suffixed names a spill tries before giving up.
+///
+/// Each attempt costs one `open`, so this only bounds a directory that is
+/// already full of collisions; it is far above what one session writes.
+const SPILL_ATTEMPTS: u32 = 1000;
+
+/// Write `raw` to the first free `name.txt` / `name-1.txt` / … in `dir`.
+///
+/// `create_new` makes the choice and the creation one step, so two spills racing
+/// for the same name cannot both win it, and an existing file is never replaced.
+async fn create_new_file(dir: &Path, name: &str, raw: &[u8]) -> std::io::Result<PathBuf> {
+    for attempt in 0..SPILL_ATTEMPTS {
+        let file = if attempt == 0 {
+            format!("{name}.txt")
+        } else {
+            format!("{name}-{attempt}.txt")
+        };
+        let path = dir.join(file);
+        let opened = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await;
+        let mut handle = match opened {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = handle.write_all(raw).await {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
+        // `write_all` only queues the last chunk; `flush` waits for it to land,
+        // so the path this returns already holds the whole output.
+        if let Err(error) = handle.flush().await {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
+        return Ok(path);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("no free name for {name}.txt after {SPILL_ATTEMPTS} attempts"),
+    ))
+}
+
 /// A command's output once it has been classified and cut to the inline limits.
 ///
 /// The marker line is written last, by [`View::text`], because it names the file
@@ -521,10 +584,11 @@ impl View {
     }
 
     /// The text the model reads, naming `spill` when the full output was saved.
-    fn text(&self, spill: Option<&Path>) -> String {
-        let saved = match spill {
-            Some(path) => format!("; full output: {}", path.display()),
-            None => String::new(),
+    fn text(&self, spill: Option<&Path>, warning: Option<&str>) -> String {
+        let saved = match (spill, warning) {
+            (Some(path), _) => format!("; full output: {}", path.display()),
+            (None, Some(reason)) => format!("; {reason}"),
+            (None, None) => String::new(),
         };
         if self.binary {
             return format!("[binary output, {} bytes{saved}]", self.bytes);
@@ -681,7 +745,7 @@ mod tests {
     #[test]
     fn output_within_the_limits_is_untouched() {
         let view = view(b"one\ntwo\n", 1024, 400);
-        assert_eq!(view.text(None), "one\ntwo\n");
+        assert_eq!(view.text(None, None), "one\ntwo\n");
         assert_eq!(view.truncation, None);
         assert!(!view.left_something_out());
     }
@@ -696,7 +760,7 @@ mod tests {
         assert!(truncation.omitted_lines > 0);
         assert!(truncation.omitted_bytes > 0);
         assert_eq!(view.lines, 1000);
-        let kept = view.text(None);
+        let kept = view.text(None, None);
         assert!(kept.starts_with("line 0\n"), "the start is kept");
         assert!(kept.ends_with("line 999\n"), "the end is kept");
         assert!(kept.contains("lines /"), "the gap is marked");
@@ -707,7 +771,7 @@ mod tests {
     fn a_saved_output_is_named_in_the_marker() {
         let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
         let view = view(text.as_bytes(), 16384, 400);
-        let kept = view.text(Some(Path::new("/tmp/outputs/call_1.txt")));
+        let kept = view.text(Some(Path::new("/tmp/outputs/call_1.txt")), None);
         assert!(
             kept.contains("omitted; full output: /tmp/outputs/call_1.txt]"),
             "{kept}"
@@ -719,14 +783,14 @@ mod tests {
         let text = "x".repeat(64 * 1024);
         let view = view(text.as_bytes(), 16384, 400);
         assert!(view.truncation.is_some());
-        assert!(view.text(None).len() < text.len());
+        assert!(view.text(None, None).len() < text.len());
     }
 
     #[test]
     fn binary_output_is_reported_by_size() {
         let view = view(&[0u8; 64], 16384, 400);
         assert!(view.binary);
-        assert_eq!(view.text(None), "[binary output, 64 bytes]");
+        assert_eq!(view.text(None, None), "[binary output, 64 bytes]");
         assert_eq!(view.truncation, None);
     }
 
@@ -734,7 +798,7 @@ mod tests {
     fn binary_output_names_the_saved_file() {
         let view = view(&[0u8; 64], 16384, 400);
         assert_eq!(
-            view.text(Some(Path::new("/tmp/outputs/call_1.txt"))),
+            view.text(Some(Path::new("/tmp/outputs/call_1.txt")), None),
             "[binary output, 64 bytes; full output: /tmp/outputs/call_1.txt]"
         );
     }
@@ -891,8 +955,14 @@ mod tests {
     }
 
     /// A directory inside the temp dir, unique to this test process.
+    ///
+    /// Any leftover from an earlier run is removed first, so a test that expects
+    /// the first spill to take the unsuffixed name does not see yesterday's file.
     fn scratch(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("servo-outputs-{name}-{}", std::process::id()))
+        let path =
+            std::env::temp_dir().join(format!("servo-outputs-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&path).ok();
+        path
     }
 
     #[tokio::test]
@@ -993,6 +1063,123 @@ mod tests {
             Some(outputs.as_path()),
             "the file stayed inside the directory it was named for"
         );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn call_ids_that_sanitize_alike_keep_their_own_files() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("collide");
+        let shell = saving_shell(&root, &outputs);
+        // Each command names its own call, so a file that was overwritten is
+        // visible in its content.
+        let first_call = ShellCall {
+            call_id: "call/a",
+            command: "echo first; for i in $(seq 1 100); do echo line $i; done",
+            dir: None,
+            timeout_s: Some(30),
+        };
+        let second_call = ShellCall {
+            call_id: "call_a",
+            command: "echo second; for i in $(seq 1 100); do echo line $i; done",
+            dir: None,
+            timeout_s: Some(30),
+        };
+
+        let first = shell
+            .run(first_call, &CancellationToken::new())
+            .await
+            .expect("the first spill runs");
+        let first_path = first.output_path.clone().expect("100 lines are saved");
+        let second = shell
+            .run(second_call, &CancellationToken::new())
+            .await
+            .expect("the second spill runs");
+        let second_path = second.output_path.clone().expect("100 lines are saved");
+
+        assert_ne!(
+            first_path, second_path,
+            "two call ids must not share one file"
+        );
+        assert_eq!(first_path, outputs.join("call_a.txt"));
+        assert_eq!(second_path, outputs.join("call_a-1.txt"));
+        let first_saved = std::fs::read_to_string(&first_path).expect("the first file is there");
+        assert!(
+            first_saved.starts_with("first\n"),
+            "the first result's file was replaced: {first_saved}"
+        );
+        let second_saved = std::fs::read_to_string(&second_path).expect("the second file is there");
+        assert!(second_saved.starts_with("second\n"), "{second_saved}");
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn spilling_the_same_call_id_twice_keeps_both_files() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("reuse");
+        let shell = saving_shell(&root, &outputs);
+        let command = "for i in $(seq 1 100); do echo line $i; done";
+
+        let first = shell
+            .run(call(command, 30), &CancellationToken::new())
+            .await
+            .expect("the first spill runs");
+        let first_path = first.output_path.clone().expect("100 lines are saved");
+        let saved = std::fs::read_to_string(&first_path).expect("the first file is there");
+        let second = shell
+            .run(call(command, 30), &CancellationToken::new())
+            .await
+            .expect("the second spill runs");
+        let second_path = second.output_path.clone().expect("100 lines are saved");
+
+        assert_eq!(first_path, outputs.join("call_test.txt"));
+        assert_eq!(second_path, outputs.join("call_test-1.txt"));
+        assert_eq!(
+            std::fs::read_to_string(&first_path).expect("the first file survived"),
+            saved,
+            "the second spill did not overwrite the first result's file"
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn a_spill_that_cannot_be_written_is_reported() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("unwritable");
+        // A regular file where the outputs directory should be: the spill cannot
+        // even create its directory, and the command itself still succeeds.
+        std::fs::create_dir_all(&outputs).expect("the scratch directory is made");
+        let blocker = outputs.join("blocked");
+        std::fs::write(&blocker, b"not a directory").expect("the blocker is written");
+        let mut settings = ShellSettings::new(&root);
+        settings.outputs_dir = Some(blocker.join("outputs"));
+        settings.inline_output_lines = 20;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(
+                call("for i in $(seq 1 100); do echo line $i; done", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a failed spill is not a failed call");
+
+        assert!(outcome.status.success(), "the command still exits zero");
+        assert_eq!(outcome.output_path, None);
+        let warning = outcome
+            .output_warning
+            .as_deref()
+            .expect("the storage failure is reported");
+        assert!(
+            warning.starts_with("full output could not be saved:"),
+            "{warning}"
+        );
+        assert!(
+            outcome.output.contains(&format!("; {warning}]")),
+            "{}",
+            outcome.output
+        );
+        assert!(outcome.output.contains("line 100"), "{}", outcome.output);
         std::fs::remove_dir_all(&outputs).ok();
     }
 
