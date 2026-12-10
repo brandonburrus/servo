@@ -10,8 +10,6 @@
 //! what keeps it in agreement with [`crate::fold`]: the same events are appended
 //! that a live interrupt would have committed.
 
-use std::collections::BTreeSet;
-
 use servo_protocol::{CallId, Event, EventPayload, TurnId, TurnReason};
 
 /// The log as a store found it on disk, which is what a resume is built from.
@@ -111,7 +109,11 @@ pub fn recovery(events: &[Event]) -> Recovery {
         return recovery;
     }
 
-    let answered: BTreeSet<&CallId> = in_flight
+    // The results the turn already has, in the order they were written. A
+    // provider may reuse a call id within one turn, so a result answers one
+    // occurrence of that id, not every occurrence: matching it against the
+    // whole turn would close the turn with an unmatched call.
+    let mut answered: Vec<&CallId> = in_flight
         .iter()
         .filter_map(|event| match &event.payload {
             EventPayload::ToolFinished { call_id, .. } => Some(call_id),
@@ -122,7 +124,8 @@ pub fn recovery(events: &[Event]) -> Recovery {
     // In the order the model asked for them, which is the order the live loop
     // would have answered them in.
     for call in calls(&in_flight) {
-        if answered.contains(&call) {
+        if let Some(index) = answered.iter().position(|answered| **answered == call) {
+            answered.remove(index);
             continue;
         }
         // Whether the command had started does not change the answer. It may have
@@ -155,17 +158,13 @@ pub fn recovery(events: &[Event]) -> Recovery {
     recovery
 }
 
-/// The tool calls the turn's replies announced, in order and without repeats.
+/// The tool calls the turn's replies announced, in order, with every repeat kept
+/// so each occurrence is paired with its own result.
 fn calls(events: &[&Event]) -> Vec<CallId> {
-    let mut seen = BTreeSet::new();
     let mut calls = Vec::new();
     for event in events {
         if let EventPayload::ModelResponse { tool_calls, .. } = &event.payload {
-            for call in tool_calls {
-                if seen.insert(call.call_id.clone()) {
-                    calls.push(call.call_id.clone());
-                }
-            }
+            calls.extend(tool_calls.iter().map(|call| call.call_id.clone()));
         }
     }
     calls
@@ -352,15 +351,46 @@ mod tests {
     }
 
     #[test]
-    fn a_call_named_twice_in_one_turn_is_answered_once() {
+    fn a_reused_call_id_gets_one_result_per_unanswered_occurrence() {
         let events = vec![
             committed(1, started("turn_1")),
             committed(2, reply("req_2", "msg_3", &["call_a"])),
-            // A second reply in the same turn that names the same call again.
+            committed(3, tool_finished("call_a")),
+            // A second reply in the same turn that reuses the id and asks for
+            // one more call before the process died.
             committed(4, reply("req_4", "msg_5", &["call_a", "call_b"])),
         ];
         let recovery = recovery(&events);
+        // The earlier result answers only the earlier occurrence of `call_a`.
         assert_eq!(call_ids(&recovery.repair), ["call_a", "call_b"]);
+    }
+
+    #[test]
+    fn a_reused_call_id_answered_each_time_needs_no_result() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_finished("call_a")),
+            committed(4, reply("req_4", "msg_5", &["call_a"])),
+            committed(5, tool_finished("call_a")),
+        ];
+        let repair = recovery(&events).repair;
+        assert_eq!(repair, vec![finished("turn_1", TurnReason::Interrupted)]);
+    }
+
+    #[test]
+    fn a_reused_call_id_is_consumed_one_result_at_a_time() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_finished("call_a")),
+            committed(4, reply("req_4", "msg_5", &["call_a"])),
+            committed(5, tool_finished("call_a")),
+            // A third reuse that never got a result.
+            committed(6, reply("req_6", "msg_7", &["call_a"])),
+        ];
+        let recovery = recovery(&events);
+        assert_eq!(call_ids(&recovery.repair), ["call_a"]);
     }
 
     #[test]
