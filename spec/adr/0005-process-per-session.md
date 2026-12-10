@@ -26,7 +26,7 @@ Each running session (with its children) lives in one `servo` process: the TUI, 
 ## Consequences
 
 - **Easier**: The desktop app spawns `servo serve --stdio` per session and reuses the CLI's store.
-- **Harder**: Cross-session features (a global job list, notifications when a session finishes) must read the store, not ask a server.
+- **Harder**: Cross-session features (a global job list, notifications when a session finishes) must read the store, not ask a server. A listing takes no lock, so it can meet a session it cannot read: it reports that session and lists the rest, which scopes store damage to the session that has it rather than to the whole command.
 - **Follow-ups**: Lock semantics and read-only open; a follow-mode reader if the desktop needs live views of CLI sessions.
 
 ## Revisit When

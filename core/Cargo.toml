@@ -12,14 +12,23 @@ license = "FSL-1.1-MIT"
 [dependencies]
 futures.workspace = true
 jiff.workspace = true
-nix = { workspace = true, features = ["signal", "process"] }
+nix = { workspace = true, features = ["signal", "process", "fs"] }
 reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 servo-plugin-api.workspace = true
 servo-protocol.workspace = true
-tokio = { workspace = true, features = ["process", "net", "io-util", "time", "sync", "rt", "macros"] }
+tokio = { workspace = true, features = [
+    "process",
+    "net",
+    "io-util",
+    "time",
+    "sync",
+    "rt",
+    "macros",
+    "fs",
+] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]

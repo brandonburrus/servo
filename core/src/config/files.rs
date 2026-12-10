@@ -26,10 +26,19 @@ pub(super) fn user_config_path(env: &BTreeMap<String, String>) -> Option<PathBuf
     if let Some(path) = value(env, "SERVO_CONFIG") {
         return Some(PathBuf::from(path));
     }
-    if let Some(home) = value(env, "SERVO_HOME") {
-        return Some(PathBuf::from(home).join("config.json"));
+    servo_home(env).map(|home| home.join("config.json"))
+}
+
+/// The directory servo keeps its own state in: sessions, and the default config.
+///
+/// `SERVO_HOME` replaces it; an empty value counts as unset, as it does for the
+/// config path, so the two never disagree about which home is in use.
+pub(super) fn servo_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let value = |name: &str| env.get(name).map(String::as_str).filter(|v| !v.is_empty());
+    if let Some(home) = value("SERVO_HOME") {
+        return Some(PathBuf::from(home));
     }
-    value(env, "HOME").map(|home| PathBuf::from(home).join(".servo").join("config.json"))
+    value("HOME").map(|home| PathBuf::from(home).join(".servo"))
 }
 
 /// Every project file from the repository root down to `cwd`, in that order.

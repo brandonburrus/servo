@@ -1,6 +1,6 @@
 //! What a sandbox implements: the spawn primitive every `bash` call goes through.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use futures::future::BoxFuture;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -106,6 +106,37 @@ impl ExitStatus {
     }
 }
 
+/// What happened to a process group a dead servo left behind.
+///
+/// Only an executor can answer this: it is the only part of the harness that
+/// knows how its children are grouped, and whether a group it finds now is the one
+/// it started rather than an unrelated process that inherited the number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reaped {
+    /// The recorded group was still running, and it was killed.
+    Stopped {
+        /// The process-group leader.
+        pid: u32,
+    },
+    /// Nothing was running: the command finished, or its group is gone.
+    Gone,
+    /// The recorded group could not be confirmed stopped, so its process may still
+    /// be running. Nothing was signalled, and the record is kept so a later
+    /// attempt can decide again, unless the executor has a policy for when to give
+    /// up on it.
+    ///
+    /// This is not a claim that a process is running: the process table may not
+    /// have been readable, the recorded leader may have exited while the rest of
+    /// its group stayed, or a signalled group may have survived or had an exit this
+    /// executor could not confirm. `reason` names the check that failed.
+    Unverified {
+        /// The number the record names.
+        pid: u32,
+        /// Why the identity check did not hold.
+        reason: String,
+    },
+}
+
 /// What an executor says about itself, for `servo inspect` and the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutorInfo {
@@ -140,6 +171,28 @@ pub trait Executor: Send + Sync {
 
     /// Start a child. The caller owns the returned handle and its lifetime.
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
+
+    /// Stop a group that a killed servo left running, using what
+    /// [`ExecChild::guard`] recorded there.
+    ///
+    /// `guard` is read, not trusted: a process number can be reused between one
+    /// servo dying and the next one starting, so an executor has to establish that
+    /// the group is the one it started before it signals anything. Killing an
+    /// innocent process is worse than leaving a stray one, so an executor that
+    /// cannot tell reports [`Reaped::Unverified`] and sends nothing.
+    ///
+    /// The record is deleted once the executor has finished with it: when the
+    /// group is [`Reaped::Gone`] or stopped, and when an [`Reaped::Unverified`]
+    /// record is past its expiry. A record that is kept is one the executor could
+    /// not settle, so keeping it is what gives a later resume another look.
+    ///
+    /// The default reports [`Reaped::Gone`], which is right for a sandbox whose
+    /// children cannot outlive it: it has nothing to reconcile, and any record
+    /// found in a session directory belongs to an executor this build does not have.
+    fn reap(&self, guard: &Path) -> Result<Reaped> {
+        let _ = guard;
+        Ok(Reaped::Gone)
+    }
 }
 
 /// A running child, as seen by the shell manager.
@@ -155,6 +208,27 @@ pub trait ExecChild: Send {
 
     /// Signal the whole group, so a shell's children go too.
     fn signal_group(&self, sig: Signal) -> Result<()>;
+
+    /// Write `path` so a later servo can stop this command's group.
+    ///
+    /// Called once, right after the spawn, because that is the only moment at
+    /// which a crash cannot yet have orphaned the command. The shell manager
+    /// asks for it before it reads a byte of output, and when a guard directory
+    /// is configured a failure here ends the call: a command that cannot be
+    /// recorded is one a later resume could not stop. The shell manager
+    /// deletes the record when the call ends, so a record that survives a servo
+    /// means the command outlived it.
+    ///
+    /// The format is the executor's own; only [`Executor::reap`] reads it, and it
+    /// should carry the executor's id so a session resumed under a different
+    /// sandbox does not misread another executor's record.
+    ///
+    /// The default writes nothing, which matches the default [`Executor::reap`]:
+    /// nothing to record, because nothing can outlive the harness.
+    fn guard(&self, path: &Path) -> Result<()> {
+        let _ = path;
+        Ok(())
+    }
 
     /// Wait for the child to exit.
     fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>>;
@@ -214,5 +288,32 @@ mod tests {
         assert_send_sync::<dyn Executor>();
         let _: [fn(&dyn Executor); 1] = [executor];
         let _: [fn(Box<dyn ExecChild>); 1] = [child];
+    }
+
+    #[test]
+    fn a_record_and_a_reap_are_inert_unless_an_executor_implements_them() {
+        // The defaults are the whole story for a sandbox whose children die with
+        // the harness: nothing recorded, nothing to reconcile, and a record left by
+        // some other executor is left for that one.
+        struct Inert;
+        impl Executor for Inert {
+            fn id(&self) -> &str {
+                "inert"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(true, "inert")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("servo-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let guard = dir.join("one.guard");
+        std::fs::write(&guard, b"another executor\n").unwrap();
+
+        assert_eq!(Inert.reap(&guard).unwrap(), Reaped::Gone);
+        assert_eq!(std::fs::read(&guard).unwrap(), b"another executor\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

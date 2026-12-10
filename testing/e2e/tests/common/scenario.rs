@@ -109,6 +109,28 @@ pub struct Action {
     /// Environment for this process, layered over the harness's.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Files to write before the process starts, relative to the scratch
+    /// directory. For a run whose config must differ from the earlier run's.
+    #[serde(default)]
+    pub write: BTreeMap<String, String>,
+    /// Files to rewrite before the process starts, relative to the scratch
+    /// directory. For the state a crash leaves behind: an index entry that never
+    /// caught up, which nothing but a killed process could produce.
+    #[serde(default)]
+    pub replace: BTreeMap<String, Replace>,
+}
+
+/// One string replacement a scenario makes in a file a process will read.
+///
+/// The text being spent is asserted to be there, so a scenario that stops
+/// applying its own fault fails instead of quietly passing on clean state.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Replace {
+    /// The text that must be there and is replaced.
+    pub from: String,
+    /// What replaces it.
+    pub to: String,
 }
 
 fn default_wait_ms() -> u64 {
@@ -166,6 +188,10 @@ pub struct Expect {
     pub events: Vec<EventExpect>,
     /// How many requests the endpoint must have received in total.
     pub requests: Option<usize>,
+    /// A file under the scratch directory that must have stopped changing once
+    /// the last process exited. A command outlives the process that started it,
+    /// so a file still being appended to is a command nothing stopped.
+    pub quiet: Option<String>,
 }
 
 /// What one process must have done.

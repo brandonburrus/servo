@@ -158,6 +158,18 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 
 ## Features (M0)
 
+### Build order
+
+The features are numbered F1–F7 for reading, not for building. They ship in
+dependency order: **F1 (built) → F4 → F3 → F2 → F6 → F5 → F7.** F4 comes first
+because the store needs nothing from anything else. F3 needs F4 (`/resume` and
+`session resume` open a stored session in the frontend, so the store must exist)
+and drives `bash` alone, so it needs no registry. F2 comes after F3, because the
+TUI is how its commands are exercised. F5 needs F4 (request recipes are read from
+the stored log). F6 is a command plugin, so it needs F2. F7 covers every other
+feature's criteria, so it is written last. Hooks belong to F2, because the hook
+chain is a registry contribution.
+
 ### F1. Agent loop with a single bash tool
 - Serves: interactive session, headless task.
 - Priority: P1. If only one feature ships, it is this one.
@@ -201,7 +213,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### F3. Interactive terminal UI
 - Serves: interactive session.
 - Priority: P1.
-- Independent test: with F1 and F2 only, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
+- Independent test: with F1 and F4 only, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
 - Description: a full-screen terminal interface modeled on Claude Code's interactive mode.
 - Acceptance criteria:
   - [ ] Multi-line input with history recall.
@@ -214,19 +226,19 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
-- Dependencies: F1, F2.
+- Dependencies: F1, F4 (`/resume` and `session resume` read the store). Its plugin-facing pieces — slash commands contributed by plugins, and disabling the UI plugin — land with F2.
 
 ### F4. Session persistence and resume
 - Serves: resume after crash or close.
 - Priority: P1.
-- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo session resume` shows every message before the kill plus an interrupted marker, and the next message continues the conversation.
+- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo run --resume` continues the stored session with every message before the kill plus an interrupted marker; `servo session resume` shows the same session in the frontend once F3 lands.
 - Description: every session is saved continuously and can be listed and resumed from the terminal UI or headless mode.
 - Acceptance criteria:
-  - [ ] Every message, command, and result is saved as it happens, not at exit.
-  - [ ] A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
-  - [ ] `servo session ls` lists sessions with directory, start time, title, and last activity.
-  - [ ] `servo session resume` with no id resumes the most recent session started in the current directory.
-  - [ ] A session open in one servo process cannot be written by another at the same time.
+  - [x] Every message, command, and result is saved as it happens, not at exit.
+  - [x] A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
+  - [x] `servo session ls` lists sessions with their title and last activity, adds the directory under `--all`, and emits the whole record — start time included — under `--json`.
+  - [x] `servo run --resume` with no id resumes the most recent session started in the current directory.
+  - [x] A session open in one servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.
 - Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the UI shows an error and stops sending to the model until space is available.
@@ -274,7 +286,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Inputs: model and credentials for benchmark runs. Outputs: results files.
 - Business rules: benchmark runs use a key from the environment, never a stored login.
 - Edge cases: task container failure → errored, excluded from the pass rate.
-- Dependencies: F1 (headless).
+- Dependencies: F1–F6 (it covers their acceptance criteria).
 
 ## Open Questions
 

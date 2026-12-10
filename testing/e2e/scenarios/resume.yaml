@@ -1,0 +1,49 @@
+# A session is killed with SIGKILL while its command is still running. The next
+# run resumes the same session, hands the model the interrupted result, and
+# finishes the turn. SIGKILL is the point: nothing gets to write a shutdown.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "sleep 5"
+          description: "Wait a while"
+  - assert:
+      # The call that was still running is reported as interrupted, not as a
+      # success and not as a missing result.
+      last_tool_result: "interrupted by user"
+    text: "picked up where it left off"
+actions:
+  - run: ["run", "--events", "jsonl", "wait a while"]
+    wait_ms: 15000
+    signals:
+      - after: request
+        after_ms: 300
+        signal: kill
+  - run: ["run", "--resume", "--events", "jsonl", "carry on"]
+    wait_ms: 15000
+expect:
+  requests: 2
+  processes:
+    - exit: 137
+      stdout_contains:
+        - tool.started
+    - exit: 0
+      stdout_contains:
+        - session.resumed
+        - command.reaped
+        # The result of the call that was running says what became of it, so the
+        # model does not run it a second time.
+        - It was still running at the resume and was stopped
+        - picked up where it left off
+      # The sleep the killed process left behind is stopped before the turn
+      # resumes, so it cannot run beside the commands the turn is about to issue.
+      stderr_contains:
+        - still running (pid
+        - and was stopped
+  events:
+    - type: session.created
+    - type: tool.started
+    - type: session.resumed
+    - type: command.reaped
+    - type: turn.finished
+      reason: completed

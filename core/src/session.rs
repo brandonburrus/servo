@@ -11,16 +11,16 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use servo_plugin_api::{Error, Provider, Result};
+use servo_plugin_api::{Error, Provider, Reaped, Result};
 use servo_protocol::{
     BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, Message, ModelDelta,
-    ModelRequest, MsgId, PluginRef, ReqId, SessionId, Sha256Hex, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage,
+    ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, ToolCall,
+    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::events::Emitter;
-use crate::fold::tool_result_text;
+use crate::events::{Emitter, SinkError};
+use crate::fold::{fold, tool_result_text};
 use crate::hash::sha256_hex;
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
@@ -28,6 +28,21 @@ use crate::shell::{Outcome, Shell, ShellCall, Stop};
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
+
+/// Where a `model.response`'s raw bytes are written before the event that cites
+/// them is committed, so a `raw_blob` in the log always resolves.
+///
+/// `Debug` keeps [`SessionSettings`] debuggable without hiding the store.
+pub trait BlobStore: Send + Sync + fmt::Debug {
+    fn write(&self, bytes: &[u8]) -> Result<BlobRef>;
+}
+
+impl BlobStore for crate::OpenSession {
+    fn write(&self, bytes: &[u8]) -> Result<BlobRef> {
+        self.write_blob(bytes)
+            .map_err(|error| Error::Other(error.to_string()))
+    }
+}
 
 /// What a session is configured with once, when it is created.
 #[derive(Clone, Debug)]
@@ -45,6 +60,9 @@ pub struct SessionSettings {
     /// Provider knobs passed through as-is, e.g. `temperature`.
     pub params: serde_json::Map<String, serde_json::Value>,
     pub retry: RetryPolicy,
+    /// A test that never reads a response blob back leaves this `None`, which
+    /// keeps the in-memory ref it always had.
+    pub blobs: Option<Arc<dyn BlobStore>>,
 }
 
 /// How a turn ended.
@@ -120,6 +138,132 @@ impl Session {
         }
     }
 
+    /// Open a stored session again.
+    ///
+    /// Takes the log as it was found on disk, closes the turn a dead process left
+    /// unfinished, and records the resume. The transcript, the ids a request may
+    /// cite, and the id counter all come from the log rather than from a
+    /// side-channel, so a session that was killed mid-turn continues exactly
+    /// where the record says it stopped.
+    ///
+    /// The log is the one the store found on disk, together with what a torn tail
+    /// cost, which is recorded so a reader can say a line was lost.
+    ///
+    /// A command the dead process left running is stopped before this is called,
+    /// and `left_behind` is what the caller found: the commands this session is
+    /// about to run would otherwise race the previous one for the same files, and
+    /// the log says the previous one is over. Taking the outcomes as a parameter
+    /// is what lets the frontend reconcile before anything that can fail first.
+    /// `unsettled` says the caller could not settle at least one record, which
+    /// leaves the turn's command possibly running whatever `left_behind` says
+    /// about the others.
+    // The constructor is `start`'s plus the log and what the executor reaped; a
+    // bundle struct would only rename them at both call sites.
+    #[allow(clippy::too_many_arguments)]
+    pub fn resume(
+        settings: SessionSettings,
+        prompt: Prompt,
+        provider: Arc<dyn Provider>,
+        shell: Shell,
+        emitter: Emitter,
+        log: &crate::recover::StoredLog,
+        left_behind: Vec<Reaped>,
+        unsettled: bool,
+    ) -> Self {
+        let recovery =
+            crate::recover::recovery_with(&log.events, leftover_of(&left_behind, unsettled));
+        let dropped_bytes = log.dropped_bytes;
+        emitter.adopt_seq(recovery.last_seq);
+        for payload in recovery.repair.iter().cloned() {
+            emitter.commit(payload);
+        }
+
+        let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
+        let recorded = fold(log.events.iter().cloned()).session;
+        // Only a choice the log did not record is worth saying again: the whole
+        // point of each field is that this run differs from the one that was
+        // stored, which is what `-m` or a different endpoint on a resume does.
+        // Model and provider are compared on their own, so a provider-only
+        // override is recorded too.
+        let (model, provider_name) = match recorded.as_ref() {
+            Some(info) => (
+                (info.model != settings.model).then(|| settings.model.clone()),
+                (info.provider != settings.provider).then(|| settings.provider.clone()),
+            ),
+            None => (None, None),
+        };
+        emitter.commit(EventPayload::SessionResumed {
+            recovered_events: recovery.last_seq + recovery.repair.len() as u64,
+            dropped_bytes,
+            servo_version: settings.servo_version.clone(),
+            system_prompt_sha256: prompt_sha256.clone(),
+            system_prompt_blob: blob_ref(&prompt_sha256),
+            model,
+            provider: provider_name,
+        });
+
+        // A record can only belong to the call the log says was running, and the
+        // group it named is a fact the transcript would otherwise lose: the
+        // interrupted result claims nothing about the shell.
+        for reaped in &left_behind {
+            let (pid, outcome, reason) = match reaped {
+                Reaped::Stopped { pid } => (*pid, ReapOutcome::Stopped, None),
+                Reaped::Unverified { pid, reason } => {
+                    (*pid, ReapOutcome::Unverified, Some(reason.clone()))
+                }
+                Reaped::Gone => continue,
+            };
+            emitter.commit(EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            });
+        }
+
+        // `fold` reads payloads only, so the repairs go in unnumbered rather than
+        // through a second clock read to stamp them.
+        let repaired: Vec<servo_protocol::Event> = log
+            .events
+            .iter()
+            .cloned()
+            .chain(
+                recovery
+                    .repair
+                    .iter()
+                    .cloned()
+                    .map(servo_protocol::Event::transient),
+            )
+            .collect();
+        let snapshot = fold(repaired);
+
+        let mut session = Self {
+            settings,
+            prompt,
+            prompt_sha256,
+            provider,
+            shell,
+            emitter,
+            transcript: Vec::new(),
+            logged: Vec::new(),
+            next_id: AtomicU64::new(recovery.last_counter + 1),
+        };
+        for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
+            match id {
+                Some(id) => {
+                    session.logged.push(id.clone());
+                    session.transcript.push((id, message));
+                }
+                // A tool result is cited by its `tool_call_id`, never by a message
+                // id, so a fresh one is enough to keep the pair whole.
+                None => {
+                    let id = MsgId::from(session.mint("msg"));
+                    session.transcript.push((id, message));
+                }
+            }
+        }
+        session
+    }
+
     /// The transcript a provider would be sent next.
     #[must_use]
     pub fn messages(&self) -> Vec<Message> {
@@ -135,12 +279,30 @@ impl Session {
         &self.prompt
     }
 
+    /// The log's first write failure, if it has had one.
+    ///
+    /// A turn reports the same failure, but a frontend that already showed a
+    /// model error still has to be able to say the record did not land.
+    #[must_use]
+    pub fn log_failure(&self) -> Option<SinkError> {
+        self.emitter.failure()
+    }
+
     /// Take one user message as far as it goes.
     ///
     /// A model failure ends the turn and is returned, because a caller has to
     /// decide what to tell a person; cancellation ends the turn as `Interrupted`
-    /// and is not an error.
+    /// and is not an error. A turn whose record lost an event is an error too,
+    /// whatever else it did: the log is the session.
     pub async fn send(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        let outcome = self.run_turn(input, cancel).await;
+        if let Some(error) = self.emitter.failure() {
+            return Err(store_error(error));
+        }
+        outcome
+    }
+
+    async fn run_turn(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
         let msg_id = MsgId::from(self.mint("msg"));
         self.emitter.commit(EventPayload::UserMessage {
             msg_id: msg_id.clone(),
@@ -157,6 +319,12 @@ impl Session {
         });
 
         loop {
+            // Before the model is asked again, not after: a log with a hole in it
+            // must not be extended with a request built on top of the hole.
+            if let Some(error) = self.emitter.failure() {
+                return Err(store_error(error));
+            }
+
             let reply = match self.round(&turn_id, cancel).await {
                 Round::Reply(reply) => reply,
                 Round::Interrupted(reply) => {
@@ -165,27 +333,7 @@ impl Session {
                     // not an empty message the transcript would have to carry.
                     let calls = reply.calls();
                     if !reply.text.is_empty() || !calls.is_empty() {
-                        let finish = finish_of(&reply);
-                        let msg_id = MsgId::from(self.mint("msg"));
-                        self.logged.push(msg_id.clone());
-                        self.emitter.commit(EventPayload::ModelResponse {
-                            req_id: reply.req_id,
-                            msg_id: msg_id.clone(),
-                            text: reply.text.clone(),
-                            tool_calls: calls.clone(),
-                            finish_reason: finish,
-                            usage: reply.usage,
-                            latency_ms: reply.latency_ms,
-                            raw_blob: reply.raw_blob,
-                            interrupted: true,
-                        });
-                        self.transcript.push((
-                            msg_id,
-                            Message::Assistant {
-                                content: reply.text,
-                                tool_calls: calls.clone(),
-                            },
-                        ));
+                        self.record_response(reply, true, &turn_id)?;
                     }
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
@@ -211,26 +359,7 @@ impl Session {
 
             let calls = reply.calls();
             let finish = finish_of(&reply);
-            let msg_id = MsgId::from(self.mint("msg"));
-            self.logged.push(msg_id.clone());
-            self.transcript.push((
-                msg_id.clone(),
-                Message::Assistant {
-                    content: reply.text.clone(),
-                    tool_calls: calls.clone(),
-                },
-            ));
-            self.emitter.commit(EventPayload::ModelResponse {
-                req_id: reply.req_id,
-                msg_id,
-                text: reply.text,
-                tool_calls: calls.clone(),
-                finish_reason: finish.clone(),
-                usage: reply.usage,
-                latency_ms: reply.latency_ms,
-                raw_blob: reply.raw_blob,
-                interrupted: false,
-            });
+            self.record_response(reply, false, &turn_id)?;
 
             if calls.is_empty() {
                 if finish.is_length() {
@@ -250,7 +379,7 @@ impl Session {
             }
 
             for call in &calls {
-                if cancel.is_cancelled() {
+                if cancel.is_cancelled() || self.emitter.failure().is_some() {
                     break;
                 }
                 self.run_call(call, cancel).await;
@@ -312,6 +441,11 @@ impl Session {
                     body_sha256,
                     body_len: wire.body.len() as u64,
                 });
+                // A request the log could not take must not reach the network:
+                // this runs on every attempt, so a retry cannot slip past it.
+                if let Some(error) = emitter.failure() {
+                    return Err(store_error(error));
+                }
 
                 *partial.lock().expect("the reply slot is only locked here") = Reply::default();
                 let started = Instant::now();
@@ -326,7 +460,7 @@ impl Session {
                         .expect("the reply slot is only locked here")
                         .apply(delta);
                 }
-                let mut reply = Reply {
+                let reply = Reply {
                     req_id: req_id.clone(),
                     latency_ms: started.elapsed().as_millis() as u64,
                     ..partial
@@ -339,7 +473,6 @@ impl Session {
                         "the reply ended before saying why it stopped".to_owned(),
                     ));
                 }
-                reply.raw_blob = raw_blob(&reply);
                 Ok(reply)
             }
         };
@@ -362,12 +495,10 @@ impl Session {
                     .lock()
                     .expect("the reply slot is only locked here")
                     .clone();
-                let reply = Reply {
+                Round::Interrupted(Reply {
                     req_id: last_req(&last),
                     ..partial
-                };
-                let raw_blob = raw_blob(&reply);
-                Round::Interrupted(Reply { raw_blob, ..reply })
+                })
             }
             Err(error) => {
                 emitter.commit(EventPayload::ModelError {
@@ -378,6 +509,60 @@ impl Session {
                 });
                 Round::Failed(error)
             }
+        }
+    }
+
+    /// Record what the model said, writing the raw bytes first.
+    ///
+    /// An event that cites a blob is only worth committing once the blob exists:
+    /// a reference the log cannot resolve is worse than no response at all, so a
+    /// store failure ends the turn instead of leaving it dangling.
+    fn record_response(&mut self, reply: Reply, interrupted: bool, turn_id: &TurnId) -> Result<()> {
+        let raw_blob = match self.raw_blob_for(&reply) {
+            Ok(blob) => blob,
+            Err(error) => {
+                self.emitter.commit(EventPayload::TurnFinished {
+                    turn_id: turn_id.clone(),
+                    reason: TurnReason::Error,
+                    stopped_by: None,
+                });
+                return Err(error);
+            }
+        };
+        let finish = finish_of(&reply);
+        let calls = reply.calls();
+        let msg_id = MsgId::from(self.mint("msg"));
+        self.logged.push(msg_id.clone());
+        self.emitter.commit(EventPayload::ModelResponse {
+            req_id: reply.req_id,
+            msg_id: msg_id.clone(),
+            text: reply.text.clone(),
+            tool_calls: calls.clone(),
+            finish_reason: finish,
+            usage: reply.usage,
+            latency_ms: reply.latency_ms,
+            raw_blob,
+            interrupted,
+        });
+        self.transcript.push((
+            msg_id,
+            Message::Assistant {
+                content: reply.text,
+                tool_calls: calls,
+            },
+        ));
+        Ok(())
+    }
+
+    /// Resolve the reply's raw bytes into the reference the log stores: written
+    /// through the configured store when there is one, hashed in place otherwise.
+    fn raw_blob_for(&self, reply: &Reply) -> Result<BlobRef> {
+        let bytes = reply_bytes(reply);
+        match &self.settings.blobs {
+            Some(store) => store.write(&bytes).map_err(|error| {
+                Error::Other(format!("the model reply could not be stored: {error}"))
+            }),
+            None => Ok(blob_ref(&sha256_hex(&bytes))),
         }
     }
 
@@ -419,11 +604,17 @@ impl Session {
             timeout_s: self.shell.applied_timeout_s(args.timeout),
             shell: None,
         });
+        // No command runs without its start in the log: the turn stops here and
+        // recovery closes the call the next time the session is opened.
+        if self.emitter.failure().is_some() {
+            return;
+        }
 
         let outcome = self
             .shell
             .run(
                 ShellCall {
+                    call_id: call.call_id.as_str(),
                     command: &args.command,
                     dir: args.dir.as_deref(),
                     timeout_s: args.timeout,
@@ -482,10 +673,13 @@ impl Session {
             cwd: Some(outcome.cwd.display().to_string()),
             duration_ms,
             output_inline: outcome.output.clone(),
-            output_path: None,
-            output_bytes: outcome.output.len() as u64,
-            output_lines: outcome.output.lines().count() as u64,
-            binary: false,
+            output_path: outcome
+                .output_path
+                .as_ref()
+                .map(|path| path.display().to_string()),
+            output_bytes: outcome.output_bytes,
+            output_lines: outcome.output_lines,
+            binary: outcome.binary,
         };
         (payload, content)
     }
@@ -504,20 +698,30 @@ impl Session {
     /// The turn was cancelled before every call ran: each call the assistant
     /// announced that never ran gets a synthesized result, so the transcript stays
     /// a valid conversation and the reply keeps the calls it has results for.
+    ///
+    /// Results pair by occurrence, not by id: a provider may reuse a call id
+    /// within one turn, so one stored result answers one call, and a second call
+    /// with the same id still needs its own.
     fn answer_unrun_calls(&mut self, calls: &[ToolCall]) {
+        let mut answered = self.results_after_current_reply();
+        let mut unrun: Vec<&CallId> = Vec::new();
         for call in calls {
-            let ran = self.transcript.iter().any(|(_, message)| match message {
-                Message::Tool { tool_call_id, .. } => *tool_call_id == call.call_id,
-                _ => false,
-            });
-            if ran {
-                continue;
+            match answered
+                .iter()
+                .position(|answered| **answered == call.call_id)
+            {
+                Some(index) => {
+                    answered.remove(index);
+                }
+                None => unrun.push(&call.call_id),
             }
+        }
+        for call_id in unrun {
             let content = tool_result_text(None, None, false, true, 0, "");
             self.finish_tool(
-                &call.call_id,
+                call_id,
                 EventPayload::ToolFinished {
-                    call_id: call.call_id.clone(),
+                    call_id: call_id.clone(),
                     exit_code: None,
                     signal: None,
                     timed_out: false,
@@ -536,6 +740,31 @@ impl Session {
         }
     }
 
+    /// The results that may answer the current reply's calls, taken only from the
+    /// part of the transcript that follows it.
+    ///
+    /// The reply is appended before its calls run, so the last assistant message
+    /// is the one being answered and every tool result before it belongs to an
+    /// earlier reply. A provider may reuse a call id between replies, so a result
+    /// from before the current reply must not count against it: it already
+    /// answered the call it was written for, and counting it would leave the
+    /// current call unanswered in a turn that is finished. With no reply in the
+    /// transcript there is nothing to scope to, so the whole of it is used.
+    fn results_after_current_reply(&self) -> Vec<&CallId> {
+        let start = self
+            .transcript
+            .iter()
+            .rposition(|(_, message)| matches!(message, Message::Assistant { .. }))
+            .map_or(0, |index| index + 1);
+        self.transcript[start..]
+            .iter()
+            .filter_map(|(_, message)| match message {
+                Message::Tool { tool_call_id, .. } => Some(tool_call_id),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn mint(&self, prefix: &str) -> String {
         let n = self.next_id.fetch_add(1, Ordering::Relaxed);
         format!("{prefix}_{n}")
@@ -545,6 +774,45 @@ impl Session {
 /// `sha256:<hex>`, the blob reference shape the log stores.
 pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
+}
+
+/// The one thing a set of reaped records says about the turn's command.
+///
+/// A record that survives a resume is one this process did not settle, so an
+/// `Unverified` record can come back on a later resume and belong to a turn of its
+/// own. The record carries no call id and no turn id to tell which turn it came
+/// from, so when more than one survives the verdicts cannot be attributed and the
+/// weakest one is the honest answer. The order is `LeftAlone` first, then `Ended`,
+/// then `Stopped`: uncertainty about whether the command is still running
+/// dominates a claim that it was gone, and a confirmed stop is only claimed when
+/// nothing beside it leaves the outcome open. A set that contains an unverified
+/// record therefore never claims the command was stopped or gone. A single
+/// survivor, the common case since every record this process settles is deleted,
+/// reads the same either way.
+///
+/// `unsettled` says a record could not be settled at all and so produced no verdict
+/// here. That record is a command that may still be running, and like another
+/// turn's record it cannot be attributed, so it leaves the outcome open before
+/// anything in `reaped` is ranked: a `Stopped` reached for a different record does
+/// not outrank a command this process could not settle.
+fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Leftover> {
+    use crate::recover::Leftover;
+    if unsettled {
+        return Some(Leftover::LeftAlone);
+    }
+    let rank = |leftover: &Leftover| match leftover {
+        Leftover::LeftAlone => 0,
+        Leftover::Ended => 1,
+        Leftover::Stopped => 2,
+    };
+    reaped
+        .iter()
+        .map(|reaped| match reaped {
+            Reaped::Stopped { .. } => Leftover::Stopped,
+            Reaped::Unverified { .. } => Leftover::LeftAlone,
+            Reaped::Gone => Leftover::Ended,
+        })
+        .min_by_key(rank)
 }
 
 fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
@@ -563,17 +831,16 @@ fn finish_of(reply: &Reply) -> FinishReason {
         .unwrap_or_else(|| FinishReason::new(FinishReason::STOP))
 }
 
-/// The reply as the provider sent it, hashed: the log keeps the reference so a
+/// The reply as the provider sent it, serialized: one blob per reply, so a
 /// transcript can be rebuilt without storing the text twice.
-fn raw_blob(reply: &Reply) -> BlobRef {
+fn reply_bytes(reply: &Reply) -> Vec<u8> {
     let raw = serde_json::json!({
         "text": reply.text,
         "tool_calls": reply.calls(),
         "finish_reason": reply.finish.as_ref().map(FinishReason::as_str),
         "usage": reply.usage,
     });
-    let bytes = serde_json::to_vec(&raw).unwrap_or_default();
-    blob_ref(&sha256_hex(&bytes))
+    serde_json::to_vec(&raw).unwrap_or_default()
 }
 
 /// The broadcast view of one delta, or `None` for a delta that carries no content
@@ -613,6 +880,15 @@ enum Round {
     Failed(Error),
 }
 
+/// A sink failure that has to reach the person running the turn.
+///
+/// The turn is not closed: the log cannot take a `turn.finished` it would trust
+/// either, so the session stops mid-turn and recovery finishes it the next time
+/// the session is opened.
+fn store_error(error: SinkError) -> Error {
+    Error::Other(format!("the session log could not be written: {error}"))
+}
+
 /// What the model said, assembled from its deltas.
 #[derive(Clone, Debug)]
 struct Reply {
@@ -622,7 +898,6 @@ struct Reply {
     finish: Option<FinishReason>,
     usage: Usage,
     latency_ms: u64,
-    raw_blob: BlobRef,
 }
 
 impl Default for Reply {
@@ -634,7 +909,6 @@ impl Default for Reply {
             finish: None,
             usage: Usage::default(),
             latency_ms: 0,
-            raw_blob: BlobRef::new(String::new()),
         }
     }
 }
@@ -691,5 +965,316 @@ impl Reply {
                 arguments_raw: call.arguments.clone(),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use futures::future::BoxFuture;
+    use futures::stream::BoxStream;
+    use servo_plugin_api::{Provider, Reaped};
+    use servo_protocol::{ModelDelta, ModelRequest, PromptEnv, WireRequest};
+    use tokio_util::sync::CancellationToken;
+
+    use super::leftover_of;
+    use crate::recover::Leftover;
+    use crate::{
+        DiscardEvents, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Shell, ShellSettings,
+    };
+
+    use super::{CallId, Emitter, Message, MsgId, Session, SessionSettings, ToolCall};
+
+    /// The pairing test never asks a model anything.
+    struct UnusedProvider;
+
+    impl Provider for UnusedProvider {
+        fn id(&self) -> &str {
+            "test"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Err(super::Error::Other("the test never encodes".to_owned()))
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> BoxFuture<'_, super::Result<BoxStream<'static, super::Result<ModelDelta>>>> {
+            Box::pin(async { Err(super::Error::Other("the test never sends".to_owned())) })
+        }
+    }
+
+    fn settings(cwd: &Path) -> SessionSettings {
+        SessionSettings {
+            session_id: "sess_1".into(),
+            cwd: cwd.display().to_string(),
+            model: "test".to_owned(),
+            provider: "test".to_owned(),
+            api: "chat-completions".to_owned(),
+            executor: "none".to_owned(),
+            servo_version: "0.0.0".to_owned(),
+            plugins: Vec::new(),
+            params: serde_json::Map::new(),
+            retry: RetryPolicy::immediate(),
+            blobs: None,
+        }
+    }
+
+    fn session(cwd: &Path) -> Session {
+        Session::start(
+            settings(cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(DiscardEvents)),
+        )
+    }
+
+    /// A sink whose every write fails, so the latch has something to hold.
+    struct FailingSink;
+
+    impl crate::EventSink for FailingSink {
+        fn write(&self, _event: servo_protocol::Event) -> std::io::Result<()> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::StorageFull,
+                "no space left on device",
+            ))
+        }
+    }
+
+    /// The frontend rendered whatever the sink said, so the session has to be
+    /// able to name the write failure that stopped the record.
+    #[test]
+    fn the_first_sink_failure_is_readable_from_the_session() {
+        let cwd = std::env::temp_dir();
+        let session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(FailingSink)),
+        );
+
+        let failure = session.log_failure().expect("the sink failed");
+        assert_eq!(failure.kind(), std::io::ErrorKind::StorageFull);
+        assert!(failure.to_string().contains("no space left on device"));
+    }
+
+    /// A blob store that refuses every write, so the turn has a failure to report.
+    #[derive(Debug)]
+    struct FailingBlobs;
+
+    impl super::BlobStore for FailingBlobs {
+        fn write(&self, _bytes: &[u8]) -> super::Result<servo_protocol::BlobRef> {
+            Err(super::Error::Other("the disk is full".to_owned()))
+        }
+    }
+
+    /// The ref is only worth committing if the bytes landed; a store that fails
+    /// has to say so rather than leave a reference nothing can resolve.
+    #[test]
+    fn a_reply_blob_that_cannot_be_written_is_an_error() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        session.settings.blobs = Some(Arc::new(FailingBlobs));
+
+        let error = session
+            .raw_blob_for(&super::Reply::default())
+            .expect_err("the store failed");
+        assert!(
+            error
+                .to_string()
+                .contains("the model reply could not be stored"),
+            "{error}"
+        );
+    }
+
+    fn call() -> ToolCall {
+        ToolCall {
+            call_id: CallId::from("call_1"),
+            name: "bash".to_owned(),
+            arguments_raw: "{}".to_owned(),
+        }
+    }
+
+    /// A provider may repeat a call id within one turn, so a stored result answers
+    /// one occurrence. The second occurrence still needs its own result, or the
+    /// next request is a conversation the provider rejects.
+    #[test]
+    fn a_repeated_call_id_still_gets_one_result_per_occurrence() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        session.transcript.push((
+            MsgId::from("msg_0"),
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "ran".to_owned(),
+            },
+        ));
+
+        session.answer_unrun_calls(&[call(), call()]);
+
+        let results: Vec<_> = session
+            .transcript
+            .iter()
+            .filter_map(|(_, message)| match message {
+                Message::Tool { .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 2, "one result per occurrence: {results:?}");
+        assert_eq!(
+            results[0],
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "ran".to_owned(),
+            }
+        );
+        assert!(
+            matches!(&results[1], Message::Tool { content, .. } if content == "interrupted by user"),
+            "{:?}",
+            results[1]
+        );
+    }
+
+    /// A turn can hold two replies, and the second may reuse the first's call id.
+    /// The first reply's result answers the first call only: the second call was
+    /// cancelled before it ran, so it needs its own interrupted result, or a
+    /// finished turn keeps a call with no answer that recovery never fills.
+    #[test]
+    fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        session.transcript.push((
+            MsgId::from("msg_0"),
+            Message::Assistant {
+                content: String::new(),
+                tool_calls: vec![call()],
+            },
+        ));
+        session.transcript.push((
+            MsgId::from("msg_1"),
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "ran".to_owned(),
+            },
+        ));
+        session.transcript.push((
+            MsgId::from("msg_2"),
+            Message::Assistant {
+                content: String::new(),
+                tool_calls: vec![call()],
+            },
+        ));
+
+        session.answer_unrun_calls(&[call()]);
+
+        let results: Vec<_> = session
+            .transcript
+            .iter()
+            .filter_map(|(_, message)| match message {
+                Message::Tool { .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 2, "one result per occurrence: {results:?}");
+        assert_eq!(
+            results[0],
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "ran".to_owned(),
+            }
+        );
+        assert!(
+            matches!(&results[1], Message::Tool { content, .. } if content == "interrupted by user"),
+            "{:?}",
+            results[1]
+        );
+    }
+
+    #[test]
+    fn a_record_the_executor_could_not_verify_still_says_something() {
+        let reaped = [Reaped::Unverified {
+            pid: 10,
+            reason: "the group started 3600s away from the record".to_owned(),
+        }];
+        assert_eq!(leftover_of(&reaped, false), Some(Leftover::LeftAlone));
+    }
+
+    /// Two records can survive at once, and neither says which turn it came from.
+    /// Naming a single verdict would attribute another turn's record to this one,
+    /// so the weakest one is read: an unverified record still leaves open that its
+    /// process is running, and that outranks both a gone record and a stopped one.
+    #[test]
+    fn an_ambiguous_set_reads_as_its_weakest_verdict() {
+        let unverified = |pid| Reaped::Unverified {
+            pid,
+            reason: "the group started 3600s away from the record".to_owned(),
+        };
+        assert_eq!(
+            leftover_of(&[unverified(10), Reaped::Stopped { pid: 11 }], false),
+            Some(Leftover::LeftAlone)
+        );
+        assert_eq!(
+            leftover_of(&[Reaped::Gone, unverified(12)], false),
+            Some(Leftover::LeftAlone),
+            "a gone record beside an unverified one does not establish that anything ended"
+        );
+        assert_eq!(
+            leftover_of(
+                &[unverified(13), Reaped::Gone, Reaped::Stopped { pid: 14 }],
+                false,
+            ),
+            Some(Leftover::LeftAlone)
+        );
+    }
+
+    /// A record the executor could not settle at all produces no verdict, so a
+    /// `Stopped` reached for a different record would otherwise claim the turn's
+    /// command was stopped while the unsettled group may still be running.
+    #[test]
+    fn an_unsettled_record_leaves_the_outcome_open() {
+        let reaped = [Reaped::Stopped { pid: 10 }];
+        assert_eq!(
+            leftover_of(&reaped, true),
+            Some(Leftover::LeftAlone),
+            "an unsettled record outranks a stop reached for another record"
+        );
+        assert_eq!(
+            leftover_of(&reaped, false),
+            Some(Leftover::Stopped),
+            "the same verdict is a stop without an unsettled record beside it"
+        );
+    }
+
+    #[test]
+    fn nothing_left_running_says_nothing_worth_saying() {
+        assert_eq!(leftover_of(&[], false), None);
+        assert_eq!(
+            leftover_of(&[Reaped::Gone], false),
+            Some(Leftover::Ended),
+            "a lone gone record is a claim the command ended"
+        );
+        assert_eq!(
+            leftover_of(&[Reaped::Gone, Reaped::Stopped { pid: 15 }], false),
+            Some(Leftover::Ended),
+            "a stop is never claimed when another record says the group was gone"
+        );
     }
 }

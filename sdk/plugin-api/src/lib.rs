@@ -18,6 +18,8 @@ mod prompt;
 mod provider;
 
 pub use error::{Error, Result};
-pub use executor::{ExecChild, Executor, ExecutorInfo, ExitStatus, Signal, SpawnSpec, Stdin};
+pub use executor::{
+    ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
+};
 pub use prompt::PromptContribution;
 pub use provider::Provider;

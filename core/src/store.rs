@@ -1,0 +1,2754 @@
+//! The session store: one directory per session, on disk, shared by every
+//! surface.
+//!
+//! The layout is in `spec/tech-spec.md`:
+//!
+//! ```text
+//! <home>/sessions/<ulid>/
+//!   meta.json              # the index: what `session ls` reads
+//!   events.jsonl           # append-only event log, the source of truth
+//!   lock                   # flock held by the one process that may write
+//!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
+//!   reaped                 # what a resume found running in run/, until it records it
+//!   blobs/<sha256>         # content-addressed payloads
+//!   outputs/<call_id>.txt  # full bash output the log truncated
+//! ```
+//!
+//! Two rules shape everything here. The log is authoritative, so `meta.json` is
+//! a cache: `open` rebuilds it from the log, and a listing that finds it missing
+//! reconstructs the entry in memory without writing. And a session has one
+//! writer, so the lock is taken before anything is read or repaired: a second
+//! process opening the session learns who has it instead of interleaving with it.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use nix::errno::Errno;
+use nix::fcntl::{Flock, FlockArg};
+use servo_plugin_api::Reaped;
+use servo_protocol::{
+    BlobRef, ContentPart, Event, EventPayload, SessionId, SessionMeta, SessionStatus, TurnReason,
+};
+
+use crate::clock::utc_now;
+use crate::events::EventSink;
+use crate::fold::fold;
+use crate::hash::sha256_hex;
+use crate::recover::StoredLog;
+
+/// The index file, rewritten atomically as a session's title or status changes.
+pub const META_FILE: &str = "meta.json";
+/// The append-only log: one committed event per line.
+pub const EVENTS_FILE: &str = "events.jsonl";
+/// The file holding the writer's pid, and the `flock` that makes it exclusive.
+pub const LOCK_FILE: &str = "lock";
+/// How many bytes the log has lost to torn tails and no `session.resumed` has
+/// recorded yet, together with the offset of the tail that count already
+/// accounts for. Exists so the fact survives the process that made it.
+pub const DROPPED_FILE: &str = "dropped";
+/// What a resume found running in `run/` and has not recorded in the log yet.
+/// Exists for the same reason as [`DROPPED_FILE`]: the executor deletes the
+/// record it settled, so a process that dies between reconciling and committing
+/// would otherwise lose the fact for good. Reached through
+/// [`OpenSession::pending_reaped`] and its siblings, so it needs no export.
+pub(crate) const REAPED_FILE: &str = "reaped";
+/// Content-addressed payloads, one file per sha256.
+pub const BLOBS_DIR: &str = "blobs";
+/// Full command output, one file per call.
+pub const OUTPUTS_DIR: &str = "outputs";
+/// One record per running command, so a resumed session can stop a command that
+/// outlived the servo which started it. Empty except while a command runs, and
+/// after a servo is killed.
+pub const RUN_DIR: &str = "run";
+
+/// The longest title a listing shows, in characters.
+const TITLE_CHARS: usize = 60;
+
+/// How much of a log's end a selection reads to date a session.
+///
+/// The answer is the last event's timestamp, so the search runs backwards from
+/// the end over this window: a log grows without bound, and a selection must
+/// not read it whole. An event larger than the window dates its session by the
+/// cache instead, which is what a selection does for a log it cannot read.
+const TAIL_BYTES: u64 = 64 * 1024;
+
+/// What went wrong reaching a session's directory.
+#[derive(Debug)]
+pub enum StoreError {
+    /// There is no directory for this id.
+    NotFound(SessionId),
+    /// The id is not a plain directory name, so it cannot name a session.
+    InvalidId(SessionId),
+    /// Another process holds the lock.
+    SessionLocked {
+        id: SessionId,
+        /// Who held it, when the holder had written its pid.
+        pid: Option<u32>,
+    },
+    /// The directory exists but its log has no `session.created`: it was made
+    /// and never started, so there is nothing to resume.
+    NotInitialized(SessionId),
+    /// Nothing in this directory to resume.
+    NothingToResume(String),
+    /// A file exists but does not say what it should.
+    Corrupt { path: PathBuf, reason: String },
+    /// A read, write, or lock failed.
+    Io { path: PathBuf, source: io::Error },
+}
+
+impl StoreError {
+    fn io(path: &Path, source: io::Error) -> Self {
+        Self::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotFound(id) => write!(f, "no session {id}"),
+            Self::InvalidId(id) => {
+                write!(f, "{id:?} is not a session id")
+            }
+            Self::SessionLocked { id, pid: Some(pid) } => {
+                write!(
+                    f,
+                    "session {id} is open in another servo process (pid {pid})"
+                )
+            }
+            Self::SessionLocked { id, pid: None } => {
+                write!(f, "session {id} is open in another servo process")
+            }
+            Self::NotInitialized(id) => {
+                write!(
+                    f,
+                    "session {id} was never started: its log has no session.created"
+                )
+            }
+            Self::NothingToResume(cwd) => write!(f, "no stored session in {cwd}"),
+            Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// What a caller has to say to start a session.
+#[derive(Clone, Debug)]
+pub struct NewSession {
+    /// The directory the session was started in, absolute.
+    pub cwd: String,
+    pub model: String,
+    pub provider: String,
+    pub api: String,
+    pub servo_version: String,
+}
+
+/// The sessions under one home directory.
+#[derive(Clone, Debug)]
+pub struct SessionStore {
+    root: PathBuf,
+}
+
+/// A session directory a listing had to leave out, and what stopped it.
+#[derive(Debug)]
+pub struct Skipped {
+    /// The directory name, which is all a listing can learn about it.
+    pub id: SessionId,
+    /// Why it could not be read.
+    pub error: StoreError,
+}
+
+impl std::fmt::Display for Skipped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.id, self.error)
+    }
+}
+
+/// What a listing found: the sessions it could read, and the ones it could not.
+#[derive(Debug, Default)]
+pub struct Listed {
+    /// Sessions that answered, newest activity first.
+    pub entries: Vec<SessionMeta>,
+    /// Directories left out of it, one diagnostic each. One session that cannot
+    /// be read is not a reason to withhold the others.
+    pub skipped: Vec<Skipped>,
+}
+
+impl SessionStore {
+    /// A store at `<home>/sessions`, the layout `SERVO_HOME` names.
+    #[must_use]
+    pub fn new(home: impl AsRef<Path>) -> Self {
+        Self::at(home.as_ref().join("sessions"))
+    }
+
+    /// A store whose root is the sessions directory itself.
+    #[must_use]
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The directory holding every session.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The directory for one session, whether or not it exists.
+    ///
+    /// The id has to be a single plain directory name: one that is empty, is
+    /// `.` or `..`, or holds a separator would name the store root or something
+    /// outside it. This rejects that before anything touches the filesystem.
+    pub fn dir(&self, id: &SessionId) -> Result<PathBuf, StoreError> {
+        validate_id(id)?;
+        Ok(self.root.join(id.as_str()))
+    }
+
+    /// Make a session directory and take its lock.
+    ///
+    /// No index entry is written here. A session becomes discoverable when its
+    /// first event, `session.created`, is committed; until then it is a
+    /// directory holding a lock, and a crash in that window leaves nothing a
+    /// listing or a resume would pick up.
+    pub fn create(&self, new: NewSession) -> Result<OpenSession, StoreError> {
+        let id = crate::id::new_session_id();
+        let dir = self.dir(&id)?;
+        self.make_dirs(&dir)?;
+
+        let lock = self.lock(&id, &dir)?;
+        let now = utc_now();
+        let meta = SessionMeta {
+            id: id.clone(),
+            cwd: new.cwd,
+            title: None,
+            created_at: now.clone(),
+            updated_at: now,
+            model: new.model,
+            provider: new.provider,
+            api: new.api,
+            parent_id: None,
+            status: SessionStatus::Idle,
+            servo_version: new.servo_version,
+        };
+
+        Ok(OpenSession {
+            dir,
+            meta: Arc::new(Mutex::new(meta)),
+            log: Some(StoredLog::default()),
+            _lock: lock,
+        })
+    }
+
+    /// Take the lock on an existing session and read its log.
+    ///
+    /// The tail of the log is repaired here, before anyone can append to it: a
+    /// half-written final line is dropped rather than folded into the session.
+    /// The index is then rebuilt from the log, because the log is the record: a
+    /// cache left behind by a crash, an ignored write, or an earlier run must
+    /// never decide which model or title a resume gets.
+    pub fn open(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
+        self.open_locked(id)?.scan()
+    }
+
+    /// Take the lock on an existing session and read its index, not its log.
+    ///
+    /// This is the first half of [`SessionStore::open`], split out for the one
+    /// caller that has to act on a session it may not be able to read: a resume
+    /// reconciles the records in `run/` first, and reconciling after the log is
+    /// scanned means a log that cannot be read also leaves a command the killed
+    /// process started running unsupervised.
+    ///
+    /// What comes back can describe the session but not its history, so
+    /// [`OpenSession::scan`] must run before the log, the sink, or the fold is
+    /// used. An index that is missing or not this session's falls back to
+    /// reading the log here: a directory that cannot even be identified is
+    /// nothing to reconcile.
+    pub fn open_locked(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
+        self.lock_only(id)?.into_session()
+    }
+
+    /// Take the lock on an existing session and hold nothing but its directory.
+    ///
+    /// One step further back than [`SessionStore::open_locked`]: neither the
+    /// index nor the log is read, so this succeeds for a session whose
+    /// `meta.json` is missing and whose log cannot be parsed. That is what a
+    /// resume needs, because the command a killed servo left running is
+    /// recorded in `run/` and is settled before anything is read: failing the
+    /// resume on an unreadable log first would leave that command's process
+    /// group running against the workspace the new session is about to use.
+    ///
+    /// [`LockedDir::into_session`] is the read that follows, on this same lock,
+    /// and it is the one that can fail on the index or the log.
+    pub fn lock_only(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
+        let dir = self.dir(id)?;
+        if !dir.is_dir() {
+            return Err(StoreError::NotFound(id.clone()));
+        }
+
+        let lock = self.lock(id, &dir)?;
+        Ok(LockedDir {
+            id: id.clone(),
+            dir,
+            _lock: lock,
+        })
+    }
+
+    /// The newest session started in `cwd`, which is what `--resume` means, and
+    /// the directories a listing had to leave out while choosing it.
+    ///
+    /// Newest is decided from the logs, not from the cached `updated_at` the
+    /// listing sorts by. The index is a cache: a `meta.json` write that did not
+    /// land leaves the entry older than the log behind it, and choosing on that
+    /// would resume a conversation the person moved on from while the newer one
+    /// sat unread — and unreconciled, because a session this never selects is
+    /// one no resume ever takes the lock on. The last committed event's
+    /// timestamp is the durable truth, so it is read from the end of each
+    /// candidate's log; a log that cannot be read falls back to the cached time
+    /// for that one, because a tiebreak is all a missing answer is, and it must
+    /// not cost `--resume` every other session.
+    ///
+    /// A session that cannot be read is passed over in favour of an older one
+    /// that can, and comes back in the second half of the pair: it may be newer
+    /// than the one returned, so a caller that resumes the fallback silently
+    /// would continue an older conversation with no word about the one it
+    /// bypassed. When nothing can be read and something could not, that
+    /// session's error is the answer: saying there is nothing to resume would
+    /// hide a log that needs attention. An unreadable directory has no `cwd` to
+    /// compare, so it counts as a candidate wherever the caller is.
+    pub fn latest_in(&self, cwd: &str) -> Result<(SessionId, Vec<Skipped>), StoreError> {
+        let Listed { entries, skipped } = self.list(Some(cwd))?;
+        // The listing's order is the cache's, so it is not the answer; only the
+        // ordering is redone here, and the entries themselves are already the
+        // ones this `cwd` may resume. The id breaks a tie the way the listing
+        // does, since a ULID is monotonic in time.
+        let newest = entries
+            .into_iter()
+            .map(|meta| {
+                let dir = self.root.join(meta.id.as_str());
+                let activity = last_activity(&dir).unwrap_or(meta.updated_at);
+                (activity, meta.id)
+            })
+            .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        if let Some((_, id)) = newest {
+            return Ok((id, skipped));
+        }
+        match skipped.into_iter().next() {
+            Some(skipped) => Err(skipped.error),
+            None => Err(StoreError::NothingToResume(cwd.to_owned())),
+        }
+    }
+
+    /// Every session, newest activity first.
+    ///
+    /// `cwd` restricts the listing to sessions started in that directory. A
+    /// session whose `meta.json` is unreadable is rebuilt in memory from its
+    /// log rather than left out, because a listing is where a person goes to
+    /// find it. A directory whose log cannot be read at all is listed under
+    /// [`Listed::skipped`] and the walk carries on: one corrupt session must
+    /// not cost the person every other one. A directory whose log holds no
+    /// committed event yet is skipped silently: it is a session that was never
+    /// started, not one to show or resume.
+    ///
+    /// A listing takes no lock and writes nothing, so it never races the
+    /// process that owns a session. Its order is the cached `updated_at` for a
+    /// session whose index exists, which the lock holder keeps current: a
+    /// listing that is merely out of order is a display problem, while a resume
+    /// that is out of order continues the wrong conversation, so
+    /// [`SessionStore::latest_in`] re-reads the log before it chooses.
+    pub fn list(&self, cwd: Option<&str>) -> Result<Listed, StoreError> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Listed::default()),
+            Err(error) => return Err(StoreError::io(&self.root, error)),
+        };
+
+        let mut listed = Listed::default();
+        for entry in entries {
+            let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let id = SessionId::from(entry.file_name().to_string_lossy().into_owned());
+            // A missing or empty log is a session that was never started, and
+            // skipping it silently is right. Any other failure is a directory
+            // this listing owed the person, and hiding it would also hide it
+            // from the resume that promises to warn about what it bypassed.
+            match has_committed_event(&dir) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    listed.skipped.push(Skipped { id, error });
+                    continue;
+                }
+            }
+            let meta = match read_meta(&dir) {
+                Ok(meta) if meta.id == id => meta,
+                _ => {
+                    // The entry stays in memory: this listing holds no lock,
+                    // and the session may be one another process is writing to.
+                    let events = match read_log(&dir) {
+                        Ok(read) => read.events,
+                        Err(error) => {
+                            listed.skipped.push(Skipped { id, error });
+                            continue;
+                        }
+                    };
+                    if !is_initialized(&events) {
+                        continue;
+                    }
+                    rebuild_meta(&id, &events)
+                }
+            };
+            if cwd.is_none_or(|cwd| meta.cwd == cwd) {
+                listed.entries.push(meta);
+            }
+        }
+
+        listed
+            .entries
+            .sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(b.id.cmp(&a.id)));
+        Ok(listed)
+    }
+
+    fn make_dirs(&self, dir: &Path) -> Result<(), StoreError> {
+        for sub in [
+            dir.to_path_buf(),
+            dir.join(BLOBS_DIR),
+            dir.join(OUTPUTS_DIR),
+            dir.join(RUN_DIR),
+        ] {
+            create_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
+        }
+        Ok(())
+    }
+
+    /// Take the exclusive lock, or say who has it.
+    ///
+    /// The pid is written after the lock is held, so a process that reads the
+    /// file is reading the current holder's and not a crashed process's.
+    fn lock(&self, id: &SessionId, dir: &Path) -> Result<Flock<File>, StoreError> {
+        let path = dir.join(LOCK_FILE);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        let file =
+            open_private(&path, &mut options).map_err(|error| StoreError::io(&path, error))?;
+
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(mut lock) => {
+                // The pid lands after the lock, so whatever a reader sees is the
+                // holder's, not a stale number from a process that died.
+                let _ = lock.set_len(0);
+                let _ = write!(lock, "{}", std::process::id());
+                let _ = lock.flush();
+                Ok(lock)
+            }
+            Err((_, error)) if error == Errno::EWOULDBLOCK || error == Errno::EAGAIN => {
+                Err(StoreError::SessionLocked {
+                    id: id.clone(),
+                    pid: read_pid(&path),
+                })
+            }
+            Err((_, error)) => Err(StoreError::io(&path, io::Error::from(error))),
+        }
+    }
+}
+
+/// The lock on a session, and nothing read from it.
+///
+/// [`SessionStore::lock_only`] hands one back for a caller that has to act on a
+/// session before it can know whether the session is readable: a resume settles
+/// the process group a killed servo recorded in `run/`, and an unreadable log
+/// must not skip that. [`LockedDir::into_session`] reads the index and carries
+/// this lock into the [`OpenSession`], so no other process can open the session
+/// between the act and the read.
+#[derive(Debug)]
+pub struct LockedDir {
+    id: SessionId,
+    dir: PathBuf,
+    /// Dropped last: the lock is released after everything else is gone.
+    _lock: Flock<File>,
+}
+
+impl LockedDir {
+    /// The session's directory.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Where a killed servo recorded a running command's process group.
+    #[must_use]
+    pub fn run_dir(&self) -> PathBuf {
+        self.dir.join(RUN_DIR)
+    }
+
+    /// [`OpenSession::pending_reaped`], on a session that has not been read.
+    pub fn pending_reaped(&self) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
+        read_reaped(&self.dir)
+    }
+
+    /// [`OpenSession::remember_reaped`], on a session that has not been read.
+    pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
+        write_reaped(&self.dir, reaped)
+    }
+
+    /// [`OpenSession::forget_reaped`], on a session that has not been read.
+    pub fn forget_reaped(&self) {
+        clear_reaped(&self.dir);
+    }
+
+    /// Read the index, rebuilding it from the log when it is missing or stale.
+    ///
+    /// The lock carries over, so the session cannot be opened by another process
+    /// between the reconciliation this handle exists for and this read.
+    pub fn into_session(self) -> Result<OpenSession, StoreError> {
+        match read_meta(&self.dir) {
+            Ok(meta) if meta.id == self.id => Ok(OpenSession {
+                dir: self.dir,
+                meta: Arc::new(Mutex::new(meta)),
+                log: None,
+                _lock: self._lock,
+            }),
+            _ => scan(&self.id, self.dir, self._lock),
+        }
+    }
+}
+
+/// A session this process may write: the lock is held for as long as this lives.
+///
+/// [`SessionStore::open_locked`] hands back one that describes the session but
+/// has not read its log; [`OpenSession::scan`] finishes the job. Every other
+/// constructor returns one that is already complete.
+#[derive(Debug)]
+pub struct OpenSession {
+    dir: PathBuf,
+    meta: Arc<Mutex<SessionMeta>>,
+    /// The log as `open` found it, or `None` between `open_locked` and `scan`.
+    log: Option<StoredLog>,
+    /// Dropped last: the lock is released after everything else is gone.
+    _lock: Flock<File>,
+}
+
+impl OpenSession {
+    /// The session's directory.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Read and repair the log, then rebuild the index from it.
+    ///
+    /// A handle from [`SessionStore::open_locked`] needs this before anything
+    /// reads the history; on one that is already complete it changes nothing.
+    pub fn scan(self) -> Result<Self, StoreError> {
+        if self.log.is_some() {
+            return Ok(self);
+        }
+        let id = self.meta().id;
+        scan(&id, self.dir, self._lock)
+    }
+
+    /// The index entry as it stands now.
+    #[must_use]
+    pub fn meta(&self) -> SessionMeta {
+        self.meta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Every committed event the log held when it was scanned.
+    ///
+    /// Empty on a handle [`SessionStore::open_locked`] returned, which has not
+    /// read the log yet.
+    #[must_use]
+    pub fn events(&self) -> &[Event] {
+        self.log
+            .as_ref()
+            .map_or(&[][..], |log| log.events.as_slice())
+    }
+
+    /// Bytes dropped from a torn final line, which the caller tells a person.
+    ///
+    /// This is every byte the log has lost and no `session.resumed` has
+    /// recorded yet, not only what this open dropped: a run that died before it
+    /// could record the loss leaves the count in the session directory, and the
+    /// next open reports it again rather than letting the warning die with it.
+    #[must_use]
+    pub fn dropped_bytes(&self) -> u64 {
+        self.log.as_ref().map_or(0, |log| log.dropped_bytes)
+    }
+
+    /// The log as found, in the shape a resume takes.
+    #[must_use]
+    pub fn log(&self) -> StoredLog {
+        self.log.clone().unwrap_or_default()
+    }
+
+    /// What an earlier resume found running in `run/` and did not record.
+    ///
+    /// The executor deletes the record it settles, so an outcome that reached
+    /// only this file is still the only account of that command. An outcome
+    /// this process reached itself is not here yet: it goes in with
+    /// [`OpenSession::remember_reaped`].
+    ///
+    /// Each outcome is its verdict and the file name of the `run/` record that
+    /// settled it, when the sidecar kept one. The name is the identity: `Gone`
+    /// names no process, and a number can belong to something else by the next
+    /// resume, so a caller matching this against a fresh verdict has only the
+    /// name to tell one record from another. A file written before names were
+    /// kept reads back with the verdict and no name.
+    ///
+    /// A missing file is no outcomes. A file that exists but cannot be read or
+    /// parsed is an error: it may hold a verdict about a group that is still
+    /// running, so a caller must not treat it as empty and then overwrite it.
+    pub fn pending_reaped(&self) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
+        read_reaped(&self.dir)
+    }
+
+    /// Keep outcomes where a crash cannot take them, until the log records them.
+    ///
+    /// Takes the pairs [`OpenSession::pending_reaped`] returns, so a verdict
+    /// written back still names the record it settled and the next resume can
+    /// match a fresh verdict against it rather than adding a second opinion.
+    pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
+        write_reaped(&self.dir, reaped)
+    }
+
+    /// Forget the pending outcomes, once the log records them.
+    pub fn forget_reaped(&self) {
+        clear_reaped(&self.dir);
+    }
+
+    /// The sink the session writes through: append and fsync the log, keep the
+    /// index current, then hand the event to the frontend.
+    ///
+    /// The sink holds the session itself, not a copy of its path and metadata:
+    /// an emitter that outlives every other handle still owns the lock, so
+    /// another process cannot open the same log while this one can append.
+    pub fn sink(self: &Arc<Self>, forward: Arc<dyn EventSink>) -> Arc<dyn EventSink> {
+        Arc::new(LogSink {
+            open: Arc::clone(self),
+            forward,
+        })
+    }
+
+    /// Store a payload under its own hash, and say where it is.
+    ///
+    /// Writing the same bytes twice is not an error and not a second copy: the
+    /// name is the content.
+    pub fn write_blob(&self, bytes: &[u8]) -> Result<BlobRef, StoreError> {
+        let hash = sha256_hex(bytes);
+        let path = self.dir.join(BLOBS_DIR).join(hash.as_str());
+        if !path.exists() {
+            let dir = self.dir.join(BLOBS_DIR);
+            create_dir_private(&dir).map_err(|error| StoreError::io(&dir, error))?;
+            let temp = path.with_extension("tmp");
+            write_private(&temp, bytes).map_err(|error| StoreError::io(&temp, error))?;
+            fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))?;
+        }
+        Ok(BlobRef::new(format!("sha256:{}", hash.as_str())))
+    }
+
+    /// A payload stored by [`OpenSession::write_blob`].
+    pub fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>, StoreError> {
+        let name = blob.as_str().trim_start_matches("sha256:");
+        let path = self.dir.join(BLOBS_DIR).join(name);
+        fs::read(&path).map_err(|error| StoreError::io(&path, error))
+    }
+
+    /// Where full command output goes: `outputs/<call_id>.txt`.
+    #[must_use]
+    pub fn outputs_dir(&self) -> PathBuf {
+        self.dir.join(OUTPUTS_DIR)
+    }
+
+    /// Where a running command's process group is recorded, so the next resume can
+    /// tell what this process left running.
+    #[must_use]
+    pub fn run_dir(&self) -> PathBuf {
+        self.dir.join(RUN_DIR)
+    }
+
+    /// Rewrite the index, for fields a caller owns rather than the log.
+    pub fn update_meta(&self, change: impl FnOnce(&mut SessionMeta)) -> Result<(), StoreError> {
+        let mut guard = self.meta.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut meta = guard.clone();
+        change(&mut meta);
+        write_meta(&self.dir, &meta)?;
+        *guard = meta;
+        Ok(())
+    }
+}
+
+/// The store's sink: the log first, the frontend second.
+///
+/// The log is the record, so it is written and fsynced before anything else sees
+/// the event: a frontend that crashes, or a stdout consumer that goes away,
+/// cannot cost the session its history. The index is updated after that and its
+/// failure is not fatal, because it is rebuildable from the log.
+struct LogSink {
+    /// The session as well as its path and metadata: the lock lives here.
+    open: Arc<OpenSession>,
+    forward: Arc<dyn EventSink>,
+}
+
+impl std::fmt::Debug for LogSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogSink")
+            .field("dir", &self.open.dir())
+            .finish_non_exhaustive()
+    }
+}
+
+impl LogSink {
+    /// Keep `meta.json` current for the events that change it.
+    ///
+    /// `session.created` is the one that publishes the entry: it is what gives
+    /// the session an identity, and before it there is nothing a listing or a
+    /// resume could use. Turn boundaries and resumes update it after that;
+    /// rewriting it for every delta would cost more than it says.
+    fn note(&self, event: &Event) {
+        // An event without a timestamp is not one of ours; `utc_now` covers it
+        // so the index never goes backwards in time.
+        let now = event.ts.clone().unwrap_or_else(utc_now);
+        match &event.payload {
+            EventPayload::SessionCreated {
+                cwd,
+                model,
+                provider,
+                api,
+                parent_id,
+                servo_version,
+                ..
+            } => self.publish(|meta| {
+                meta.cwd = cwd.clone();
+                meta.model = model.clone();
+                meta.provider = provider.clone();
+                meta.api = api.clone();
+                meta.parent_id = parent_id.clone();
+                meta.servo_version = servo_version.clone();
+                meta.created_at = now.clone();
+                meta.updated_at = now.clone();
+            }),
+            EventPayload::SessionResumed {
+                model,
+                provider,
+                servo_version,
+                ..
+            } => self.set(|meta| {
+                // `-m` and a different endpoint on a resume: the log says what
+                // this run uses, so the cache has to say it too or a flag-free
+                // resume reads the model it replaced.
+                if let Some(model) = model {
+                    meta.model = model.clone();
+                }
+                if let Some(provider) = provider {
+                    meta.provider = provider.clone();
+                }
+                meta.servo_version = servo_version.clone();
+                meta.updated_at = now.clone();
+            }),
+            EventPayload::UserMessage { content, .. } => {
+                let title = first_text(content);
+                self.set(|meta| {
+                    if meta.title.is_none() {
+                        meta.title = title;
+                    }
+                    meta.updated_at = now;
+                });
+            }
+            EventPayload::TurnStarted { .. } => self.set(|meta| {
+                meta.status = SessionStatus::Active;
+                meta.updated_at = now;
+            }),
+            EventPayload::TurnFinished { reason, .. } => {
+                let status = match reason {
+                    TurnReason::Completed | TurnReason::Stopped => SessionStatus::Idle,
+                    TurnReason::Interrupted => SessionStatus::Interrupted,
+                    TurnReason::Error => SessionStatus::Error,
+                };
+                self.set(|meta| {
+                    meta.status = status;
+                    meta.updated_at = now;
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Rewrite the index for a change in memory.
+    fn set(&self, change: impl FnOnce(&mut SessionMeta)) {
+        self.update(false, change);
+    }
+
+    /// Rewrite the index even when the entry it would write is unchanged: the
+    /// first committed event is what makes the session discoverable, so it
+    /// cannot rely on an earlier `create` having published it.
+    fn publish(&self, change: impl FnOnce(&mut SessionMeta)) {
+        self.update(true, change);
+    }
+
+    fn update(&self, publish: bool, change: impl FnOnce(&mut SessionMeta)) {
+        let mut guard = self
+            .open
+            .meta
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut meta = guard.clone();
+        change(&mut meta);
+        if !publish && meta == *guard {
+            return;
+        }
+        // A failed index write costs a rebuild, not the session; the change it
+        // carried stays in memory either way, so a later write cannot lose it.
+        let _ = write_meta(self.open.dir(), &meta);
+        *guard = meta;
+    }
+}
+
+impl EventSink for LogSink {
+    fn write(&self, event: Event) -> io::Result<()> {
+        if event.is_committed() {
+            let mut line =
+                serde_json::to_vec(&event).map_err(|error| io::Error::other(format!("{error}")))?;
+            // The newline is part of the same buffer because it is part of the
+            // record: a second `write_all` is a window another writer can land
+            // in, and a terminator that arrives after someone else's bytes ends
+            // the wrong line.
+            line.push(b'\n');
+            let path = self.open.dir().join(EVENTS_FILE);
+            let mut log = open_private(&path, OpenOptions::new().append(true).create(true))
+                .map_err(|error| {
+                    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+                })?;
+            log.write_all(&line)?;
+            log.sync_data()?;
+            if matches!(&event.payload, EventPayload::SessionResumed { .. }) {
+                // The record now carries the count, so the sidecar is done. It
+                // is cleared only here, after the append is durable, so the
+                // fact cannot fall between the two writes.
+                clear_dropped(self.open.dir());
+            }
+            self.note(&event);
+        }
+        self.forward.write(event)
+    }
+}
+
+/// The first line of a message, shortened, or nothing if it is empty.
+fn first_text(content: &[ContentPart]) -> Option<String> {
+    let text = content.iter().find_map(|part| match part {
+        ContentPart::Text { text } => Some(text.as_str()),
+        _ => None,
+    })?;
+    let first = text.lines().find(|line| !line.trim().is_empty())?.trim();
+    if first.chars().count() <= TITLE_CHARS {
+        return Some(first.to_owned());
+    }
+    // An ellipsis says the text goes on; a bare cut looks like a short title.
+    let mut title: String = first.chars().take(TITLE_CHARS - 1).collect();
+    title.push('…');
+    Some(title)
+}
+
+/// Read and repair the log, then rebuild the index from it.
+///
+/// The lock comes in already held: [`SessionStore::open`] and
+/// [`SessionStore::open_locked`] both take it, and a lock cannot be taken twice
+/// in one process.
+fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, StoreError> {
+    let read = read_log(&dir)?;
+    if !is_initialized(&read.events) {
+        return Err(StoreError::NotInitialized(id.clone()));
+    }
+    // The count outlives this process: a resume that died before it could
+    // record the loss leaves the number here for the next one to report.
+    let previous = read_dropped(&dir);
+    // A record naming this exact tail already accounts for it, so a scan
+    // retried after a crash adds nothing rather than counting it twice.
+    let counted_here = read.dropped > 0 && !previous.counts(read.good, read.dropped);
+    let dropped_bytes = previous.total + if counted_here { read.dropped } else { 0 };
+    if counted_here {
+        // The record goes down before the truncation, because truncating
+        // destroys the only evidence of how long the tail was: a crash between
+        // the two would otherwise leave a log that lost bytes and a sidecar
+        // that never said how many. The recorded tail is what lets a retried
+        // scan recognise the same bytes instead of counting them again.
+        write_dropped(
+            &dir,
+            DroppedRecord {
+                tail_at: Some(read.good),
+                tail_len: read.dropped,
+                total: dropped_bytes,
+            },
+        )?;
+    }
+    let (events, _) = truncate(&dir, read)?;
+    if counted_here || previous.tail_at.is_some() {
+        // The bytes the record named are gone from the log now, whether this
+        // scan truncated them or the scan that wrote the record died before it
+        // could. The total has to stay — that is what a resume reports — and
+        // the identity has to go: an identity left naming a tail that no longer
+        // exists would let the next tear of the same length at that same offset
+        // look like the one already counted, and lose it. A record that never
+        // knew a tail is already in this shape, which is why this writes the
+        // bare total the legacy form uses.
+        write_dropped(
+            &dir,
+            DroppedRecord {
+                tail_at: None,
+                tail_len: 0,
+                total: dropped_bytes,
+            },
+        )?;
+    }
+
+    let meta = rebuild_meta(id, &events);
+    let cached = read_meta(&dir).ok().filter(|cached| cached.id == *id);
+    if cached.as_ref() != Some(&meta) {
+        // A failed write costs nothing here: the rebuilt entry is already the
+        // truth, and the next open rebuilds it again.
+        let _ = write_meta(&dir, &meta);
+    }
+
+    Ok(OpenSession {
+        dir,
+        meta: Arc::new(Mutex::new(meta)),
+        log: Some(StoredLog {
+            events,
+            dropped_bytes,
+        }),
+        _lock: lock,
+    })
+}
+
+/// Read `meta.json`, if it is there and it parses.
+fn read_meta(dir: &Path) -> Result<SessionMeta, StoreError> {
+    let path = dir.join(META_FILE);
+    let bytes = fs::read(&path).map_err(|error| StoreError::io(&path, error))?;
+    serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
+        path,
+        reason: error.to_string(),
+    })
+}
+
+/// Write `meta.json` in one step: a reader sees the old file or the new one.
+fn write_meta(dir: &Path, meta: &SessionMeta) -> Result<(), StoreError> {
+    let path = dir.join(META_FILE);
+    let temp = dir.join(format!("{META_FILE}.tmp"));
+    let mut bytes = serde_json::to_vec_pretty(meta).map_err(|error| StoreError::Corrupt {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    bytes.push(b'\n');
+    write_private(&temp, &bytes).map_err(|error| StoreError::io(&temp, error))?;
+    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+}
+
+/// The index entry the log implies, for a `meta.json` that is gone or wrong.
+fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
+    let snapshot = fold(events.to_vec());
+    let created_at = events
+        .first()
+        .and_then(|event| event.ts.clone())
+        .unwrap_or_else(utc_now);
+    let updated_at = events
+        .last()
+        .and_then(|event| event.ts.clone())
+        .unwrap_or_else(|| created_at.clone());
+
+    let title = events.iter().find_map(|event| match &event.payload {
+        EventPayload::UserMessage { content, .. } => first_text(content),
+        _ => None,
+    });
+    // A turn that started and never finished is the turn the process died in.
+    // The incremental path has already put the cache in `Active` for that log,
+    // so a rebuild has to agree instead of reading it as a session at rest.
+    let status = match snapshot.turns.last().map(|turn| turn.reason) {
+        None | Some(Some(TurnReason::Completed | TurnReason::Stopped)) => SessionStatus::Idle,
+        Some(None) => SessionStatus::Active,
+        Some(Some(TurnReason::Interrupted)) => SessionStatus::Interrupted,
+        Some(Some(TurnReason::Error)) => SessionStatus::Error,
+    };
+
+    let info = snapshot.session;
+    SessionMeta {
+        id: id.clone(),
+        cwd: info
+            .as_ref()
+            .map(|info| info.cwd.clone())
+            .unwrap_or_default(),
+        title,
+        created_at,
+        updated_at,
+        model: info
+            .as_ref()
+            .map(|info| info.model.clone())
+            .unwrap_or_default(),
+        provider: info
+            .as_ref()
+            .map(|info| info.provider.clone())
+            .unwrap_or_default(),
+        api: info
+            .as_ref()
+            .map(|info| info.api.clone())
+            .unwrap_or_default(),
+        parent_id: None,
+        status,
+        servo_version: info
+            .as_ref()
+            .map(|info| info.servo_version.clone())
+            .unwrap_or_default(),
+    }
+}
+
+/// What a log file held, read without changing it.
+struct Read {
+    /// Every event that parsed, in order, up to the first that did not.
+    events: Vec<Event>,
+    /// Bytes at the end that were not a complete event.
+    dropped: u64,
+    /// Bytes that were, which is where a repair truncates to.
+    good: u64,
+}
+
+/// Read the log, leaving the file alone.
+///
+/// A crash can leave the last line short of its newline, and nothing in that
+/// tail is trustworthy. Dropping it is a write, though, so it is the caller's
+/// decision: reading a log is something a listing does to a session someone
+/// else may be writing.
+///
+/// A *complete* record that does not parse is not a torn tail: no crash writes
+/// a newline after a half-written line, so the log is corrupt. It is reported
+/// and left alone rather than truncated, because dropping it would also drop
+/// every valid event behind it.
+fn read_log(dir: &Path) -> Result<Read, StoreError> {
+    let path = dir.join(EVENTS_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(Read {
+                events: Vec::new(),
+                dropped: 0,
+                good: 0,
+            });
+        }
+        Err(error) => return Err(StoreError::io(&path, error)),
+    };
+
+    let mut events = Vec::new();
+    let mut good = 0;
+    for (index, line) in bytes.split_inclusive(|byte| *byte == b'\n').enumerate() {
+        let Some(text) = line.strip_suffix(b"\n") else {
+            // No newline: the write was cut off mid-line.
+            break;
+        };
+        match serde_json::from_slice::<Event>(text) {
+            Ok(event) => {
+                events.push(event);
+                good += line.len();
+            }
+            Err(error) => {
+                return Err(StoreError::Corrupt {
+                    path,
+                    reason: format!("line {}: {error}", index + 1),
+                });
+            }
+        }
+    }
+
+    Ok(Read {
+        events,
+        dropped: (bytes.len() - good) as u64,
+        good: good as u64,
+    })
+}
+
+/// Drop the torn tail of a log this process holds the lock on.
+///
+/// Only an incomplete final record is dropped; a complete record that does not
+/// parse is corruption, which [`read_log`] reports without touching the file.
+///
+/// The count comes back for the caller to report and to persist: a resumed
+/// session that lost its last record says so rather than pretending the log was
+/// whole, and the session directory keeps saying it until a resume records it.
+fn truncate(dir: &Path, read: Read) -> Result<(Vec<Event>, u64), StoreError> {
+    if read.dropped > 0 {
+        let path = dir.join(EVENTS_FILE);
+        let file = OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map_err(|error| StoreError::io(&path, error))?;
+        file.set_len(read.good)
+            .map_err(|error| StoreError::io(&path, error))?;
+    }
+    Ok((read.events, read.dropped))
+}
+
+/// The pid the current lock holder wrote, if it wrote one.
+fn read_pid(path: &Path) -> Option<u32> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+/// What a `dropped` sidecar holds.
+///
+/// The offset and length together identify the one torn tail the total already
+/// accounts for. The offset alone would not: a log truncated at `at` that then
+/// takes a fresh torn tail at that same `at` is byte-for-byte the shape of a
+/// scan that never truncated at all, so the length is what tells the two apart.
+///
+/// The identity lives only as long as the tail it names: a record is written
+/// with it before the truncation, so a scan retried after a crash recognises the
+/// bytes it already counted, and rewritten without it once the truncation has
+/// happened, so the next tear at that offset starts a new count instead of
+/// hiding behind this one.
+///
+/// Both are absent for a record written before the offset was kept, and for one
+/// whose tail is gone: such a record knows how much was lost but not which tail
+/// it counted, so the next scan counts the tail it finds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DroppedRecord {
+    /// Where the already-counted torn tail begins in the log, when known.
+    tail_at: Option<u64>,
+    /// How long that torn tail was, when known.
+    tail_len: u64,
+    /// Every dropped byte no resume has recorded yet.
+    total: u64,
+}
+
+impl DroppedRecord {
+    /// Parse the one-line record: `at 128, len 42, total 42` when the counted
+    /// tail is known, or a bare `42` for a legacy record.
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Ok(total) = text.parse::<u64>() {
+            return Some(Self {
+                tail_at: None,
+                tail_len: 0,
+                total,
+            });
+        }
+        let (at, rest) = text.strip_prefix("at ")?.split_once(',')?;
+        let (len, total) = rest.trim().strip_prefix("len ")?.split_once(',')?;
+        let total = total.trim().strip_prefix("total ")?;
+        Some(Self {
+            tail_at: Some(at.trim().parse().ok()?),
+            tail_len: len.trim().parse().ok()?,
+            total: total.trim().parse().ok()?,
+        })
+    }
+
+    /// Whether this record already accounts for the tail a scan found.
+    fn counts(&self, good: u64, dropped: u64) -> bool {
+        self.tail_at == Some(good) && self.tail_len == dropped
+    }
+}
+
+impl std::fmt::Display for DroppedRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.tail_at {
+            Some(at) => write!(f, "at {at}, len {}, total {}", self.tail_len, self.total),
+            None => write!(f, "{}", self.total),
+        }
+    }
+}
+
+/// What the log has lost to torn tails and no resume has recorded yet.
+///
+/// A missing or unreadable record reads as nothing dropped: a lost count costs
+/// a warning once, while failing here would cost the session.
+fn read_dropped(dir: &Path) -> DroppedRecord {
+    fs::read_to_string(dir.join(DROPPED_FILE))
+        .ok()
+        .and_then(|text| DroppedRecord::parse(&text))
+        .unwrap_or_default()
+}
+
+/// Write the record in one step, so a crash leaves either the previous one or
+/// the new one and never half of either.
+fn write_dropped(dir: &Path, record: DroppedRecord) -> Result<(), StoreError> {
+    let path = dir.join(DROPPED_FILE);
+    let temp = dir.join(format!("{DROPPED_FILE}.tmp"));
+    write_private(&temp, format!("{record}\n").as_bytes())
+        .map_err(|error| StoreError::io(&temp, error))?;
+    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+}
+
+/// Forget the count once the resume that reports it is committed.
+fn clear_dropped(dir: &Path) {
+    // A count that outlives its record repeats a warning once; it cannot make
+    // the log wrong, so a failed removal is not worth failing an append over.
+    let _ = fs::remove_file(dir.join(DROPPED_FILE));
+}
+
+/// One outcome from a `run/` record, in the shape this directory stores it.
+///
+/// A private mirror rather than a `serde` derive on the executor's own type: the
+/// plugin contract says how an outcome looks to a plugin, not how servo keeps one
+/// on disk, and the two change for different reasons.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredReaped {
+    Stopped { pid: u32 },
+    Unverified { pid: u32, reason: String },
+    Gone,
+}
+
+impl From<&Reaped> for StoredReaped {
+    fn from(reaped: &Reaped) -> Self {
+        match reaped {
+            Reaped::Stopped { pid } => Self::Stopped { pid: *pid },
+            Reaped::Unverified { pid, reason } => Self::Unverified {
+                pid: *pid,
+                reason: reason.clone(),
+            },
+            Reaped::Gone => Self::Gone,
+        }
+    }
+}
+
+impl From<StoredReaped> for Reaped {
+    fn from(stored: StoredReaped) -> Self {
+        match stored {
+            StoredReaped::Stopped { pid } => Self::Stopped { pid },
+            StoredReaped::Unverified { pid, reason } => Self::Unverified { pid, reason },
+            StoredReaped::Gone => Self::Gone,
+        }
+    }
+}
+
+/// One entry of the `reaped` sidecar: a verdict and the record that settled it.
+///
+/// The record's file name is what makes a fresh verdict the same fact as a
+/// pending one on it. `Gone` names no process, and the number a record names can
+/// belong to something else by the next resume, so the name is the only identity
+/// that outlives the executor deleting the record.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredOutcome {
+    verdict: StoredReaped,
+    /// Absent in a file this build wrote for a verdict whose record it could not
+    /// name, and in every file written before names were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    record: Option<String>,
+}
+
+/// What the sidecar held before a verdict was kept against its record: a bare
+/// verdict. It still parses, because a file left by an earlier build must not
+/// fail a resume.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum StoredEntry {
+    Named(StoredOutcome),
+    Bare(StoredReaped),
+}
+
+/// Outcomes a resume reached and has not recorded yet.
+///
+/// A missing file is no outcomes, because there is nothing an earlier resume had
+/// to keep. A file that exists and cannot be read or parsed is an error rather
+/// than an empty list: it may hold a verdict about a group still running, and a
+/// caller that read it as nothing would go on to overwrite the only account of
+/// that command.
+fn read_reaped(dir: &Path) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
+    let path = dir.join(REAPED_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(StoreError::io(&path, error)),
+    };
+    let stored: Vec<StoredEntry> =
+        serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
+            path,
+            reason: error.to_string(),
+        })?;
+    Ok(stored
+        .into_iter()
+        .map(|entry| match entry {
+            StoredEntry::Named(outcome) => (Reaped::from(outcome.verdict), outcome.record),
+            StoredEntry::Bare(reaped) => (Reaped::from(reaped), None),
+        })
+        .collect())
+}
+
+/// Record the outcomes in one step, so a crash leaves either the previous list
+/// or the new one and never a torn file.
+fn write_reaped(dir: &Path, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
+    let path = dir.join(REAPED_FILE);
+    let temp = dir.join(format!("{REAPED_FILE}.tmp"));
+    let stored: Vec<StoredOutcome> = reaped
+        .iter()
+        .map(|(verdict, record)| StoredOutcome {
+            verdict: StoredReaped::from(verdict),
+            record: record.clone(),
+        })
+        .collect();
+    let bytes = serde_json::to_vec_pretty(&stored).map_err(|error| StoreError::Corrupt {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    write_private(&temp, &bytes).map_err(|error| StoreError::io(&temp, error))?;
+    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+}
+
+/// Forget the outcomes once the log records them.
+fn clear_reaped(dir: &Path) {
+    // As with `dropped`, an outcome that outlives its record repeats a line and
+    // cannot make the log wrong, so a failed removal is not worth a failure.
+    let _ = fs::remove_file(dir.join(REAPED_FILE));
+}
+
+/// Refuse an id that is not one plain directory name.
+///
+/// The id is joined onto the store root, so an empty id would name the root
+/// itself and one with a separator or a `..` would escape it, letting `open`
+/// create an index beside — or truncate the log of — an unrelated file. This
+/// runs before anything touches the filesystem.
+fn validate_id(id: &SessionId) -> Result<(), StoreError> {
+    let text = id.as_str();
+    let mut components = Path::new(text).components();
+    let plain = matches!(components.next(), Some(std::path::Component::Normal(_)))
+        && components.next().is_none();
+    if plain {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidId(id.clone()))
+    }
+}
+
+/// Whether the log has the event that gives a session its identity.
+fn is_initialized(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event.payload, EventPayload::SessionCreated { .. }))
+}
+
+/// Whether the log holds anything at all, without reading it.
+///
+/// A directory is made before its first event is committed, so an empty or
+/// missing log names a session that was never started, and either is `false`.
+/// Every other failure to stat it is an error the caller has to report: a
+/// directory this process may not search answers `false` to a check that
+/// swallows the reason, which would hide the session from the listing and from
+/// the resume that promises to warn about what it passes over.
+fn has_committed_event(dir: &Path) -> Result<bool, StoreError> {
+    let path = dir.join(EVENTS_FILE);
+    match fs::metadata(&path) {
+        Ok(meta) => Ok(meta.len() > 0),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(StoreError::io(&path, error)),
+    }
+}
+
+/// The timestamp of the last committed event a log holds, read from its end.
+///
+/// The selection in [`SessionStore::latest_in`] needs this instead of the cached
+/// `updated_at`, and a listing may be looking at a log someone else is still
+/// appending to, so the file is read and never opened for writing.
+///
+/// Only the last [`TAIL_BYTES`] are read: the newest event is at the end, and
+/// the log grows without bound. The window can start in the middle of a record,
+/// and the final record can be a torn tail a crash left behind or one a listing
+/// is not allowed to truncate, so the lines are walked backwards and a line that
+/// does not parse is passed over rather than ending the search. `None` when the
+/// window holds no readable event, which is the caller's cue to fall back to the
+/// cache.
+fn last_activity(dir: &Path) -> Option<String> {
+    let path = dir.join(EVENTS_FILE);
+    let mut file = File::open(&path).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+
+    for line in bytes.split(|byte| *byte == b'\n').rev() {
+        let Ok(event) = serde_json::from_slice::<Event>(line) else {
+            continue;
+        };
+        if let Some(ts) = event.ts {
+            return Some(ts);
+        }
+    }
+    None
+}
+
+/// Create a directory and any missing parents, owner-only on Unix.
+///
+/// The mode applies only to directories this call creates, so one that exists
+/// already keeps whatever permissions it has.
+fn create_dir_private(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(path)
+}
+
+/// Open a file, creating it owner-only when it is new (Unix only).
+fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Replace a file's contents with `bytes`, owner-only when it is new.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    let mut file = open_private(path, &mut options)?;
+    file.write_all(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use servo_protocol::{CallId, ContentPart, MsgId};
+
+    use super::*;
+    use crate::events::DiscardEvents;
+
+    fn store() -> (tempfile::TempDir, SessionStore) {
+        let home = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(home.path());
+        (home, store)
+    }
+
+    fn new_session(cwd: &str) -> NewSession {
+        NewSession {
+            cwd: cwd.to_owned(),
+            model: "m".to_owned(),
+            provider: "p".to_owned(),
+            api: "chat-completions".to_owned(),
+            servo_version: "0.0.0".to_owned(),
+        }
+    }
+
+    fn created(id: &SessionId, cwd: &str) -> Event {
+        Event::committed(
+            1,
+            "2026-12-09T10:00:00.000Z",
+            EventPayload::SessionCreated {
+                schema_version: 1,
+                session_id: id.clone(),
+                parent_id: None,
+                cwd: cwd.to_owned(),
+                model: "m".to_owned(),
+                provider: "p".to_owned(),
+                api: "chat-completions".to_owned(),
+                executor: "none".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+                plugins: Vec::new(),
+                system_prompt_sha256: servo_protocol::Sha256Hex::new("abc"),
+                system_prompt_blob: BlobRef::new("sha256:abc"),
+            },
+        )
+    }
+
+    fn user(seq: u64, text: &str) -> Event {
+        Event::committed(
+            seq,
+            "2026-12-09T10:00:01.000Z",
+            EventPayload::UserMessage {
+                msg_id: MsgId::from(format!("msg_{seq}")),
+                content: vec![ContentPart::Text {
+                    text: text.to_owned(),
+                }],
+            },
+        )
+    }
+
+    fn append(dir: &Path, lines: &[u8]) {
+        let path = dir.join(EVENTS_FILE);
+        let mut file = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&path)
+            .expect("open log");
+        file.write_all(lines).expect("write log");
+    }
+
+    fn jsonl(events: &[Event]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for event in events {
+            out.extend_from_slice(serde_json::to_string(event).expect("encode").as_bytes());
+            out.push(b'\n');
+        }
+        out
+    }
+
+    #[test]
+    fn an_unstarted_session_is_neither_listed_nor_resumable() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+
+        // Nothing is published until the session commits `session.created`: a
+        // crash or a failed provider here must not leave an empty session that
+        // a flag-free resume would pick over the real latest one.
+        assert!(!dir.join(META_FILE).exists());
+        assert!(!dir.join(EVENTS_FILE).exists());
+        assert!(store.list(None).expect("list").entries.is_empty());
+        assert!(matches!(
+            store.latest_in("/work"),
+            Err(StoreError::NothingToResume(_))
+        ));
+
+        // Resume refuses it, and refuses it without writing anything.
+        drop(open);
+        match store.open(&id) {
+            Err(StoreError::NotInitialized(not_initialized)) => assert_eq!(not_initialized, id),
+            other => panic!("expected NotInitialized, got {other:?}"),
+        }
+        assert!(!dir.join(META_FILE).exists());
+        assert!(!dir.join(EVENTS_FILE).exists());
+    }
+
+    #[test]
+    fn a_created_session_is_readable_once_its_created_event_is_logged() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+
+        // The first committed event is what makes the session discoverable.
+        let listed = store.list(None).expect("list");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].id, id);
+        assert_eq!(store.latest_in("/work").expect("latest").0, id);
+
+        drop(events);
+        drop(open);
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.meta().cwd, "/work");
+        assert_eq!(reopened.meta().model, "m");
+        assert_eq!(reopened.events().len(), 1);
+        assert_eq!(reopened.dropped_bytes(), 0);
+    }
+
+    #[test]
+    fn a_missing_session_is_not_found() {
+        let (_home, store) = store();
+        match store.open(&SessionId::from("nope")) {
+            Err(StoreError::NotFound(id)) => assert_eq!(id.as_str(), "nope"),
+            other => panic!("expected NotFound, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_second_writer_is_told_who_has_the_session() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+
+        match store.open(&id) {
+            Err(StoreError::SessionLocked { pid, .. }) => {
+                assert_eq!(pid, Some(std::process::id()));
+            }
+            other => panic!("expected Locked, got {other:?}"),
+        }
+        // The sink still appends, so it holds the lock: releasing every other
+        // handle is not enough for a second process to open the log.
+        drop(open);
+        assert!(matches!(
+            store.open(&id),
+            Err(StoreError::SessionLocked { .. })
+        ));
+        // The lock is not sticky: closing the sink frees it.
+        drop(events);
+        store.open(&id).expect("open after release");
+    }
+
+    #[test]
+    fn an_id_that_is_not_a_plain_name_is_rejected() {
+        let (home, store) = store();
+        // A directory the store must not touch, reachable through `..`.
+        let outside = home.path().join("outside");
+        fs::create_dir_all(&outside).expect("outside dir");
+        fs::write(outside.join(EVENTS_FILE), b"precious\n").expect("outside log");
+
+        let absolute = outside.display().to_string();
+        for id in ["", ".", "..", "../outside", &absolute, "a/b"] {
+            match store.open(&SessionId::from(id)) {
+                Err(StoreError::InvalidId(rejected)) => assert_eq!(rejected.as_str(), id),
+                other => panic!("expected InvalidId for {id:?}, got {other:?}"),
+            }
+        }
+        // Rejected before the filesystem was touched.
+        assert_eq!(
+            fs::read(outside.join(EVENTS_FILE)).expect("outside log"),
+            b"precious\n"
+        );
+        assert!(!outside.join(META_FILE).exists());
+        assert!(!store.root().join("outside").exists());
+    }
+
+    #[test]
+    fn a_torn_final_line_is_dropped_and_counted() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work"), user(2, "hello")]);
+        let torn = br#"{"seq":3,"ts":"2026-12-09T10:00:02.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.events().len(), 2);
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+        drop(reopened);
+
+        // The torn bytes are gone from the file, not merely ignored.
+        let log = fs::read_to_string(dir.join(EVENTS_FILE)).expect("read log");
+        assert_eq!(log.len(), good.len());
+    }
+
+    #[test]
+    fn a_truncated_tail_is_recorded_in_the_session_directory() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+        assert!(!dir.join(DROPPED_FILE).exists());
+
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+        // The tail is truncated away, so the record keeps the cost and drops
+        // the identity: a second tear at the same offset has to count again.
+        let recorded = fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar");
+        assert_eq!(recorded, format!("{}\n", torn.len()));
+        drop(reopened);
+
+        // The warning outlives the process that made it: an open that drops
+        // nothing new still reports what the log has lost.
+        let again = Arc::new(store.open(&id).expect("open"));
+        assert_eq!(again.dropped_bytes(), torn.len() as u64);
+
+        // The count goes away once the resume that reports it is in the log.
+        let events = again.sink(Arc::new(DiscardEvents));
+        events
+            .write(Event::committed(
+                2,
+                "2026-12-09T10:00:02.000Z",
+                EventPayload::SessionResumed {
+                    recovered_events: 1,
+                    dropped_bytes: torn.len() as u64,
+                    servo_version: "0.0.0".to_owned(),
+                    system_prompt_sha256: servo_protocol::Sha256Hex::new("abc"),
+                    system_prompt_blob: BlobRef::new("sha256:abc"),
+                    model: None,
+                    provider: None,
+                },
+            ))
+            .expect("write");
+        assert!(!dir.join(DROPPED_FILE).exists());
+        drop(events);
+        drop(again);
+
+        let third = store.open(&id).expect("open");
+        assert_eq!(third.dropped_bytes(), 0);
+    }
+
+    #[test]
+    fn drops_from_two_opens_add_up_without_double_counting() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        append(&dir, &good);
+        let first = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, first);
+        let opened = store.open(&id).expect("open");
+        assert_eq!(opened.dropped_bytes(), first.len() as u64);
+        // A process that dies here leaves the first count behind.
+        drop(opened);
+
+        let second = br#"{"seq":3,"ts":"2026-12-09T10:00:02.000Z","type":"turn.st"#;
+        append(&dir, second);
+        let reopened = store.open(&id).expect("open");
+        let total = (first.len() + second.len()) as u64;
+        assert_eq!(reopened.dropped_bytes(), total);
+        assert_eq!(
+            fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar"),
+            format!("{total}\n")
+        );
+        drop(reopened);
+
+        // Reopening adds nothing, so it reports the same total rather than the
+        // sidecar plus what it dropped again.
+        let last = store.open(&id).expect("open");
+        assert_eq!(last.dropped_bytes(), total);
+    }
+
+    #[test]
+    fn a_truncated_tail_leaves_a_total_and_no_identity_behind() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+        // The truncated log still explains what it cost, but the record no
+        // longer names a tail: this one is gone from the file, and an identity
+        // left naming it would swallow the next tear of the same size.
+        let recorded = fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar");
+        assert_eq!(recorded, format!("{}\n", torn.len()));
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            good.len() as u64
+        );
+        drop(reopened);
+
+        // The tail is gone, so this scan drops nothing, yet it still reports
+        // what the truncation cost.
+        let again = store.open(&id).expect("open");
+        assert_eq!(again.dropped_bytes(), torn.len() as u64);
+    }
+
+    #[test]
+    fn a_scan_retried_after_its_record_does_not_count_the_same_tail_twice() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+
+        // What a scan writes before truncating, left behind by a process that
+        // died before it could truncate.
+        write_dropped(
+            &dir,
+            DroppedRecord {
+                tail_at: Some(good.len() as u64),
+                tail_len: torn.len() as u64,
+                total: torn.len() as u64,
+            },
+        )
+        .expect("record the tail");
+
+        // The tail is still there, but the record already accounts for it.
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+        // The retry still finishes the truncation the first scan never reached.
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            good.len() as u64
+        );
+        drop(reopened);
+
+        let again = store.open(&id).expect("open");
+        assert_eq!(again.dropped_bytes(), torn.len() as u64);
+        // The retried scan truncated the tail it recognised, so the record it
+        // leaves no longer names it either.
+        assert_eq!(
+            fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar"),
+            format!("{}\n", torn.len())
+        );
+    }
+
+    #[test]
+    fn a_second_tear_of_the_same_length_at_the_same_offset_still_counts() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        // Two different torn writes that are the same 26 bytes long: after the
+        // first is truncated, the second lands at the same offset with the same
+        // length, which is exactly the shape a record still naming the first
+        // would mistake for it.
+        let first = br#"{"seq":2,"torn":"aaaaaaaaa"#;
+        let second = br#"{"seq":3,"torn":"bbbbbbbbb"#;
+        assert_eq!(first.len(), 26);
+        assert_eq!(second.len(), 26);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        append(&dir, &good);
+        append(&dir, first);
+        let opened = store.open(&id).expect("open");
+        assert_eq!(opened.dropped_bytes(), 26);
+        drop(opened);
+
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            good.len() as u64
+        );
+        append(&dir, second);
+        let reopened = store.open(&id).expect("open");
+        // Two separate 26-byte losses, not one counted twice.
+        assert_eq!(reopened.dropped_bytes(), 52);
+        assert_eq!(
+            fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar"),
+            "52\n"
+        );
+    }
+
+    #[test]
+    fn a_stale_tail_identity_does_not_hide_the_tear_it_would_name() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        append(&dir, &good);
+        // What an earlier build, or a scan that died after truncating, can
+        // leave: a record naming a tail the log no longer holds.
+        write_dropped(
+            &dir,
+            DroppedRecord {
+                tail_at: Some(good.len() as u64),
+                tail_len: 26,
+                total: 26,
+            },
+        )
+        .expect("stale record");
+
+        // Nothing was dropped here, but the identity names a tail that is not
+        // there, so it is cleared while the total stays.
+        let opened = store.open(&id).expect("open");
+        assert_eq!(opened.dropped_bytes(), 26);
+        assert_eq!(
+            fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar"),
+            "26\n"
+        );
+        drop(opened);
+
+        // A genuinely new tear of that length at that offset now counts.
+        append(&dir, br#"{"seq":2,"torn":"aaaaaaaaa"#);
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), 52);
+    }
+
+    #[test]
+    fn a_legacy_dropped_record_counts_its_own_total_and_the_tail_it_finds() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+        // A record from before the tail was named: it knows how much was lost
+        // but not which tail it counted, so this scan's tail is new to it.
+        fs::write(dir.join(DROPPED_FILE), "7\n").expect("legacy record");
+
+        let total = 7 + torn.len() as u64;
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), total);
+        // Its total is carried forward; the tail it just truncated is not named
+        // any more, for the same reason a record this build writes is not.
+        let recorded = fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar");
+        assert_eq!(recorded, format!("{total}\n"));
+    }
+
+    #[test]
+    fn a_corrupt_dropped_record_reads_as_nothing_dropped() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        append(&dir, &jsonl(&[created(&id, "/work")]));
+        fs::write(dir.join(DROPPED_FILE), "not a count\n").expect("corrupt record");
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), 0);
+        drop(reopened);
+
+        // The lost count costs the old total, not the tail this scan can still
+        // measure for itself.
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, torn);
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+    }
+
+    #[test]
+    fn an_parsable_prefix_at_eof_is_dropped_too() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        // A whole event with no newline: the write that finished early.
+        let line = jsonl(&[created(&id, "/work")]);
+        let trimmed = line.len() - 1;
+        append(&dir, &line);
+        append(&dir, &line[..trimmed]);
+
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.events().len(), 1);
+        assert_eq!(reopened.dropped_bytes(), trimmed as u64);
+    }
+
+    #[test]
+    fn a_log_cut_at_any_byte_keeps_only_the_whole_events_before_it() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let events = [created(&id, "/work"), user(2, "hello"), user(3, "again")];
+        let log = jsonl(&events);
+        // Where each event's line ends, so a byte offset maps to a count.
+        let mut ends = Vec::new();
+        let mut at = 0;
+        for event in &events {
+            at += serde_json::to_string(event).expect("encode").len() + 1;
+            ends.push(at);
+        }
+
+        // Every cut a crash could leave behind, not a sample of them.
+        for cut in 0..=log.len() {
+            let path = dir.join(EVENTS_FILE);
+            fs::write(&path, &log[..cut]).expect("write the cut log");
+
+            let (read, dropped) = truncate(&dir, read_log(&dir).expect("read")).expect("scan");
+            let whole = ends.iter().filter(|end| **end <= cut).count();
+            let kept = if whole == 0 { 0 } else { ends[whole - 1] };
+            assert_eq!(read.len(), whole, "cut at {cut}");
+            assert_eq!(dropped as usize, cut - kept, "cut at {cut}");
+            // The torn tail is gone from the file, so the next reader agrees.
+            let len = fs::metadata(&path).expect("stat the log").len() as usize;
+            assert_eq!(len, kept, "cut at {cut}");
+        }
+    }
+
+    #[test]
+    fn a_listing_leaves_a_torn_log_alone() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        // A session whose log ends mid-line, which is what a listing sees when
+        // a process died before its first index write. It holds no lock, so the
+        // writer may still be there; dropping the tail is the lock holder's job.
+        let torn = jsonl(&[created(&id, "/work"), user(2, "hello")]);
+        let cut = torn.len() - 5;
+        append(&dir, &torn[..cut]);
+
+        let listed = store.list(None).expect("list");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].cwd, "/work");
+        assert!(listed.skipped.is_empty());
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            cut as u64
+        );
+        // A listing writes nothing, not even the entry it reconstructed.
+        assert!(!dir.join(META_FILE).exists());
+
+        // Opening it does repair it, and says what the repair cost: the whole
+        // unparsable line, not just the bytes the crash swallowed.
+        let second = serde_json::to_string(&user(2, "hello"))
+            .expect("encode")
+            .len()
+            + 1;
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.events().len(), 1);
+        assert_eq!(reopened.dropped_bytes(), (second - 5) as u64);
+    }
+
+    #[test]
+    fn a_listing_skips_a_session_it_cannot_read() {
+        let (_home, store) = store();
+
+        let good = store.create(new_session("/work")).expect("create");
+        let good_id = good.meta().id.clone();
+        let good_dir = good.dir().to_path_buf();
+        drop(good);
+        append(
+            &good_dir,
+            &jsonl(&[created(&good_id, "/work"), user(2, "the readable one")]),
+        );
+
+        let broken = store.create(new_session("/work")).expect("create");
+        let broken_id = broken.meta().id.clone();
+        let broken_dir = broken.dir().to_path_buf();
+        drop(broken);
+        // A complete line no reader understands, with no cache to read instead:
+        // the one shape a listing has to read and cannot.
+        append(&broken_dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
+
+        let listed = store.list(None).expect("list");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].id, good_id);
+        assert_eq!(listed.skipped.len(), 1);
+        assert_eq!(listed.skipped[0].id, broken_id);
+        assert!(matches!(
+            listed.skipped[0].error,
+            StoreError::Corrupt { .. }
+        ));
+        assert!(
+            listed.skipped[0].to_string().contains(broken_id.as_str()),
+            "{}",
+            listed.skipped[0]
+        );
+
+        // The newest session `--resume` can actually continue is what it gets,
+        // together with the one it had to pass over: the pair is what lets the
+        // caller warn that the newest session may have been bypassed.
+        let (latest, bypassed) = store.latest_in("/work").expect("latest");
+        assert_eq!(latest, good_id);
+        assert_eq!(bypassed.len(), 1);
+        assert_eq!(bypassed[0].id, broken_id);
+        assert!(matches!(bypassed[0].error, StoreError::Corrupt { .. }));
+
+        // Opening the broken one is still a hard error, not a silent skip.
+        assert!(matches!(
+            store.open(&broken_id),
+            Err(StoreError::Corrupt { .. })
+        ));
+    }
+
+    #[test]
+    fn resuming_refuses_to_hide_a_session_it_cannot_read() {
+        let (_home, store) = store();
+        let broken = store.create(new_session("/work")).expect("create");
+        let dir = broken.dir().to_path_buf();
+        drop(broken);
+        append(&dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
+
+        // Nothing readable is here, and the one candidate is the broken one:
+        // say so rather than "nothing to resume".
+        match store.latest_in("/work") {
+            Err(StoreError::Corrupt { .. }) => {}
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_session_with_no_log_is_not_reported_as_skipped() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        // No log at all: a directory made before its first event.
+        let listed = store.list(None).expect("list");
+        assert!(listed.entries.is_empty());
+        assert!(listed.skipped.is_empty(), "{:?}", listed.skipped);
+
+        // An empty one is the same session: a crash before the first byte is
+        // nothing that started, and not something to warn about either.
+        append(&dir, b"");
+        let listed = store.list(None).expect("list");
+        assert!(listed.entries.is_empty());
+        assert!(listed.skipped.is_empty(), "{:?}", listed.skipped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_whose_log_cannot_be_stated_is_reported_rather_than_hidden() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (_home, store) = store();
+
+        let readable = Arc::new(store.create(new_session("/work")).expect("create"));
+        let readable_id = readable.meta().id.clone();
+        let events = readable.sink(Arc::new(DiscardEvents));
+        events.write(created(&readable_id, "/work")).expect("write");
+        drop(events);
+        drop(readable);
+
+        let hidden = Arc::new(store.create(new_session("/work")).expect("create"));
+        let hidden_id = hidden.meta().id.clone();
+        let hidden_dir = hidden.dir().to_path_buf();
+        let hidden_log = hidden_dir.join(EVENTS_FILE);
+        let events = hidden.sink(Arc::new(DiscardEvents));
+        events.write(created(&hidden_id, "/work")).expect("write");
+        drop(events);
+        drop(hidden);
+
+        // Without search permission on the directory, the log cannot be stat'ed
+        // at all: not missing, not empty, so the session is owed a diagnostic.
+        fs::set_permissions(&hidden_dir, fs::Permissions::from_mode(0o000))
+            .expect("remove search permission");
+        if fs::metadata(&hidden_log).is_ok() {
+            // A process that ignores the mode (root) cannot stage this.
+            fs::set_permissions(&hidden_dir, fs::Permissions::from_mode(0o700)).expect("restore");
+            return;
+        }
+
+        let listed = store.list(None).expect("list");
+        let latest = store.latest_in("/work");
+        // Restore before the temp directory drops: it cannot remove a directory
+        // it may not search.
+        fs::set_permissions(&hidden_dir, fs::Permissions::from_mode(0o700)).expect("restore");
+
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].id, readable_id);
+        assert_eq!(listed.skipped.len(), 1);
+        assert_eq!(listed.skipped[0].id, hidden_id);
+        match &listed.skipped[0].error {
+            StoreError::Io { path, source } => {
+                assert_eq!(path, &hidden_log);
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("expected an io failure, got {other:?}"),
+        }
+        // The warning names the session and the file that stopped it.
+        let line = listed.skipped[0].to_string();
+        assert!(line.contains(hidden_id.as_str()), "{line}");
+        assert!(line.contains(&hidden_log.display().to_string()), "{line}");
+
+        // And a resume of the readable one has to say it passed this over.
+        let (latest, bypassed) = latest.expect("a resume still has a session");
+        assert_eq!(latest, readable_id);
+        assert_eq!(bypassed.len(), 1);
+        assert_eq!(bypassed[0].id, hidden_id);
+    }
+
+    #[test]
+    fn a_lost_index_is_rebuilt_from_the_log() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        append(
+            &dir,
+            &jsonl(&[created(&id, "/work"), user(2, "first line\nsecond")]),
+        );
+        assert!(!dir.join(META_FILE).exists(), "no index was ever written");
+
+        let reopened = store.open(&id).expect("open");
+        let meta = reopened.meta();
+        assert_eq!(meta.cwd, "/work");
+        assert_eq!(meta.model, "m");
+        assert_eq!(meta.title.as_deref(), Some("first line"));
+        assert_eq!(meta.created_at, "2026-12-09T10:00:00.000Z");
+        assert_eq!(meta.updated_at, "2026-12-09T10:00:01.000Z");
+        drop(reopened);
+
+        // Rebuilding writes the index back, so the next read does not have to.
+        assert!(dir.join(META_FILE).is_file());
+    }
+
+    #[test]
+    fn a_title_is_the_first_line_trimmed_and_shortened() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let long = format!("  {}  \nmore", "x".repeat(80));
+        append(&dir, &jsonl(&[created(&id, "/work"), user(2, &long)]));
+
+        let meta = store.open(&id).expect("open").meta();
+        let title = meta.title.expect("title");
+        assert_eq!(title.chars().count(), TITLE_CHARS);
+        assert!(title.starts_with('x'));
+        assert!(title.ends_with('…'), "{title}");
+    }
+
+    #[test]
+    fn listing_puts_recent_activity_first_and_filters_by_directory() {
+        let (_home, store) = store();
+        let here = store.create(new_session("/here")).expect("create");
+        let here_id = here.meta().id.clone();
+        let dir = here.dir().to_path_buf();
+
+        // A second session with a cached entry that is newer than its log, and
+        // a first one whose entry only exists in its log: the listing sorts by
+        // what each one says, without reading a log whose index is there.
+        let there = store.create(new_session("/there")).expect("create");
+        let there_id = there.meta().id.clone();
+        append(there.dir(), &jsonl(&[created(&there_id, "/there")]));
+        there
+            .update_meta(|meta| meta.updated_at = "2026-12-09T12:00:00.000Z".to_owned())
+            .expect("update");
+        drop(there);
+        drop(here);
+
+        append(
+            &dir,
+            &jsonl(&[created(&here_id, "/here"), user(2, "later")]),
+        );
+        // The log's timestamp is what a rebuilt index uses.
+        assert!(!dir.join(META_FILE).exists());
+
+        let all = store.list(None).expect("list").entries;
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].cwd, "/there");
+
+        let only_here = store.list(Some("/here")).expect("list").entries;
+        assert_eq!(only_here.len(), 1);
+        assert_eq!(only_here[0].id, here_id);
+        assert_eq!(only_here[0].title.as_deref(), Some("later"));
+        assert_eq!(store.latest_in("/here").expect("latest").0, here_id);
+    }
+
+    #[test]
+    fn a_resume_dates_a_session_by_its_log_not_by_a_stale_index() {
+        let (_home, store) = store();
+
+        // The session that was used last, and the index write that would have
+        // said so never landed: its cache still names an hour earlier.
+        let used_last = Arc::new(store.create(new_session("/work")).expect("create"));
+        let used_last_id = used_last.meta().id.clone();
+        let used_last_dir = used_last.dir().to_path_buf();
+        let events = used_last.sink(Arc::new(DiscardEvents));
+        events
+            .write(created(&used_last_id, "/work"))
+            .expect("write");
+        events
+            .write(user(2, "the one that moved on"))
+            .expect("write");
+        drop(events);
+        used_last
+            .update_meta(|meta| meta.updated_at = "2026-12-09T09:00:00.000Z".to_owned())
+            .expect("stale index");
+        drop(used_last);
+
+        // A session the cache says is newer, whose log stops an event earlier.
+        let listed_first = Arc::new(store.create(new_session("/work")).expect("create"));
+        let listed_first_id = listed_first.meta().id.clone();
+        let events = listed_first.sink(Arc::new(DiscardEvents));
+        events
+            .write(created(&listed_first_id, "/work"))
+            .expect("write");
+        drop(events);
+        drop(listed_first);
+
+        // The cache puts the wrong one first...
+        let listed = store.list(Some("/work")).expect("list");
+        assert_eq!(listed.entries[0].id, listed_first_id);
+
+        // ...and the log is what a resume must continue.
+        let (latest, skipped) = store.latest_in("/work").expect("latest");
+        assert_eq!(latest, used_last_id);
+        assert!(skipped.is_empty());
+        // Choosing wrote nothing: the stale entry is still there for the next
+        // scan to repair, with its lock, instead of being rewritten here.
+        assert_eq!(
+            read_meta(&used_last_dir).expect("index").updated_at,
+            "2026-12-09T09:00:00.000Z"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_session_whose_log_cannot_be_read_still_lets_a_resume_choose() {
+        let (_home, store) = store();
+
+        let readable = Arc::new(store.create(new_session("/work")).expect("create"));
+        let readable_id = readable.meta().id.clone();
+        let events = readable.sink(Arc::new(DiscardEvents));
+        events.write(created(&readable_id, "/work")).expect("write");
+        drop(events);
+        drop(readable);
+
+        // Something that is not a log where the log should be: opening it fails
+        // for every process, so this session's time has to come from its index.
+        let unreadable = store.create(new_session("/work")).expect("create");
+        let unreadable_id = unreadable.meta().id.clone();
+        let dir = unreadable.dir().to_path_buf();
+        unreadable
+            .update_meta(|meta| meta.updated_at = "2026-12-09T11:00:00.000Z".to_owned())
+            .expect("index");
+        drop(unreadable);
+        fs::create_dir(dir.join(EVENTS_FILE)).expect("a directory in the log's place");
+        assert!(has_committed_event(&dir).expect("stat the log"));
+
+        let (latest, skipped) = store.latest_in("/work").expect("latest");
+        assert_eq!(latest, unreadable_id);
+        assert!(skipped.is_empty(), "{skipped:?}");
+    }
+
+    #[test]
+    fn a_directory_that_was_never_used_has_no_session_to_resume() {
+        let (_home, store) = store();
+        match store.latest_in("/nowhere") {
+            Err(StoreError::NothingToResume(cwd)) => assert_eq!(cwd, "/nowhere"),
+            other => panic!("expected NothingToResume, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_log_is_what_the_sink_writes() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        events.write(user(2, "hello")).expect("write");
+
+        // The index follows the log as it is written, without reopening: the
+        // created event publishes it, and the message adds a title.
+        let meta = open.meta();
+        assert_eq!(meta.title.as_deref(), Some("hello"));
+        assert_eq!(meta.updated_at, "2026-12-09T10:00:01.000Z");
+        assert!(open.dir().join(META_FILE).is_file());
+
+        drop(events);
+        drop(open);
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.events().len(), 2);
+        assert_eq!(reopened.meta().title.as_deref(), Some("hello"));
+    }
+
+    #[test]
+    fn open_replaces_a_stale_index_with_what_the_log_says() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        drop(open);
+
+        // What a crash, an ignored cache write, or a half-finished resume can
+        // leave behind: a valid index naming the wrong model and title.
+        let mut stale = read_meta(&dir).expect("read index");
+        stale.model = "wrong-model".to_owned();
+        stale.provider = "wrong-provider".to_owned();
+        stale.title = Some("wrong title".to_owned());
+        stale.status = SessionStatus::Active;
+        write_meta(&dir, &stale).expect("write stale index");
+
+        let reopened = store.open(&id).expect("open");
+        let meta = reopened.meta();
+        assert_eq!(meta.model, "m");
+        assert_eq!(meta.provider, "p");
+        assert_eq!(meta.title, None);
+        assert_eq!(meta.status, SessionStatus::Idle);
+        drop(reopened);
+
+        // The repaired entry is on disk, so the next listing reads the truth.
+        assert_eq!(read_meta(&dir).expect("read index"), meta);
+    }
+
+    #[test]
+    fn a_rebuilt_cache_keeps_an_unfinished_turn_active() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        events
+            .write(Event::committed(
+                2,
+                "2026-12-09T10:00:01.000Z",
+                EventPayload::TurnStarted {
+                    turn_id: servo_protocol::TurnId::from("turn_1"),
+                },
+            ))
+            .expect("write");
+        // What the incremental path decided about this log.
+        let incremental = open.meta().status;
+        assert_eq!(incremental, SessionStatus::Active);
+        drop(events);
+        drop(open);
+
+        // The cache a crash lost, rebuilt from the same log: the turn the
+        // process died in is still in flight, not a session sitting idle.
+        fs::remove_file(dir.join(META_FILE)).expect("drop the cache");
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.meta().status, SessionStatus::Active);
+        assert_eq!(reopened.meta().status, incremental);
+        drop(reopened);
+
+        // A listing rebuilds it the same way.
+        fs::remove_file(dir.join(META_FILE)).expect("drop the cache");
+        let listed = store.list(None).expect("list");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(listed.entries[0].status, SessionStatus::Active);
+    }
+
+    #[test]
+    fn a_resume_override_reaches_the_index() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        events
+            .write(Event::committed(
+                2,
+                "2026-12-09T10:00:01.000Z",
+                EventPayload::SessionResumed {
+                    recovered_events: 1,
+                    dropped_bytes: 0,
+                    servo_version: "0.1.0".to_owned(),
+                    system_prompt_sha256: servo_protocol::Sha256Hex::new("abc"),
+                    system_prompt_blob: BlobRef::new("sha256:abc"),
+                    model: Some("b/model".to_owned()),
+                    provider: Some("b".to_owned()),
+                },
+            ))
+            .expect("write");
+
+        // `-m b/model` on a resume has to stick, or the next flag-free resume
+        // reads the model the log says was replaced.
+        let meta = open.meta();
+        assert_eq!(meta.model, "b/model");
+        assert_eq!(meta.provider, "b");
+        assert_eq!(meta.servo_version, "0.1.0");
+        drop(events);
+        drop(open);
+
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.meta().model, "b/model");
+        assert_eq!(reopened.meta().provider, "b");
+        assert_eq!(reopened.meta().servo_version, "0.1.0");
+    }
+
+    #[test]
+    fn a_complete_unparsable_record_is_corruption_not_a_torn_tail() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        // A complete line no reader understands, with valid history after it.
+        let before = jsonl(&[created(&id, "/work")]);
+        let corrupt = b"{\"seq\":2,\"type\":\"not.an.event\"}\n";
+        let after = jsonl(&[user(3, "hello")]);
+        let mut log = before.clone();
+        log.extend_from_slice(corrupt);
+        log.extend_from_slice(&after);
+        append(&dir, &log);
+
+        match store.open(&id) {
+            Err(StoreError::Corrupt { path, .. }) => {
+                assert_eq!(path, dir.join(EVENTS_FILE));
+            }
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+        // Nothing was truncated: the events behind the bad line are still there.
+        assert_eq!(fs::read(dir.join(EVENTS_FILE)).expect("read log"), log);
+        // A listing does not delete it either, and it names the one session it
+        // could not read instead of failing outright.
+        let listed = store.list(None).expect("list");
+        assert!(listed.entries.is_empty());
+        assert_eq!(listed.skipped.len(), 1);
+        assert!(
+            matches!(listed.skipped[0].error, StoreError::Corrupt { .. }),
+            "{:?}",
+            listed.skipped[0]
+        );
+        assert_eq!(fs::read(dir.join(EVENTS_FILE)).expect("read log"), log);
+    }
+
+    #[test]
+    fn a_session_is_locked_and_described_before_its_log_is_read() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        drop(open);
+
+        // A complete line no reader understands, which `open` refuses outright.
+        append(&dir, b"{\"seq\":2,\"type\":\"not.an.event\"}\n");
+        assert!(matches!(store.open(&id), Err(StoreError::Corrupt { .. })));
+
+        // The lock and the index still come back, so the caller has a directory
+        // to reconcile `run/` in before it has to report the unreadable log.
+        let locked = store
+            .open_locked(&id)
+            .expect("an index is enough to describe a session");
+        assert_eq!(locked.dir(), dir.as_path());
+        assert_eq!(locked.meta().cwd, "/work");
+        assert!(locked.events().is_empty(), "the log has not been read yet");
+
+        // And the scan is where the corruption surfaces, after that work is done.
+        assert!(matches!(locked.scan(), Err(StoreError::Corrupt { .. })));
+    }
+
+    #[test]
+    fn the_outcomes_a_resume_reached_stay_until_they_are_recorded() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        assert!(open.pending_reaped().expect("no outcomes").is_empty());
+
+        let reaped = vec![
+            (Reaped::Stopped { pid: 4242 }, Some("99-0.guard".to_owned())),
+            (
+                Reaped::Unverified {
+                    pid: 4243,
+                    reason: "ps could not be read".to_owned(),
+                },
+                Some("99-1.guard".to_owned()),
+            ),
+            (Reaped::Gone, None),
+        ];
+        open.remember_reaped(&reaped).expect("remember");
+        // Reading is not what clears them, and a second process reads the same
+        // list: the records the executor settled are gone from `run/` for good.
+        assert_eq!(open.pending_reaped().expect("the outcomes"), reaped);
+        assert_eq!(open.pending_reaped().expect("the outcomes"), reaped);
+
+        open.forget_reaped();
+        assert!(open.pending_reaped().expect("no outcomes").is_empty());
+    }
+
+    /// A sidecar this build writes keeps the record beside the verdict, and a
+    /// sidecar an earlier build wrote — a bare verdict with no record — still
+    /// parses: it lives between a kill and the resume that applies it, so one
+    /// left by an older binary must not fail the resume.
+    #[test]
+    fn an_outcome_file_from_before_records_were_named_still_reads() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let path = open.dir().join(REAPED_FILE);
+        fs::write(
+            &path,
+            br#"[{"stopped":{"pid":4242}}, "gone", {"unverified":{"pid":4243,"reason":"ps could not be read"}}]"#,
+        )
+        .expect("write the older shape");
+
+        assert_eq!(
+            open.pending_reaped().expect("the old outcomes"),
+            [
+                (Reaped::Stopped { pid: 4242 }, None),
+                (Reaped::Gone, None),
+                (
+                    Reaped::Unverified {
+                        pid: 4243,
+                        reason: "ps could not be read".to_owned(),
+                    },
+                    None,
+                ),
+            ]
+        );
+    }
+
+    /// The name is written only when there is one, so a verdict whose record this
+    /// build could not name reads back exactly as an older file does.
+    #[test]
+    fn a_stored_outcome_keeps_the_record_that_settled_it() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let reaped = vec![
+            (Reaped::Stopped { pid: 4242 }, Some("99-0.guard".to_owned())),
+            (Reaped::Gone, None),
+        ];
+        open.remember_reaped(&reaped).expect("remember");
+        assert_eq!(open.pending_reaped().expect("the outcomes"), reaped);
+
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(open.dir().join(REAPED_FILE)).expect("the sidecar"))
+                .expect("the sidecar is json");
+        assert_eq!(stored[0]["record"], "99-0.guard");
+        assert!(
+            stored[1].get("record").is_none(),
+            "an unknown record is left out rather than written as null: {stored}"
+        );
+    }
+
+    #[test]
+    fn an_outcome_file_a_crash_tore_is_reported_rather_than_read_as_nothing() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let path = open.dir().join(REAPED_FILE);
+        fs::write(&path, b"[{\"stopped\":").expect("write");
+
+        // The file may hold a verdict about a group that is still running. Reading
+        // it as nothing would let the caller overwrite what it cannot interpret,
+        // so the failure is what comes back and the file is left alone.
+        match open.pending_reaped() {
+            Err(StoreError::Corrupt { path: reported, .. }) => assert_eq!(reported, path),
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+        assert_eq!(fs::read(&path).expect("read"), b"[{\"stopped\":");
+    }
+
+    #[test]
+    fn an_outcome_file_that_cannot_be_read_at_all_is_also_reported() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let path = open.dir().join(REAPED_FILE);
+        // A directory where the file should be: the read fails for a reason other
+        // than absence, which is not the same thing as no outcomes.
+        fs::create_dir(&path).expect("a directory in the file's place");
+
+        match open.pending_reaped() {
+            Err(StoreError::Io { path: reported, .. }) => assert_eq!(reported, path),
+            other => panic!("expected an io failure, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_outcome_file_is_private_and_written_in_one_step() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        open.remember_reaped(&[(Reaped::Stopped { pid: 1 }, None)])
+            .expect("remember");
+
+        let path = open.dir().join(REAPED_FILE);
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "outcome file");
+        assert!(
+            !open.dir().join(format!("{REAPED_FILE}.tmp")).exists(),
+            "the temporary file is renamed, not left behind"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fresh_session_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let blob = open.write_blob(b"the prompt").expect("write blob");
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        drop(open);
+
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700, "session directory");
+        assert_eq!(mode(&dir.join(BLOBS_DIR)), 0o700, "blobs");
+        assert_eq!(mode(&dir.join(OUTPUTS_DIR)), 0o700, "outputs");
+        assert_eq!(mode(&dir.join(RUN_DIR)), 0o700, "run");
+        assert_eq!(mode(&dir.join(META_FILE)), 0o600, "index");
+        assert_eq!(mode(&dir.join(EVENTS_FILE)), 0o600, "log");
+        assert_eq!(mode(&dir.join(LOCK_FILE)), 0o600, "lock");
+        assert_eq!(
+            mode(
+                &dir.join(BLOBS_DIR)
+                    .join(blob.as_str().trim_start_matches("sha256:"))
+            ),
+            0o600,
+            "blob"
+        );
+    }
+
+    #[test]
+    fn a_transient_event_stays_out_of_the_log() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let events = open.sink(Arc::new(DiscardEvents));
+        events
+            .write(Event::transient(EventPayload::ToolStarted {
+                call_id: CallId::from("call_1"),
+                description: "list".to_owned(),
+                command: "ls".to_owned(),
+                timeout_s: 30,
+                shell: None,
+            }))
+            .expect("write");
+
+        let log = fs::read_to_string(open.dir().join(EVENTS_FILE)).unwrap_or_default();
+        assert!(log.is_empty(), "{log}");
+    }
+
+    #[test]
+    fn writing_the_same_blob_twice_keeps_one_copy() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let first = open.write_blob(b"the prompt").expect("write");
+        let second = open.write_blob(b"the prompt").expect("write");
+
+        assert_eq!(first, second);
+        assert_eq!(open.read_blob(&first).expect("read"), b"the prompt");
+        let count = fs::read_dir(open.dir().join(BLOBS_DIR))
+            .expect("read blobs")
+            .count();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn the_index_moves_status_with_the_turn() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let events = open.sink(Arc::new(DiscardEvents));
+
+        events
+            .write(Event::committed(
+                2,
+                "2026-12-09T10:00:01.000Z",
+                EventPayload::TurnStarted {
+                    turn_id: servo_protocol::TurnId::from("turn_1"),
+                },
+            ))
+            .expect("write");
+        assert_eq!(open.meta().status, SessionStatus::Active);
+
+        events
+            .write(Event::committed(
+                3,
+                "2026-12-09T10:00:02.000Z",
+                EventPayload::TurnFinished {
+                    turn_id: servo_protocol::TurnId::from("turn_1"),
+                    reason: TurnReason::Interrupted,
+                    stopped_by: None,
+                },
+            ))
+            .expect("write");
+        assert_eq!(open.meta().status, SessionStatus::Interrupted);
+    }
+}

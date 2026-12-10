@@ -32,6 +32,12 @@ actions:
     stdin: "the task\n"           # written, then stdin is closed
     wait_ms: 10000                # killed, failing the scenario, after this
     env: { KEY: value }           # layered over the harness's environment
+    write:                        # files to write before the process starts,
+      .servo.json: "{ not json"   # relative to the shared scratch directory
+    replace:                      # or to rewrite, for the state a crash leaves:
+      .servo/sessions/{session}/meta.json:   # `{session}` is the one session,
+        from: scenario-two                    # so a scenario can reach inside it
+        to: scenario-one                      # `from` must be there, or it fails
     signals:
       - after: request            # `request` (a reply has been sent for) or
         after_ms: 100             # `start` (spawn); the countdown starts there
@@ -40,6 +46,9 @@ actions:
 # expect: assertions once every process has exited.
 expect:
   requests: 1                     # total requests the endpoint received
+  quiet: beats.txt                # a file that must stop growing once every
+                                  # process has exited, so nothing it wrote to
+                                  # is still running
   processes:                      # one per action, in order
     - exit: 0                     # a signal death is reported as 128 + signal
       stdout_contains: ["the answer"]

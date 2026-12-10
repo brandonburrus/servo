@@ -1,0 +1,34 @@
+# A session is killed with SIGKILL while its command is still running, and the
+# next run's task is empty. The task is read only after what the killed process
+# left running is settled, so a task that fails must not end the run with the
+# command still writing to the workspace.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo tick >> beats.txt; sleep 0.1; done"
+          description: "Keep the workspace busy"
+actions:
+  - run: ["run", "--events", "jsonl", "keep busy"]
+    wait_ms: 15000
+    signals:
+      - after: request
+        after_ms: 300
+        signal: kill
+  # The task arrives on stdin and is empty, so the run ends at the task and never
+  # reaches the model, the prompt, or the logs.
+  - run: ["run", "--resume", "-"]
+    stdin: ""
+    wait_ms: 15000
+expect:
+  requests: 1
+  processes:
+    - exit: 137
+      stdout_contains:
+        - tool.started
+    - exit: 2
+      stderr_contains:
+        - the task is empty
+  # The loop appends to this file. A file that keeps growing after both processes
+  # exited is the killed process's command, which nothing stopped.
+  quiet: beats.txt

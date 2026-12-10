@@ -35,3 +35,33 @@ fn a_status_failure_names_the_url_and_the_config_key() {
 fn a_tool_call_reads_as_a_description_a_command_and_its_output() {
     common::run("tool-progress");
 }
+
+#[test]
+fn a_session_killed_mid_command_resumes_where_it_stopped() {
+    common::run("resume");
+}
+
+#[test]
+fn a_resume_whose_config_is_broken_still_stops_the_killed_command() {
+    common::run("resume-bad-config");
+}
+
+#[test]
+fn a_resume_whose_task_is_empty_still_stops_the_killed_command() {
+    common::run("resume-empty-task");
+}
+
+#[test]
+fn a_resume_whose_log_is_corrupt_still_stops_the_killed_command() {
+    common::run("resume-corrupt-log");
+}
+
+#[test]
+fn a_resume_serves_the_model_its_log_recorded_not_a_stale_index() {
+    common::run("resume-stale-index");
+}
+
+#[test]
+fn a_stored_session_shows_up_in_the_listing() {
+    common::run("session-ls");
+}

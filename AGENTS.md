@@ -81,6 +81,8 @@ means `~/.cargo/bin` is not first on `PATH` (see README).
   `jobs`, `evals`, `spec`, `sandbox`, `deps`. One logical change per commit; put
   the why in the body and reference the ADR (`Refs: ADR-0004`) when a commit
   implements a decision. Breaking changes use `!` and a `BREAKING CHANGE:` footer.
+- PR titles follow the same `type(scope)!: summary` form, so the merge commit
+  reads like the change it lands.
 
 ## Testing
 

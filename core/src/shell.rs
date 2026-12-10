@@ -12,13 +12,15 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
-use std::path::PathBuf;
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Signal, SpawnSpec, Stdin};
+use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
 use servo_protocol::resolve_dir;
-use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{BashConfig, Config};
@@ -51,6 +53,17 @@ pub struct ShellSettings {
     pub inline_output_bytes: usize,
     /// Output lines returned inline before truncation.
     pub inline_output_lines: usize,
+    /// Where the full output of a truncated or binary result is saved.
+    ///
+    /// `None` means nothing is saved, so a result can only name what it left
+    /// out. A session sets this to its own `outputs/` directory.
+    pub outputs_dir: Option<PathBuf>,
+    /// Where a running command's process group is recorded, so a servo killed
+    /// mid-command can be reconciled on the next resume.
+    ///
+    /// `None` means nothing is recorded, and a command that outlives this process
+    /// is never accounted for. A session sets this to its own `run/` directory.
+    pub guard_dir: Option<PathBuf>,
     /// Variables removed from every command's environment.
     pub strip: Vec<String>,
     /// Variables added on top of the caller's environment.
@@ -70,6 +83,8 @@ impl ShellSettings {
             max_timeout_s: bash.max_timeout_s,
             inline_output_bytes: bash.inline_output_bytes,
             inline_output_lines: bash.inline_output_lines,
+            outputs_dir: None,
+            guard_dir: None,
             strip: bash.env_strip,
             extra_env: Vec::new(),
             grace: DEFAULT_GRACE,
@@ -94,6 +109,9 @@ impl ShellSettings {
 /// One `bash` call, as the model wrote it and as the loop has defaulted it.
 #[derive(Clone, Copy, Debug)]
 pub struct ShellCall<'a> {
+    /// The call's id. It names the file the full output is saved to, and
+    /// nothing else.
+    pub call_id: &'a str,
     /// The command text, handed to `bash -c`.
     pub command: &'a str,
     /// Where to run it. `None` is the workspace root.
@@ -122,10 +140,22 @@ pub struct Outcome {
     pub duration: Duration,
     /// The directory the command actually ran in.
     pub cwd: PathBuf,
-    /// The output, decoded and truncated to the inline limits.
+    /// The output, decoded and cut to the inline limits.
     pub output: String,
     /// Set when `output` is a shortened view of what the command wrote.
     pub truncation: Option<Truncation>,
+    /// Where the full output was saved, when anything was left out of `output`.
+    pub output_path: Option<PathBuf>,
+    /// Set when `output` is a shortened view and the full output could not be
+    /// saved. The command still ran; `output` carries the reason inline.
+    pub output_warning: Option<String>,
+    /// Bytes the command wrote, before the inline limits applied.
+    pub output_bytes: u64,
+    /// Lines the command wrote, before the inline limits applied.
+    pub output_lines: u64,
+    /// The output was mostly NUL or invalid bytes, so `output` describes it
+    /// instead of showing it.
+    pub binary: bool,
 }
 
 impl Outcome {
@@ -189,6 +219,9 @@ pub fn result_header(
 pub enum ShellError {
     /// `dir` is not an existing directory, so nothing ran.
     NoSuchDirectory(PathBuf),
+    /// The process record could not be written, so the command was stopped
+    /// instead of run unrecorded.
+    NoProcessRecord { path: PathBuf, error: Error },
     /// The executor could not start, signal, or wait on the process.
     Executor(Error),
 }
@@ -201,6 +234,13 @@ impl fmt::Display for ShellError {
                 "`{}` is not a directory, so the command did not run",
                 path.display()
             ),
+            Self::NoProcessRecord { path, error } => write!(
+                f,
+                "the command was launched and then stopped because its process record \
+                 could not be written to `{}`: {error}. It may already have had \
+                 effects, so check before running it again",
+                path.display()
+            ),
             Self::Executor(error) => write!(f, "the command could not be run: {error}"),
         }
     }
@@ -210,9 +250,20 @@ impl std::error::Error for ShellError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NoSuchDirectory(_) => None,
-            Self::Executor(error) => Some(error),
+            Self::NoProcessRecord { error, .. } | Self::Executor(error) => Some(error),
         }
     }
+}
+
+/// What one reconcile pass found.
+#[derive(Debug, Default)]
+pub struct Reconciled {
+    /// Outcomes for records the executor reached a verdict on.
+    pub reaped: Vec<Reaped>,
+    /// Records whose reconciliation failed, as human-readable lines. Each one
+    /// names a command that may still be running, so it has to reach the person
+    /// rather than being dropped.
+    pub failed: Vec<String>,
 }
 
 /// Runs one `bash` call through an executor.
@@ -220,6 +271,8 @@ pub struct Shell {
     executor: Arc<dyn Executor>,
     settings: ShellSettings,
     env: Vec<(String, String)>,
+    /// How many calls this shell has started, so two of them never share a record.
+    calls: AtomicU64,
 }
 
 impl fmt::Debug for Shell {
@@ -251,6 +304,7 @@ impl Shell {
             executor,
             settings,
             env,
+            calls: AtomicU64::new(0),
         }
     }
 
@@ -301,6 +355,24 @@ impl Shell {
                 stdin: Stdin::Null,
             })
             .map_err(ShellError::Executor)?;
+        // The record is written as the very first thing after `spawn` returns:
+        // before any output is read, before the child is asked for anything else,
+        // and before stdin could be written. That ordering is the invariant, not an
+        // accident -- until the record exists a killed servo has no way to find this
+        // group. The shell cannot close the gap between `spawn` returning and the
+        // write landing without a supervisor process, so it keeps that gap to one
+        // write and nothing else.
+        let guard = match self.record(&*child) {
+            Ok(guard) => guard,
+            Err(error) => {
+                // The command would run with no record of it, which is the exact
+                // state the record exists to prevent. A dropped handle leaves it
+                // running, so it is signalled and waited on before the call reports.
+                let _ = child.signal_group(Signal::Kill);
+                let _ = child.wait().await;
+                return Err(error);
+            }
+        };
         let mut output = child.output();
         let started = Instant::now();
 
@@ -313,19 +385,237 @@ impl Shell {
         drain(output.as_mut(), &mut raw).await;
         let duration = started.elapsed();
 
-        let (text, truncation) = render(
+        let view = view(
             &raw,
             self.settings.inline_output_bytes,
             self.settings.inline_output_lines,
         );
-        Ok(Outcome {
+        let (output_path, output_warning) = if view.left_something_out() {
+            match self.save(call.call_id, &raw).await {
+                Ok(path) => (path, None),
+                Err(error) => (
+                    None,
+                    Some(format!("full output could not be saved: {error}")),
+                ),
+            }
+        } else {
+            (None, None)
+        };
+        let outcome = Outcome {
             status,
             stopped,
             duration,
             cwd,
-            output: text,
-            truncation,
-        })
+            output: view.text(output_path.as_deref(), output_warning.as_deref()),
+            truncation: view.truncation,
+            output_path,
+            output_warning,
+            output_bytes: view.bytes,
+            output_lines: view.lines,
+            binary: view.binary,
+        };
+        // The record is the last thing the call lets go of: everything else it
+        // does has finished, so a killed servo that finds the record still here
+        // has the whole call to reconcile and not a half-written one. A record
+        // left behind by a call that returned an error above names a group that
+        // was already stopped or waited on, and the next resume reads it as such.
+        // A `kill -9` between the save and this delete is the one window left,
+        // and recovery's no-verdict note is what covers it.
+        if let Some(path) = guard {
+            tokio::fs::remove_file(path).await.ok();
+        }
+        Ok(outcome)
+    }
+
+    /// Save the whole output as `outputs/<call_id>.txt` so the model can read
+    /// what the inline limits left out.
+    ///
+    /// The call id comes from the model, so it is reduced to characters a file
+    /// name can hold before it is used as one: a call id like `../../meta.json`
+    /// names a file inside the directory, never a path outside it. The name is
+    /// not unique — different ids can sanitize to the same one and an id can be
+    /// reused — so an existing file is never overwritten: a fresh suffix is
+    /// allocated instead, leaving every earlier result's path pointing at what it
+    /// saw.
+    ///
+    /// `Ok(None)` means no output directory was configured, so nothing is saved
+    /// and the result simply names nothing. An `Err` means the caller asked for a
+    /// spill and storage failed; that is reported, not swallowed.
+    async fn save(&self, call_id: &str, raw: &[u8]) -> std::io::Result<Option<PathBuf>> {
+        let Some(dir) = self.settings.outputs_dir.as_ref() else {
+            return Ok(None);
+        };
+        let name: String = call_id
+            .chars()
+            .map(|character| {
+                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+                    character
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = if name.is_empty() {
+            "call".to_owned()
+        } else {
+            name
+        };
+        tokio::fs::create_dir_all(dir).await?;
+        create_new_file(dir, &name, raw).await.map(Some)
+    }
+
+    /// Record how to reach a command's group after this process is gone.
+    ///
+    /// The name is unique per call: the pid of the servo that started it and a
+    /// counter, so nothing has to sanitize a model-supplied id to name it, and a
+    /// name another record already holds is skipped rather than reused. The path
+    /// is reserved before the executor is handed it, so its write can only land in
+    /// a file this call created.
+    ///
+    /// `Ok(None)` means no guard directory is configured, so nothing is recorded
+    /// and nothing has to be cleaned up. A failed write is an error the caller must
+    /// not ignore: a command with no record can outlive a killed servo invisibly.
+    fn record(&self, child: &dyn ExecChild) -> Result<Option<PathBuf>, ShellError> {
+        let Some(dir) = self.settings.guard_dir.as_ref() else {
+            return Ok(None);
+        };
+        let path = self.reserve(dir)?;
+        if let Err(error) = child.guard(&path) {
+            // The reservation holds no group, so it is not a record: left behind,
+            // a later resume would read an empty file as a command to report.
+            let _ = std::fs::remove_file(&path);
+            return Err(ShellError::NoProcessRecord { path, error });
+        }
+        Ok(Some(path))
+    }
+
+    /// Create the file a command's record will go in, under a name nothing else
+    /// owns, and hand back its path.
+    ///
+    /// A killed servo leaves its record behind, and this process can be given the
+    /// same pid the record names: a call's ordinal starting at zero would then
+    /// land on a path an older, possibly live group is recorded in, and the
+    /// executor's write would truncate the only account of it. So each candidate
+    /// is created exclusively and a taken name is skipped for the next ordinal.
+    /// The pid is fixed for the life of this process, so the ordinals past the
+    /// highest one already on disk are free and the loop terminates.
+    fn reserve(&self, dir: &Path) -> Result<PathBuf, ShellError> {
+        loop {
+            let ordinal = self.calls.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("{}-{ordinal}.guard", std::process::id()));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            // Owner-only from the moment the name exists: the record names a group
+            // a later resume will signal, so another user must not write one.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
+                Ok(_) => return Ok(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(ShellError::NoProcessRecord {
+                        path,
+                        error: Error::Process(error.to_string()),
+                    });
+                }
+            }
+        }
+    }
+
+    /// Stop whatever a previous servo process left running in this session.
+    ///
+    /// A command keeps its own process group and that group outlives the servo that
+    /// started it, so a resumed session can find the previous run's command still
+    /// writing to the workspace. Every record a call left behind is handed back to
+    /// the executor, which is the only part of the harness that can tell its own
+    /// group from a process that inherited the number.
+    ///
+    /// A record the executor could not read or act on is a command that may still
+    /// be running, so it is named in [`Reconciled::failed`] for the caller to say
+    /// out loud. It does not fail the resume: one unreadable record must not make
+    /// the session unusable. A record that does not parse is not a failure here:
+    /// the executor deletes it and reports `Gone`, because nothing in it names a
+    /// group it is responsible for.
+    ///
+    /// Called once, before a resumed session runs anything, on a shell built from
+    /// the session alone: the records are under its `run/` directory and faithful
+    /// to the executor that wrote them, so the config, the prompt and the model
+    /// play no part and a failure in any of them cannot come first. A live session
+    /// has no records to reconcile: its calls delete theirs when they finish.
+    pub fn reconcile(&self) -> Reconciled {
+        self.reconcile_with(|_, _| ControlFlow::Continue(()))
+    }
+
+    /// [`Shell::reconcile`], handing each verdict and the record it settled to
+    /// `keep` the moment it is reached.
+    ///
+    /// The executor deletes the record it settled as part of settling it, so a
+    /// verdict only collected at the end of the pass is lost if the process dies
+    /// before the pass returns. A caller that has to persist each one does it in
+    /// `keep`, which runs before the next record is touched; the window shrinks
+    /// from the whole pass to one verdict. It cannot be closed entirely from here:
+    /// the executor's own deletion happens before `keep` is called.
+    ///
+    /// The record's path is handed over with the verdict because the deletion
+    /// leaves nothing else to match it against later: `Gone` names no process,
+    /// so the name of the file that produced it is the verdict's only identity.
+    ///
+    /// `ControlFlow::Break` stops the pass, and a caller that cannot keep one
+    /// verdict should use it: once a verdict has nowhere durable to go, carrying
+    /// on would settle records whose verdicts it could not record either. The
+    /// records the pass never reached are left untouched on disk — settling a
+    /// record deletes it, so a record that is never reached is never lost — and a
+    /// later resume can still settle them. The verdicts already reached are
+    /// returned as usual, so the caller can say both what it settled and what it
+    /// left for the next attempt.
+    pub fn reconcile_with(
+        &self,
+        mut keep: impl FnMut(&Path, &Reaped) -> ControlFlow<()>,
+    ) -> Reconciled {
+        let Some(dir) = self.settings.guard_dir.as_ref() else {
+            return Reconciled::default();
+        };
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            // Nothing was ever recorded here, so there is nothing to reconcile.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Reconciled::default();
+            }
+            Err(error) => {
+                return Reconciled {
+                    reaped: Vec::new(),
+                    failed: vec![format!("{}: {error}", dir.display())],
+                };
+            }
+        };
+        let mut found = Reconciled::default();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    found.failed.push(format!("{}: {error}", dir.display()));
+                    continue;
+                }
+            };
+            let path = entry.path();
+            if path.extension().and_then(std::ffi::OsStr::to_str) != Some("guard") {
+                continue;
+            }
+            match self.executor.reap(&path) {
+                Ok(reaped) => {
+                    let stop = keep(&path, &reaped);
+                    found.reaped.push(reaped);
+                    if stop.is_break() {
+                        break;
+                    }
+                }
+                Err(error) => found.failed.push(format!("{}: {error}", path.display())),
+            }
+        }
+        found
     }
 
     /// Stop a command that outlived its budget or its turn, and reap it.
@@ -437,30 +727,149 @@ pub fn command_env(
     env.into_iter().collect()
 }
 
-/// Turn the raw bytes into the text the model reads.
+/// How many suffixed names a spill tries before giving up.
 ///
-/// Output that is more than 1% NULs or invalid bytes is reported by size instead of
-/// being pasted in, so a binary file cannot eat the context window.
-fn render(raw: &[u8], max_bytes: usize, max_lines: usize) -> (String, Option<Truncation>) {
+/// Each attempt costs one `open`, so this only bounds a directory that is
+/// already full of collisions; it is far above what one session writes.
+const SPILL_ATTEMPTS: u32 = 1000;
+
+/// Write `raw` to the first free `name.txt` / `name-1.txt` / … in `dir`.
+///
+/// `create_new` makes the choice and the creation one step, so two spills racing
+/// for the same name cannot both win it, and an existing file is never replaced.
+async fn create_new_file(dir: &Path, name: &str, raw: &[u8]) -> std::io::Result<PathBuf> {
+    for attempt in 0..SPILL_ATTEMPTS {
+        let file = if attempt == 0 {
+            format!("{name}.txt")
+        } else {
+            format!("{name}-{attempt}.txt")
+        };
+        let path = dir.join(file);
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Owner-only: a command's output can hold anything, and a session's files
+        // are 0600 for the same reason. `mode` applies only when the file is
+        // created, which `create_new` makes true for every handle that succeeds.
+        #[cfg(unix)]
+        options.mode(0o600);
+        let opened = options.open(&path).await;
+        let mut handle = match opened {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        };
+        if let Err(error) = handle.write_all(raw).await {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
+        // `write_all` only queues the last chunk; `flush` waits for it to land,
+        // so the path this returns already holds the whole output.
+        if let Err(error) = handle.flush().await {
+            let _ = tokio::fs::remove_file(&path).await;
+            return Err(error);
+        }
+        return Ok(path);
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        format!("no free name for {name}.txt after {SPILL_ATTEMPTS} attempts"),
+    ))
+}
+
+/// A command's output once it has been classified and cut to the inline limits.
+///
+/// The marker line is written last, by [`View::text`], because it names the file
+/// the full output went to and that is only known after the save.
+struct View {
+    /// The bytes were mostly NUL or invalid UTF-8, so they are described rather
+    /// than shown.
+    binary: bool,
+    /// Lines dropped from the middle, when the output was cut.
+    truncation: Option<Truncation>,
+    /// The text before the marker.
+    head: String,
+    /// The text after the marker.
+    tail: String,
+    /// Bytes the command wrote.
+    bytes: u64,
+    /// Lines the command wrote.
+    lines: u64,
+}
+
+impl View {
+    /// Whether the model is seeing less than the command wrote.
+    fn left_something_out(&self) -> bool {
+        self.binary || self.truncation.is_some()
+    }
+
+    /// The text the model reads, naming `spill` when the full output was saved.
+    fn text(&self, spill: Option<&Path>, warning: Option<&str>) -> String {
+        let saved = match (spill, warning) {
+            (Some(path), _) => format!("; full output: {}", path.display()),
+            (None, Some(reason)) => format!("; {reason}"),
+            (None, None) => String::new(),
+        };
+        if self.binary {
+            return format!("[binary output, {} bytes{saved}]", self.bytes);
+        }
+        let Some(dropped) = self.truncation else {
+            return self.head.clone();
+        };
+        let mut out = self.head.clone();
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        let _ = writeln!(
+            out,
+            "[… {} lines / {} bytes omitted{saved}]",
+            dropped.omitted_lines, dropped.omitted_bytes
+        );
+        out.push_str(&self.tail);
+        out
+    }
+}
+
+/// Classify the raw bytes and cut them to the inline limits.
+///
+/// Output that is more than 1% NULs or invalid bytes is classed as binary and
+/// reported by size, so a binary file cannot eat the context window.
+fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
     let text = String::from_utf8_lossy(raw);
     let junk = text
         .chars()
         .filter(|character| *character == '\0' || *character == char::REPLACEMENT_CHARACTER)
         .count();
+    let lines = text.split_inclusive('\n').count() as u64;
     if junk * 100 > text.chars().count() {
-        return (format!("[binary output, {} bytes]", raw.len()), None);
+        return View {
+            binary: true,
+            truncation: None,
+            head: String::new(),
+            tail: String::new(),
+            bytes: raw.len() as u64,
+            lines,
+        };
     }
-    truncate(&text, max_bytes, max_lines)
+    let (head, tail, truncation) = cut(&text, max_bytes, max_lines);
+    View {
+        binary: false,
+        truncation,
+        head,
+        tail,
+        bytes: raw.len() as u64,
+        lines,
+    }
 }
 
 /// Shorten output to the inline limits, keeping both ends.
 ///
 /// The budget goes 40% to the beginning and 60% to the end: a command's own name and
 /// arguments are at the top, and what went wrong is almost always at the bottom.
-fn truncate(text: &str, max_bytes: usize, max_lines: usize) -> (String, Option<Truncation>) {
+/// The two halves come back apart so the marker can be written between them.
+fn cut(text: &str, max_bytes: usize, max_lines: usize) -> (String, String, Option<Truncation>) {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     if lines.len() <= max_lines && text.len() <= max_bytes {
-        return (text.to_owned(), None);
+        return (text.to_owned(), String::new(), None);
     }
 
     let head_lines = max_lines * 2 / 5;
@@ -494,19 +903,11 @@ fn truncate(text: &str, max_bytes: usize, max_lines: usize) -> (String, Option<T
         omitted_lines: lines.len().saturating_sub(kept_head + kept_tail),
         omitted_bytes: text.len().saturating_sub(head.len() + tail_len),
     };
-    let mut out = head;
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    let _ = writeln!(
-        out,
-        "[… {} lines / {} bytes omitted]",
-        truncation.omitted_lines, truncation.omitted_bytes
-    );
+    let mut out_tail = String::new();
     for line in tail {
-        out.push_str(line);
+        out_tail.push_str(line);
     }
-    (out, Some(truncation))
+    (head, out_tail, Some(truncation))
 }
 
 #[cfg(test)]
@@ -531,6 +932,7 @@ mod tests {
 
     fn call(command: &str, timeout_s: u64) -> ShellCall<'_> {
         ShellCall {
+            call_id: "call_test",
             command,
             dir: None,
             timeout_s: Some(timeout_s),
@@ -561,36 +963,63 @@ mod tests {
 
     #[test]
     fn output_within_the_limits_is_untouched() {
-        let (text, truncation) = truncate("one\ntwo\n", 1024, 400);
-        assert_eq!(text, "one\ntwo\n");
-        assert_eq!(truncation, None);
+        let view = view(b"one\ntwo\n", 1024, 400);
+        assert_eq!(view.text(None, None), "one\ntwo\n");
+        assert_eq!(view.truncation, None);
+        assert!(!view.left_something_out());
     }
 
     #[test]
     fn long_output_keeps_the_head_and_the_tail() {
         let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
-        let (kept, truncation) = truncate(&text, 16384, 400);
-        let truncation = truncation.expect("1000 lines are over the 400 line limit");
+        let view = view(text.as_bytes(), 16384, 400);
+        let truncation = view
+            .truncation
+            .expect("1000 lines are over the 400 line limit");
         assert!(truncation.omitted_lines > 0);
         assert!(truncation.omitted_bytes > 0);
+        assert_eq!(view.lines, 1000);
+        let kept = view.text(None, None);
         assert!(kept.starts_with("line 0\n"), "the start is kept");
         assert!(kept.ends_with("line 999\n"), "the end is kept");
         assert!(kept.contains("lines /"), "the gap is marked");
+        assert!(!kept.contains("full output"), "nothing was saved to name");
+    }
+
+    #[test]
+    fn a_saved_output_is_named_in_the_marker() {
+        let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
+        let view = view(text.as_bytes(), 16384, 400);
+        let kept = view.text(Some(Path::new("/tmp/outputs/call_1.txt")), None);
+        assert!(
+            kept.contains("omitted; full output: /tmp/outputs/call_1.txt]"),
+            "{kept}"
+        );
     }
 
     #[test]
     fn one_enormous_line_is_cut_by_bytes() {
         let text = "x".repeat(64 * 1024);
-        let (kept, truncation) = truncate(&text, 16384, 400);
-        assert!(truncation.is_some());
-        assert!(kept.len() < text.len());
+        let view = view(text.as_bytes(), 16384, 400);
+        assert!(view.truncation.is_some());
+        assert!(view.text(None, None).len() < text.len());
     }
 
     #[test]
     fn binary_output_is_reported_by_size() {
-        let (text, truncation) = render(&[0u8; 64], 16384, 400);
-        assert_eq!(text, "[binary output, 64 bytes]");
-        assert_eq!(truncation, None);
+        let view = view(&[0u8; 64], 16384, 400);
+        assert!(view.binary);
+        assert_eq!(view.text(None, None), "[binary output, 64 bytes]");
+        assert_eq!(view.truncation, None);
+    }
+
+    #[test]
+    fn binary_output_names_the_saved_file() {
+        let view = view(&[0u8; 64], 16384, 400);
+        assert_eq!(
+            view.text(Some(Path::new("/tmp/outputs/call_1.txt")), None),
+            "[binary output, 64 bytes; full output: /tmp/outputs/call_1.txt]"
+        );
     }
 
     #[test]
@@ -617,6 +1046,389 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_finished_call_leaves_no_record_of_its_process_group() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            settings.clone(),
+            std::env::vars(),
+        );
+        shell
+            .run(call("exit 0", 30), &CancellationToken::new())
+            .await
+            .expect("the command runs");
+        assert_eq!(
+            std::fs::read_dir(records.path())
+                .expect("the record directory")
+                .count(),
+            0,
+            "a record is deleted when the call ends"
+        );
+        assert!(shell.reconcile().reaped.is_empty(), "nothing to reconcile");
+    }
+
+    #[tokio::test]
+    async fn a_call_that_saves_its_output_still_leaves_no_record() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let outputs = scratch("guarded-spill");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 2;
+
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(call("printf 'a\\nb\\nc\\n'", 30), &CancellationToken::new())
+            .await
+            .expect("the command runs");
+
+        assert!(outcome.output_path.is_some(), "the output was spilled");
+        assert_eq!(
+            std::fs::read_dir(records.path())
+                .expect("the record directory")
+                .count(),
+            0,
+            "the record is deleted after the output is saved"
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn reconciling_without_records_reports_nothing() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(root.join("definitely/not/here"));
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            settings.clone(),
+            std::env::vars(),
+        );
+        let reconciled = shell.reconcile();
+        assert!(reconciled.reaped.is_empty());
+        assert!(
+            reconciled.failed.is_empty(),
+            "a directory that was never made is not a failure: {:?}",
+            reconciled.failed
+        );
+    }
+
+    #[test]
+    fn each_verdict_is_handed_over_before_the_next_record_is_touched() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        for name in ["one.guard", "two.guard"] {
+            // A record another executor wrote: it is dropped as `Gone`, which is
+            // the only verdict needed to see when the sink runs.
+            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
+                .expect("write");
+        }
+
+        let mut left = Vec::new();
+        let found = shell.reconcile_with(|_, _| {
+            left.push(
+                std::fs::read_dir(records.path())
+                    .expect("the record directory")
+                    .count(),
+            );
+            ControlFlow::Continue(())
+        });
+
+        assert_eq!(found.reaped, [Reaped::Gone, Reaped::Gone]);
+        assert_eq!(
+            left,
+            [1, 0],
+            "a verdict arrives while the other record is still there"
+        );
+    }
+
+    /// A caller that cannot make one verdict durable stops the pass: settling
+    /// the rest would delete their records with nowhere to put the outcomes. The
+    /// record the pass never reached is still on disk, so the next resume can
+    /// settle it.
+    #[test]
+    fn a_verdict_that_is_not_kept_stops_the_pass() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        for name in ["one.guard", "two.guard"] {
+            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
+                .expect("write");
+        }
+
+        let mut settled = Vec::new();
+        let found = shell.reconcile_with(|record, reaped| {
+            settled.push((
+                record
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned),
+                reaped.clone(),
+            ));
+            ControlFlow::Break(())
+        });
+
+        assert_eq!(found.reaped.len(), 1, "the pass stops at the first verdict");
+        assert_eq!(settled.len(), 1, "only the verdict it reached was kept");
+        let left: Vec<String> = std::fs::read_dir(records.path())
+            .expect("the record directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            left.len(),
+            1,
+            "the record the pass never reached is still there: {left:?}"
+        );
+        assert_ne!(
+            Some(&left[0]),
+            settled[0].0.as_ref(),
+            "the record left behind is the one that was not settled: {left:?}"
+        );
+    }
+
+    #[test]
+    fn the_sink_is_told_which_record_each_verdict_settled() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        for name in ["one.guard", "two.guard"] {
+            // A record another executor wrote is dropped as `Gone`, which names no
+            // process: the file name is all a caller can match it against later.
+            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
+                .expect("write");
+        }
+
+        let mut settled = Vec::new();
+        shell.reconcile_with(|record, reaped| {
+            settled.push((
+                record
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned),
+                reaped.clone(),
+            ));
+            ControlFlow::Continue(())
+        });
+        settled.sort_by(|one, two| one.0.cmp(&two.0));
+
+        assert_eq!(
+            settled,
+            [
+                (Some("one.guard".to_owned()), Reaped::Gone),
+                (Some("two.guard".to_owned()), Reaped::Gone),
+            ],
+            "each verdict arrives with the guard file it settled"
+        );
+    }
+
+    /// A child that records the path it was handed, so a test can see what the
+    /// shell reserved before any executor wrote it.
+    struct StubChild {
+        fails: bool,
+        paths: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    }
+
+    impl ExecChild for StubChild {
+        fn stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
+            None
+        }
+
+        fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin> {
+            Box::new(tokio::io::empty())
+        }
+
+        fn signal_group(&self, _: Signal) -> servo_plugin_api::Result<()> {
+            Ok(())
+        }
+
+        fn guard(&self, path: &Path) -> servo_plugin_api::Result<()> {
+            if self.fails {
+                return Err(Error::Process("the record cannot be written".to_owned()));
+            }
+            self.paths
+                .lock()
+                .expect("the paths")
+                .push(path.to_path_buf());
+            Ok(())
+        }
+
+        fn wait(&mut self) -> futures::future::BoxFuture<'_, servo_plugin_api::Result<ExitStatus>> {
+            Box::pin(async {
+                Ok(ExitStatus {
+                    code: Some(0),
+                    signal: None,
+                })
+            })
+        }
+    }
+
+    fn stub(fails: bool) -> (StubChild, Arc<std::sync::Mutex<Vec<PathBuf>>>) {
+        let paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            StubChild {
+                fails,
+                paths: Arc::clone(&paths),
+            },
+            paths,
+        )
+    }
+
+    #[test]
+    fn a_record_name_another_record_holds_is_never_reused() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        // A record a killed servo left behind, on the ordinal this process would
+        // otherwise reach first. Its pid is this process's, which is the collision.
+        let existing = records
+            .path()
+            .join(format!("{}-0.guard", std::process::id()));
+        let original = b"none\t4242\t1700000000000\n";
+        std::fs::write(&existing, original).expect("the earlier record");
+
+        let (child, paths) = stub(false);
+        let reserved = shell
+            .record(&child)
+            .expect("a record path")
+            .expect("a configured directory");
+
+        assert_ne!(reserved, existing, "the taken name is skipped");
+        assert_eq!(
+            std::fs::read(&existing).expect("the earlier record survives"),
+            original,
+            "the older, possibly live group keeps its only record"
+        );
+        assert!(
+            reserved.exists(),
+            "the name is reserved before the executor is handed it"
+        );
+        assert_eq!(
+            paths.lock().expect("the paths").as_slice(),
+            std::slice::from_ref(&reserved)
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&reserved)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "a record names a process group");
+        }
+    }
+
+    #[test]
+    fn a_reserved_name_the_executor_cannot_fill_is_released() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let (child, _) = stub(true);
+        let error = shell
+            .record(&child)
+            .expect_err("an unrecorded command is not a success");
+
+        assert!(
+            matches!(error, ShellError::NoProcessRecord { .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(records.path())
+                .expect("the record directory")
+                .count(),
+            0,
+            "an empty reservation names no group and is not left behind"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_guard_directory_that_cannot_be_read_is_reported() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        // A regular file where the record directory should be. The pass cannot
+        // tell whether anything is running, so it says so instead of reporting
+        // an idle session.
+        let blocker = records.path().join("not-a-directory");
+        std::fs::write(&blocker, b"in the way").expect("the blocker is written");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(blocker.clone());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let reconciled = shell.reconcile();
+        assert!(reconciled.reaped.is_empty());
+        assert_eq!(reconciled.failed.len(), 1, "{:?}", reconciled.failed);
+        assert!(
+            reconciled.failed[0].contains("not-a-directory"),
+            "the failed record is named: {}",
+            reconciled.failed[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_record_cannot_be_written_is_stopped_and_says_so() {
+        let root = std::env::temp_dir();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let blocker = dir.path().join("blocked");
+        std::fs::write(&blocker, b"in the way").expect("the blocker is written");
+        let marker = dir.path().join("ran");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(blocker.join("run"));
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let error = shell
+            .run(
+                call(&format!("sleep 0.5; touch {}", marker.display()), 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("a command with no record does not run");
+
+        assert!(
+            matches!(error, ShellError::NoProcessRecord { .. }),
+            "{error:?}"
+        );
+        // The child is spawned before there is anywhere to record it, so the call
+        // may not claim it never started: a model told that would run it again.
+        let message = error.to_string();
+        assert!(message.contains("was launched"), "{message}");
+        assert!(message.contains("then stopped"), "{message}");
+        assert!(
+            message.contains("may already have had effects"),
+            "{message}"
+        );
+        assert!(!message.contains("was not started"), "{message}");
+        assert!(message.contains("process record"), "{message}");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(
+            !marker.exists(),
+            "the child was stopped rather than left running unrecorded"
+        );
+    }
+
+    #[tokio::test]
     async fn a_command_runs_in_the_workspace_root() {
         let root = std::env::temp_dir();
         let outcome = shell(&root)
@@ -639,6 +1451,7 @@ mod tests {
         let error = shell(&root)
             .run(
                 ShellCall {
+                    call_id: "call_missing",
                     command: "exit 7",
                     dir: Some("definitely/not/here"),
                     timeout_s: None,
@@ -660,6 +1473,7 @@ mod tests {
         let outcome = shell
             .run(
                 ShellCall {
+                    call_id: "call_home",
                     command: "pwd",
                     dir: Some("~"),
                     timeout_s: Some(30),
@@ -732,6 +1546,262 @@ mod tests {
             .expect("a cancelled command still reports");
         assert_eq!(outcome.stopped, Some(Stop::Cancelled));
         assert!(outcome.duration < Duration::from_secs(20));
+    }
+
+    /// A shell that saves whatever it leaves out into `outputs`.
+    fn saving_shell(root: &Path, outputs: &Path) -> Shell {
+        let mut settings = ShellSettings::new(root);
+        settings.outputs_dir = Some(outputs.to_owned());
+        settings.inline_output_lines = 20;
+        Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new())
+    }
+
+    /// A directory inside the temp dir, unique to this test process.
+    ///
+    /// Any leftover from an earlier run is removed first, so a test that expects
+    /// the first spill to take the unsuffixed name does not see yesterday's file.
+    fn scratch(name: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("servo-outputs-{name}-{}", std::process::id()));
+        std::fs::remove_dir_all(&path).ok();
+        path
+    }
+
+    #[tokio::test]
+    async fn a_saved_output_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = create_new_file(dir.path(), "call", b"secret")
+            .await
+            .expect("the output is saved");
+        let mode = std::fs::metadata(&path)
+            .expect("the saved output")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "another user must not be able to read a command's output"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_long_command_saves_the_whole_output() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("long");
+        let outcome = saving_shell(&root, &outputs)
+            .run(
+                call("for i in $(seq 1 100); do echo line $i; done", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a long output still runs");
+        let path = outcome
+            .output_path
+            .clone()
+            .expect("100 lines are over the 20 line limit");
+        assert_eq!(path, outputs.join("call_test.txt"));
+        let saved = std::fs::read_to_string(&path).expect("the whole output is on disk");
+        assert!(saved.contains("line 1\n") && saved.contains("line 100\n"));
+        assert_eq!(outcome.output_lines, 100);
+        assert!(
+            outcome
+                .output
+                .contains(&format!("full output: {}", path.display())),
+            "{}",
+            outcome.output
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn a_short_command_saves_nothing() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("short");
+        let outcome = saving_shell(&root, &outputs)
+            .run(call("echo hi", 30), &CancellationToken::new())
+            .await
+            .expect("a short output runs");
+        assert_eq!(outcome.output_path, None);
+        assert_eq!(outcome.output, "hi\n");
+        assert_eq!(outcome.output_bytes, 3);
+        assert_eq!(outcome.output_lines, 1);
+        assert!(!outputs.exists(), "nothing was written");
+    }
+
+    #[tokio::test]
+    async fn a_binary_output_is_saved_and_named() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("binary");
+        let outcome = saving_shell(&root, &outputs)
+            .run(call("head -c 64 /dev/zero", 30), &CancellationToken::new())
+            .await
+            .expect("a binary output runs");
+        assert!(outcome.binary);
+        let path = outcome.output_path.clone().expect("the bytes are saved");
+        assert_eq!(
+            std::fs::read(&path).expect("the bytes are on disk"),
+            [0u8; 64]
+        );
+        assert!(
+            outcome.output.contains(&format!(
+                "[binary output, 64 bytes; full output: {}",
+                path.display()
+            )),
+            "{}",
+            outcome.output
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn a_call_id_cannot_name_a_file_outside_the_outputs_directory() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("escape");
+        let mut settings = ShellSettings::new(&root);
+        settings.outputs_dir = Some(outputs.clone());
+        // One byte inline, so any output at all is saved.
+        settings.inline_output_bytes = 1;
+        settings.inline_output_lines = 1;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(
+                ShellCall {
+                    call_id: "../../escaped",
+                    command: "echo hi",
+                    dir: None,
+                    timeout_s: Some(30),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the call runs");
+        let path = outcome.output_path.expect("the output was saved");
+        assert_eq!(path, outputs.join("______escaped.txt"));
+        assert_eq!(
+            path.parent(),
+            Some(outputs.as_path()),
+            "the file stayed inside the directory it was named for"
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn call_ids_that_sanitize_alike_keep_their_own_files() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("collide");
+        let shell = saving_shell(&root, &outputs);
+        // Each command names its own call, so a file that was overwritten is
+        // visible in its content.
+        let first_call = ShellCall {
+            call_id: "call/a",
+            command: "echo first; for i in $(seq 1 100); do echo line $i; done",
+            dir: None,
+            timeout_s: Some(30),
+        };
+        let second_call = ShellCall {
+            call_id: "call_a",
+            command: "echo second; for i in $(seq 1 100); do echo line $i; done",
+            dir: None,
+            timeout_s: Some(30),
+        };
+
+        let first = shell
+            .run(first_call, &CancellationToken::new())
+            .await
+            .expect("the first spill runs");
+        let first_path = first.output_path.clone().expect("100 lines are saved");
+        let second = shell
+            .run(second_call, &CancellationToken::new())
+            .await
+            .expect("the second spill runs");
+        let second_path = second.output_path.clone().expect("100 lines are saved");
+
+        assert_ne!(
+            first_path, second_path,
+            "two call ids must not share one file"
+        );
+        assert_eq!(first_path, outputs.join("call_a.txt"));
+        assert_eq!(second_path, outputs.join("call_a-1.txt"));
+        let first_saved = std::fs::read_to_string(&first_path).expect("the first file is there");
+        assert!(
+            first_saved.starts_with("first\n"),
+            "the first result's file was replaced: {first_saved}"
+        );
+        let second_saved = std::fs::read_to_string(&second_path).expect("the second file is there");
+        assert!(second_saved.starts_with("second\n"), "{second_saved}");
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn spilling_the_same_call_id_twice_keeps_both_files() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("reuse");
+        let shell = saving_shell(&root, &outputs);
+        let command = "for i in $(seq 1 100); do echo line $i; done";
+
+        let first = shell
+            .run(call(command, 30), &CancellationToken::new())
+            .await
+            .expect("the first spill runs");
+        let first_path = first.output_path.clone().expect("100 lines are saved");
+        let saved = std::fs::read_to_string(&first_path).expect("the first file is there");
+        let second = shell
+            .run(call(command, 30), &CancellationToken::new())
+            .await
+            .expect("the second spill runs");
+        let second_path = second.output_path.clone().expect("100 lines are saved");
+
+        assert_eq!(first_path, outputs.join("call_test.txt"));
+        assert_eq!(second_path, outputs.join("call_test-1.txt"));
+        assert_eq!(
+            std::fs::read_to_string(&first_path).expect("the first file survived"),
+            saved,
+            "the second spill did not overwrite the first result's file"
+        );
+        std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn a_spill_that_cannot_be_written_is_reported() {
+        let root = std::env::temp_dir();
+        let outputs = scratch("unwritable");
+        // A regular file where the outputs directory should be: the spill cannot
+        // even create its directory, and the command itself still succeeds.
+        std::fs::create_dir_all(&outputs).expect("the scratch directory is made");
+        let blocker = outputs.join("blocked");
+        std::fs::write(&blocker, b"not a directory").expect("the blocker is written");
+        let mut settings = ShellSettings::new(&root);
+        settings.outputs_dir = Some(blocker.join("outputs"));
+        settings.inline_output_lines = 20;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(
+                call("for i in $(seq 1 100); do echo line $i; done", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a failed spill is not a failed call");
+
+        assert!(outcome.status.success(), "the command still exits zero");
+        assert_eq!(outcome.output_path, None);
+        let warning = outcome
+            .output_warning
+            .as_deref()
+            .expect("the storage failure is reported");
+        assert!(
+            warning.starts_with("full output could not be saved:"),
+            "{warning}"
+        );
+        assert!(
+            outcome.output.contains(&format!("; {warning}]")),
+            "{}",
+            outcome.output
+        );
+        assert!(outcome.output.contains("line 100"), "{}", outcome.output);
+        std::fs::remove_dir_all(&outputs).ok();
     }
 
     #[tokio::test]

@@ -7,7 +7,8 @@
 //! purpose rather than guessed.
 
 use servo_protocol::{
-    CallId, Event, EventPayload, Message, MsgId, SessionId, Sha256Hex, TurnId, TurnReason,
+    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, SessionId, Sha256Hex, TurnId,
+    TurnReason,
 };
 
 use crate::shell::result_header;
@@ -32,12 +33,24 @@ pub struct TurnRecord {
     pub reason: Option<TurnReason>,
 }
 
+/// One process group a previous run left behind, as the log recorded it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReapedRecord {
+    pub pid: u32,
+    pub outcome: ReapOutcome,
+    /// Why nothing was signalled, when nothing was.
+    pub reason: Option<String>,
+}
+
 /// Everything the log says, in the shape a frontend or the next request needs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionSnapshot {
     pub session: Option<SessionInfo>,
     /// The transcript a provider would be sent next.
     pub messages: Vec<Message>,
+    /// The id behind each message, parallel to `messages`. A tool result has
+    /// none: the log addresses it by `tool_call_id`.
+    pub ids: Vec<Option<MsgId>>,
     pub turns: Vec<TurnRecord>,
     /// The id of the last message the log records, for resuming numbering.
     pub last_message_id: Option<MsgId>,
@@ -46,6 +59,9 @@ pub struct SessionSnapshot {
     pub model_errors: Vec<String>,
     /// One per `model.retry`, as `<kind> after attempt <n>`.
     pub retries: Vec<String>,
+    /// Commands a dead process left running, and what opening the session did
+    /// with them. The turn's own result says only that it was interrupted.
+    pub reaped: Vec<ReapedRecord>,
 }
 
 impl SessionSnapshot {
@@ -75,7 +91,16 @@ pub fn tool_result_text(
     output: &str,
 ) -> String {
     if interrupted {
-        return "interrupted by user".to_owned();
+        // The interrupt line says why there is no exit code; whatever the command
+        // produced before it stopped still has to reach the model, which is how a
+        // recovery note explains what became of the call. An interrupt with no
+        // output renders as the line alone, the way a call that never ran does.
+        let mut text = "interrupted by user".to_owned();
+        if !output.is_empty() {
+            text.push('\n');
+            text.push_str(output);
+        }
+        return text;
     }
     // A command killed by a signal has no exit code of its own; the shell reports
     // it as `128 + signal`, and the header says which signal it was.
@@ -134,8 +159,30 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     system_prompt_sha256,
                 });
             }
+            EventPayload::SessionResumed {
+                servo_version,
+                system_prompt_sha256,
+                model,
+                provider,
+                ..
+            } => {
+                // A resume restates what the log cannot be trusted for: the
+                // prompt this run sends, and the model, which `-m` may have
+                // changed. Everything else is `session.created`'s.
+                if let Some(session) = snapshot.session.as_mut() {
+                    session.servo_version = servo_version;
+                    session.system_prompt_sha256 = system_prompt_sha256;
+                    if let Some(model) = model {
+                        session.model = model;
+                    }
+                    if let Some(provider) = provider {
+                        session.provider = provider;
+                    }
+                }
+            }
             EventPayload::UserMessage { msg_id, content } => {
-                snapshot.last_message_id = Some(msg_id);
+                snapshot.last_message_id = Some(msg_id.clone());
+                snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::User { content });
             }
             EventPayload::ModelResponse {
@@ -153,7 +200,8 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 } else {
                     tool_calls
                 };
-                snapshot.last_message_id = Some(msg_id);
+                snapshot.last_message_id = Some(msg_id.clone());
+                snapshot.ids.push(Some(msg_id));
                 snapshot.messages.push(Message::Assistant {
                     content: text,
                     tool_calls,
@@ -169,6 +217,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 output_inline,
                 ..
             } => {
+                snapshot.ids.push(None);
                 snapshot.messages.push(Message::Tool {
                     tool_call_id: call_id,
                     content: tool_result_text(
@@ -197,6 +246,15 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     turn.reason = Some(reason);
                 }
             }
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            } => snapshot.reaped.push(ReapedRecord {
+                pid,
+                outcome,
+                reason,
+            }),
             EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
             EventPayload::ModelError {
                 error_kind: kind,
@@ -428,8 +486,13 @@ mod tests {
             "invalid arguments: bad"
         );
         assert_eq!(
-            tool_result_text(Some(1), None, false, true, 5, "ignored"),
+            tool_result_text(Some(1), None, false, true, 5, ""),
             "interrupted by user"
+        );
+        assert_eq!(
+            tool_result_text(Some(1), None, false, true, 5, "some of it"),
+            "interrupted by user\nsome of it",
+            "an interrupt keeps what the command produced before it stopped"
         );
         assert_eq!(
             tool_result_text(Some(137), Some(9), false, false, 12_345, ""),
@@ -478,8 +541,104 @@ mod tests {
         assert_eq!(snapshot.warnings, vec!["reply hit the token limit"]);
     }
 
+    /// A resume commits what it did with the previous process's command, so a
+    /// later reader sees why the turn's own result says nothing about the shell.
+    #[test]
+    fn commands_reaped_at_a_resume_are_collected_in_order() {
+        let events = vec![
+            committed(
+                1,
+                EventPayload::CommandReaped {
+                    pid: 4711,
+                    outcome: ReapOutcome::Stopped,
+                    reason: None,
+                },
+            ),
+            committed(
+                2,
+                EventPayload::CommandReaped {
+                    pid: 4712,
+                    outcome: ReapOutcome::Unverified,
+                    reason: Some("the group started 3600s away from the record".to_owned()),
+                },
+            ),
+        ];
+
+        let snapshot = fold(events);
+        assert_eq!(
+            snapshot.reaped,
+            vec![
+                ReapedRecord {
+                    pid: 4711,
+                    outcome: ReapOutcome::Stopped,
+                    reason: None,
+                },
+                ReapedRecord {
+                    pid: 4712,
+                    outcome: ReapOutcome::Unverified,
+                    reason: Some("the group started 3600s away from the record".to_owned()),
+                },
+            ]
+        );
+    }
+
     #[test]
     fn an_empty_log_folds_to_an_empty_snapshot() {
         assert_eq!(fold(Vec::new()), SessionSnapshot::default());
+    }
+
+    /// A resume replaces the prompt hash and whatever model this run is using;
+    /// the rest of the session's identity is still `session.created`'s.
+    #[test]
+    fn a_resume_replaces_the_prompt_hash_and_the_model() {
+        let events = vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::SessionResumed {
+                    recovered_events: 1,
+                    dropped_bytes: 9,
+                    servo_version: "9.9.9".to_owned(),
+                    system_prompt_sha256: Sha256Hex::new("resumed"),
+                    system_prompt_blob: BlobRef::new("sha256:resumed"),
+                    model: Some("other".to_owned()),
+                    provider: Some("elsewhere".to_owned()),
+                },
+            ),
+        ];
+
+        let session = fold(events).session.unwrap();
+        assert_eq!(session.system_prompt_sha256, Sha256Hex::new("resumed"));
+        assert_eq!(session.model, "other");
+        assert_eq!(session.provider, "elsewhere");
+        assert_eq!(session.servo_version, "9.9.9");
+        // Not the resume's to change: it is a directory and an encoder, not a
+        // choice this run makes.
+        assert_eq!(session.cwd, "/work");
+        assert_eq!(session.api, "chat-completions");
+    }
+
+    /// A resume with no override leaves the stored model alone.
+    #[test]
+    fn a_resume_without_an_override_keeps_the_stored_model() {
+        let events = vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::SessionResumed {
+                    recovered_events: 1,
+                    dropped_bytes: 0,
+                    servo_version: "0.0.0".to_owned(),
+                    system_prompt_sha256: Sha256Hex::new("abc"),
+                    system_prompt_blob: BlobRef::new("sha256:abc"),
+                    model: None,
+                    provider: None,
+                },
+            ),
+        ];
+
+        let session = fold(events).session.unwrap();
+        assert_eq!(session.model, "m");
+        assert_eq!(session.provider, "p");
     }
 }

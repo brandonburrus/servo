@@ -272,6 +272,15 @@ impl Sources {
         })
     }
 
+    /// Where sessions live: `SERVO_HOME`, else `~/.servo`.
+    ///
+    /// `None` means neither variable is set, which is a machine with no home
+    /// directory: there is nowhere to store a session and nothing to resume.
+    #[must_use]
+    pub fn servo_home(&self) -> Option<PathBuf> {
+        files::servo_home(&self.env)
+    }
+
     /// Use `path` as the user layer.
     pub fn with_user_config(mut self, path: impl Into<PathBuf>) -> Self {
         self.user_config = Some(path.into());

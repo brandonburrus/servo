@@ -3,7 +3,7 @@
 //! Both the headless run and `inspect` start here, so the prompt a person
 //! prints is the prompt a session sends.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, DEFAULT_SANDBOX_MODE,
@@ -17,18 +17,38 @@ use crate::args::Fail;
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub config: Config,
-    pub prompt: Prompt,
+    /// The directory the project layers were discovered from: the workspace on a
+    /// resume, this process's directory otherwise.
     pub cwd: PathBuf,
 }
 
-/// Read the config layers, resolve the model, and render the prompt.
-pub(crate) fn prepare(model: Option<&str>) -> Result<Prepared, Fail> {
-    let sources = Sources::from_process().map_err(fail_from)?;
+/// Read the config layers and resolve the model, for a workspace.
+///
+/// `cwd` is the directory the project layers are discovered from. A resumed
+/// session passes the directory it was stored in, because that is the workspace
+/// it runs in: resuming project A from project B must load A's `.servo.json` and
+/// not B's. `None` means this process's working directory.
+///
+/// The prompt waits: a resumed session renders it for the directory it was
+/// stored in, which is not always the one this process was started in.
+pub(crate) fn prepare(model: Option<&str>, cwd: Option<&Path>) -> Result<Prepared, Fail> {
+    let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
+    prepare_from(sources, model)
+}
+
+/// Point the project layers at `cwd`, leaving the user layer and environment
+/// alone: those belong to the person running servo, not to the workspace.
+fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
+    if let Some(cwd) = cwd {
+        sources.cwd = cwd.to_path_buf();
+    }
+    sources
+}
+
+fn prepare_from(sources: Sources, model: Option<&str>) -> Result<Prepared, Fail> {
     let config = load(&sources, model).map_err(fail_from)?;
-    let prompt = render_for(&sources, config.prompt.soft_budget_tokens);
     Ok(Prepared {
         config,
-        prompt,
         cwd: sources.cwd,
     })
 }
@@ -38,22 +58,28 @@ pub(crate) fn prepare(model: Option<&str>) -> Result<Prepared, Fail> {
 pub(crate) fn render_prompt() -> Result<Prompt, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let config = load_prompt_config(&sources).map_err(fail_from)?;
-    Ok(render_for(&sources, config.soft_budget_tokens))
+    Ok(render_for(
+        &sources.cwd.to_string_lossy(),
+        config.soft_budget_tokens,
+    ))
 }
 
-fn render_for(sources: &Sources, soft_budget_tokens: u64) -> Prompt {
-    let env = PromptEnv::new(
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        sources.cwd.to_string_lossy(),
-        today(),
-    );
+fn render_for(cwd: &str, soft_budget_tokens: u64) -> Prompt {
+    let env = PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today());
     // M0 installs no commands: the index section is omitted entirely until a
     // plugin contributes one.
     render(&env, &[], soft_budget_tokens)
 }
 
 impl Prepared {
+    /// The prompt, rendered for a workspace other than this process's.
+    ///
+    /// A resumed session keeps the directory it was started in, so the prompt it
+    /// gets back describes that directory and not wherever the resume was typed.
+    pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
+        render_for(cwd, self.config.prompt.soft_budget_tokens)
+    }
+
     /// The provider the resolved endpoint names.
     pub(crate) fn provider(&self) -> Result<ChatCompletions, Fail> {
         let api = &self.config.endpoint.api;
@@ -77,7 +103,16 @@ impl Prepared {
     }
 
     /// The executor `sandbox.mode` names, and a shell over it.
-    pub(crate) fn shell(&self) -> Result<Shell, Fail> {
+    ///
+    /// `workspace` is the root commands run in, and `session` is the stored one
+    /// when there is one, which on a resume is not this process's: its `outputs/`
+    /// takes the full text of a truncated result and its `run/` takes what a
+    /// command that outlives this process has to be found by.
+    pub(crate) fn shell(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_core::OpenSession>,
+    ) -> Result<Shell, Fail> {
         let mode = &self.config.sandbox.mode;
         if mode != DEFAULT_SANDBOX_MODE {
             return Err(Fail::new(
@@ -85,11 +120,30 @@ impl Prepared {
                 format!("use `{DEFAULT_SANDBOX_MODE}` until the next sandbox lands"),
             ));
         }
+        let mut settings = ShellSettings::from_config(&self.config, workspace);
+        settings.outputs_dir = session.map(servo_core::OpenSession::outputs_dir);
+        settings.guard_dir = session.map(servo_core::OpenSession::run_dir);
         Ok(Shell::new(
             std::sync::Arc::new(LocalExecutor::new()),
-            ShellSettings::from_config(&self.config, &self.cwd),
+            settings,
         ))
     }
+}
+
+/// A shell with nothing but the executor and the session's guard directory.
+///
+/// This is what a resume settles a killed servo's commands with, and it is built
+/// from the `run/` directory alone, so it needs neither a config that loaded nor
+/// an index or log that could be read. The rest of [`ShellSettings`] describes how
+/// a command runs, which a reconcile never does: it only reads the records under
+/// `run/` and stops the groups they name. The local executor settles them because
+/// it is the only one this build has, and a record belongs to the executor that
+/// wrote it, so a second one is chosen from the record rather than from a config
+/// this cannot read.
+pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
+    let mut settings = ShellSettings::new(run_dir.parent().unwrap_or(run_dir));
+    settings.guard_dir = Some(run_dir.to_path_buf());
+    Shell::new(std::sync::Arc::new(LocalExecutor::new()), settings)
 }
 
 /// The soft budget's own warning, or the one `Prompt` does not raise for the
@@ -114,4 +168,63 @@ fn fail_from(error: ConfigError) -> Fail {
         None => error.problem().to_owned(),
     };
     Fail::new(problem, error.hint())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    const USER_CONFIG: &str = r#"{
+        "model": "openai/gpt-5",
+        "providers": {
+            "openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K"
+            }
+        }
+    }"#;
+
+    /// A temp directory with the given files, each written at its own path.
+    fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (path, contents) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+            fs::write(&path, contents).expect("write");
+        }
+        dir
+    }
+
+    /// Sources whose user layer is `dir/home/config.json` and whose project
+    /// layers come from `dir/<name>`.
+    fn sources_in(dir: &Path, name: &str) -> Sources {
+        Sources::new(dir.join(name))
+            .with_user_config(dir.join("home/config.json"))
+            .with_env("K", "sk-test")
+    }
+
+    #[test]
+    fn a_resume_reads_the_project_layer_of_the_stored_directory() {
+        let dir = tree(&[
+            ("home/config.json", USER_CONFIG),
+            ("a/.servo.json", r#"{"bash": {"default_timeout_s": 7}}"#),
+            ("b/.servo.json", r#"{"bash": {"default_timeout_s": 11}}"#),
+        ]);
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+
+        // Resuming A's session from B: the workspace is A, so A's layer wins.
+        let sources = with_cwd(sources_in(dir.path(), "b"), Some(&a));
+        let prepared = prepare_from(sources, Some("openai/gpt-5")).expect("loads");
+        assert_eq!(prepared.config.bash.default_timeout_s, 7);
+        assert_eq!(prepared.cwd, a);
+
+        // And a fresh run from B keeps B's layer.
+        let sources = with_cwd(sources_in(dir.path(), "b"), None);
+        let prepared = prepare_from(sources, Some("openai/gpt-5")).expect("loads");
+        assert_eq!(prepared.config.bash.default_timeout_s, 11);
+        assert_eq!(prepared.cwd, b);
+    }
 }

@@ -1,0 +1,36 @@
+# A resume's index entry can lag its log. The run that switched the model wrote
+# `session.resumed{model}` and then died before rewriting `meta.json`, so the
+# entry still names the model the session was created with. The next resume must
+# serve the model the log recorded: reading the entry first would reach an
+# endpoint the session no longer uses, and would fail outright once the old
+# provider is removed from the config.
+reply:
+  - text: "started"
+  - text: "switched"
+  - assert:
+      # The endpoint the third run reaches decides this: the entry it read says
+      # one model, the log it did not read yet says the other.
+      body: "scenario-two"
+    text: "carried on"
+actions:
+  - run: ["run", "--events", "jsonl", "-m", "mock/scenario-one", "start"]
+  - run: ["run", "--resume", "--events", "jsonl", "-m", "mock/scenario-two", "switch"]
+  # The index write that switch should have made, dropped: exactly the window a
+  # kill -9 between the commit and the rename leaves.
+  - run: ["run", "--resume", "--events", "jsonl", "carry on"]
+    replace:
+      .servo/sessions/{session}/meta.json:
+        from: scenario-two
+        to: scenario-one
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+    - exit: 0
+    - exit: 0
+  events:
+    - type: session.created
+    - type: session.resumed
+    - type: session.resumed
+    - type: turn.finished
+      reason: completed
