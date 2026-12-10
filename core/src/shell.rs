@@ -545,11 +545,11 @@ impl Shell {
     /// play no part and a failure in any of them cannot come first. A live session
     /// has no records to reconcile: its calls delete theirs when they finish.
     pub fn reconcile(&self) -> Reconciled {
-        self.reconcile_with(|_| {})
+        self.reconcile_with(|_, _| {})
     }
 
-    /// [`Shell::reconcile`], handing each verdict to `keep` the moment it is
-    /// reached.
+    /// [`Shell::reconcile`], handing each verdict and the record it settled to
+    /// `keep` the moment it is reached.
     ///
     /// The executor deletes the record it settled as part of settling it, so a
     /// verdict only collected at the end of the pass is lost if the process dies
@@ -557,7 +557,11 @@ impl Shell {
     /// `keep`, which runs before the next record is touched; the window shrinks
     /// from the whole pass to one verdict. It cannot be closed entirely from here:
     /// the executor's own deletion happens before `keep` is called.
-    pub fn reconcile_with(&self, mut keep: impl FnMut(&Reaped)) -> Reconciled {
+    ///
+    /// The record's path is handed over with the verdict because the deletion
+    /// leaves nothing else to match it against later: `Gone` names no process,
+    /// so the name of the file that produced it is the verdict's only identity.
+    pub fn reconcile_with(&self, mut keep: impl FnMut(&Path, &Reaped)) -> Reconciled {
         let Some(dir) = self.settings.guard_dir.as_ref() else {
             return Reconciled::default();
         };
@@ -589,7 +593,7 @@ impl Shell {
             }
             match self.executor.reap(&path) {
                 Ok(reaped) => {
-                    keep(&reaped);
+                    keep(&path, &reaped);
                     found.reaped.push(reaped);
                 }
                 Err(error) => found.failed.push(format!("{}: {error}", path.display())),
@@ -1111,7 +1115,7 @@ mod tests {
         }
 
         let mut left = Vec::new();
-        let found = shell.reconcile_with(|_| {
+        let found = shell.reconcile_with(|_, _| {
             left.push(
                 std::fs::read_dir(records.path())
                     .expect("the record directory")
@@ -1124,6 +1128,42 @@ mod tests {
             left,
             [1, 0],
             "a verdict arrives while the other record is still there"
+        );
+    }
+
+    #[test]
+    fn the_sink_is_told_which_record_each_verdict_settled() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        for name in ["one.guard", "two.guard"] {
+            // A record another executor wrote is dropped as `Gone`, which names no
+            // process: the file name is all a caller can match it against later.
+            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
+                .expect("write");
+        }
+
+        let mut settled = Vec::new();
+        shell.reconcile_with(|record, reaped| {
+            settled.push((
+                record
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned),
+                reaped.clone(),
+            ));
+        });
+        settled.sort_by(|one, two| one.0.cmp(&two.0));
+
+        assert_eq!(
+            settled,
+            [
+                (Some("one.guard".to_owned()), Reaped::Gone),
+                (Some("two.guard".to_owned()), Reaped::Gone),
+            ],
+            "each verdict arrives with the guard file it settled"
         );
     }
 

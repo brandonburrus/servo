@@ -34,6 +34,10 @@ actions:
     env: { KEY: value }           # layered over the harness's environment
     write:                        # files to write before the process starts,
       .servo.json: "{ not json"   # relative to the shared scratch directory
+    replace:                      # or to rewrite, for the state a crash leaves:
+      .servo/sessions/{session}/meta.json:   # `{session}` is the one session,
+        from: scenario-two                    # so a scenario can reach inside it
+        to: scenario-one                      # `from` must be there, or it fails
     signals:
       - after: request            # `request` (a reply has been sent for) or
         after_ms: 100             # `start` (spawn); the countdown starts there

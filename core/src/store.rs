@@ -486,15 +486,26 @@ impl OpenSession {
     /// this process reached itself is not here yet: it goes in with
     /// [`OpenSession::remember_reaped`].
     ///
+    /// Each outcome is its verdict and the file name of the `run/` record that
+    /// settled it, when the sidecar kept one. The name is the identity: `Gone`
+    /// names no process, and a number can belong to something else by the next
+    /// resume, so a caller matching this against a fresh verdict has only the
+    /// name to tell one record from another. A file written before names were
+    /// kept reads back with the verdict and no name.
+    ///
     /// A missing file is no outcomes. A file that exists but cannot be read or
     /// parsed is an error: it may hold a verdict about a group that is still
     /// running, so a caller must not treat it as empty and then overwrite it.
-    pub fn pending_reaped(&self) -> Result<Vec<Reaped>, StoreError> {
+    pub fn pending_reaped(&self) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
         read_reaped(&self.dir)
     }
 
     /// Keep outcomes where a crash cannot take them, until the log records them.
-    pub fn remember_reaped(&self, reaped: &[Reaped]) -> Result<(), StoreError> {
+    ///
+    /// Takes the pairs [`OpenSession::pending_reaped`] returns, so a verdict
+    /// written back still names the record it settled and the next resume can
+    /// match a fresh verdict against it rather than adding a second opinion.
+    pub fn remember_reaped(&self, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
         write_reaped(&self.dir, reaped)
     }
 
@@ -998,6 +1009,31 @@ impl From<StoredReaped> for Reaped {
     }
 }
 
+/// One entry of the `reaped` sidecar: a verdict and the record that settled it.
+///
+/// The record's file name is what makes a fresh verdict the same fact as a
+/// pending one on it. `Gone` names no process, and the number a record names can
+/// belong to something else by the next resume, so the name is the only identity
+/// that outlives the executor deleting the record.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredOutcome {
+    verdict: StoredReaped,
+    /// Absent in a file this build wrote for a verdict whose record it could not
+    /// name, and in every file written before names were kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    record: Option<String>,
+}
+
+/// What the sidecar held before a verdict was kept against its record: a bare
+/// verdict. It still parses, because a file left by an earlier build must not
+/// fail a resume.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum StoredEntry {
+    Named(StoredOutcome),
+    Bare(StoredReaped),
+}
+
 /// Outcomes a resume reached and has not recorded yet.
 ///
 /// A missing file is no outcomes, because there is nothing an earlier resume had
@@ -1005,27 +1041,39 @@ impl From<StoredReaped> for Reaped {
 /// than an empty list: it may hold a verdict about a group still running, and a
 /// caller that read it as nothing would go on to overwrite the only account of
 /// that command.
-fn read_reaped(dir: &Path) -> Result<Vec<Reaped>, StoreError> {
+fn read_reaped(dir: &Path) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
     let path = dir.join(REAPED_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(StoreError::io(&path, error)),
     };
-    let stored: Vec<StoredReaped> =
+    let stored: Vec<StoredEntry> =
         serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
             path,
             reason: error.to_string(),
         })?;
-    Ok(stored.into_iter().map(Reaped::from).collect())
+    Ok(stored
+        .into_iter()
+        .map(|entry| match entry {
+            StoredEntry::Named(outcome) => (Reaped::from(outcome.verdict), outcome.record),
+            StoredEntry::Bare(reaped) => (Reaped::from(reaped), None),
+        })
+        .collect())
 }
 
 /// Record the outcomes in one step, so a crash leaves either the previous list
 /// or the new one and never a torn file.
-fn write_reaped(dir: &Path, reaped: &[Reaped]) -> Result<(), StoreError> {
+fn write_reaped(dir: &Path, reaped: &[(Reaped, Option<String>)]) -> Result<(), StoreError> {
     let path = dir.join(REAPED_FILE);
     let temp = dir.join(format!("{REAPED_FILE}.tmp"));
-    let stored: Vec<StoredReaped> = reaped.iter().map(StoredReaped::from).collect();
+    let stored: Vec<StoredOutcome> = reaped
+        .iter()
+        .map(|(verdict, record)| StoredOutcome {
+            verdict: StoredReaped::from(verdict),
+            record: record.clone(),
+        })
+        .collect();
     let bytes = serde_json::to_vec_pretty(&stored).map_err(|error| StoreError::Corrupt {
         path: path.clone(),
         reason: error.to_string(),
@@ -1854,12 +1902,15 @@ mod tests {
         assert!(open.pending_reaped().expect("no outcomes").is_empty());
 
         let reaped = vec![
-            Reaped::Stopped { pid: 4242 },
-            Reaped::Unverified {
-                pid: 4243,
-                reason: "ps could not be read".to_owned(),
-            },
-            Reaped::Gone,
+            (Reaped::Stopped { pid: 4242 }, Some("99-0.guard".to_owned())),
+            (
+                Reaped::Unverified {
+                    pid: 4243,
+                    reason: "ps could not be read".to_owned(),
+                },
+                Some("99-1.guard".to_owned()),
+            ),
+            (Reaped::Gone, None),
         ];
         open.remember_reaped(&reaped).expect("remember");
         // Reading is not what clears them, and a second process reads the same
@@ -1869,6 +1920,60 @@ mod tests {
 
         open.forget_reaped();
         assert!(open.pending_reaped().expect("no outcomes").is_empty());
+    }
+
+    /// A sidecar this build writes keeps the record beside the verdict, and a
+    /// sidecar an earlier build wrote — a bare verdict with no record — still
+    /// parses: it lives between a kill and the resume that applies it, so one
+    /// left by an older binary must not fail the resume.
+    #[test]
+    fn an_outcome_file_from_before_records_were_named_still_reads() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let path = open.dir().join(REAPED_FILE);
+        fs::write(
+            &path,
+            br#"[{"stopped":{"pid":4242}}, "gone", {"unverified":{"pid":4243,"reason":"ps could not be read"}}]"#,
+        )
+        .expect("write the older shape");
+
+        assert_eq!(
+            open.pending_reaped().expect("the old outcomes"),
+            [
+                (Reaped::Stopped { pid: 4242 }, None),
+                (Reaped::Gone, None),
+                (
+                    Reaped::Unverified {
+                        pid: 4243,
+                        reason: "ps could not be read".to_owned(),
+                    },
+                    None,
+                ),
+            ]
+        );
+    }
+
+    /// The name is written only when there is one, so a verdict whose record this
+    /// build could not name reads back exactly as an older file does.
+    #[test]
+    fn a_stored_outcome_keeps_the_record_that_settled_it() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let reaped = vec![
+            (Reaped::Stopped { pid: 4242 }, Some("99-0.guard".to_owned())),
+            (Reaped::Gone, None),
+        ];
+        open.remember_reaped(&reaped).expect("remember");
+        assert_eq!(open.pending_reaped().expect("the outcomes"), reaped);
+
+        let stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(open.dir().join(REAPED_FILE)).expect("the sidecar"))
+                .expect("the sidecar is json");
+        assert_eq!(stored[0]["record"], "99-0.guard");
+        assert!(
+            stored[1].get("record").is_none(),
+            "an unknown record is left out rather than written as null: {stored}"
+        );
     }
 
     #[test]
@@ -1910,7 +2015,7 @@ mod tests {
 
         let (_home, store) = store();
         let open = store.create(new_session("/work")).expect("create");
-        open.remember_reaped(&[Reaped::Stopped { pid: 1 }])
+        open.remember_reaped(&[(Reaped::Stopped { pid: 1 }, None)])
             .expect("remember");
 
         let path = open.dir().join(REAPED_FILE);

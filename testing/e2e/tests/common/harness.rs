@@ -206,10 +206,10 @@ fn binary() -> PathBuf {
     binary
 }
 
-/// Write the files an action needs before its process starts.
+/// Write and rewrite the files an action needs before its process starts.
 fn write_files(action: &Action, cwd: &Path) {
     for (name, contents) in &action.write {
-        let path = cwd.join(name);
+        let path = cwd.join(expand(name, cwd));
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
                 .unwrap_or_else(|error| panic!("creating {}: {error}", parent.display()));
@@ -217,6 +217,53 @@ fn write_files(action: &Action, cwd: &Path) {
         std::fs::write(&path, contents)
             .unwrap_or_else(|error| panic!("writing {}: {error}", path.display()));
     }
+    for (name, replace) in &action.replace {
+        let path = cwd.join(expand(name, cwd));
+        let before = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
+        assert!(
+            before.contains(&replace.from),
+            "{} does not contain {:?}; the scenario injected nothing",
+            path.display(),
+            replace.from
+        );
+        std::fs::write(&path, before.replace(&replace.from, &replace.to))
+            .unwrap_or_else(|error| panic!("rewriting {}: {error}", path.display()));
+    }
+}
+
+/// Where `SERVO_HOME` lands: the harness gives every process `HOME=cwd`.
+const SESSIONS: &str = ".servo/sessions";
+
+/// A scenario's file name, with `{session}` replaced by the one session.
+///
+/// The id is the binary's to choose, so a scenario that needs to reach inside a
+/// session names it this way. One, not the newest: a name that promised a
+/// session where none exists yet is a mistake to report, not a lookup to guess.
+fn expand(name: &str, cwd: &Path) -> String {
+    if !name.contains("{session}") {
+        return name.to_owned();
+    }
+    let root = cwd.join(SESSIONS);
+    let mut found = std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.is_dir());
+    let session = found
+        .next()
+        .unwrap_or_else(|| panic!("no session in {}", root.display()));
+    assert!(
+        found.next().is_none(),
+        "{} holds more than one session; `{{session}}` names one",
+        root.display()
+    );
+    name.replace(
+        "{session}",
+        &session
+            .file_name()
+            .expect("a directory has a name")
+            .to_string_lossy(),
+    )
 }
 
 /// Every problem the scenario's expectations have with what happened.

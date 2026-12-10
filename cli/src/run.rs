@@ -39,9 +39,10 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let task = read_task(task)?;
     let (store, cwd) = sessions::store()?;
 
-    // The store comes first on a resume: the model the session was stored
-    // against decides which endpoint this run prepares, and its lock decides
-    // whether this run may write at all. Its log is read later.
+    // The store comes first on a resume: its lock decides whether this run may
+    // write at all, and the index it opens with names the directory this run
+    // prepares. The log that repairs that index is read below, once the command a
+    // killed servo left running has been settled.
     let resuming = resume.is_some();
     let stored = match &resume {
         Some(request) => Some(sessions::resume(&store, request, &cwd)?),
@@ -50,18 +51,39 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 
     // A command keeps its own process group, so one started by a servo that was
     // killed is still running and can still be writing to this workspace. It is
-    // settled here, before the config, the prompt or the model: every one of those
-    // can fail on a resume, and a bad config must not end the run and leave the
-    // killed servo's command racing the next session for the same files. Nothing
-    // on this path needs a config that loaded, which is why it can come first.
+    // settled here, before the log is read and before the config, the prompt or
+    // the model: a log this process cannot read fails the resume, and that must
+    // not leave the killed servo's command racing the next session for the same
+    // files. Nothing on this path needs a config that loaded or a log that read,
+    // which is why it can come first.
     let (left_behind, rewrite) = match stored.as_ref() {
         Some(open) => reconcile(open),
         None => (Vec::new(), true),
     };
+
+    // The log is read and repaired here, and the index it rebuilds is what decides
+    // the endpoint below: where the log recorded a model change that the index
+    // write dropped, a resume must not prepare the endpoint the log says was left
+    // behind. A half-written final record cannot be appended to, so it is dropped
+    // as part of the read.
+    let stored = match stored {
+        Some(open) => Some(open.scan().map_err(sessions::fail)?),
+        None => None,
+    };
+
+    // A torn final record is dropped rather than guessed at, but the run says so:
+    // a session that quietly lost its last command is worse than a noisy one.
+    if let Some(open) = stored.as_ref()
+        && let Some(warning) = torn_log_warning(open.dropped_bytes())
+    {
+        eprintln!("warning: {warning}");
+    }
+
     let spec = match (model.as_deref(), stored.as_ref()) {
         (Some(flag), _) => Some(flag.to_owned()),
         // No `-m`: the stored model answers, spelled the way config parses it,
-        // so the resume reaches the endpoint that served the session.
+        // so the resume reaches the endpoint that served the session, and the
+        // index just rebuilt from the log is what says which one that is.
         (None, Some(open)) => {
             let meta = open.meta();
             Some(format!("{}/{}", meta.provider, meta.model))
@@ -102,16 +124,9 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // servo left running was already settled above, with `app::reconcile_shell`.
     let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
 
-    // The log is read and repaired here: a half-written final record cannot be
-    // appended to, and a log that cannot be read fails the resume, but only
-    // after the command that outlived the last process has been settled.
-    let open = Arc::new(open.scan().map_err(sessions::fail)?);
-
-    // A torn final record is dropped rather than guessed at, but the run says so:
-    // a session that quietly lost its last command is worse than a noisy one.
-    if let Some(warning) = torn_log_warning(open.dropped_bytes()) {
-        eprintln!("warning: {warning}");
-    }
+    // Every session reaches this point with its log already read: a resume scanned
+    // it above, and `create` hands one back as if it had been.
+    let open = Arc::new(open);
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
@@ -206,8 +221,13 @@ fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool) {
     // One window remains, and only storage inside the executor could close it: a
     // crash between the executor's own deletion and this call loses that verdict.
     let mut unstoreable = false;
-    let found = app::reconcile_shell(open).reconcile_with(|outcome| {
-        merge_verdict(&mut left_behind, outcome);
+    let found = app::reconcile_shell(open).reconcile_with(|record, outcome| {
+        // The file name is the record's identity, and the only one a `Gone` has:
+        // it is kept beside the verdict so the next resume settles this record
+        // rather than counting a second opinion on it. A name that is not UTF-8 is
+        // no identity at all, which leaves the pid rule in charge.
+        let record = record.file_name().and_then(std::ffi::OsStr::to_str);
+        merge_verdict(&mut left_behind, record, outcome);
         if rewrite
             && !unstoreable
             && let Err(error) = open.remember_reaped(&left_behind)
@@ -222,21 +242,35 @@ fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool) {
     for line in &found.failed {
         eprintln!("warning: {line}");
     }
-    (left_behind, rewrite)
+    // `Session::resume` reports the verdicts; the records they settled have done
+    // their work by now, and the log's `command.reaped` names a process, not a
+    // file.
+    (
+        left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
+        rewrite,
+    )
 }
+
+/// A verdict and the name of the `run/` record that settled it, when the name is
+/// known.
+///
+/// The pair rather than a named type keeps the store's contract a pair of plain
+/// values: the name is `None` for an outcome an older build wrote, or a record
+/// whose name is not UTF-8, and those fall back to the process number.
+type Pending = (Reaped, Option<String>);
 
 /// Fold one verdict into what the resume has to report, with a record counted
 /// once.
 ///
 /// A settled record is deleted by the executor, so `Stopped` and `Gone` normally
 /// arrive once. An `Unverified` record is kept for a later attempt, so the same
-/// number arrives again on every resume, and a record that was `Unverified` and is
-/// settled this time carries its number in both. Either way the fresh verdict
+/// record arrives again on every resume, and a record that was `Unverified` and is
+/// settled this time is the same record in both. Either way the fresh verdict
 /// replaces the pending one rather than becoming a second event or a second line
 /// of warning in a single resume.
-fn merge_verdict(merged: &mut Vec<Reaped>, outcome: &Reaped) {
-    merged.retain(|kept| !same_record(kept, outcome));
-    merged.push(outcome.clone());
+fn merge_verdict(merged: &mut Vec<Pending>, record: Option<&str>, outcome: &Reaped) {
+    merged.retain(|kept| !same_record(kept, record, outcome));
+    merged.push((outcome.clone(), record.map(str::to_owned)));
 }
 
 /// Outcomes an earlier resume reached, and whether this run may rewrite the file
@@ -246,7 +280,7 @@ fn merge_verdict(merged: &mut Vec<Reaped>, outcome: &Reaped) {
 /// still running, so it is left exactly as it is rather than replaced: the warning
 /// is the only trace until someone looks at it. The verdicts this run reaches are
 /// still applied, they only have nowhere durable to go.
-fn pending_outcomes(pending: Result<Vec<Reaped>, StoreError>) -> (Vec<Reaped>, bool) {
+fn pending_outcomes(pending: Result<Vec<Pending>, StoreError>) -> (Vec<Pending>, bool) {
     match pending {
         Ok(outcomes) => (outcomes, true),
         Err(error) => {
@@ -256,15 +290,26 @@ fn pending_outcomes(pending: Result<Vec<Reaped>, StoreError>) -> (Vec<Reaped>, b
     }
 }
 
-/// Whether two outcomes are the same verdict on the same process.
+/// Whether a kept outcome and a fresh one are the same verdict on the same record.
 ///
-/// All the store keeps of a record is the group leader's number, so that is all
-/// this can compare. A pending outcome and a fresh one for the same number are one
-/// record even when they disagree on the verdict: an `Unverified` record kept by
-/// the executor is settled as `Stopped` on the next resume, and recovery must read
-/// the fresh verdict rather than the pending note. Two `Gone` verdicts name no
-/// number at all and are one fact.
-fn same_record(one: &Reaped, other: &Reaped) -> bool {
+/// The record's file name is the identity. The executor deletes the record it
+/// settled, so a `Gone` verdict names no process at all, and a later resume can
+/// find a different group under a number a pending verdict still mentions; a fresh
+/// verdict therefore replaces the pending one for the record it settled whatever
+/// its pid. When either side has no name — a sidecar an older build wrote, or a
+/// record whose name is not UTF-8 — the process number is all there is to compare,
+/// which is the rule this followed before. Two `Gone` verdicts with no number are
+/// one fact.
+fn same_record(kept: &Pending, record: Option<&str>, outcome: &Reaped) -> bool {
+    match (kept.1.as_deref(), record) {
+        (Some(kept), Some(fresh)) => kept == fresh,
+        _ => same_pid(&kept.0, outcome),
+    }
+}
+
+/// Whether two verdicts name the same process: the fallback identity for a record
+/// whose name is unknown.
+fn same_pid(one: &Reaped, other: &Reaped) -> bool {
     match (pid(one), pid(other)) {
         (Some(one), Some(other)) => one == other,
         // Only `Gone` names no process, and two of those are one fact: there was
@@ -430,7 +475,8 @@ mod tests {
     use servo_plugin_api::{Error, Reaped};
 
     use super::{
-        StoreError, failure_lines, merge_verdict, pending_outcomes, store_prompt, torn_log_warning,
+        Pending, StoreError, failure_lines, merge_verdict, pending_outcomes, store_prompt,
+        torn_log_warning,
     };
 
     /// The sink already showed the model error; the storage failure still has to
@@ -570,7 +616,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path());
         let (id, _session_dir) = indexed_session(&store);
-        let reaped = vec![Reaped::Stopped { pid: 4242 }, Reaped::Gone];
+        let reaped = vec![
+            (
+                Reaped::Stopped { pid: 4242 },
+                Some("5000-0.guard".to_owned()),
+            ),
+            (Reaped::Gone, None),
+        ];
         store
             .open_locked(&id)
             .expect("the lock")
@@ -598,7 +650,10 @@ mod tests {
         let (id, _session_dir) = indexed_session(&store);
         let open = store.open_locked(&id).expect("the lock");
 
-        let reaped = vec![Reaped::Stopped { pid: 4242 }];
+        let reaped = vec![(
+            Reaped::Stopped { pid: 4242 },
+            Some("5000-0.guard".to_owned()),
+        )];
         open.remember_reaped(&reaped).expect("remember");
         assert_eq!(pending_outcomes(open.pending_reaped()), (reaped, true));
 
@@ -614,30 +669,37 @@ mod tests {
     /// that counts.
     #[test]
     fn a_verdict_that_is_both_pending_and_fresh_is_counted_once() {
-        let mut merged = vec![
-            Reaped::Unverified {
-                pid: 7,
-                reason: "still running".to_owned(),
-            },
-            Reaped::Gone,
+        let mut merged: Vec<Pending> = vec![
+            (
+                Reaped::Unverified {
+                    pid: 7,
+                    reason: "still running".to_owned(),
+                },
+                None,
+            ),
+            (Reaped::Gone, None),
         ];
         merge_verdict(
             &mut merged,
+            None,
             &Reaped::Unverified {
                 pid: 7,
                 reason: "ps could not be read".to_owned(),
             },
         );
-        merge_verdict(&mut merged, &Reaped::Stopped { pid: 8 });
+        merge_verdict(&mut merged, None, &Reaped::Stopped { pid: 8 });
         assert_eq!(
             merged,
             [
-                Reaped::Gone,
-                Reaped::Unverified {
-                    pid: 7,
-                    reason: "ps could not be read".to_owned(),
-                },
-                Reaped::Stopped { pid: 8 },
+                (Reaped::Gone, None),
+                (
+                    Reaped::Unverified {
+                        pid: 7,
+                        reason: "ps could not be read".to_owned(),
+                    },
+                    None,
+                ),
+                (Reaped::Stopped { pid: 8 }, None),
             ]
         );
     }
@@ -646,18 +708,22 @@ mod tests {
     /// whatever the verdicts on it are.
     #[test]
     fn a_different_record_is_kept_apart() {
-        let mut merged = vec![Reaped::Unverified {
-            pid: 7,
-            reason: "still running".to_owned(),
-        }];
+        let mut merged: Vec<Pending> = vec![(
+            Reaped::Unverified {
+                pid: 7,
+                reason: "still running".to_owned(),
+            },
+            None,
+        )];
         merge_verdict(
             &mut merged,
+            None,
             &Reaped::Unverified {
                 pid: 9,
                 reason: "still running".to_owned(),
             },
         );
-        merge_verdict(&mut merged, &Reaped::Stopped { pid: 8 });
+        merge_verdict(&mut merged, None, &Reaped::Stopped { pid: 8 });
         assert_eq!(merged.len(), 3, "{merged:?}");
     }
 
@@ -667,12 +733,45 @@ mod tests {
     /// is the one this resume actually reached.
     #[test]
     fn a_settled_verdict_replaces_a_pending_one_for_the_same_group() {
-        let mut merged = vec![Reaped::Unverified {
-            pid: 42,
-            reason: "the group started 3600s away from the record".to_owned(),
-        }];
-        merge_verdict(&mut merged, &Reaped::Stopped { pid: 42 });
-        assert_eq!(merged, [Reaped::Stopped { pid: 42 }]);
+        let mut merged: Vec<Pending> = vec![(
+            Reaped::Unverified {
+                pid: 42,
+                reason: "the group started 3600s away from the record".to_owned(),
+            },
+            None,
+        )];
+        merge_verdict(&mut merged, None, &Reaped::Stopped { pid: 42 });
+        assert_eq!(merged, [(Reaped::Stopped { pid: 42 }, None)]);
+    }
+
+    /// The reviewer's case: a pending `Unverified` names a process, and the fresh
+    /// verdict that settles its record is `Gone`, which names none. Comparing pids
+    /// alone kept the stale "may still be running" and discarded the fact that
+    /// settled it; the record's name is what makes the two one record.
+    #[test]
+    fn a_fresh_verdict_replaces_a_pending_one_for_the_record_it_settled() {
+        let mut merged: Vec<Pending> = vec![(
+            Reaped::Unverified {
+                pid: 7,
+                reason: "still running".to_owned(),
+            },
+            Some("4242-0.guard".to_owned()),
+        )];
+
+        // A verdict on another record is another fact, even though it is also
+        // `Gone` and this run has already settled its one record.
+        merge_verdict(&mut merged, Some("4242-1.guard"), &Reaped::Gone);
+        assert_eq!(merged.len(), 2, "{merged:?}");
+
+        merge_verdict(&mut merged, Some("4242-0.guard"), &Reaped::Gone);
+        assert_eq!(
+            merged,
+            [
+                (Reaped::Gone, Some("4242-1.guard".to_owned())),
+                (Reaped::Gone, Some("4242-0.guard".to_owned())),
+            ],
+            "the pending uncertainty is gone, not kept beside the verdict that settled it"
+        );
     }
 
     /// A session whose log cannot be read still hands back the directory a
