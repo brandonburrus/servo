@@ -60,7 +60,12 @@ fn absolute_home(home: &Path) -> io::Result<PathBuf> {
     std::path::absolute(home)
 }
 
-/// The session `--resume` names, open and locked.
+/// The session `--resume` names, locked and described, with its log not yet read.
+///
+/// The lock comes first and the log second on purpose: the caller reconciles what
+/// this session left running between the two, so a log that cannot be scanned
+/// costs a warning instead of leaving a process unsupervised. Nothing that reads
+/// the history is available until [`OpenSession::scan`] has run.
 pub(crate) fn resume(
     store: &SessionStore,
     request: &Resume,
@@ -70,7 +75,7 @@ pub(crate) fn resume(
         Resume::Id(id) => SessionId::from(id.clone()),
         Resume::Latest => store.latest_in(cwd).map_err(fail)?,
     };
-    store.open(&id).map_err(fail)
+    store.open_locked(&id).map_err(fail)
 }
 
 /// A store failure as a person reads it.

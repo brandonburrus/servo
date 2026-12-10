@@ -8,6 +8,7 @@ use servo_core::{
     BlobStore, Emitter, NewSession, OpenSession, Session, SessionSettings, SinkError, Turn,
 };
 use servo_plugin_api::Error;
+use servo_plugin_api::Reaped;
 use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
@@ -38,13 +39,14 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let (store, cwd) = sessions::store()?;
 
     // The store comes first on a resume: the model the session was stored
-    // against decides which endpoint this run prepares, and its log decides what
-    // the session has already been told.
-    let resumed = match &resume {
-        Some(request) => Some(Arc::new(sessions::resume(&store, request, &cwd)?)),
+    // against decides which endpoint this run prepares, and its lock decides
+    // whether this run may write at all. Its log is read later.
+    let resuming = resume.is_some();
+    let stored = match &resume {
+        Some(request) => Some(sessions::resume(&store, request, &cwd)?),
         None => None,
     };
-    let spec = match (model.as_deref(), resumed.as_ref()) {
+    let spec = match (model.as_deref(), stored.as_ref()) {
         (Some(flag), _) => Some(flag.to_owned()),
         // No `-m`: the stored model answers, spelled the way config parses it,
         // so the resume reaches the endpoint that served the session.
@@ -54,7 +56,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         }
         (None, None) => None,
     };
-    let stored_cwd = resumed.as_ref().map(|open| open.meta().cwd);
+    let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
     let prepared = app::prepare(
         spec.as_deref(),
         // The stored directory, so the project layers are the workspace's and not
@@ -70,40 +72,56 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         eprintln!("warning: {warning}");
     }
 
-    let open = match resumed {
+    let open = match stored {
         Some(open) => open,
-        None => Arc::new(
-            store
-                .create(NewSession {
-                    cwd: session_cwd.clone(),
-                    model: prepared.config.model.id.clone(),
-                    provider: prepared.config.model.provider.clone(),
-                    api: prepared.config.endpoint.api.clone(),
-                    servo_version: SERVO_VERSION.to_owned(),
-                })
-                .map_err(sessions::fail)?,
-        ),
+        None => store
+            .create(NewSession {
+                cwd: session_cwd.clone(),
+                model: prepared.config.model.id.clone(),
+                provider: prepared.config.model.provider.clone(),
+                api: prepared.config.endpoint.api.clone(),
+                servo_version: SERVO_VERSION.to_owned(),
+            })
+            .map_err(sessions::fail)?,
     };
+
+    // The executor exists before anything else that can fail. A command the
+    // previous process left running is stopped here, so a prompt-storage or
+    // credential failure cannot end the run and leave that command racing the
+    // next session for the same files. The log is scanned after this and not
+    // before: a log this process cannot read is a reason to say so, not a
+    // reason to leave a command of the killed one running unsupervised.
+    let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
+    let found = shell.reconcile();
+    // Stored before anything else can fail. The executor deleted the record it
+    // settled, so until `Session::resume` commits the outcomes this file is the
+    // only account of them.
+    let left_behind = keep_reaped(
+        &open,
+        if resuming {
+            open.pending_reaped()
+        } else {
+            Vec::new()
+        },
+        found.reaped,
+    );
+    // A record that could not be reconciled names a command that may still be
+    // running. The resume goes on, but the person is told rather than left with a
+    // workspace something might still be writing to.
+    for line in &found.failed {
+        eprintln!("warning: {line}");
+    }
+
+    // The log is read and repaired here: a half-written final record cannot be
+    // appended to, and a log that cannot be read fails the resume, but only
+    // after the command that outlived the last process has been settled.
+    let open = Arc::new(open.scan().map_err(sessions::fail)?);
 
     // A torn final record is dropped rather than guessed at, but the run says so:
     // a session that quietly lost its last command is worse than a noisy one.
     if let Some(warning) = torn_log_warning(open.dropped_bytes()) {
         eprintln!("warning: {warning}");
     }
-
-    // The executor exists before anything else that can fail. A command the
-    // previous process left running is stopped here, so a prompt-storage or
-    // credential failure cannot end the run and leave that command racing the
-    // next session for the same files.
-    let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
-    let left_behind = shell.reconcile();
-    // A record that could not be reconciled names a command that may still be
-    // running. The resume goes on, but the person is told rather than left with a
-    // workspace something might still be writing to.
-    for line in &left_behind.failed {
-        eprintln!("warning: {line}");
-    }
-    let left_behind = left_behind.reaped;
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
@@ -139,7 +157,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         retry: servo_core::RetryPolicy::default(),
         blobs: Some(blobs),
     };
-    let mut session = if resume.is_some() {
+    let mut session = if resuming {
         Session::resume(
             settings,
             prompt,
@@ -152,6 +170,14 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     } else {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
+    // `Session::resume` is where the interrupted results and `command.reaped`
+    // are committed. A log failure there means the outcomes are still not
+    // recorded, so the file stays for the next resume to apply; a commit that
+    // landed despite one is replayed once, which repeats a line rather than
+    // losing it.
+    if session.log_failure().is_none() {
+        open.forget_reaped();
+    }
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
@@ -169,6 +195,59 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             }
             Ok(1)
         }
+    }
+}
+
+/// Keep the outcomes where a crash cannot take them, and return all of them.
+///
+/// `pending` is what an earlier resume reached and did not record; `fresh` is
+/// what this one did. The merged list is written to the session directory before
+/// anything else can fail, because the executor has already deleted the record it
+/// settled: the file is the only account of the command until `Session::resume`
+/// commits it.
+///
+/// A failure to store them is a warning and not an error. The outcomes this
+/// process holds are applied either way, and losing them to a crash in the next
+/// few milliseconds is not a reason to refuse a resume that is otherwise sound.
+fn keep_reaped(open: &OpenSession, pending: Vec<Reaped>, fresh: Vec<Reaped>) -> Vec<Reaped> {
+    let merged = merge_reaped(pending, fresh);
+    if !merged.is_empty()
+        && let Err(error) = open.remember_reaped(&merged)
+    {
+        eprintln!("warning: what the resume found running could not be stored: {error}");
+    }
+    merged
+}
+
+/// The outcomes an earlier resume reached and the ones this one reached, with a
+/// record counted once.
+///
+/// A settled record is deleted by the executor, so `Stopped` and `Gone` normally
+/// arrive once. An `Unverified` record is kept for a later attempt, so the same
+/// number arrives again on every resume: that verdict is one record, its fresh
+/// reason replaces the stale one, and it must not become two events or two lines
+/// of warning in a single resume.
+fn merge_reaped(pending: Vec<Reaped>, fresh: Vec<Reaped>) -> Vec<Reaped> {
+    let mut merged = pending;
+    for outcome in fresh {
+        merged.retain(|kept| !same_record(kept, &outcome));
+        merged.push(outcome);
+    }
+    merged
+}
+
+/// Whether two outcomes are the same verdict on the same process.
+///
+/// All the store keeps of a record is the group leader's number, so that is all
+/// this can compare. Two `Gone` verdicts name no number at all and are one fact.
+fn same_record(one: &Reaped, other: &Reaped) -> bool {
+    match (one, other) {
+        (Reaped::Gone, Reaped::Gone) => true,
+        (Reaped::Stopped { pid: one }, Reaped::Stopped { pid: other }) => one == other,
+        (Reaped::Unverified { pid: one, .. }, Reaped::Unverified { pid: other, .. }) => {
+            one == other
+        }
+        _ => false,
     }
 }
 
@@ -317,9 +396,9 @@ mod tests {
     use std::io;
 
     use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError};
-    use servo_plugin_api::Error;
+    use servo_plugin_api::{Error, Reaped};
 
-    use super::{failure_lines, store_prompt, torn_log_warning};
+    use super::{failure_lines, merge_reaped, store_prompt, torn_log_warning};
 
     /// The sink already showed the model error; the storage failure still has to
     /// be named, because it is the one that changes what the log holds.
@@ -414,5 +493,139 @@ mod tests {
             fs::read(stored.path()).expect("the blob"),
             b"the system prompt"
         );
+    }
+
+    fn new_session(cwd: &str) -> NewSession {
+        NewSession {
+            cwd: cwd.to_owned(),
+            model: "gpt-5".to_owned(),
+            provider: "openai".to_owned(),
+            api: "chat-completions".to_owned(),
+            servo_version: "0.1.0".to_owned(),
+        }
+    }
+
+    /// A created session that has logged one event, which is also what writes the
+    /// index a resume reads before its log.
+    fn indexed_session(store: &SessionStore) -> (servo_protocol::SessionId, std::path::PathBuf) {
+        let open = std::sync::Arc::new(store.create(new_session("/work")).expect("a session"));
+        let id = open.meta().id.clone();
+        let session_dir = open.dir().to_path_buf();
+        let events = open.sink(std::sync::Arc::new(servo_core::DiscardEvents));
+        events
+            .write(servo_protocol::Event::committed(
+                1,
+                "2026-12-09T10:00:00.000Z",
+                servo_protocol::EventPayload::UserMessage {
+                    msg_id: servo_protocol::MsgId::from("msg_1"),
+                    content: vec![servo_protocol::ContentPart::Text {
+                        text: "hello".to_owned(),
+                    }],
+                },
+            ))
+            .expect("publish the index");
+        drop(events);
+        drop(open);
+        (id, session_dir)
+    }
+
+    /// The record the executor settled is gone from `run/`, so the file is the
+    /// only account of it until `Session::resume` commits the outcome. A resume
+    /// that never got that far leaves the next one to apply it.
+    #[test]
+    fn an_outcome_this_process_could_not_commit_comes_back_to_the_next_resume() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, _session_dir) = indexed_session(&store);
+        let reaped = vec![Reaped::Stopped { pid: 4242 }, Reaped::Gone];
+        store
+            .open_locked(&id)
+            .expect("the lock")
+            .remember_reaped(&reaped)
+            .expect("remember");
+
+        // The next resume takes the lock the way `sessions::resume` does, finds
+        // nothing of its own to reap, and still has the lost outcome to apply.
+        let next = store.open_locked(&id).expect("the lock");
+        assert_eq!(next.pending_reaped(), reaped);
+        assert_eq!(
+            merge_reaped(next.pending_reaped(), Vec::new()),
+            reaped,
+            "a `Gone` verdict carries no event, so losing it would cost the note"
+        );
+    }
+
+    /// An `Unverified` record is kept by the executor and reported again on every
+    /// resume, so one record is one outcome and this resume's reason is the one
+    /// that counts.
+    #[test]
+    fn a_verdict_that_is_both_pending_and_fresh_is_counted_once() {
+        let merged = merge_reaped(
+            vec![
+                Reaped::Unverified {
+                    pid: 7,
+                    reason: "still running".to_owned(),
+                },
+                Reaped::Gone,
+            ],
+            vec![
+                Reaped::Unverified {
+                    pid: 7,
+                    reason: "ps could not be read".to_owned(),
+                },
+                Reaped::Stopped { pid: 8 },
+            ],
+        );
+        assert_eq!(
+            merged,
+            [
+                Reaped::Gone,
+                Reaped::Unverified {
+                    pid: 7,
+                    reason: "ps could not be read".to_owned(),
+                },
+                Reaped::Stopped { pid: 8 },
+            ]
+        );
+    }
+
+    /// Two records that happen to share a verdict are two outcomes: only the same
+    /// number on the same verdict is the same record.
+    #[test]
+    fn a_different_record_is_kept_apart() {
+        let merged = merge_reaped(
+            vec![Reaped::Unverified {
+                pid: 7,
+                reason: "still running".to_owned(),
+            }],
+            vec![
+                Reaped::Unverified {
+                    pid: 9,
+                    reason: "still running".to_owned(),
+                },
+                Reaped::Stopped { pid: 8 },
+            ],
+        );
+        assert_eq!(merged.len(), 3, "{merged:?}");
+    }
+
+    /// A session whose log cannot be read still hands back the directory a
+    /// resume reconciles before it reports the corruption.
+    #[test]
+    fn a_log_that_cannot_be_read_is_reported_after_reconciliation() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, session_dir) = indexed_session(&store);
+        fs::write(
+            session_dir.join(servo_core::EVENTS_FILE),
+            b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
+        )
+        .expect("corrupt the log");
+
+        let locked = store.open_locked(&id).expect("the lock and the index");
+        assert_eq!(locked.dir(), session_dir.as_path());
+        // `run/` is reachable, which is all reconciliation needs.
+        assert!(locked.run_dir().starts_with(&session_dir));
+        assert!(locked.scan().is_err(), "the log is still unreadable");
     }
 }

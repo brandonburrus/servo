@@ -9,6 +9,7 @@
 //!   events.jsonl           # append-only event log, the source of truth
 //!   lock                   # flock held by the one process that may write
 //!   dropped                # bytes a torn tail cost, until a resume records them
+//!   reaped                 # what a resume found running in run/, until it records it
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/<call_id>.txt  # full bash output the log truncated
 //! ```
@@ -26,6 +27,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
+use servo_plugin_api::Reaped;
 use servo_protocol::{
     BlobRef, ContentPart, Event, EventPayload, SessionId, SessionMeta, SessionStatus, TurnReason,
 };
@@ -45,6 +47,12 @@ pub const LOCK_FILE: &str = "lock";
 /// How many bytes the log has lost to a torn tail and no `session.resumed` has
 /// recorded yet. Exists so the fact survives the process that made it.
 pub const DROPPED_FILE: &str = "dropped";
+/// What a resume found running in `run/` and has not recorded in the log yet.
+/// Exists for the same reason as [`DROPPED_FILE`]: the executor deletes the
+/// record it settled, so a process that dies between reconciling and committing
+/// would otherwise lose the fact for good. Reached through
+/// [`OpenSession::pending_reaped`] and its siblings, so it needs no export.
+pub(crate) const REAPED_FILE: &str = "reaped";
 /// Content-addressed payloads, one file per sha256.
 pub const BLOBS_DIR: &str = "blobs";
 /// Full command output, one file per call.
@@ -229,8 +237,7 @@ impl SessionStore {
         Ok(OpenSession {
             dir,
             meta: Arc::new(Mutex::new(meta)),
-            events: Vec::new(),
-            dropped_bytes: 0,
+            log: Some(StoredLog::default()),
             _lock: lock,
         })
     }
@@ -243,39 +250,38 @@ impl SessionStore {
     /// cache left behind by a crash, an ignored write, or an earlier run must
     /// never decide which model or title a resume gets.
     pub fn open(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
+        self.open_locked(id)?.scan()
+    }
+
+    /// Take the lock on an existing session and read its index, not its log.
+    ///
+    /// This is the first half of [`SessionStore::open`], split out for the one
+    /// caller that has to act on a session it may not be able to read: a resume
+    /// reconciles the records in `run/` first, and reconciling after the log is
+    /// scanned means a log that cannot be read also leaves a command the killed
+    /// process started running unsupervised.
+    ///
+    /// What comes back can describe the session but not its history, so
+    /// [`OpenSession::scan`] must run before the log, the sink, or the fold is
+    /// used. An index that is missing or not this session's falls back to
+    /// reading the log here: a directory that cannot even be identified is
+    /// nothing to reconcile.
+    pub fn open_locked(&self, id: &SessionId) -> Result<OpenSession, StoreError> {
         let dir = self.dir(id)?;
         if !dir.is_dir() {
             return Err(StoreError::NotFound(id.clone()));
         }
 
         let lock = self.lock(id, &dir)?;
-        let read = read_log(&dir)?;
-        if !is_initialized(&read.events) {
-            return Err(StoreError::NotInitialized(id.clone()));
+        match read_meta(&dir) {
+            Ok(meta) if meta.id == *id => Ok(OpenSession {
+                dir,
+                meta: Arc::new(Mutex::new(meta)),
+                log: None,
+                _lock: lock,
+            }),
+            _ => scan(id, dir, lock),
         }
-        let (events, dropped) = truncate(&dir, read)?;
-        // The count outlives this process: a resume that died before it could
-        // record the loss leaves the number here for the next one to report.
-        let dropped_bytes = read_dropped(&dir) + dropped;
-        if dropped > 0 {
-            write_dropped(&dir, dropped_bytes)?;
-        }
-
-        let meta = rebuild_meta(id, &events);
-        let cached = read_meta(&dir).ok().filter(|cached| cached.id == *id);
-        if cached.as_ref() != Some(&meta) {
-            // A failed write costs nothing here: the rebuilt entry is already
-            // the truth, and the next open rebuilds it again.
-            let _ = write_meta(&dir, &meta);
-        }
-
-        Ok(OpenSession {
-            dir,
-            meta: Arc::new(Mutex::new(meta)),
-            events,
-            dropped_bytes,
-            _lock: lock,
-        })
     }
 
     /// The newest session started in `cwd`, which is what `--resume` means.
@@ -399,12 +405,16 @@ impl SessionStore {
 }
 
 /// A session this process may write: the lock is held for as long as this lives.
+///
+/// [`SessionStore::open_locked`] hands back one that describes the session but
+/// has not read its log; [`OpenSession::scan`] finishes the job. Every other
+/// constructor returns one that is already complete.
 #[derive(Debug)]
 pub struct OpenSession {
     dir: PathBuf,
     meta: Arc<Mutex<SessionMeta>>,
-    events: Vec<Event>,
-    dropped_bytes: u64,
+    /// The log as `open` found it, or `None` between `open_locked` and `scan`.
+    log: Option<StoredLog>,
     /// Dropped last: the lock is released after everything else is gone.
     _lock: Flock<File>,
 }
@@ -416,6 +426,18 @@ impl OpenSession {
         &self.dir
     }
 
+    /// Read and repair the log, then rebuild the index from it.
+    ///
+    /// A handle from [`SessionStore::open_locked`] needs this before anything
+    /// reads the history; on one that is already complete it changes nothing.
+    pub fn scan(self) -> Result<Self, StoreError> {
+        if self.log.is_some() {
+            return Ok(self);
+        }
+        let id = self.meta().id;
+        scan(&id, self.dir, self._lock)
+    }
+
     /// The index entry as it stands now.
     #[must_use]
     pub fn meta(&self) -> SessionMeta {
@@ -425,10 +447,15 @@ impl OpenSession {
             .clone()
     }
 
-    /// Every committed event the log held when it was opened.
+    /// Every committed event the log held when it was scanned.
+    ///
+    /// Empty on a handle [`SessionStore::open_locked`] returned, which has not
+    /// read the log yet.
     #[must_use]
     pub fn events(&self) -> &[Event] {
-        &self.events
+        self.log
+            .as_ref()
+            .map_or(&[][..], |log| log.events.as_slice())
     }
 
     /// Bytes dropped from a torn final line, which the caller tells a person.
@@ -439,16 +466,34 @@ impl OpenSession {
     /// next open reports it again rather than letting the warning die with it.
     #[must_use]
     pub fn dropped_bytes(&self) -> u64 {
-        self.dropped_bytes
+        self.log.as_ref().map_or(0, |log| log.dropped_bytes)
     }
 
     /// The log as found, in the shape a resume takes.
     #[must_use]
     pub fn log(&self) -> StoredLog {
-        StoredLog {
-            events: self.events.clone(),
-            dropped_bytes: self.dropped_bytes,
-        }
+        self.log.clone().unwrap_or_default()
+    }
+
+    /// What an earlier resume found running in `run/` and did not record.
+    ///
+    /// The executor deletes the record it settles, so an outcome that reached
+    /// only this file is still the only account of that command. An outcome
+    /// this process reached itself is not here yet: it goes in with
+    /// [`OpenSession::remember_reaped`].
+    #[must_use]
+    pub fn pending_reaped(&self) -> Vec<Reaped> {
+        read_reaped(&self.dir)
+    }
+
+    /// Keep outcomes where a crash cannot take them, until the log records them.
+    pub fn remember_reaped(&self, reaped: &[Reaped]) -> Result<(), StoreError> {
+        write_reaped(&self.dir, reaped)
+    }
+
+    /// Forget the pending outcomes, once the log records them.
+    pub fn forget_reaped(&self) {
+        clear_reaped(&self.dir);
     }
 
     /// The sink the session writes through: append and fsync the log, keep the
@@ -679,6 +724,43 @@ fn first_text(content: &[ContentPart]) -> Option<String> {
     Some(title)
 }
 
+/// Read and repair the log, then rebuild the index from it.
+///
+/// The lock comes in already held: [`SessionStore::open`] and
+/// [`SessionStore::open_locked`] both take it, and a lock cannot be taken twice
+/// in one process.
+fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, StoreError> {
+    let read = read_log(&dir)?;
+    if !is_initialized(&read.events) {
+        return Err(StoreError::NotInitialized(id.clone()));
+    }
+    let (events, dropped) = truncate(&dir, read)?;
+    // The count outlives this process: a resume that died before it could
+    // record the loss leaves the number here for the next one to report.
+    let dropped_bytes = read_dropped(&dir) + dropped;
+    if dropped > 0 {
+        write_dropped(&dir, dropped_bytes)?;
+    }
+
+    let meta = rebuild_meta(id, &events);
+    let cached = read_meta(&dir).ok().filter(|cached| cached.id == *id);
+    if cached.as_ref() != Some(&meta) {
+        // A failed write costs nothing here: the rebuilt entry is already the
+        // truth, and the next open rebuilds it again.
+        let _ = write_meta(&dir, &meta);
+    }
+
+    Ok(OpenSession {
+        dir,
+        meta: Arc::new(Mutex::new(meta)),
+        log: Some(StoredLog {
+            events,
+            dropped_bytes,
+        }),
+        _lock: lock,
+    })
+}
+
 /// Read `meta.json`, if it is there and it parses.
 fn read_meta(dir: &Path) -> Result<SessionMeta, StoreError> {
     let path = dir.join(META_FILE);
@@ -871,6 +953,78 @@ fn clear_dropped(dir: &Path) {
     // A count that outlives its record repeats a warning once; it cannot make
     // the log wrong, so a failed removal is not worth failing an append over.
     let _ = fs::remove_file(dir.join(DROPPED_FILE));
+}
+
+/// One outcome from a `run/` record, in the shape this directory stores it.
+///
+/// A private mirror rather than a `serde` derive on the executor's own type: the
+/// plugin contract says how an outcome looks to a plugin, not how servo keeps one
+/// on disk, and the two change for different reasons.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredReaped {
+    Stopped { pid: u32 },
+    Unverified { pid: u32, reason: String },
+    Gone,
+}
+
+impl From<&Reaped> for StoredReaped {
+    fn from(reaped: &Reaped) -> Self {
+        match reaped {
+            Reaped::Stopped { pid } => Self::Stopped { pid: *pid },
+            Reaped::Unverified { pid, reason } => Self::Unverified {
+                pid: *pid,
+                reason: reason.clone(),
+            },
+            Reaped::Gone => Self::Gone,
+        }
+    }
+}
+
+impl From<StoredReaped> for Reaped {
+    fn from(stored: StoredReaped) -> Self {
+        match stored {
+            StoredReaped::Stopped { pid } => Self::Stopped { pid },
+            StoredReaped::Unverified { pid, reason } => Self::Unverified { pid, reason },
+            StoredReaped::Gone => Self::Gone,
+        }
+    }
+}
+
+/// Outcomes a resume reached and has not recorded yet.
+///
+/// A file that cannot be read or parsed is nothing rather than an error: it names
+/// no process to stop and no command to report, so there is nothing to act on,
+/// and failing a resume over it would be worse than the note it costs.
+fn read_reaped(dir: &Path) -> Vec<Reaped> {
+    let Ok(bytes) = fs::read(dir.join(REAPED_FILE)) else {
+        return Vec::new();
+    };
+    let Ok(stored) = serde_json::from_slice::<Vec<StoredReaped>>(&bytes) else {
+        return Vec::new();
+    };
+    stored.into_iter().map(Reaped::from).collect()
+}
+
+/// Record the outcomes in one step, so a crash leaves either the previous list
+/// or the new one and never a torn file.
+fn write_reaped(dir: &Path, reaped: &[Reaped]) -> Result<(), StoreError> {
+    let path = dir.join(REAPED_FILE);
+    let temp = dir.join(format!("{REAPED_FILE}.tmp"));
+    let stored: Vec<StoredReaped> = reaped.iter().map(StoredReaped::from).collect();
+    let bytes = serde_json::to_vec_pretty(&stored).map_err(|error| StoreError::Corrupt {
+        path: path.clone(),
+        reason: error.to_string(),
+    })?;
+    write_private(&temp, &bytes).map_err(|error| StoreError::io(&temp, error))?;
+    fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
+}
+
+/// Forget the outcomes once the log records them.
+fn clear_reaped(dir: &Path) {
+    // As with `dropped`, an outcome that outlives its record repeats a line and
+    // cannot make the log wrong, so a failed removal is not worth a failure.
+    let _ = fs::remove_file(dir.join(REAPED_FILE));
 }
 
 /// Refuse an id that is not one plain directory name.
@@ -1643,6 +1797,88 @@ mod tests {
             listed.skipped[0]
         );
         assert_eq!(fs::read(dir.join(EVENTS_FILE)).expect("read log"), log);
+    }
+
+    #[test]
+    fn a_session_is_locked_and_described_before_its_log_is_read() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        drop(open);
+
+        // A complete line no reader understands, which `open` refuses outright.
+        append(&dir, b"{\"seq\":2,\"type\":\"not.an.event\"}\n");
+        assert!(matches!(store.open(&id), Err(StoreError::Corrupt { .. })));
+
+        // The lock and the index still come back, so the caller has a directory
+        // to reconcile `run/` in before it has to report the unreadable log.
+        let locked = store
+            .open_locked(&id)
+            .expect("an index is enough to describe a session");
+        assert_eq!(locked.dir(), dir.as_path());
+        assert_eq!(locked.meta().cwd, "/work");
+        assert!(locked.events().is_empty(), "the log has not been read yet");
+
+        // And the scan is where the corruption surfaces, after that work is done.
+        assert!(matches!(locked.scan(), Err(StoreError::Corrupt { .. })));
+    }
+
+    #[test]
+    fn the_outcomes_a_resume_reached_stay_until_they_are_recorded() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        assert!(open.pending_reaped().is_empty());
+
+        let reaped = vec![
+            Reaped::Stopped { pid: 4242 },
+            Reaped::Unverified {
+                pid: 4243,
+                reason: "ps could not be read".to_owned(),
+            },
+            Reaped::Gone,
+        ];
+        open.remember_reaped(&reaped).expect("remember");
+        // Reading is not what clears them, and a second process reads the same
+        // list: the records the executor settled are gone from `run/` for good.
+        assert_eq!(open.pending_reaped(), reaped);
+        assert_eq!(open.pending_reaped(), reaped);
+
+        open.forget_reaped();
+        assert!(open.pending_reaped().is_empty());
+    }
+
+    #[test]
+    fn an_outcome_file_a_crash_tore_is_nothing_rather_than_a_failure() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        fs::write(open.dir().join(REAPED_FILE), b"[{\"stopped\":").expect("write");
+
+        // It names no process to stop and no command to report, so a resume
+        // carries on with what this run found itself.
+        assert!(open.pending_reaped().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_outcome_file_is_private_and_written_in_one_step() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        open.remember_reaped(&[Reaped::Stopped { pid: 1 }])
+            .expect("remember");
+
+        let path = open.dir().join(REAPED_FILE);
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "outcome file");
+        assert!(
+            !open.dir().join(format!("{REAPED_FILE}.tmp")).exists(),
+            "the temporary file is renamed, not left behind"
+        );
     }
 
     #[cfg(unix)]
