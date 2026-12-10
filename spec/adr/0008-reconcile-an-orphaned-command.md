@@ -21,7 +21,10 @@ The executor owns a **process-group record**. Right after a spawn, before any ou
 The call deletes its own record when it ends. On resume, before the log is scanned, the session hands every file in `run/` to `Executor::reap`, which:
 
 - reads and parses the record, and returns `Gone` if the group is no longer there, or is no longer a leader of its own group;
-- returns `Unverified` if the group's start time is not within 5s of the record's, and leaves the record alone;
+- returns `Unverified` if the group's start time is not within 5s of the record's, and leaves the
+  record alone for one day from its recorded start, after which the record is deleted and the
+  outcome is `Gone`: the person has been told once, and a record must not warn on every resume
+  for the rest of the session's life;
 - otherwise `SIGKILL`s the group and returns `Stopped`.
 
 A record written by a different executor id — a resume under another `sandbox.mode` — is deleted unread, and an unparsable record is deleted too: neither can name a group this executor is responsible for. The session turns each outcome into one line on stderr, not an event: the model never needs this fact, and a committed event would mean a schema change for something no reader folds.
@@ -57,12 +60,14 @@ A record written by a different executor id — a resume under another `sandbox.
 
 - **Easier**: `kill -9` becomes survivable. A resumed session can assume it is the only thing running commands in its workspace.
 - **Harder**: a record is a file with a lifetime that spans two processes, so the layout has a `run/` directory that must be created with the session and must stay out of listings. Executors that reach another machine or a container have to find a pid there or accept the `Gone` default, which means their orphans are not reconciled.
-- **Follow-ups**: a record whose group is `Unverified` stays forever and is retried on every resume; if that turns out to be common, it needs an age-based expiry. Background jobs (F2) will want the same treatment, and should reuse `guard`/`reap` rather than inventing a second record format.
+- **The window is a day**, measured from the record's own `started_ms` rather than from the resume, so it does not move when a session is opened. It is long enough that a kill and a resume on the next working day still gets the warning, and short enough that an unverifiable record becomes a one-off rather than a permanent cost.
+- **Follow-ups**: background jobs (F2) will want the same treatment, and should reuse `guard`/`reap` rather than inventing a second record format.
 
 ## Revisit When
 
 - A sandbox executor cannot produce a host pid for its children.
-- `Unverified` records accumulate in practice, or a wrong-process kill is ever observed.
+- A command that legitimately outlives the day-long window is observed, or a wrong-process
+  kill is ever reported.
 - Persistent shells and jobs need a record with more than one process group in it.
 
 ## Related

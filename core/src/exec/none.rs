@@ -98,6 +98,8 @@ impl Executor for LocalExecutor {
     /// not; and the group must have started when the record says it did, within a
     /// tolerance that pid reuse wraps the whole number space to reach. A mismatch is
     /// reported, not killed, and the record is kept so a later resume can look again.
+    /// Past [`UNVERIFIED_MAX_AGE_MS`] it is dropped instead, rather than warned
+    /// about on every resume for the rest of the session's life.
     ///
     /// The leader's program name is deliberately not part of that: `bash -c` replaces
     /// itself with the command when it can, so the leader of a `sleep 30` call is
@@ -131,6 +133,13 @@ impl Executor for LocalExecutor {
         let expected = i64::try_from(started_ms).unwrap_or(i64::MAX);
         let drift = (facts.started_ms - expected).abs();
         if drift > START_TOLERANCE_MS {
+            // Past the window, the number is not worth asking about again: the
+            // person has been told once, and a record that outlives its session
+            // would otherwise warn on every resume from now on.
+            if now_ms().cast_signed() - expected > UNVERIFIED_MAX_AGE_MS {
+                let _ = std::fs::remove_file(guard);
+                return Ok(Reaped::Gone);
+            }
             return Ok(Reaped::Unverified {
                 pid,
                 reason: format!("the group started {}s away from the record", drift / 1000),
@@ -234,6 +243,15 @@ fn nix_signal(signal: Signal) -> nix::sys::signal::Signal {
 /// little before it. Rounding in `ps -o etime` and a slow spawn widen that, but
 /// not by seconds, and a reused process number is always much further away.
 const START_TOLERANCE_MS: i64 = 5_000;
+
+/// How long a record this executor cannot verify is kept, and retried.
+///
+/// A group whose start time is far from the record's is almost certainly a
+/// reused process number, and the chance that it is still ours falls as the
+/// record ages. The window is long enough to cover a kill and a resume on the
+/// next working day, and short enough that a record does not become a warning
+/// printed on every resume for the life of the session.
+const UNVERIFIED_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
 
 /// What the record says: which executor wrote it, the group, and when it started.
 fn parse_guard(record: &str) -> Option<(&str, u32, u64)> {
@@ -412,9 +430,10 @@ mod tests {
         let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
             .expect("a record")
             .1;
-        // A record that says the group has been running for a day is the shape a
-        // reused process number takes, and it must not be signalled.
-        std::fs::write(&guard, format!("none\t{pid}\t49\n")).expect("a rewritten record");
+        // A record that is hours away from what `ps` reports is the shape a reused
+        // process number takes, and it must not be signalled.
+        let earlier = now_ms() - 3_600_000;
+        std::fs::write(&guard, format!("none\t{pid}\t{earlier}\n")).expect("a rewritten record");
 
         let reaped = LocalExecutor::new()
             .reap(&guard)
@@ -428,6 +447,36 @@ mod tests {
         }
         assert!(group_facts(pid).is_some(), "the command is still running");
         assert!(guard.exists(), "the record is kept for a later attempt");
+
+        nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
+            .expect("the test cleans up after itself");
+    }
+
+    #[tokio::test]
+    async fn an_unverifiable_record_is_given_up_on_once_it_is_old() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        let child = LocalExecutor::new()
+            .spawn(bash(dir.path(), "sleep 30"))
+            .expect("the command starts");
+        child.guard(&guard).expect("the group is recorded");
+        let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
+            .expect("a record")
+            .1;
+        // Old enough to be past the window, and far enough from the live start
+        // time that the identity check cannot hold either.
+        let stale = now_ms() - (UNVERIFIED_MAX_AGE_MS.cast_unsigned() + 60_000);
+        std::fs::write(&guard, format!("none\t{pid}\t{stale}\n")).expect("a rewritten record");
+
+        assert_eq!(
+            LocalExecutor::new()
+                .reap(&guard)
+                .expect("the record is read"),
+            Reaped::Gone,
+            "a record past its window is not reported again"
+        );
+        assert!(!guard.exists(), "a dropped record is not retried");
+        assert!(group_facts(pid).is_some(), "nothing was signalled");
 
         nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
             .expect("the test cleans up after itself");

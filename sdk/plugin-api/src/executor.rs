@@ -122,7 +122,8 @@ pub enum Reaped {
     Gone,
     /// A process is running under the recorded number, but this executor cannot
     /// prove it is the one it started, so it was left alone. The record is kept so
-    /// a later attempt can decide again.
+    /// a later attempt can decide again, unless the executor has a policy for when
+    /// to give up on it.
     Unverified {
         /// The number the record names.
         pid: u32,
