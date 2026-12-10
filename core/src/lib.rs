@@ -13,6 +13,7 @@
 mod clock;
 mod config;
 mod dispatch;
+mod env;
 mod events;
 mod exec;
 mod fold;

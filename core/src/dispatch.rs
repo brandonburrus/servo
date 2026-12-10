@@ -11,6 +11,7 @@
 //! the `SERVO_*` environment are handed to it through [`Dispatcher::shell_env`].
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fmt;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
@@ -247,11 +248,8 @@ impl Dispatcher {
     pub fn shell_env(&self) -> Vec<(String, String)> {
         let mut env = Vec::with_capacity(4);
         if let Some(bin) = &self.bin {
-            let path = match std::env::var("PATH") {
-                Ok(path) if !path.is_empty() => format!("{}:{path}", bin.display()),
-                _ => bin.display().to_string(),
-            };
-            env.push(("PATH".to_owned(), path));
+            let inherited = std::env::var_os("PATH");
+            env.push(("PATH".to_owned(), path_with(bin, inherited.as_deref())));
         }
         env.extend([
             ("SERVO_SOCKET".to_owned(), self.socket.display().to_string()),
@@ -262,6 +260,33 @@ impl Dispatcher {
         }
         env
     }
+}
+
+/// Where a shell looks when the parent has no `PATH` of its own to pass on.
+///
+/// `bash` is started by name, so an empty path is not an empty list of commands: it
+/// is a shell that cannot start at all.
+const FALLBACK_PATH: &str = "/usr/bin:/bin";
+
+/// `bin` ahead of the parent's `PATH`, for the session's shell.
+///
+/// The parent's `PATH` is read with `var_os`, not `var`: one directory whose name is
+/// not UTF-8 must not cost the session every other one, and `sh`, `git`, and the
+/// rest of what a `bash` call runs live in those. The shell gets a lossy copy,
+/// which is the most an environment entry held as a `String` can carry.
+///
+/// A parent with no `PATH` at all — a daemon started by `launchd`, a service under
+/// `systemd` — gets [`FALLBACK_PATH`] behind the shim directory instead of nothing.
+/// Every command the session hosts is then reachable and every other one fails at
+/// the same place it would have failed anyway.
+fn path_with(bin: &Path, inherited: Option<&OsStr>) -> String {
+    let inherited = inherited
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| OsStr::new(FALLBACK_PATH));
+    let mut path = bin.as_os_str().to_os_string();
+    path.push(":");
+    path.push(inherited);
+    path.to_string_lossy().into_owned()
 }
 
 impl Drop for Dispatcher {
@@ -1153,6 +1178,33 @@ mod tests {
         assert!(env.iter().any(|(key, _)| key == "SERVO_SOCKET"));
         assert!(env.iter().any(|(key, _)| key == "SERVO_TOKEN"));
         assert!(env.iter().any(|(key, _)| key == "SERVO_SESSION_ID"));
+    }
+
+    /// One directory in the parent's `PATH` whose name is not UTF-8 must not cost the
+    /// session the directories around it: `sh` and `git` live in those.
+    #[test]
+    fn a_path_with_a_non_utf8_entry_keeps_the_others() {
+        use std::os::unix::ffi::OsStrExt as _;
+
+        let inherited = OsStr::from_bytes(b"/usr/bin:/n\xfft/bin:/bin");
+        let path = path_with(Path::new("/run/bin"), Some(inherited));
+        assert!(path.starts_with("/run/bin:/usr/bin:"), "{path}");
+        assert!(path.ends_with(":/bin"), "{path}");
+    }
+
+    /// A parent with no `PATH` still has interpreters on this machine, and the
+    /// session's shell starts `bash` by name. A path of only the shim directory
+    /// would make every `bash` call fail at the exec.
+    #[test]
+    fn a_session_without_a_parent_path_still_finds_its_interpreter() {
+        assert_eq!(
+            path_with(Path::new("/run/bin"), None),
+            "/run/bin:/usr/bin:/bin"
+        );
+        assert_eq!(
+            path_with(Path::new("/run/bin"), Some(OsStr::new(""))),
+            "/run/bin:/usr/bin:/bin"
+        );
     }
 
     /// A session that ends takes its socket with it, so a stale `SERVO_SOCKET`
