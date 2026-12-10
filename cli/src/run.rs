@@ -1,16 +1,20 @@
 //! `servo run`: one task, no frontend, exit codes as the spec defines them.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Map, Value};
 
 use servo_core::{
     BlobStore, DiscardEvents, Dispatcher, Emitter, LockedDir, NewSession, OpenSession, PluginSet,
     Session, SessionSettings, SinkError, StoreError, Turn,
 };
-use servo_plugin_api::Error;
 use servo_plugin_api::Reaped;
+use servo_plugin_api::{EndReason, Error};
 use servo_protocol::{Message, Refusal, SessionId, TurnReason};
 use tokio_util::sync::CancellationToken;
 
@@ -205,6 +209,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         retry: servo_core::RetryPolicy::default(),
         blobs: Some(blobs),
         dispatcher,
+        hooks: prepared.plugins.hooks().to_vec(),
+        hook_timeouts: hook_timeouts(&prepared.config.plugin),
     };
     let mut session = if resuming {
         Session::resume(
@@ -232,20 +238,45 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
-    match session.send(&task, &cancel).await {
+    // The session is over either way, so `session.end` hooks run on both paths: a
+    // plugin that wrote a file at `session.start` cleans it up here, and only the
+    // reason tells it why. `run` drives exactly one turn, so a cancelled turn is
+    // the only interruption this frontend can hand a session.
+    // Where this turn starts, so its answer is the one printed: a turn a hook
+    // stopped before the input was committed adds nothing, and the newest
+    // assistant message is then the previous turn's.
+    let before = session.messages().len();
+    let (code, reason, named) = match session.send(&task, &cancel).await {
         Ok(turn) => {
             if !events_jsonl {
-                print_answer(&session);
+                print_answer(&session, before);
             }
-            Ok(exit_code(turn))
+            let reason = if turn.reason == TurnReason::Interrupted {
+                EndReason::Interrupted
+            } else {
+                EndReason::Completed
+            };
+            (exit_code(turn), reason, false)
         }
         Err(error) => {
-            for line in failure_lines(sink.told(), session.log_failure().as_ref(), &error) {
+            let failure = session.log_failure();
+            for line in failure_lines(sink.told(), failure.as_ref(), &error) {
                 eprintln!("{line}");
             }
-            Ok(1)
+            // `failure_lines` names the log whenever it has a failure to name.
+            (1, EndReason::Error, failure.is_some())
         }
-    }
+    };
+    session.end(reason).await;
+    // `end` writes too — a hook that fails while tearing down appends
+    // `plugin.error` — so a sink that took everything until now can fail here,
+    // after the lines above were already decided. The exit code is the last
+    // place a run can still say its record is short.
+    Ok(report_teardown_failure(
+        session.log_failure().as_ref(),
+        named,
+        code,
+    ))
 }
 
 /// Settle every command a killed servo left running, and keep what was found.
@@ -400,10 +431,7 @@ fn pid(reaped: &Reaped) -> Option<u32> {
 /// person can still act on, and silence about it makes the session look saved.
 fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> Vec<String> {
     if let Some(failure) = log_failure {
-        return vec![
-            format!("error: the session log could not be written: {failure}"),
-            "  hint: check that the session directory is writable, then run it again".to_owned(),
-        ];
+        return log_failure_lines(failure);
     }
     if told {
         return Vec::new();
@@ -475,11 +503,22 @@ fn read_task(task: Task) -> Result<String, Fail> {
 }
 
 /// The final assistant text, on stdout, where a script can read it.
-fn print_answer(session: &Session) {
-    let messages = session.messages();
-    if let Some(answer) = turn_answer(&messages).filter(|answer| !answer.is_empty()) {
+fn print_answer(session: &Session, before: usize) {
+    if let Some(answer) =
+        answer_since(&session.messages(), before).filter(|answer| !answer.is_empty())
+    {
         println!("{answer}");
     }
+}
+
+/// The answer the turn that started at `before` produced, if it produced one.
+///
+/// `turn_answer` reads a turn out of a transcript by looking for its user
+/// message, which a hook that stops a turn at `TurnStart` never commits: the
+/// scan then covers the previous turn and prints its answer as this one's. The
+/// transcript's own position is the only account of what this turn added.
+fn answer_since(messages: &[Message], before: usize) -> Option<String> {
+    turn_answer(messages.get(before..).unwrap_or_default())
 }
 
 /// The newest assistant text in the turn the transcript ends in.
@@ -507,6 +546,21 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
 
 /// Start the socket a session's plugin commands answer on, when it hosts any.
 ///
+/// The per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
+///
+/// Seconds, and at least one: a zero would turn every hook into an instant timeout,
+/// which is a plugin quietly switched off. A plugin that should not run hooks at
+/// all is one whose settings say `disabled`.
+fn hook_timeouts(plugin: &BTreeMap<String, Map<String, Value>>) -> BTreeMap<String, Duration> {
+    plugin
+        .iter()
+        .filter_map(|(id, settings)| {
+            let seconds = settings.get("hook_timeout_s")?.as_u64()?;
+            Some((id.clone(), Duration::from_secs(seconds.max(1))))
+        })
+        .collect()
+}
+
 /// A session with no commands gets no socket and no `PATH` entry: there would be
 /// nothing to find and nothing to talk to, and an empty directory on `PATH` is
 /// one more thing for a shell to search.
@@ -580,13 +634,39 @@ pub(crate) async fn command(argv: Vec<String>) -> Result<u8, Fail> {
     }
 }
 
+/// How a log the sink would not take is put to the person running it.
+fn log_failure_lines(failure: &SinkError) -> Vec<String> {
+    vec![
+        format!("error: the session log could not be written: {failure}"),
+        "  hint: check that the session directory is writable, then run it again".to_owned(),
+    ]
+}
+
+/// Report a log failure the run has not already named, and leave a nonzero code.
+///
+/// Only teardown can latch a failure this late: everything the turn wrote was
+/// reported by the branch that saw it fail. A run whose turn succeeded still has
+/// to say its last events were lost, because otherwise it exits 0 over a log
+/// missing the `session.ended` a resume reads.
+fn report_teardown_failure(failure: Option<&SinkError>, named: bool, code: u8) -> u8 {
+    match failure {
+        Some(failure) if !named => {
+            for line in log_failure_lines(failure) {
+                eprintln!("{line}");
+            }
+            code.max(1)
+        }
+        _ => code,
+    }
+}
+
 fn exit_code(turn: Turn) -> u8 {
     match turn.reason {
         TurnReason::Completed => 0,
         TurnReason::Interrupted => 3,
         TurnReason::Error => 1,
-        // A plugin stopping a turn on purpose is not a failure. Nothing can do
-        // that yet: the hook seam is not built.
+        // A plugin stopping a turn on purpose is not a failure: it ended the turn
+        // and said why, and the reason is on the turn in the log.
         TurnReason::Stopped => 0,
     }
 }
@@ -633,8 +713,8 @@ mod tests {
     use servo_plugin_api::{Error, Reaped};
 
     use super::{
-        Pending, StoreError, failure_lines, merge_verdict, pending_outcomes, store_prompt,
-        torn_log_warning, turn_answer,
+        Pending, StoreError, answer_since, failure_lines, merge_verdict, pending_outcomes,
+        report_teardown_failure, store_prompt, torn_log_warning, turn_answer,
     };
     use servo_protocol::Message;
 
@@ -695,6 +775,51 @@ mod tests {
             Some("the final reply"),
             "the newest answer within the turn, not the previous turn's"
         );
+    }
+
+    /// A turn a hook stopped before the input was committed added nothing, and the
+    /// transcript's newest answer is still the previous turn's.
+    #[test]
+    fn a_turn_that_added_no_messages_prints_nothing() {
+        let transcript = [
+            Message::user("the earlier question"),
+            Message::assistant("the earlier answer"),
+        ];
+        assert_eq!(answer_since(&transcript, transcript.len()), None);
+    }
+
+    /// The answer is read from what this turn added, not from the whole
+    /// transcript.
+    #[test]
+    fn only_the_answer_this_turn_added_is_printed() {
+        let transcript = [
+            Message::user("the earlier question"),
+            Message::assistant("the earlier answer"),
+            Message::user("the current question"),
+            Message::assistant("the current answer"),
+        ];
+        assert_eq!(
+            answer_since(&transcript, 2).as_deref(),
+            Some("the current answer")
+        );
+    }
+
+    /// `session.end` can be the first write the sink refuses, which makes the exit
+    /// code the only place the run can still report it.
+    #[test]
+    fn a_log_failure_only_teardown_hit_still_fails_the_run() {
+        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
+        assert_eq!(report_teardown_failure(Some(&failure), false, 0), 1);
+        // A run that was interrupted for another reason keeps its own code: the
+        // record being short does not turn a signal into an error.
+        assert_eq!(report_teardown_failure(Some(&failure), false, 3), 3);
+    }
+
+    #[test]
+    fn a_log_failure_the_run_already_named_is_not_reported_twice() {
+        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
+        assert_eq!(report_teardown_failure(Some(&failure), true, 1), 1);
+        assert_eq!(report_teardown_failure(None, false, 0), 0);
     }
 
     #[test]

@@ -128,25 +128,37 @@ flowchart TB
 The loop is fixed ([ADR-0003](adr/0003-fixed-loop-drivable-sessions.md)). Plugins change behavior only through hooks, the context policy, the provider, the executor, and commands.
 
 ```text
+on session start (the first send, since a hook is async and a constructor is not):
+  hooks.session_start
+  emit session.created               (by whoever created the session)
 on user input:
+  hooks.turn_start(messages)      -> Continue | Stop(reason)
+  hooks.user_message(&mut input)  -> Continue | Stop(reason)
+    (Stop at either point commits no user.message: the turn gets turn.started and
+     turn.finished{stopped, stopped_by}, and the model is never asked)
   emit user.message
+  emit turn.started
   turn:
-    hooks.turn_start            -> Continue | Stop(reason)
     messages = context_policy.view(conversation)
     req = ModelRequest{ system_prompt, messages, tools:[bash], params }
     hooks.model_request(&mut req)  -> Continue | Stop(reason)
     wire = provider.encode(req); emit model.request{hash, recipe}
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted)
+    hooks.model_response(&resp)     (read-only, before the reply is committed)
     emit model.response{text, tool_calls, usage, raw_blob}
-    hooks.model_response(&resp)
     if resp.tool_calls is empty: emit turn.finished(completed); return
     for call in resp.tool_calls (sequential, in order):
       args = parse(call)          -> on error: tool result "invalid arguments: …"
-      hooks.tool_before(&mut args) -> Continue | Deny(reason)   (Deny => tool.vetoed + result)
+      hooks.tool_before(&mut call) -> Continue | Deny(reason)
+        (Deny => emit tool.vetoed; no tool.started, nothing runs, and the result the
+         model reads is "denied by <plugin>: <reason>")
+      emit tool.started
       out = shell_manager.run(args, cancel)
       hooks.tool_after(&mut out)
       emit tool.finished(out)     -> becomes the tool result message
     goto turn
+on session end (the frontend's call, once, only if the session started):
+  hooks.session_end(reason)
 on interrupt (Ctrl-C / SessionHandle::interrupt):
   cancel token fires: HTTP stream aborted, running command's process group signalled
   partial assistant text kept (marked interrupted); incomplete tool calls dropped
@@ -352,7 +364,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
-  - A hook that errors or panics disables that plugin's hooks **for the session** and emits a warning event. A hook timeout (default 5s) counts as an error.
+  - A hook that errors, panics, times out, or answers something its point does not allow disables that plugin's hooks **for the session** and emits one `plugin.error{plugin, point, message}`. A hook timeout defaults to 5s (`plugin.<id>.hook_timeout_s`).
 - **Required capabilities** are checked at startup, with errors that name the candidate plugins:
   - a `Provider` implementation matching the resolved provider's `api`
   - exactly one executor matching `sandbox.mode`
@@ -449,7 +461,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
 - **Single writer:** an exclusive `flock` on `lock`. A second process opening the session gets `SessionLocked{pid}` and does not touch the log. Reading a session another process owns is the request inspector's job in F5.
 - **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
-- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. `servo session inspect request <session> <seq>` re-encodes and verifies the hash.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. The recipe describes the request that was sent, not the one the turn meant to send: a `ModelRequest` hook that rewrote the prompt or the params is what `system_prompt_sha256` and `params` record. `servo session inspect request <session> <seq>` re-encodes and verifies the hash.
 - **Response:** the parsed reply is serialized and written to the blob store *before* the `model.response` that cites it is committed, and the event carries the blob reference. A reply that cannot be stored ends the turn with an error rather than leaving a reference nothing resolves.
 
 ### Resume and recovery
@@ -640,7 +652,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | A verdict that cannot be stored | `reaped` cannot be written | The pass stops where it is, the records not yet reached are left on disk, one warning says so, and the interrupted outcome is reported as unknown | Free space and resume again |
 | Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, exit 2 | User closes the other process or resumes another session |
 | Disk full on append | `ENOSPC` | Session stops before the next model request. The failure is reported on stderr, not in a log that cannot be written. | User frees space and retries the turn |
-| Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
+| Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with one `plugin.error` | Fix the plugin. Other plugins are unaffected. |
 | Plugin startup failure | `register` returns Err | servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |

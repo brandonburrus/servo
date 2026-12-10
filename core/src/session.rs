@@ -7,15 +7,19 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use servo_plugin_api::{Error, Provider, Reaped, Result};
+use servo_plugin_api::{
+    BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped, RegisteredHook, Result,
+};
 use servo_protocol::{
-    BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, Message, ModelDelta,
-    ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, ToolCall,
-    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
+    BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint, Message,
+    ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId,
+    SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason,
+    Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -23,6 +27,7 @@ use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
 use crate::hash::sha256_hex;
+use crate::hooks::{HookChain, Verdict};
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{Outcome, Shell, ShellCall, Stop};
@@ -69,6 +74,10 @@ pub struct SessionSettings {
     /// The session tells it which `bash` call is running, so a plugin invocation
     /// that arrives during one is recorded against it.
     pub dispatcher: Option<Arc<Dispatcher>>,
+    /// The hooks the enabled plugins registered, in registration order.
+    pub hooks: Vec<RegisteredHook>,
+    /// Per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
+    pub hook_timeouts: BTreeMap<String, Duration>,
 }
 
 /// How a turn ended.
@@ -94,6 +103,13 @@ pub struct Session {
     /// of the log can resolve, and so the only ones a request may cite. A tool
     /// message carries its `tool_call_id` instead and is not among them.
     logged: Vec<MsgId>,
+    /// The session's hooks, in run order, with the session they run in.
+    hooks: HookChain,
+    /// Whether `session.start` has been asked. A session that is opened and never
+    /// used never announces itself, so its hooks set nothing up.
+    announced: bool,
+    /// Whether `session.end` has been asked.
+    ended: bool,
     next_id: AtomicU64,
 }
 
@@ -132,6 +148,7 @@ impl Session {
             system_prompt_blob: blob_ref(&prompt_sha256),
         });
         Self {
+            hooks: chain_for(&settings, emitter.clone()),
             settings,
             prompt,
             prompt_sha256,
@@ -140,6 +157,8 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
+            announced: false,
+            ended: false,
             next_id: AtomicU64::new(1),
         }
     }
@@ -243,6 +262,7 @@ impl Session {
         let snapshot = fold(repaired);
 
         let mut session = Self {
+            hooks: chain_for(&settings, emitter.clone()),
             settings,
             prompt,
             prompt_sha256,
@@ -251,6 +271,8 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
+            announced: false,
+            ended: false,
             next_id: AtomicU64::new(recovery.last_counter + 1),
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
@@ -301,6 +323,7 @@ impl Session {
     /// and is not an error. A turn whose record lost an event is an error too,
     /// whatever else it did: the log is the session.
     pub async fn send(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        self.announce_start().await;
         let outcome = self.run_turn(input, cancel).await;
         if let Some(error) = self.emitter.failure() {
             return Err(store_error(error));
@@ -308,18 +331,119 @@ impl Session {
         outcome
     }
 
+    /// Ask the `session.start` hooks, once, before the first turn.
+    ///
+    /// The constructors are synchronous and a hook is not, so a session announces
+    /// itself when it is first used rather than when it is opened. A session that is
+    /// opened and never used never announces itself, and so has nothing to tear
+    /// down: the pair stays honest at both ends.
+    async fn announce_start(&mut self) {
+        if std::mem::replace(&mut self.announced, true) {
+            return;
+        }
+        let info = self.info();
+        self.hooks
+            .run(HookEvent::SessionStart { session: &info }, None)
+            .await;
+    }
+
+    /// End the session, asking the `session.end` hooks.
+    ///
+    /// Only the frontend knows when it is finished with a session and why, so this
+    /// is the caller's to do rather than the loop's; a session that is dropped
+    /// without it gets no `session.end` hooks, which is what a killed process does
+    /// too. A session that never started announces nothing, so no hook tears down
+    /// something that was never set up.
+    pub async fn end(&mut self, reason: EndReason) {
+        if !self.announced || std::mem::replace(&mut self.ended, true) {
+            return;
+        }
+        let info = self.info();
+        self.hooks
+            .run(
+                HookEvent::SessionEnd {
+                    session: &info,
+                    reason,
+                },
+                None,
+            )
+            .await;
+    }
+
+    /// The record of a turn a plugin ended before the model was asked: it started,
+    /// and who ended it is on the turn.
+    fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+        self.emitter.commit(EventPayload::TurnStarted {
+            turn_id: turn_id.clone(),
+        });
+        self.emitter.commit(EventPayload::TurnFinished {
+            turn_id: turn_id.clone(),
+            reason: TurnReason::Stopped,
+            stopped_by: stopped_by(verdict),
+        });
+        Turn {
+            reason: TurnReason::Stopped,
+        }
+    }
+
+    /// The session as `session.created` recorded it, with this run's prompt and
+    /// model: what a hook at either end of the session is shown.
+    fn info(&self) -> SessionInfo {
+        SessionInfo {
+            session_id: self.settings.session_id.clone(),
+            cwd: self.settings.cwd.clone(),
+            model: self.settings.model.clone(),
+            provider: self.settings.provider.clone(),
+            api: self.settings.api.clone(),
+            executor: self.settings.executor.clone(),
+            servo_version: self.settings.servo_version.clone(),
+            system_prompt_sha256: self.prompt_sha256.clone(),
+        }
+    }
+
     async fn run_turn(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        let turn_id = TurnId::from(self.mint("turn"));
+
+        // A turn can be stopped before it begins. Stopping it before its input is
+        // committed is what keeps the log a valid conversation: an input with no
+        // reply is one the next request would have to explain, and a plugin that
+        // ends a turn has refused to answer rather than answered nothing.
+        if self.hooks.has(HookPoint::TurnStart) {
+            let messages = self.messages();
+            let verdict = self
+                .hooks
+                .run(
+                    HookEvent::TurnStart {
+                        turn: &turn_id,
+                        messages: &messages,
+                    },
+                    Some(cancel),
+                )
+                .await;
+            if verdict.is_stop() {
+                return Ok(self.stop_turn(&turn_id, &verdict));
+            }
+        }
+
+        let mut text = input.to_owned();
+        if self.hooks.has(HookPoint::UserMessage) {
+            let verdict = self
+                .hooks
+                .run(HookEvent::UserMessage { input: &mut text }, Some(cancel))
+                .await;
+            if verdict.is_stop() {
+                return Ok(self.stop_turn(&turn_id, &verdict));
+            }
+        }
+
         let msg_id = MsgId::from(self.mint("msg"));
         self.emitter.commit(EventPayload::UserMessage {
             msg_id: msg_id.clone(),
-            content: vec![ContentPart::Text {
-                text: input.to_owned(),
-            }],
+            content: vec![ContentPart::Text { text: text.clone() }],
         });
         self.logged.push(msg_id.clone());
-        self.transcript.push((msg_id, Message::user(input)));
+        self.transcript.push((msg_id, Message::user(&text)));
 
-        let turn_id = TurnId::from(self.mint("turn"));
         self.emitter.commit(EventPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
@@ -339,7 +463,7 @@ impl Session {
                     // not an empty message the transcript would have to carry.
                     let calls = reply.calls();
                     if !reply.text.is_empty() || !calls.is_empty() {
-                        self.record_response(reply, true, &turn_id)?;
+                        self.record_response(reply, true, &turn_id, cancel).await?;
                     }
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
@@ -361,11 +485,40 @@ impl Session {
                     });
                     return Err(error);
                 }
+                Round::Stopped(verdict) => {
+                    // The input is already in the log, so the turn ends with a
+                    // reason rather than vanishing: a plugin that caps requests says
+                    // so on the turn whose request it refused.
+                    self.emitter.commit(EventPayload::TurnFinished {
+                        turn_id,
+                        reason: TurnReason::Stopped,
+                        stopped_by: stopped_by(&verdict),
+                    });
+                    return Ok(Turn {
+                        reason: TurnReason::Stopped,
+                    });
+                }
             };
 
             let calls = reply.calls();
             let finish = finish_of(&reply);
-            self.record_response(reply, false, &turn_id)?;
+            self.record_response(reply, false, &turn_id, cancel).await?;
+
+            // A cancel that arrived while the reply was being recorded — a
+            // `model.response` hook is where one does — ends the turn here. A reply
+            // with no calls has no call for the check below to stop in front of,
+            // and finishing it as completed would lose the interrupt.
+            if cancel.is_cancelled() {
+                self.answer_unrun_calls(&calls);
+                self.emitter.commit(EventPayload::TurnFinished {
+                    turn_id,
+                    reason: TurnReason::Interrupted,
+                    stopped_by: None,
+                });
+                return Ok(Turn {
+                    reason: TurnReason::Interrupted,
+                });
+            }
 
             if calls.is_empty() {
                 if finish.is_length() {
@@ -407,19 +560,49 @@ impl Session {
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
-        let request = ModelRequest {
+        let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.messages(),
             tools: ToolDefinition::bash(),
             params: self.settings.params.clone(),
         };
+        // The ids the request cites are the session's, not the request's: they name
+        // the transcript the round was built from, so a hook that changes what is
+        // sent changes what the model reads rather than what the log says it read.
         let message_ids = self.logged.clone();
+        // Asked once per round rather than per attempt: a hook that describes the
+        // request is describing the round, and a retry is the same round sent again.
+        if self.hooks.has(HookPoint::ModelRequest) {
+            let verdict = self
+                .hooks
+                .run(
+                    HookEvent::ModelRequest {
+                        request: &mut request,
+                    },
+                    Some(cancel),
+                )
+                .await;
+            if verdict.is_stop() {
+                return Round::Stopped(verdict);
+            }
+        }
+        // The record names the hash of the text about to be sent, so a hook that
+        // replaced the prompt leaves a hash whose bytes were never written: the
+        // session stored the prompt it started with, not this one. A store that
+        // cannot take it fails the round rather than cite what cannot be read.
+        if request.system_prompt != self.prompt.text()
+            && let Some(store) = &self.settings.blobs
+            && let Err(error) = store.write(request.system_prompt.as_bytes())
+        {
+            return Round::Failed(Error::Other(format!(
+                "the system prompt a hook wrote could not be stored: {error}"
+            )));
+        }
         let provider = Arc::clone(&self.provider);
         let partial: Mutex<Reply> = Mutex::new(Reply::default());
         let last: Mutex<Option<ReqId>> = Mutex::new(None);
         let attempts = AtomicU32::new(0);
         let (emitter, settings) = (&self.emitter, &self.settings);
-        let prompt_sha256 = &self.prompt_sha256;
 
         let attempt = || {
             let n = attempts.fetch_add(1, Ordering::Relaxed) + 1;
@@ -432,6 +615,10 @@ impl Session {
             let partial = &partial;
             async move {
                 let wire = provider.encode(&request)?;
+                // Hashed from what is about to be sent, not from the session's
+                // prompt: a `model.request` hook may have rewritten it, and the
+                // record has to name the text the model will actually read.
+                let system_prompt_sha256 = sha256_hex(request.system_prompt.as_bytes());
                 let body_sha256 = sha256_hex(&wire.body);
                 emitter.commit(EventPayload::ModelRequest {
                     turn_id: turn_id.clone(),
@@ -443,7 +630,7 @@ impl Session {
                     model: settings.model.clone(),
                     message_ids,
                     params: request.params,
-                    system_prompt_sha256: prompt_sha256.clone(),
+                    system_prompt_sha256,
                     body_sha256,
                     body_len: wire.body.len() as u64,
                 });
@@ -523,7 +710,13 @@ impl Session {
     /// An event that cites a blob is only worth committing once the blob exists:
     /// a reference the log cannot resolve is worse than no response at all, so a
     /// store failure ends the turn instead of leaving it dangling.
-    fn record_response(&mut self, reply: Reply, interrupted: bool, turn_id: &TurnId) -> Result<()> {
+    async fn record_response(
+        &mut self,
+        reply: Reply,
+        interrupted: bool,
+        turn_id: &TurnId,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
         let raw_blob = match self.raw_blob_for(&reply) {
             Ok(blob) => blob,
             Err(error) => {
@@ -537,6 +730,19 @@ impl Session {
         };
         let finish = finish_of(&reply);
         let calls = reply.calls();
+        if self.hooks.has(HookPoint::ModelResponse) {
+            // Read-only: the reply is what the model said, so a hook may watch it
+            // and may not edit the transcript's account of it.
+            let seen = ModelReply {
+                text: reply.text.clone(),
+                tool_calls: calls.clone(),
+                finish_reason: finish.clone(),
+                usage: reply.usage,
+            };
+            self.hooks
+                .run(HookEvent::ModelResponse { reply: &seen }, Some(cancel))
+                .await;
+        }
         let msg_id = MsgId::from(self.mint("msg"));
         self.logged.push(msg_id.clone());
         self.emitter.commit(EventPayload::ModelResponse {
@@ -603,8 +809,47 @@ impl Session {
             }
         };
 
+        // The id is the reply's, not the hook's: recording a call under an id the
+        // assistant message never used would leave the next request pairing a result
+        // with nothing, so a hook that rewrites this one is ignored.
+        let call_id = call.call_id.clone();
+        let mut call = BashCall {
+            args,
+            call_id: call_id.clone(),
+        };
+        if self.hooks.has(HookPoint::ToolBefore)
+            && let Verdict::Deny { plugin, reason } = self
+                .hooks
+                .run(HookEvent::ToolBefore { call: &mut call }, Some(cancel))
+                .await
+        {
+            // A refused call never ran, so it gets no `tool.started`: what it
+            // would have run is in the reply that asked for it, and the model is
+            // told who refused and why.
+            let note = format!("denied by {plugin}: {reason}");
+            self.finish_tool(
+                &call_id,
+                EventPayload::ToolVetoed {
+                    call_id: call_id.clone(),
+                    plugin,
+                    reason,
+                },
+                note,
+            );
+            return;
+        }
+        let args = call.args;
+
+        // A turn can be interrupted while a hook has the call, and the shell runs
+        // what it is given even with a token that is already cancelled. The hooks
+        // are the last thing before it, so the token is read again here: the call
+        // is answered as interrupted, the way one the loop skipped is.
+        if cancel.is_cancelled() {
+            return;
+        }
+
         self.emitter.commit(EventPayload::ToolStarted {
-            call_id: call.call_id.clone(),
+            call_id: call_id.clone(),
             description: args.description.clone(),
             command: args.command.clone(),
             timeout_s: self.shell.applied_timeout_s(args.timeout),
@@ -623,13 +868,13 @@ impl Session {
             .settings
             .dispatcher
             .as_ref()
-            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call.call_id));
+            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call_id));
 
         let outcome = self
             .shell
             .run(
                 ShellCall {
-                    call_id: call.call_id.as_str(),
+                    call_id: call_id.as_str(),
                     command: &args.command,
                     dir: args.dir.as_deref(),
                     timeout_s: args.timeout,
@@ -639,11 +884,11 @@ impl Session {
             .await;
 
         let (payload, content) = match outcome {
-            Ok(outcome) => self.ran(&call.call_id, outcome),
+            Ok(outcome) => self.ran(&call_id, outcome, cancel).await,
             Err(error) => {
                 let note = error.to_string();
                 let payload = EventPayload::ToolFinished {
-                    call_id: call.call_id.clone(),
+                    call_id: call_id.clone(),
                     exit_code: None,
                     signal: None,
                     timed_out: false,
@@ -660,43 +905,71 @@ impl Session {
                 (payload, note)
             }
         };
-        self.finish_tool(&call.call_id, payload, content);
+        self.finish_tool(&call_id, payload, content);
     }
 
     /// The record of a command that ran, and the text the model reads for it.
-    fn ran(&self, call_id: &CallId, outcome: Outcome) -> (EventPayload, String) {
-        let exit_code = outcome.status.code;
-        let signal = outcome.status.signal;
-        let timed_out = outcome.stopped == Some(Stop::Timeout);
-        let interrupted = outcome.stopped == Some(Stop::Cancelled);
-        let duration_ms = outcome.duration.as_millis() as u64;
+    ///
+    /// The record is built from the output as the `ToolAfter` hooks left it: a hook
+    /// that rewrote the text changes both what the model reads and what the log
+    /// says it was told, or the two would disagree the moment it was resumed.
+    async fn ran(
+        &self,
+        call_id: &CallId,
+        outcome: Outcome,
+        cancel: &CancellationToken,
+    ) -> (EventPayload, String) {
+        let output = self.after_hooks(call_id, &outcome, cancel).await;
         let content = tool_result_text(
-            exit_code,
-            signal,
-            timed_out,
-            interrupted,
-            duration_ms,
-            &outcome.output,
+            output.exit_code,
+            output.signal,
+            output.timed_out,
+            output.interrupted,
+            output.duration_ms,
+            &output.text,
         );
         let payload = EventPayload::ToolFinished {
             call_id: call_id.clone(),
-            exit_code,
-            signal,
-            timed_out,
-            interrupted,
+            exit_code: output.exit_code,
+            signal: output.signal,
+            timed_out: output.timed_out,
+            interrupted: output.interrupted,
             shell_reset: false,
             cwd: Some(outcome.cwd.display().to_string()),
-            duration_ms,
-            output_inline: outcome.output.clone(),
-            output_path: outcome
+            duration_ms: output.duration_ms,
+            output_inline: output.text.clone(),
+            output_path: output
                 .output_path
                 .as_ref()
                 .map(|path| path.display().to_string()),
-            output_bytes: outcome.output_bytes,
-            output_lines: outcome.output_lines,
-            binary: outcome.binary,
+            output_bytes: output.output_bytes,
+            output_lines: output.output_lines,
+            binary: output.binary,
         };
         (payload, content)
+    }
+
+    /// The finished command as a `ToolAfter` hook sees it, after every hook has
+    /// had its say. The shell's own report is the starting point; nothing a hook
+    /// does can change what the command actually exited with.
+    async fn after_hooks(
+        &self,
+        call_id: &CallId,
+        outcome: &Outcome,
+        cancel: &CancellationToken,
+    ) -> BashOutput {
+        let mut output = hook_output(call_id, outcome);
+        if self.hooks.has(HookPoint::ToolAfter) {
+            self.hooks
+                .run(
+                    HookEvent::ToolAfter {
+                        output: &mut output,
+                    },
+                    Some(cancel),
+                )
+                .await;
+        }
+        output
     }
 
     fn finish_tool(&mut self, call_id: &CallId, payload: EventPayload, content: String) {
@@ -789,6 +1062,46 @@ impl Session {
 /// `sha256:<hex>`, the blob reference shape the log stores.
 pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
+}
+
+/// The session's hooks, bound to the session they run in.
+///
+/// The chain is built once, before the first hook can run, so a point that is never
+/// reached costs nothing and the per-plugin state a hook keeps is the session's own.
+fn chain_for(settings: &SessionSettings, emitter: Emitter) -> HookChain {
+    HookChain::new(
+        &settings.hooks,
+        &settings.hook_timeouts,
+        settings.session_id.clone(),
+        PathBuf::from(&settings.cwd),
+        emitter,
+    )
+}
+
+/// How a finished command reaches the `ToolAfter` hooks, before any of them has
+/// had its say.
+///
+/// `truncated` is the shell's own verdict, not whether the full output reached a
+/// file: `Shell::save` returns `None` when no output directory is configured and
+/// leaves the path empty when a spill fails, and both still hand the hooks a
+/// shortened view. `BashOutput::set_text` keeps the command's byte and line totals
+/// whenever the output is truncated, so a flag read off `output_path` would let a
+/// hook's rewrite overwrite what the command really wrote.
+fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
+    BashOutput {
+        call_id: call_id.clone(),
+        exit_code: outcome.status.code,
+        signal: outcome.status.signal,
+        timed_out: outcome.stopped == Some(Stop::Timeout),
+        interrupted: outcome.stopped == Some(Stop::Cancelled),
+        duration_ms: outcome.duration.as_millis() as u64,
+        text: outcome.output.clone(),
+        truncated: outcome.truncation.is_some(),
+        output_path: outcome.output_path.clone(),
+        output_bytes: outcome.output_bytes,
+        output_lines: outcome.output_lines,
+        binary: outcome.binary,
+    }
 }
 
 /// The one thing a set of reaped records says about the turn's command.
@@ -893,10 +1206,23 @@ enum Round {
     /// The turn was cancelled while the reply was streaming.
     Interrupted(Reply),
     Failed(Error),
+    /// A `ModelRequest` hook ended the turn before the model was asked.
+    Stopped(Verdict),
 }
 
 /// A sink failure that has to reach the person running the turn.
 ///
+/// Who ended the turn, when a plugin did.
+fn stopped_by(verdict: &Verdict) -> Option<StoppedBy> {
+    match verdict {
+        Verdict::Stop { plugin, reason } => Some(StoppedBy {
+            plugin: plugin.clone(),
+            reason: reason.clone(),
+        }),
+        Verdict::Continue | Verdict::Deny { .. } => None,
+    }
+}
+
 /// The turn is not closed: the log cannot take a `turn.finished` it would trust
 /// either, so the session stops mid-turn and recovery finishes it the next time
 /// the session is opened.
@@ -1002,6 +1328,49 @@ mod tests {
 
     use super::{CallId, Emitter, Message, MsgId, Session, SessionSettings, ToolCall};
 
+    /// A spill that could not be written leaves `output_path` empty while the text
+    /// the hooks are handed is still a shortened view. The flag has to follow the
+    /// shell's truncation, or a hook's rewrite would replace the command's own
+    /// byte and line totals with the counts of the shorter text it wrote.
+    #[tokio::test]
+    async fn a_truncated_output_that_was_not_saved_is_still_truncated() {
+        let scratch =
+            std::env::temp_dir().join(format!("servo-hook-output-{}", std::process::id()));
+        std::fs::remove_dir_all(&scratch).ok();
+        std::fs::create_dir_all(&scratch).expect("the scratch directory is made");
+        let blocker = scratch.join("blocked");
+        std::fs::write(&blocker, b"not a directory").expect("the blocker is written");
+        let mut settings = ShellSettings::new(&scratch);
+        settings.outputs_dir = Some(blocker.join("outputs"));
+        settings.inline_output_lines = 20;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(
+                super::ShellCall {
+                    call_id: "call_test",
+                    command: "for i in $(seq 1 100); do echo line $i; done",
+                    dir: None,
+                    timeout_s: Some(30),
+                },
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("a failed spill is not a failed call");
+        assert_eq!(outcome.output_path, None, "the spill did not land");
+        let wrote = (outcome.output_bytes, outcome.output_lines);
+
+        let mut output = super::hook_output(&CallId::from("call_test"), &outcome);
+        assert!(output.truncated, "the hooks were handed a shortened view");
+        output.set_text("the tail, rewritten");
+        assert_eq!(
+            (output.output_bytes, output.output_lines),
+            wrote,
+            "the rewrite left what the command wrote alone"
+        );
+        std::fs::remove_dir_all(&scratch).ok();
+    }
+
     /// The pairing test never asks a model anything.
     struct UnusedProvider;
 
@@ -1042,6 +1411,8 @@ mod tests {
             retry: RetryPolicy::immediate(),
             blobs: None,
             dispatcher: None,
+            hooks: Vec::new(),
+            hook_timeouts: super::BTreeMap::new(),
         }
     }
 
@@ -1120,6 +1491,68 @@ mod tests {
             error
                 .to_string()
                 .contains("the model reply could not be stored"),
+            "{error}"
+        );
+    }
+
+    /// A `model.request` hook may replace the prompt, and the record then names the
+    /// hash of the text that was sent. Only that text can answer for the hash, so a
+    /// store that cannot take it fails the round rather than cite bytes nothing
+    /// wrote.
+    #[tokio::test]
+    async fn a_prompt_a_hook_rewrote_that_cannot_be_stored_is_an_error() {
+        struct RewritesPrompt;
+
+        #[async_trait]
+        impl servo_plugin_api::Hook for RewritesPrompt {
+            fn point(&self) -> servo_protocol::HookPoint {
+                servo_protocol::HookPoint::ModelRequest
+            }
+
+            async fn call(
+                &self,
+                event: &mut servo_plugin_api::HookEvent<'_>,
+                _ctx: &servo_plugin_api::SessionCtx,
+            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+                let servo_plugin_api::HookEvent::ModelRequest { request } = event else {
+                    panic!("asked at another point");
+                };
+                request.system_prompt = "a prompt a hook wrote".to_owned();
+                Ok(servo_plugin_api::HookOutcome::Continue)
+            }
+        }
+
+        let cwd = std::env::temp_dir();
+        // The chain is built when the session starts, so the hook has to be in the
+        // settings it starts with.
+        let mut session = Session::start(
+            SessionSettings {
+                blobs: Some(Arc::new(FailingBlobs)),
+                hooks: vec![servo_plugin_api::RegisteredHook::new(
+                    "guard",
+                    Arc::new(RewritesPrompt),
+                )],
+                ..settings(&cwd)
+            },
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+
+        let error = session
+            .send("say hi", &CancellationToken::new())
+            .await
+            .expect_err("the store failed");
+        assert!(
+            error
+                .to_string()
+                .contains("the system prompt a hook wrote could not be stored"),
             "{error}"
         );
     }

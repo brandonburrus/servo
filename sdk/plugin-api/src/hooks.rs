@@ -1,0 +1,490 @@
+//! The hook seam: what a plugin is asked at each point of the loop, and what it
+//! may answer.
+//!
+//! A hook is the only place a plugin sees a turn while it is happening. It is
+//! called in the turn's own task, so it must not block: the point it is asked at
+//! is a point the turn is waiting on. What it may change at each point is the
+//! point's own event, and nothing else; what it may stop is listed on
+//! [`HookOutcome`].
+
+use std::any::{Any, TypeId};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use async_trait::async_trait;
+use servo_protocol::{
+    BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo, TurnId,
+};
+
+use crate::Result;
+
+/// One plugin's answer to one point of the loop.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HookOutcome {
+    /// Nothing to say: the loop carries on, with whatever the hook changed.
+    #[default]
+    Continue,
+    /// End the turn here, without an error. Only a point in a turn can be stopped.
+    Stop {
+        /// Why, in the plugin's own words; it is recorded on the turn.
+        reason: String,
+    },
+    /// Refuse the tool call about to run. Only [`HookPoint::ToolBefore`] may deny.
+    Deny {
+        /// Why, in the plugin's own words; it is what the model reads.
+        reason: String,
+    },
+}
+
+impl HookOutcome {
+    /// Whether the loop stops at this point.
+    #[must_use]
+    pub fn is_stop(&self) -> bool {
+        matches!(self, Self::Stop { .. })
+    }
+
+    /// Whether the call is refused.
+    #[must_use]
+    pub fn is_deny(&self) -> bool {
+        matches!(self, Self::Deny { .. })
+    }
+}
+
+/// A `bash` call, as a [`HookPoint::ToolBefore`] hook sees it and may change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BashCall {
+    /// The call as the model asked for it. A hook may rewrite any of it: the
+    /// command that runs is the one this holds when the last hook returns.
+    pub args: BashArgs,
+    /// The call this belongs to, so a hook can keep per-call state.
+    ///
+    /// Read it, do not change it: the id has to be the one the reply asked with, or
+    /// the next request pairs a result with a call the model never made. Core keeps
+    /// its own copy and records the call under that.
+    pub call_id: CallId,
+}
+
+/// What a command produced, as a [`HookPoint::ToolAfter`] hook sees it.
+///
+/// `text` is what the model is told the command output. Changing it changes the
+/// record only for a command whose output was kept inline: a command whose output
+/// went to a file has `truncated` set, and the file, the byte count, and the line
+/// count all still describe what the command actually wrote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BashOutput {
+    pub call_id: CallId,
+    /// Absent when the command was killed by a signal, or never got an exit code.
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+    pub interrupted: bool,
+    pub duration_ms: u64,
+    /// The output text the model reads, or the tail of it.
+    pub text: String,
+    /// Whether the full output is in a file rather than in `text`.
+    pub truncated: bool,
+    /// Where the whole output went, when it did not fit inline.
+    pub output_path: Option<PathBuf>,
+    /// The bytes and lines the command wrote, which is `text`'s own count unless
+    /// it is truncated.
+    pub output_bytes: u64,
+    pub output_lines: u64,
+    /// Whether the output is not text. A hook that makes it text has to say so.
+    pub binary: bool,
+}
+
+impl BashOutput {
+    /// Replace the output the model reads, keeping the counts honest.
+    ///
+    /// A truncated output's counts describe the file, not the tail, and a binary
+    /// output's describe bytes `text` never showed, so both are left alone:
+    /// rewriting a shortened view cannot change what the command wrote.
+    pub fn set_text(&mut self, text: impl Into<String>) {
+        self.text = text.into();
+        if !self.truncated && !self.binary {
+            self.output_bytes = self.text.len() as u64;
+            self.output_lines = lines_in(&self.text);
+            self.binary = self.text.contains('\0');
+        }
+    }
+}
+
+fn lines_in(text: &str) -> u64 {
+    if text.is_empty() {
+        return 0;
+    }
+    text.lines().count() as u64
+}
+
+/// The state one session's plugins keep, and the only source of the contexts they
+/// are handed.
+///
+/// The host holds this and mints one context per hook, tagged with the plugin the
+/// hook was registered under. A plugin is given the context and never this, and a
+/// context cannot be re-tagged: [`SessionCtx::with_state`] therefore reaches the
+/// entries of the plugin the host named and no other, whatever the plugin does.
+#[derive(Clone, Debug, Default)]
+pub struct SessionState {
+    cells: Arc<StateMap>,
+}
+
+impl SessionState {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The context `plugin` is handed for this session.
+    ///
+    /// The host calls this before every hook, so a plugin that is handed a context
+    /// twice sees what it left.
+    #[must_use]
+    pub fn ctx(&self, id: &SessionId, cwd: &Path, plugin: impl Into<String>) -> SessionCtx {
+        SessionCtx {
+            id: id.clone(),
+            cwd: cwd.to_path_buf(),
+            plugin: plugin.into(),
+            state: Arc::clone(&self.cells),
+        }
+    }
+}
+
+/// What a hook is given besides the event itself.
+#[derive(Clone)]
+pub struct SessionCtx {
+    id: SessionId,
+    cwd: PathBuf,
+    plugin: String,
+    state: Arc<StateMap>,
+}
+
+impl SessionCtx {
+    /// The id of the session the hook is running in.
+    #[must_use]
+    pub fn session_id(&self) -> &SessionId {
+        &self.id
+    }
+
+    /// The directory the session was started in.
+    #[must_use]
+    pub fn cwd(&self) -> &Path {
+        &self.cwd
+    }
+
+    /// The id of the plugin this context is tagged with.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// Keep something across the hooks of one session.
+    ///
+    /// The value is created on first use and kept for the life of the session, so
+    /// a hook that counts calls or remembers a file does not have to re-derive it.
+    /// A plugin never sees another plugin's value, even of the same type.
+    ///
+    /// The closure runs with the value locked: awaiting inside it would hold the
+    /// lock across a suspension, which is why the guard never outlives the call.
+    ///
+    /// A panic inside the closure, or in the value's own `Default`, leaves the
+    /// session's state usable: the map is only ever locked for a lookup or an
+    /// insert of one cell, and a poisoned lock is taken over rather than raised,
+    /// because the alternative is one plugin's panic ending every plugin's state.
+    pub fn with_state<T, R>(&self, f: impl FnOnce(&mut T) -> R) -> R
+    where
+        T: Any + Default + Send + Sync,
+    {
+        let key = (self.plugin.clone(), TypeId::of::<T>());
+        let known = lock(&self.state.cells).get(&key).cloned();
+        let cell = match known {
+            Some(cell) => cell,
+            None => {
+                // Made before the map is locked again: a `Default` that panics
+                // must not take the map it was being stored in with it.
+                let fresh: Arc<dyn Any + Send + Sync> = Arc::new(Mutex::new(T::default()));
+                Arc::clone(lock(&self.state.cells).entry(key).or_insert(fresh))
+            }
+        };
+        let typed = cell
+            .downcast::<Mutex<T>>()
+            .expect("the cell is keyed by its own type");
+        f(&mut lock(&typed))
+    }
+}
+
+/// A lock a panic elsewhere cannot make unusable.
+///
+/// Neither lock here guards an invariant a panic can break: the map is a keyed
+/// lookup, and a value is the plugin's own. Taking the guard over keeps a hook
+/// that panicked from ending the state of every other hook for the session.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl fmt::Debug for SessionCtx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionCtx")
+            .field("session_id", &self.id)
+            .field("cwd", &self.cwd)
+            .field("plugin", &self.plugin)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The state every plugin kept in one session, keyed by plugin and type.
+#[derive(Debug, Default)]
+struct StateMap {
+    cells: Mutex<BTreeMap<(String, TypeId), Arc<dyn Any + Send + Sync>>>,
+}
+
+/// The point of the loop a hook is being asked at, and what it may change there.
+///
+/// One point is one variant. The borrows are the turn's own: a variant that hands
+/// out `&mut` is the point's permission to change that thing, and a variant that
+/// hands out `&` cannot change it at all.
+#[non_exhaustive]
+pub enum HookEvent<'a> {
+    /// The session is about to run its first turn.
+    SessionStart { session: &'a SessionInfo },
+    /// The session is over.
+    SessionEnd {
+        session: &'a SessionInfo,
+        reason: EndReason,
+    },
+    /// A turn is starting, with the transcript the next request would send.
+    ///
+    /// That is the whole of what a live session holds: everything else a reader of
+    /// the log can see is derived from it, and a session does not re-derive it every
+    /// turn. A hook that needs the log's own view asks for a snapshot through the
+    /// session API when there is one.
+    TurnStart {
+        turn: &'a TurnId,
+        messages: &'a [Message],
+    },
+    /// The input about to be committed as this turn's user message.
+    UserMessage { input: &'a mut String },
+    /// The request about to be encoded and sent.
+    ModelRequest { request: &'a mut ModelRequest },
+    /// The reply that came back, before its calls run. It is read-only: a reply is
+    /// what the model said, and a plugin that changed it would be putting words in
+    /// the model's mouth in the transcript.
+    ModelResponse { reply: &'a ModelReply },
+    /// A `bash` call that is about to run.
+    ToolBefore { call: &'a mut BashCall },
+    /// What a `bash` call produced, before it is recorded.
+    ToolAfter { output: &'a mut BashOutput },
+}
+
+impl HookEvent<'_> {
+    /// Which point this is.
+    ///
+    /// A hook registered for one point uses it to say so; a hook registered for
+    /// several branches on it.
+    #[must_use]
+    pub fn point(&self) -> HookPoint {
+        match self {
+            Self::SessionStart { .. } => HookPoint::SessionStart,
+            Self::SessionEnd { .. } => HookPoint::SessionEnd,
+            Self::TurnStart { .. } => HookPoint::TurnStart,
+            Self::UserMessage { .. } => HookPoint::UserMessage,
+            Self::ModelRequest { .. } => HookPoint::ModelRequest,
+            Self::ModelResponse { .. } => HookPoint::ModelResponse,
+            Self::ToolBefore { .. } => HookPoint::ToolBefore,
+            Self::ToolAfter { .. } => HookPoint::ToolAfter,
+        }
+    }
+}
+
+impl fmt::Debug for HookEvent<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("HookEvent").field(&self.point()).finish()
+    }
+}
+
+/// Why a session ended, as [`HookPoint::SessionEnd`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndReason {
+    /// The frontend finished with it.
+    Completed,
+    /// The turn was cancelled.
+    Interrupted,
+    /// The session ended on an error.
+    Error,
+}
+
+impl EndReason {
+    /// The wire name, in the shape the log spells reasons.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Interrupted => "interrupted",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// One plugin's answer at one point.
+///
+/// Called in the turn's task, in ascending [`priority`](Hook::priority) order,
+/// then by plugin id. A hook that fails — an `Err`, a panic, or more than its
+/// timeout — is turned off for the rest of the session by the host, and the loop
+/// carries on as if it had said [`HookOutcome::Continue`].
+#[async_trait]
+pub trait Hook: Send + Sync + 'static {
+    /// Which point this hook is for.
+    fn point(&self) -> HookPoint;
+
+    /// Where in the point's chain it runs: lower first.
+    ///
+    /// Two hooks of one plugin order by this and nothing else, so a plugin that
+    /// both rewrites a call and checks it can say which happens first.
+    fn priority(&self) -> i32 {
+        0
+    }
+
+    /// Answer the point, and change what the point allows changing.
+    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome>;
+}
+
+/// A [`Hook`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredHook {
+    plugin: String,
+    hook: Arc<dyn Hook>,
+}
+
+impl RegisteredHook {
+    /// A hook, tagged with the plugin that registered it.
+    #[must_use]
+    pub fn new(plugin: impl Into<String>, hook: Arc<dyn Hook>) -> Self {
+        Self {
+            plugin: plugin.into(),
+            hook,
+        }
+    }
+
+    /// The id of the plugin that registered it.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The hook itself.
+    #[must_use]
+    pub fn hook(&self) -> Arc<dyn Hook> {
+        Arc::clone(&self.hook)
+    }
+}
+
+impl fmt::Debug for RegisteredHook {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredHook")
+            .field("plugin", &self.plugin)
+            .field("point", &self.hook.point())
+            .field("priority", &self.hook.priority())
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_is_per_plugin_and_outlives_one_hook_call() {
+        let state = SessionState::new();
+        let mine = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "jobs");
+        mine.with_state(|count: &mut u32| *count += 1);
+        mine.with_state(|count: &mut u32| *count += 1);
+        assert_eq!(mine.with_state(|count: &mut u32| *count), 2);
+
+        // The same session, another plugin's view: a fresh value of the same type.
+        let theirs = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "hello");
+        assert_eq!(theirs.with_state(|count: &mut u32| *count), 0);
+        assert_eq!(mine.with_state(|count: &mut u32| *count), 2);
+    }
+
+    struct PanicsOnDefault;
+
+    impl Default for PanicsOnDefault {
+        fn default() -> Self {
+            panic!("a plugin's default value blew up");
+        }
+    }
+
+    #[test]
+    fn a_panicking_default_does_not_poison_the_session() {
+        let state = SessionState::new();
+        let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "jobs");
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ctx.with_state(|_: &mut PanicsOnDefault| ())
+        }));
+        assert!(panicked.is_err());
+
+        // The shared map was not held while the default ran, so it is still usable.
+        ctx.with_state(|count: &mut u32| *count += 1);
+        assert_eq!(ctx.with_state(|count: &mut u32| *count), 1);
+    }
+
+    #[test]
+    fn a_rewritten_output_keeps_its_counts_honest() {
+        let mut output = BashOutput {
+            call_id: CallId::from("call_1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            duration_ms: 5,
+            text: "one\n".to_owned(),
+            truncated: false,
+            output_path: None,
+            output_bytes: 4,
+            output_lines: 1,
+            binary: false,
+        };
+        output.set_text("one\ntwo\nthree");
+        assert_eq!(output.output_bytes, 13);
+        assert_eq!(output.output_lines, 3);
+
+        // A truncated output's counts describe the file, not the tail.
+        output.truncated = true;
+        output.output_path = Some(PathBuf::from("/s/out.txt"));
+        output.set_text("tail");
+        assert_eq!(output.output_bytes, 13, "the file still says what it wrote");
+        assert_eq!(output.output_lines, 3);
+
+        // A binary output's counts are the command's, and `text` is a description
+        // of bytes it never showed, so a rewrite leaves them alone too.
+        output.truncated = false;
+        output.output_path = None;
+        output.binary = true;
+        output.set_text("<binary output, 900 bytes>");
+        assert_eq!(output.output_bytes, 13, "the bytes are still the command's");
+        assert_eq!(output.output_lines, 3);
+    }
+
+    #[test]
+    fn the_point_is_read_back_from_the_event() {
+        let mut input = "hi".to_owned();
+        assert_eq!(
+            HookEvent::UserMessage { input: &mut input }.point(),
+            HookPoint::UserMessage
+        );
+        let mut call = BashCall {
+            args: BashArgs {
+                command: "ls".to_owned(),
+                description: "list".to_owned(),
+                dir: None,
+                timeout: None,
+            },
+            call_id: CallId::from("call_1"),
+        };
+        assert_eq!(
+            HookEvent::ToolBefore { call: &mut call }.point(),
+            HookPoint::ToolBefore
+        );
+    }
+}

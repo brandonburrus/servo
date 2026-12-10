@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
+use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
 use crate::{Error, Result};
@@ -152,6 +153,17 @@ impl Registry {
         });
     }
 
+    /// Install a hook at one point of the loop.
+    ///
+    /// Every hook for a point runs, in ascending [`Hook::priority`] then by plugin
+    /// id; the first that stops or denies ends the point. A hook is called in the
+    /// turn's own task, so it must not block one.
+    pub fn hook(&mut self, hook: Arc<dyn Hook>) {
+        self.contributions
+            .hooks
+            .push(RegisteredHook::new(self.plugin.clone(), hook));
+    }
+
     /// Add a block to the system prompt.
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>) {
         self.contributions.prompts.push(RegisteredPrompt {
@@ -177,14 +189,20 @@ impl Registry {
 pub struct Contributions {
     commands: Vec<RegisteredCommand>,
     prompts: Vec<RegisteredPrompt>,
+    hooks: Vec<RegisteredHook>,
 }
 
 impl Contributions {
     /// Fold one plugin's registry into the set, keeping its tags.
     pub fn add(&mut self, registry: Registry) {
-        let Contributions { commands, prompts } = registry.contributions;
+        let Contributions {
+            commands,
+            prompts,
+            hooks,
+        } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
+        self.hooks.extend(hooks);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -197,6 +215,13 @@ impl Contributions {
     #[must_use]
     pub fn prompts(&self) -> &[RegisteredPrompt] {
         &self.prompts
+    }
+
+    /// Every hook, in the order the plugins registered them. The chain that runs
+    /// them orders by priority and plugin id, not by this order.
+    #[must_use]
+    pub fn hooks(&self) -> &[RegisteredHook] {
+        &self.hooks
     }
 }
 

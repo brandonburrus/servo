@@ -103,7 +103,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 
-The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`.
+The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded.
 
 ## Serve protocol (M2)
 

@@ -7,76 +7,11 @@
 //! purpose rather than guessed.
 
 use servo_protocol::{
-    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, SessionId, Sha256Hex, TurnId,
-    TurnReason,
+    Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord,
+    answered_calls,
 };
 
 use crate::shell::result_header;
-
-/// What `session.created` said about the session.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SessionInfo {
-    pub session_id: SessionId,
-    pub cwd: String,
-    pub model: String,
-    pub provider: String,
-    pub api: String,
-    pub executor: String,
-    pub servo_version: String,
-    pub system_prompt_sha256: Sha256Hex,
-}
-
-/// One turn, ended or in flight.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TurnRecord {
-    pub turn_id: TurnId,
-    pub reason: Option<TurnReason>,
-}
-
-/// One process group a previous run left behind, as the log recorded it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ReapedRecord {
-    pub pid: u32,
-    pub outcome: ReapOutcome,
-    /// Why nothing was signalled, when nothing was.
-    pub reason: Option<String>,
-}
-
-/// Everything the log says, in the shape a frontend or the next request needs.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SessionSnapshot {
-    pub session: Option<SessionInfo>,
-    /// The transcript a provider would be sent next.
-    pub messages: Vec<Message>,
-    /// The id behind each message, parallel to `messages`. A tool result has
-    /// none: the log addresses it by `tool_call_id`.
-    pub ids: Vec<Option<MsgId>>,
-    pub turns: Vec<TurnRecord>,
-    /// The id of the last message the log records, for resuming numbering.
-    pub last_message_id: Option<MsgId>,
-    pub warnings: Vec<String>,
-    /// Model failures, as `<kind>: <message>`.
-    pub model_errors: Vec<String>,
-    /// One per `model.retry`, as `<kind> after attempt <n>`.
-    pub retries: Vec<String>,
-    /// Commands a dead process left running, and what opening the session did
-    /// with them. The turn's own result says only that it was interrupted.
-    pub reaped: Vec<ReapedRecord>,
-}
-
-impl SessionSnapshot {
-    /// The text of the last assistant message, if the session has one.
-    #[must_use]
-    pub fn last_assistant_text(&self) -> Option<String> {
-        self.messages
-            .iter()
-            .rev()
-            .find_map(|message| match message {
-                Message::Assistant { content, .. } => Some(content.clone()),
-                _ => None,
-            })
-    }
-}
 
 /// The text a tool result carries. A call that produced no result at all — it
 /// was interrupted, its arguments would not parse, or it never ran — has no
@@ -122,17 +57,7 @@ pub fn tool_result_text(
 #[must_use]
 pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
     let events: Vec<Event> = events.into_iter().collect();
-    // A `model.response` is committed before the calls it announced run, so the
-    // ids that got an answer are read from the whole log first: a reply cut short
-    // keeps only the calls the log can pair with a result, which is exactly what
-    // the live transcript carries forward.
-    let answered: Vec<CallId> = events
-        .iter()
-        .filter_map(|event| match &event.payload {
-            EventPayload::ToolFinished { call_id, .. } => Some(call_id.clone()),
-            _ => None,
-        })
-        .collect();
+    let answered = answered_calls(&events);
     let mut snapshot = SessionSnapshot::default();
 
     for event in events {
@@ -230,6 +155,17 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     ),
                 });
             }
+            EventPayload::ToolVetoed {
+                call_id,
+                plugin,
+                reason,
+            } => {
+                snapshot.ids.push(None);
+                snapshot.messages.push(Message::Tool {
+                    tool_call_id: call_id,
+                    content: format!("denied by {plugin}: {reason}"),
+                });
+            }
             EventPayload::TurnStarted { turn_id } => snapshot.turns.push(TurnRecord {
                 turn_id,
                 reason: None,
@@ -280,7 +216,10 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use servo_protocol::{BlobRef, ContentPart, ErrorKind, FinishReason, ReqId, ToolCall, Usage};
+    use servo_protocol::{
+        BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReqId,
+        SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
+    };
 
     use super::*;
 
@@ -465,6 +404,43 @@ mod tests {
             }
         );
         assert_eq!(snapshot.messages.len(), 3);
+    }
+
+    #[test]
+    fn a_vetoed_call_folds_to_a_result_that_names_the_plugin() {
+        let events = vec![
+            committed(1, created()),
+            committed(2, user("msg_1", "clean up")),
+            committed(
+                3,
+                response("req_1", "msg_2", "", vec![call("call_1")], false),
+            ),
+            committed(
+                4,
+                EventPayload::ToolVetoed {
+                    call_id: CallId::from("call_1"),
+                    plugin: "guard".to_owned(),
+                    reason: "not that".to_owned(),
+                },
+            ),
+        ];
+
+        let snapshot = fold(events.clone());
+        // The call needs an answer to stay a valid conversation, and the answer
+        // is the veto: the transcript says the same thing the live model was told.
+        assert_eq!(
+            snapshot.messages[2],
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "denied by guard: not that".to_owned(),
+            }
+        );
+        // Recovery and the transcript agree on what is answered, so a resume does
+        // not answer the call a second time.
+        assert_eq!(
+            servo_protocol::answered_calls(&events),
+            [CallId::from("call_1")]
+        );
     }
 
     #[test]

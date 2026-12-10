@@ -17,7 +17,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_plugin_api::{
     API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, RegisteredCommand,
-    Registry, Result,
+    RegisteredHook, Registry, Result,
 };
 use servo_protocol::PluginRef;
 
@@ -151,6 +151,12 @@ impl PluginSet {
     #[must_use]
     pub fn commands(&self) -> &[RegisteredCommand] {
         self.contributions.commands()
+    }
+
+    /// The hooks the enabled plugins registered, in registration order.
+    #[must_use]
+    pub fn hooks(&self) -> &[RegisteredHook] {
+        self.contributions.hooks()
     }
 
     /// The enabled plugins as the log records them.

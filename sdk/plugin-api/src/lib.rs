@@ -8,14 +8,15 @@
 //!
 //! This crate only declares the seams. A plugin states who it is in a [`Manifest`],
 //! registers through [`Plugin::register`] into a [`Registry`], and the host freezes
-//! what came back. The contributions themselves arrive with the milestone that
-//! needs them; the ones here are what the headless skeleton runs on, because the
-//! loop cannot make a model call without a [`Provider`], cannot run `bash` without
-//! an [`Executor`], and cannot start a session without a system prompt.
+//! what came back. The contributions here are the ones a session can run on today:
+//! the loop cannot make a model call without a [`Provider`], cannot run `bash`
+//! without an [`Executor`], cannot start a session without a system prompt, and
+//! cannot be observed or interrupted mid-turn except through a [`Hook`].
 
 mod command;
 mod error;
 mod executor;
+mod hooks;
 mod manifest;
 mod plugin;
 mod prompt;
@@ -25,6 +26,10 @@ pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use error::{Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
+};
+pub use hooks::{
+    BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
+    SessionState,
 };
 pub use manifest::{API_VERSION, Manifest};
 pub use plugin::{
