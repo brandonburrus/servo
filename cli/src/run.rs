@@ -6,18 +6,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 use servo_core::{
-    BlobStore, Emitter, LockedDir, NewSession, OpenSession, Session, SessionSettings, SinkError,
-    StoreError, Turn,
+    BlobStore, DiscardEvents, Dispatcher, Emitter, LockedDir, NewSession, OpenSession, PluginSet,
+    Session, SessionSettings, SinkError, StoreError, Turn,
 };
 use servo_plugin_api::Error;
 use servo_plugin_api::Reaped;
-use servo_protocol::{Message, TurnReason};
+use servo_protocol::{Message, Refusal, SessionId, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
 use crate::hint;
 use crate::sessions;
+use crate::shim;
 use crate::sink::{Mode, StreamSink};
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -146,22 +147,9 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             })
             .map_err(sessions::fail)?,
     };
-
-    // The shell a run uses, which is the one the config shapes: a timeout, an
-    // output limit, and the session's own `outputs/` directory. What a killed
-    // servo left running was already settled above, with `app::reconcile_shell`.
-    let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
-
     // Every session reaches this point with its log already read: a resume scanned
     // it above, and `create` hands one back as if it had been.
     let open = Arc::new(open);
-
-    // The prompt is stored as well as hashed, so the one this session ran with
-    // can be read back. A record pointing at a blob that was never written
-    // cannot be rebuilt once the date or the directory changes, so this fails
-    // before the first event is committed or any request is sent.
-    store_prompt(&open, prompt.text())?;
-    let provider = prepared.provider()?;
 
     let mode = if events_jsonl {
         Mode::Jsonl
@@ -176,6 +164,33 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     };
     let sink = Arc::new(StreamSink::new(mode, context));
     let emitter = Emitter::new(open.sink(sink.clone()));
+
+    // The session's command socket, before the shell: what a shell needs to find
+    // a plugin command by name is the `PATH` entry the dispatcher installs, and
+    // what a `bash` call needs to have its invocations attributed is the same
+    // handle. A session whose plugins host no command gets neither.
+    let dispatcher = start_dispatcher(
+        Some(open.meta().id),
+        Some(open.bin_dir()),
+        &prepared.plugins,
+        emitter.clone(),
+    )?;
+    let extra_env = dispatcher
+        .as_ref()
+        .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
+
+    // The shell a run uses, which is the one the config shapes: a timeout, an
+    // output limit, and the session's own `outputs/` directory. What a killed
+    // servo left running was already settled above, with `app::reconcile_shell`.
+    let shell = prepared.shell(Path::new(&session_cwd), Some(open.as_ref()), &extra_env)?;
+
+    // The prompt is stored as well as hashed, so the one this session ran with
+    // can be read back. A record pointing at a blob that was never written
+    // cannot be rebuilt once the date or the directory changes, so this fails
+    // before the first event is committed or any request is sent.
+    store_prompt(&open, prompt.text())?;
+    let provider = prepared.provider()?;
+
     let blobs: Arc<dyn BlobStore> = open.clone();
     let settings = SessionSettings {
         session_id: open.meta().id,
@@ -189,6 +204,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         params: serde_json::Map::new(),
         retry: servo_core::RetryPolicy::default(),
         blobs: Some(blobs),
+        dispatcher,
     };
     let mut session = if resuming {
         Session::resume(
@@ -487,6 +503,81 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
             Message::Assistant { content, .. } => Some(content.clone()),
             _ => None,
         })
+}
+
+/// Start the socket a session's plugin commands answer on, when it hosts any.
+///
+/// A session with no commands gets no socket and no `PATH` entry: there would be
+/// nothing to find and nothing to talk to, and an empty directory on `PATH` is
+/// one more thing for a shell to search.
+fn start_dispatcher(
+    session: Option<SessionId>,
+    bin: Option<std::path::PathBuf>,
+    plugins: &PluginSet,
+    emitter: Emitter,
+) -> Result<Option<Arc<Dispatcher>>, Fail> {
+    if plugins.commands().is_empty() {
+        return Ok(None);
+    }
+    let dispatcher = Dispatcher::start(session, bin, plugins.commands(), emitter)
+        .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+    // A command hidden behind another binary of the same name is worth knowing
+    // about and not worth refusing: the shell decides which one it runs, and it
+    // runs the first on `PATH`, which is the shim.
+    for warning in dispatcher.warnings() {
+        eprintln!("servo: {warning}");
+    }
+    Ok(Some(Arc::new(dispatcher)))
+}
+
+/// `servo run --cmd <name> [args…]`: one plugin command, run in a session of its
+/// own.
+///
+/// This is the same path a shim takes, minus the session: the dispatcher is
+/// started for this process alone, so a command can be tried without a `run`
+/// beside it, and its output reaches the terminal the way it would from a shell.
+pub(crate) async fn command(argv: Vec<String>) -> Result<u8, Fail> {
+    let Some((name, rest)) = argv.split_first() else {
+        return Err(Fail::new(
+            "`run --cmd` needs the name of a command",
+            "try `servo plugin ls` to see what this build hosts",
+        ));
+    };
+    let name = name.clone();
+    let rest = rest.to_vec();
+    // The plugin settings alone: `--cmd` runs one command and never asks a model
+    // anything, so a machine with no endpoint configured can still try one.
+    let plugins = app::load_plugins()?;
+    let emitter = Emitter::new(Arc::new(DiscardEvents));
+    let dispatcher = start_dispatcher(None, None, &plugins, emitter)?;
+    // A build that hosts no commands at all has not found this name either, and a
+    // shell beside `servo run --cmd` has to see the same status either way: an
+    // unknown command is 127 whether or not something else was installed.
+    let Some(dispatcher) = dispatcher else {
+        eprintln!("servo: `{name}` is not a command this session hosts");
+        eprintln!("servo: try `servo plugin ls` to see what this build hosts");
+        return Ok(Refusal::UnknownCommand.exit_code() as u8);
+    };
+    let client = shim::Client::of(&dispatcher);
+    // The client is blocking, and the session answering it is a task on this
+    // runtime: blocking the thread it needs would wait forever.
+    let outcome = tokio::task::spawn_blocking(move || client.call(&name, &rest))
+        .await
+        .map_err(|_| {
+            Fail::new(
+                "the command runner did not finish",
+                "this is a bug in servo",
+            )
+        })?;
+    match outcome {
+        // The same rule as a shim: a command's code is its low byte, so `run
+        // --cmd` exits with what the shell beside it would have seen.
+        Ok(code) => Ok(code.rem_euclid(256) as u8),
+        Err(error) => {
+            error.print();
+            Ok(error.code())
+        }
+    }
 }
 
 fn exit_code(turn: Turn) -> u8 {

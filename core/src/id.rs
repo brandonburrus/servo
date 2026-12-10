@@ -12,7 +12,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use servo_protocol::SessionId;
+use servo_protocol::{InvocationId, SessionId};
 
 /// Crockford's base32: no `I`, `L`, `O`, or `U`, so an id read aloud survives.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -23,8 +23,14 @@ pub fn new_session_id() -> SessionId {
     SessionId::from(new_id_string())
 }
 
-/// The id as a plain string, for the directory name.
-fn new_id_string() -> String {
+/// A new invocation id, for one plugin command run.
+#[must_use]
+pub(crate) fn new_invocation_id() -> InvocationId {
+    InvocationId::from(new_id_string())
+}
+
+/// A new id string, for a name that is not a session's: a socket, say.
+pub(crate) fn new_id_string() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|since| since.as_millis() as u64)

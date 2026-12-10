@@ -62,6 +62,11 @@ pub const OUTPUTS_DIR: &str = "outputs";
 /// outlived the servo which started it. Empty except while a command runs, and
 /// after a servo is killed.
 pub const RUN_DIR: &str = "run";
+/// The `PATH` entry a session hands its shell: one symlink per hosted command,
+/// named after the command and pointing at the `servo` binary. A symlink that
+/// outlives the session it was made for still finds a `servo`, which answers
+/// that the session is not reachable rather than running something else.
+pub const BIN_DIR: &str = "bin";
 
 /// The longest title a listing shows, in characters.
 const TITLE_CHARS: usize = 60;
@@ -429,6 +434,7 @@ impl SessionStore {
             dir.join(BLOBS_DIR),
             dir.join(OUTPUTS_DIR),
             dir.join(RUN_DIR),
+            dir.join(BIN_DIR),
         ] {
             create_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
         }
@@ -681,6 +687,12 @@ impl OpenSession {
     #[must_use]
     pub fn run_dir(&self) -> PathBuf {
         self.dir.join(RUN_DIR)
+    }
+
+    /// Where the session's command shims live, so its shell finds them first.
+    #[must_use]
+    pub fn bin_dir(&self) -> PathBuf {
+        self.dir.join(BIN_DIR)
     }
 
     /// Rewrite the index, for fields a caller owns rather than the log.
@@ -1391,7 +1403,7 @@ fn last_activity(dir: &Path) -> Option<String> {
 ///
 /// The mode applies only to directories this call creates, so one that exists
 /// already keeps whatever permissions it has.
-fn create_dir_private(path: &Path) -> io::Result<()> {
+pub(crate) fn create_dir_private(path: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

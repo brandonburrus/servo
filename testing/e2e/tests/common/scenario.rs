@@ -109,6 +109,10 @@ pub struct Action {
     /// Environment for this process, layered over the harness's.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Variables the harness sets that this process must not see. For the state a
+    /// machine that was never pointed at an endpoint is in.
+    #[serde(default)]
+    pub unset_env: Vec<String>,
     /// Files to write before the process starts, relative to the scratch
     /// directory. For a run whose config must differ from the earlier run's.
     #[serde(default)]

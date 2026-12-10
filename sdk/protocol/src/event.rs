@@ -23,6 +23,11 @@ id_type! {
     /// Identifies a tool call, and names its saved output file.
     CallId
 }
+id_type! {
+    /// Identifies one plugin command invocation. It is minted per invocation, so
+    /// two calls of the same command stay apart in the log.
+    InvocationId
+}
 
 /// Hex-encoded sha256. A stored hash must keep verifying, so this is only ever
 /// derived from the bytes themselves.
@@ -339,6 +344,26 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    /// A plugin command a `servo` shim asked the session to run. It nests inside
+    /// the `tool.started`/`tool.finished` pair of the bash call that ran it, and
+    /// `call_id` is absent when nothing hosted the invocation (`run --cmd`).
+    #[serde(rename = "command.invoked")]
+    CommandInvoked {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call_id: Option<CallId>,
+        invocation_id: InvocationId,
+        name: String,
+        argv: Vec<String>,
+    },
+    /// How that invocation ended, and how long it took. One `command.invoked` has
+    /// exactly one of these: an invocation that panicked is closed by the
+    /// dispatcher's own recovery, not left open.
+    #[serde(rename = "command.finished")]
+    CommandFinished {
+        invocation_id: InvocationId,
+        exit_code: i32,
+        duration_ms: u64,
+    },
     #[serde(rename = "warning")]
     Warning { code: String, message: String },
 }
@@ -517,5 +542,49 @@ mod tests {
             serde_json::json!("call_1")
         );
         assert_eq!(CallId::from("call_1").as_str(), "call_1");
+    }
+
+    /// A hosted invocation nests in the tool call's log: `call_id` when a bash
+    /// call ran the shim, absent for `run --cmd`, which nothing hosted.
+    #[test]
+    fn a_command_invocation_records_where_it_came_from() {
+        let hosted = EventPayload::CommandInvoked {
+            call_id: Some(CallId::from("call_1")),
+            invocation_id: InvocationId::from("inv_1"),
+            name: "hello".to_owned(),
+            argv: vec!["world".to_owned()],
+        };
+        assert_eq!(
+            serde_json::to_value(&hosted).unwrap(),
+            serde_json::json!({
+                "type": "command.invoked",
+                "call_id": "call_1",
+                "invocation_id": "inv_1",
+                "name": "hello",
+                "argv": ["world"],
+            })
+        );
+        let solo = EventPayload::CommandInvoked {
+            call_id: None,
+            invocation_id: InvocationId::from("inv_1"),
+            name: "hello".to_owned(),
+            argv: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(&solo).unwrap()["call_id"],
+            serde_json::Value::Null
+        );
+
+        let finished = EventPayload::CommandFinished {
+            invocation_id: InvocationId::from("inv_1"),
+            exit_code: 2,
+            duration_ms: 7,
+        };
+        let json = serde_json::to_value(&finished).unwrap();
+        assert_eq!(json["type"], "command.finished");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            finished
+        );
     }
 }

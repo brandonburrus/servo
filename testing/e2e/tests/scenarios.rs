@@ -65,3 +65,15 @@ fn a_resume_serves_the_model_its_log_recorded_not_a_stale_index() {
 fn a_stored_session_shows_up_in_the_listing() {
     common::run("session-ls");
 }
+
+#[test]
+fn a_plugin_command_runs_through_its_shim_and_reports_both_ends() {
+    common::run("plugin-command");
+}
+
+/// One command can be tried before anything is configured, and a name nothing
+/// hosts exits with the status a shell gives a missing command.
+#[test]
+fn a_single_command_needs_no_model_and_a_missing_one_is_not_found() {
+    common::run("plugin-command-standalone");
+}

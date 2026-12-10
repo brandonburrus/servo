@@ -201,6 +201,9 @@ impl Contributions {
 }
 
 /// A [`Command`] and the plugin that registered it.
+///
+/// Cloning is cheap: the command and the plugin's id are both shared.
+#[derive(Clone)]
 pub struct RegisteredCommand {
     plugin: String,
     priority: i32,
@@ -247,6 +250,7 @@ impl fmt::Debug for RegisteredCommand {
 }
 
 /// A [`PromptContribution`] and the plugin that registered it.
+#[derive(Clone)]
 pub struct RegisteredPrompt {
     plugin: String,
     priority: i32,

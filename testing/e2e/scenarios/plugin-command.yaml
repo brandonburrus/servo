@@ -1,0 +1,35 @@
+# A plugin command reached the way the model reaches it: the shell runs a shim
+# that is a link to this same binary, the shim asks the session over its socket,
+# and the plugin's own code answers.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "hello world && printf 'piped\n' | hello pipe && hello --help"
+          description: "Greet, pipe, and read the help"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)hello, world\\nhello, pipe\\npiped\\nusage: hello <name>"
+    text: "the plugin command answered"
+actions:
+  - run: ["run", "--events", "jsonl", "run the hello command"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"command.invoked"'
+        - '"name":"hello"'
+        - '"type":"command.finished"'
+  events:
+    - type: session.created
+    - type: turn.started
+    - type: tool.started
+    - type: command.invoked
+    - type: command.finished
+    - type: tool.finished
+    - type: turn.finished
+      reason: completed

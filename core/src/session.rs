@@ -19,6 +19,7 @@ use servo_protocol::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
 use crate::hash::sha256_hex;
@@ -63,6 +64,11 @@ pub struct SessionSettings {
     /// A test that never reads a response blob back leaves this `None`, which
     /// keeps the in-memory ref it always had.
     pub blobs: Option<Arc<dyn BlobStore>>,
+    /// The session's command socket, when it hosts plugin commands.
+    ///
+    /// The session tells it which `bash` call is running, so a plugin invocation
+    /// that arrives during one is recorded against it.
+    pub dispatcher: Option<Arc<Dispatcher>>,
 }
 
 /// How a turn ended.
@@ -610,6 +616,15 @@ impl Session {
             return;
         }
 
+        // A plugin command invoked from inside this call is recorded against it.
+        // The scope clears on every way out of the call, including the ones that
+        // never reach an exit code.
+        let _scope = self
+            .settings
+            .dispatcher
+            .as_ref()
+            .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call.call_id));
+
         let outcome = self
             .shell
             .run(
@@ -1026,6 +1041,7 @@ mod tests {
             params: serde_json::Map::new(),
             retry: RetryPolicy::immediate(),
             blobs: None,
+            dispatcher: None,
         }
     }
 

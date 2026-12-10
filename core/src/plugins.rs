@@ -16,7 +16,8 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use servo_plugin_api::{
-    API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, Registry, Result,
+    API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, RegisteredCommand,
+    Registry, Result,
 };
 use servo_protocol::PluginRef;
 
@@ -130,7 +131,8 @@ impl PluginSet {
         }
 
         check_command_names(&contributions)?;
-        let warnings = summary_warnings(&contributions);
+        let mut warnings = summary_warnings(&contributions);
+        warnings.extend(builtin_warnings(&contributions));
 
         Ok(Self {
             enabled,
@@ -143,6 +145,12 @@ impl PluginSet {
     #[must_use]
     pub fn enabled(&self) -> &[Manifest] {
         &self.enabled
+    }
+
+    /// Every command the enabled plugins install, in registration order.
+    #[must_use]
+    pub fn commands(&self) -> &[RegisteredCommand] {
+        self.contributions.commands()
     }
 
     /// The enabled plugins as the log records them.
@@ -208,6 +216,20 @@ fn check_command_names(contributions: &Contributions) -> std::result::Result<(),
     let mut seen: Vec<(String, &str)> = Vec::new();
     for registered in contributions.commands() {
         let spec = registered.spec();
+        if let Some((_, why)) = RESERVED_COMMANDS
+            .iter()
+            .find(|(name, _)| *name == spec.name.as_str())
+        {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs a command named `{}`, which the harness answers to \
+                     itself",
+                    registered.plugin(),
+                    spec.name
+                ),
+                format!("{why}; rename it"),
+            ));
+        }
         if !CommandSpec::is_valid_name(&spec.name) {
             return Err(PluginError::new(
                 format!(
@@ -237,6 +259,124 @@ fn check_command_names(contributions: &Contributions) -> std::result::Result<(),
         seen.push((spec.name.clone(), registered.plugin()));
     }
     Ok(())
+}
+
+/// Names a plugin command cannot take, and why, because the harness answers to them.
+///
+/// A command is reached by its shim on the session's `PATH`, and that `PATH` entry
+/// comes first, so a shim wins every lookup the session makes by name.
+const RESERVED_COMMANDS: &[(&str, &str)] = &[
+    (
+        "servo",
+        "the shim would sit where the harness binary is, and that binary reads `servo` as \"run \
+         the CLI\"",
+    ),
+    (
+        "bash",
+        "every `bash` call the harness runs is looked up by name on the same `PATH`, so the call \
+         would reach a shim instead of a shell",
+    ),
+];
+
+/// Names `bash` answers itself, before it looks at `PATH`.
+///
+/// A command may take one, and the shim would still be installed: it just cannot be
+/// reached, because the shell resolves the name to its own builtin — or parses it as
+/// its own syntax — first. That is worth saying and not worth refusing, so it is a
+/// warning.
+const SHELL_BUILTINS: &[&str] = &[
+    "alias",
+    "bg",
+    "bind",
+    "break",
+    "builtin",
+    "caller",
+    "cd",
+    "command",
+    "compgen",
+    "complete",
+    "continue",
+    "declare",
+    "dirs",
+    "disown",
+    "echo",
+    "enable",
+    "eval",
+    "exec",
+    "exit",
+    "export",
+    "false",
+    "fc",
+    "fg",
+    "getopts",
+    "hash",
+    "help",
+    "history",
+    "jobs",
+    "kill",
+    "let",
+    "local",
+    "logout",
+    "mapfile",
+    "popd",
+    "printf",
+    "pushd",
+    "pwd",
+    "read",
+    "readarray",
+    "return",
+    "set",
+    "shift",
+    "shopt",
+    "source",
+    "suspend",
+    "test",
+    "times",
+    "trap",
+    "true",
+    "type",
+    "typeset",
+    "ulimit",
+    "umask",
+    "unalias",
+    "unset",
+    "wait",
+];
+
+/// Words the shell parses as syntax rather than as a command name.
+///
+/// The same warning applies for a stronger reason: `if` never reaches a lookup at
+/// all, so a shim by that name is installed and unreachable in every call.
+const SHELL_KEYWORDS: &[&str] = &[
+    "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for", "function", "if", "in",
+    "select", "then", "time", "until", "while",
+];
+
+/// Commands whose name the shell answers before it reaches `PATH`.
+fn builtin_warnings(contributions: &Contributions) -> Vec<String> {
+    contributions
+        .commands()
+        .iter()
+        .filter_map(|registered| {
+            let spec = registered.spec();
+            let name = spec.name.as_str();
+            let tail = "rename it, or reach it from a program that is not the shell";
+            if SHELL_BUILTINS.contains(&name) {
+                return Some(format!(
+                    "the `{}` command is named after a shell builtin, so a `bash` call reaches \
+                     the builtin and never its shim; {tail}",
+                    spec.name
+                ));
+            }
+            SHELL_KEYWORDS.contains(&name).then(|| {
+                format!(
+                    "the `{}` command is named after a shell keyword, so `bash` parses the call \
+                     as its own syntax and never reaches the shim; {tail}",
+                    spec.name
+                )
+            })
+        })
+        .collect()
 }
 
 /// Summaries that say nothing, or that spend more than [`SUMMARY_MAX_WORDS`] on the
@@ -713,6 +853,81 @@ mod tests {
             "the `jobs` and `shell` plugins both install a command named `job`"
         );
         assert!(error.hint().contains("has to be unique"), "{error}");
+    }
+
+    #[test]
+    fn a_command_cannot_take_the_harness_own_name() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("servo", "be the harness"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs a command named `servo`, which the harness answers to \
+             itself"
+        );
+        assert!(
+            error.hint().contains("where the harness binary is"),
+            "{error}"
+        );
+    }
+
+    /// Every `bash` call is looked up on the `PATH` that has the shims on it, so a
+    /// command called `bash` would make the harness run itself.
+    #[test]
+    fn a_command_cannot_be_named_bash() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("bash", "run a shell"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        assert!(error.problem().contains("named `bash`"), "{error}");
+        assert!(error.hint().contains("looked up by name"), "{error}");
+    }
+
+    /// A builtin resolves before `PATH`, so the shim is installed and never reached:
+    /// worth saying, since the command looks installed and does not run.
+    /// A keyword is not a builtin: `if` never reaches a lookup at all, so the
+    /// warning has to name the reason the call does not arrive.
+    #[test]
+    fn a_command_named_after_a_shell_keyword_warns() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("if", "branch on a condition"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &["core"]).expect("a warning only");
+        assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
+        assert!(
+            set.warnings()[0].contains("shell keyword"),
+            "{:?}",
+            set.warnings()
+        );
+        assert!(
+            set.warnings()[0].contains("never reaches the shim"),
+            "{:?}",
+            set.warnings()
+        );
+    }
+
+    #[test]
+    fn a_command_named_after_a_shell_builtin_warns() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("printf", "print something"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &["core"]).expect("a warning only");
+        assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
+        assert!(
+            set.warnings()[0].contains("shell builtin"),
+            "{:?}",
+            set.warnings()
+        );
+        assert!(
+            set.warnings()[0].contains("`printf`"),
+            "{:?}",
+            set.warnings()
+        );
     }
 
     #[test]

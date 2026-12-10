@@ -38,8 +38,15 @@ servo-fixture-plugin = { path = "testing/fixture-plugin" }
 # enough async methods that the boxing belongs in one macro.
 async-trait = "0.1"
 axum = "0.8"
+# `command.output` carries arbitrary bytes, so each chunk is base64 and no output
+# the model asked for can break the JSON line it travels on.
+base64 = "0.22"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
+# The dispatcher token is 256 bits from the operating system's generator. A token
+# guessed from a counter or from the clock is the same as no token: anything in
+# the workspace can connect to the socket.
+getrandom = { version = "0.3", default-features = false }
 insta = "1"
 # RFC 3339 timestamps and the prompt's date. Hand-rolling the calendar is the
 # kind of code that is right until it is not; `jiff` is the maintained clock and
@@ -64,6 +71,9 @@ regex = "1"
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Compares the dispatcher token without an early return, so the comparison cannot
+# be timed to recover a prefix.
+subtle = { version = "2", default-features = false }
 # Scenario files are YAML, so a case can be read and edited without reading Rust,
 # and a test cannot quietly stop describing what its name says. This parser is
 # safe Rust: every other YAML crate for serde still carries `unsafe-libyaml`, the
