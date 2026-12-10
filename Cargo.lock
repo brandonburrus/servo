@@ -1361,6 +1361,7 @@ dependencies = [
  "servo-core",
  "servo-plugin-api",
  "servo-protocol",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]

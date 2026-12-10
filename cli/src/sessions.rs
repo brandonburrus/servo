@@ -53,6 +53,8 @@ pub(crate) fn fail(error: StoreError) -> Fail {
             "wait for that process to finish, or resume another session"
         }
         StoreError::NotFound(_) => "`servo session ls` shows what is stored",
+        StoreError::InvalidId(_) => "session ids come from `servo session ls`",
+        StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume(_) => "start one without `--resume`",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
