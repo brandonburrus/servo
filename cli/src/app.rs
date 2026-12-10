@@ -130,6 +130,21 @@ impl Prepared {
     }
 }
 
+/// A shell with nothing but the executor and the session's guard directory.
+///
+/// This is what a resume settles a killed servo's commands with, and it is built
+/// from the stored session alone, so it does not need a config that loaded. The
+/// rest of [`ShellSettings`] describes how a command runs, which a reconcile never
+/// does: it only reads the records under `run/` and stops the groups they name.
+/// The local executor settles them because it is the only one this build has, and
+/// a record belongs to the executor that wrote it, so a second one is chosen from
+/// the record rather than from a config this cannot read.
+pub(crate) fn reconcile_shell(session: &servo_core::OpenSession) -> Shell {
+    let mut settings = ShellSettings::new(session.meta().cwd);
+    settings.guard_dir = Some(session.run_dir());
+    Shell::new(std::sync::Arc::new(LocalExecutor::new()), settings)
+}
+
 /// The soft budget's own warning, or the one `Prompt` does not raise for the
 /// base contribution: nothing else checks it, and it is the one that grows with
 /// edits to `servo-core`.

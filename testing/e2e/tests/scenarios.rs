@@ -42,6 +42,11 @@ fn a_session_killed_mid_command_resumes_where_it_stopped() {
 }
 
 #[test]
+fn a_resume_whose_config_is_broken_still_stops_the_killed_command() {
+    common::run("resume-bad-config");
+}
+
+#[test]
 fn a_stored_session_shows_up_in_the_listing() {
     common::run("session-ls");
 }

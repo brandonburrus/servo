@@ -14,6 +14,11 @@ use super::scenario::{Action, Expect, Name, ProcessExpect, Scenario, Since};
 /// The API key a scenario's provider reads from the environment.
 const API_KEY: &str = "MOCK_API_KEY";
 
+/// How long a file must stay the same size, after every process exited, to show
+/// that nothing is still writing to it. Several times the write interval the
+/// scenarios use, so a surviving writer always gets a turn to grow it.
+const QUIET_MS: Duration = Duration::from_millis(600);
+
 /// Read `scenarios/<name>.yaml` and run it.
 ///
 /// # Panics
@@ -33,7 +38,13 @@ pub fn run(name: &str) {
     let failures = mock.failures();
     let requests = mock.requests().len();
 
-    let problems = check(&scenario.expect, &finished, &failures, requests);
+    let problems = check(
+        &scenario.expect,
+        &finished,
+        &failures,
+        requests,
+        scratch.path(),
+    );
     if !problems.is_empty() {
         let report: String = problems
             .iter()
@@ -54,6 +65,8 @@ pub struct Finished {
 
 /// Spawn the binary for one action and wait for it, delivering its signals.
 fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
+    write_files(action, cwd);
+
     let mut child = command(cwd, &mock.base_url())
         .args(&action.run)
         .stdin(Stdio::piped())
@@ -193,14 +206,32 @@ fn binary() -> PathBuf {
     binary
 }
 
+/// Write the files an action needs before its process starts.
+fn write_files(action: &Action, cwd: &Path) {
+    for (name, contents) in &action.write {
+        let path = cwd.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .unwrap_or_else(|error| panic!("creating {}: {error}", parent.display()));
+        }
+        std::fs::write(&path, contents)
+            .unwrap_or_else(|error| panic!("writing {}: {error}", path.display()));
+    }
+}
+
 /// Every problem the scenario's expectations have with what happened.
 fn check(
     expect: &Expect,
     finished: &[Finished],
     failures: &[String],
     requests: usize,
+    cwd: &Path,
 ) -> Vec<String> {
     let mut problems: Vec<String> = failures.to_vec();
+
+    if let Some(name) = &expect.quiet {
+        problems.extend(check_quiet(cwd, name));
+    }
 
     if let Some(expected) = expect.requests
         && expected != requests
@@ -244,6 +275,27 @@ fn check(
     }
 
     problems
+}
+
+/// Nothing is writing to `name` any more.
+fn check_quiet(cwd: &Path, name: &str) -> Vec<String> {
+    let path = cwd.join(name);
+    let before = match std::fs::metadata(&path) {
+        Ok(meta) => meta.len(),
+        Err(error) => {
+            return vec![format!(
+                "`{name}` was never written, so nothing shows the command was stopped: {error}"
+            )];
+        }
+    };
+    std::thread::sleep(QUIET_MS);
+    let after = std::fs::metadata(&path).map_or(before, |meta| meta.len());
+    if after == before {
+        return Vec::new();
+    }
+    vec![format!(
+        "`{name}` grew from {before} to {after} bytes after every process exited, so a command that outlived its process is still running"
+    )]
 }
 
 fn check_process(index: usize, process: &Finished, expected: &ProcessExpect) -> Vec<String> {

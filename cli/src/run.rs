@@ -47,6 +47,17 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         Some(request) => Some(sessions::resume(&store, request, &cwd)?),
         None => None,
     };
+
+    // A command keeps its own process group, so one started by a servo that was
+    // killed is still running and can still be writing to this workspace. It is
+    // settled here, before the config, the prompt or the model: every one of those
+    // can fail on a resume, and a bad config must not end the run and leave the
+    // killed servo's command racing the next session for the same files. Nothing
+    // on this path needs a config that loaded, which is why it can come first.
+    let (left_behind, rewrite) = match stored.as_ref() {
+        Some(open) => reconcile(open),
+        None => (Vec::new(), true),
+    };
     let spec = match (model.as_deref(), stored.as_ref()) {
         (Some(flag), _) => Some(flag.to_owned()),
         // No `-m`: the stored model answers, spelled the way config parses it,
@@ -86,43 +97,10 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             .map_err(sessions::fail)?,
     };
 
-    // The executor exists before anything else that can fail. A command the
-    // previous process left running is stopped here, so a prompt-storage or
-    // credential failure cannot end the run and leave that command racing the
-    // next session for the same files. The log is scanned after this and not
-    // before: a log this process cannot read is a reason to say so, not a
-    // reason to leave a command of the killed one running unsupervised.
+    // The shell a run uses, which is the one the config shapes: a timeout, an
+    // output limit, and the session's own `outputs/` directory. What a killed
+    // servo left running was already settled above, with `app::reconcile_shell`.
     let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
-
-    // A session that is not being resumed has no earlier resume to read.
-    let (mut left_behind, rewrite) = if resuming {
-        pending_outcomes(open.pending_reaped())
-    } else {
-        (Vec::new(), true)
-    };
-    // Each verdict is stored as the executor reaches it, before the next record is
-    // touched. The executor deletes the record it settled, so the file is the only
-    // account of that command until `Session::resume` commits it, and a crash
-    // during the pass would otherwise take every verdict already reached with it.
-    // One window remains, and only storage inside the executor could close it: a
-    // crash between the executor's own deletion and this call loses that verdict.
-    let mut unstoreable = false;
-    let found = shell.reconcile_with(|outcome| {
-        merge_verdict(&mut left_behind, outcome);
-        if rewrite
-            && !unstoreable
-            && let Err(error) = open.remember_reaped(&left_behind)
-        {
-            unstoreable = true;
-            eprintln!("warning: what the resume found running could not be stored: {error}");
-        }
-    });
-    // A record that could not be reconciled names a command that may still be
-    // running. The resume goes on, but the person is told rather than left with a
-    // workspace something might still be writing to.
-    for line in &found.failed {
-        eprintln!("warning: {line}");
-    }
 
     // The log is read and repaired here: a half-written final record cannot be
     // appended to, and a log that cannot be read fails the resume, but only
@@ -208,6 +186,43 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             Ok(1)
         }
     }
+}
+
+/// Settle every command a killed servo left running, and keep what was found.
+///
+/// Called on a resume, before anything that can fail, and the executor it uses is
+/// the one the session's records were written by, not a config's choice: a
+/// reconcile that could not read its own records would leave the group alone
+/// without saying so.
+///
+/// Returns the verdicts `Session::resume` has to report, and whether this run may
+/// rewrite the file an earlier one wrote them to.
+fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool) {
+    let (mut left_behind, rewrite) = pending_outcomes(open.pending_reaped());
+    // Each verdict is stored as the executor reaches it, before the next record is
+    // touched. The executor deletes the record it settled, so the file is the only
+    // account of that command until `Session::resume` commits it, and a crash
+    // during the pass would otherwise take every verdict already reached with it.
+    // One window remains, and only storage inside the executor could close it: a
+    // crash between the executor's own deletion and this call loses that verdict.
+    let mut unstoreable = false;
+    let found = app::reconcile_shell(open).reconcile_with(|outcome| {
+        merge_verdict(&mut left_behind, outcome);
+        if rewrite
+            && !unstoreable
+            && let Err(error) = open.remember_reaped(&left_behind)
+        {
+            unstoreable = true;
+            eprintln!("warning: what the resume found running could not be stored: {error}");
+        }
+    });
+    // A record that could not be reconciled names a command that may still be
+    // running. The resume goes on, but the person is told rather than left with a
+    // workspace something might still be writing to.
+    for line in &found.failed {
+        eprintln!("warning: {line}");
+    }
+    (left_behind, rewrite)
 }
 
 /// Fold one verdict into what the resume has to report, with a record counted

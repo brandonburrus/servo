@@ -109,6 +109,10 @@ pub struct Action {
     /// Environment for this process, layered over the harness's.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Files to write before the process starts, relative to the scratch
+    /// directory. For a run whose config must differ from the earlier run's.
+    #[serde(default)]
+    pub write: BTreeMap<String, String>,
 }
 
 fn default_wait_ms() -> u64 {
@@ -166,6 +170,10 @@ pub struct Expect {
     pub events: Vec<EventExpect>,
     /// How many requests the endpoint must have received in total.
     pub requests: Option<usize>,
+    /// A file under the scratch directory that must have stopped changing once
+    /// the last process exited. A command outlives the process that started it,
+    /// so a file still being appended to is a command nothing stopped.
+    pub quiet: Option<String>,
 }
 
 /// What one process must have done.

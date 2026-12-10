@@ -539,8 +539,11 @@ impl Shell {
     /// the executor deletes it and reports `Gone`, because nothing in it names a
     /// group it is responsible for.
     ///
-    /// Called once, before a resumed session runs anything. A live session has no
-    /// records to reconcile: its calls delete theirs when they finish.
+    /// Called once, before a resumed session runs anything, on a shell built from
+    /// the session alone: the records are under its `run/` directory and faithful
+    /// to the executor that wrote them, so the config, the prompt and the model
+    /// play no part and a failure in any of them cannot come first. A live session
+    /// has no records to reconcile: its calls delete theirs when they finish.
     pub fn reconcile(&self) -> Reconciled {
         self.reconcile_with(|_| {})
     }
