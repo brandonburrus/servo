@@ -1,0 +1,605 @@
+//! Loading the build's plugins: validate them, honor `plugin.<id>`, freeze them.
+//!
+//! The order is the static list order. A build's plugins are listed once in
+//! `servo-cli`, and making that list the load order means the set a session runs
+//! with is a function of the build rather than of iteration order somewhere.
+//! `Manifest::priority` orders contributions against each other inside the prompt
+//! and chains hooks; it never reorders plugins.
+//!
+//! Nothing here re-runs. A plugin registers once, before the first session exists,
+//! and the result is frozen: the alternative, registering per session, would make
+//! two sessions in one process able to disagree about what exists.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+use servo_plugin_api::{
+    API_VERSION, Contributions, Manifest, Plugin, PluginConfig, Registry, Result,
+};
+use servo_protocol::PluginRef;
+
+/// Per-plugin settings, as the configuration layer hands them over: keyed by plugin
+/// id, with one object of settings each.
+pub type PluginSettings = BTreeMap<String, Map<String, Value>>;
+
+/// A plugin loading problem, rendered as `error:` plus an indented `hint:`.
+///
+/// Kept in the same two-line shape as a [`ConfigError`](crate::ConfigError) because
+/// these are startup problems a person fixes in a config file or reports as a bug,
+/// and both read the same on a terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginError {
+    problem: String,
+    hint: String,
+}
+
+impl PluginError {
+    /// A plugin problem and the thing to do about it.
+    pub fn new(problem: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self {
+            problem: problem.into(),
+            hint: hint.into(),
+        }
+    }
+
+    /// What went wrong, without the hint.
+    #[must_use]
+    pub fn problem(&self) -> &str {
+        &self.problem
+    }
+
+    /// What to do about it.
+    #[must_use]
+    pub fn hint(&self) -> &str {
+        &self.hint
+    }
+}
+
+impl fmt::Display for PluginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.problem)
+    }
+}
+
+impl std::error::Error for PluginError {}
+
+/// The plugins a session runs with, and what they contributed.
+///
+/// Built once per process by [`PluginSet::load`] and shared behind an `Arc` after
+/// that, so it is immutable by construction.
+#[derive(Debug)]
+pub struct PluginSet {
+    enabled: Vec<Manifest>,
+    contributions: Contributions,
+}
+
+impl PluginSet {
+    /// Validate the build's plugins against their settings and register them.
+    ///
+    /// `plugins` is the static list, in load order, and `settings` is the
+    /// `plugin.<id>` table from the configuration. `required` names the ids this
+    /// build cannot run without: `servo-core` does not know which plugins a surface
+    /// links, so the composition root passes its own set rather than core guessing.
+    pub fn load(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+    ) -> std::result::Result<Self, PluginError> {
+        let manifests = collect(plugins)?;
+        check_configured_ids(&manifests, settings)?;
+
+        // Every on/off decision is made before anything registers, so a config that
+        // turns a required plugin off is reported as that rather than as whatever
+        // the plugin ahead of it in the list failed to do.
+        let mut decided = Vec::with_capacity(manifests.len());
+        for manifest in &manifests {
+            decided.push(is_enabled(settings, manifest, required)?);
+        }
+
+        let mut enabled = Vec::new();
+        let mut contributions = Contributions::default();
+        for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
+            if !on {
+                continue;
+            }
+            let mut registry = Registry::new(manifest.id);
+            let scoped = PluginConfig::new(scoped_settings(settings, manifest.id));
+            plugin.register(&mut registry, &scoped).map_err(|error| {
+                PluginError::new(
+                    format!("the `{}` plugin could not register: {error}", manifest.id),
+                    format!(
+                        "check `plugin.{}` in the config; if the settings are right, \
+                         this is a bug in the plugin",
+                        manifest.id
+                    ),
+                )
+            })?;
+            contributions.add(registry);
+            enabled.push(*manifest);
+        }
+
+        Ok(Self {
+            enabled,
+            contributions,
+        })
+    }
+
+    /// The enabled plugins, in load order.
+    #[must_use]
+    pub fn enabled(&self) -> &[Manifest] {
+        &self.enabled
+    }
+
+    /// The enabled plugins as the log records them.
+    #[must_use]
+    pub fn refs(&self) -> Vec<PluginRef> {
+        self.enabled
+            .iter()
+            .map(|manifest| PluginRef {
+                id: manifest.id.to_owned(),
+                version: manifest.version.to_owned(),
+            })
+            .collect()
+    }
+
+    /// What the enabled plugins contributed.
+    #[must_use]
+    pub fn contributions(&self) -> &Contributions {
+        &self.contributions
+    }
+}
+
+/// Read and check every manifest, before any of them registers.
+///
+/// All the static checks happen here rather than inside the loop below so a build
+/// with two broken plugins reports the first in list order rather than whichever one
+/// registration would have reached first.
+fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, PluginError> {
+    let mut manifests: Vec<Manifest> = Vec::with_capacity(plugins.len());
+    for plugin in plugins {
+        let manifest = plugin.manifest();
+        if !Manifest::is_valid_id(manifest.id) {
+            return Err(PluginError::new(
+                format!("`{}` is not a usable plugin id", manifest.id),
+                "a plugin id is lower case words joined by hyphens, 2 to 32 \
+                 characters, starting with a letter",
+            ));
+        }
+        if manifests.iter().any(|other| other.id == manifest.id) {
+            return Err(PluginError::new(
+                format!("two plugins in this build are named `{}`", manifest.id),
+                "a plugin id is how the config and the log name a plugin, so it has to \
+                 be unique; this is a bug in the build",
+            ));
+        }
+        if manifest.api_version != API_VERSION {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin targets servo-plugin-api {}, but this servo is {}",
+                    manifest.id, manifest.api_version, API_VERSION
+                ),
+                "rebuild the plugin against the servo-plugin-api this servo ships",
+            ));
+        }
+        manifests.push(manifest);
+    }
+    Ok(manifests)
+}
+
+/// Refuse a `plugin.<id>` block that names no plugin in the build.
+///
+/// Silently ignoring it would make `plugin.jobs.disabled = true` look applied in a
+/// build without the jobs plugin, and the feature would then appear in a session the
+/// moment it was linked in.
+fn check_configured_ids(
+    manifests: &[Manifest],
+    settings: &PluginSettings,
+) -> std::result::Result<(), PluginError> {
+    let known: Vec<&str> = manifests.iter().map(|manifest| manifest.id).collect();
+    for name in settings.keys() {
+        if known.contains(&name.as_str()) {
+            continue;
+        }
+        return Err(PluginError::new(
+            format!("no plugin in this build is named `{name}`"),
+            match known.is_empty() {
+                true => "this build installs no plugins".to_owned(),
+                false => format!("the plugins in this build are: {}", known.join(", ")),
+            },
+        ));
+    }
+    Ok(())
+}
+
+/// The keys inside `plugin.<id>` that belong to the host rather than the plugin.
+///
+/// The config schema validates them and servo reads them, so they are removed
+/// before a plugin sees its settings. A plugin that derives its own type with
+/// `deny_unknown_fields` would otherwise refuse a config that is valid.
+const RESERVED: &[&str] = &["disabled", "hook_timeout_s"];
+
+/// The plugin's own settings: `plugin.<id>` minus the keys the host reserved.
+fn scoped_settings(settings: &PluginSettings, id: &str) -> Map<String, Value> {
+    let mut scoped = settings.get(id).cloned().unwrap_or_default();
+    for key in RESERVED {
+        scoped.remove(*key);
+    }
+    scoped
+}
+
+/// Whether this plugin runs, refusing to disable one the build needs.
+fn is_enabled(
+    settings: &PluginSettings,
+    manifest: &Manifest,
+    required: &[&str],
+) -> std::result::Result<bool, PluginError> {
+    // Only a literal `true` disables: the config layer already rejected anything
+    // that is not a boolean, so a value that is not `true` here is not a disable.
+    let disabled = settings
+        .get(manifest.id)
+        .and_then(|settings| settings.get("disabled"))
+        == Some(&Value::Bool(true));
+    if !disabled {
+        return Ok(true);
+    }
+    if required.contains(&manifest.id) {
+        return Err(PluginError::new(
+            format!("the `{}` plugin cannot be disabled", manifest.id),
+            format!(
+                "remove `plugin.{}.disabled`; this build needs that plugin to start a \
+                 session",
+                manifest.id
+            ),
+        ));
+    }
+    Ok(false)
+}
+
+/// What `servo-core` contributes: the loop, the built-in provider and executor, and
+/// the system prompt.
+///
+/// It is a plugin like any other except that it cannot be disabled, because a
+/// session without the loop is not a session. Its contributions arrive as the
+/// subsystems that produce them land; the provider and executor stay built in rather
+/// than registered until a plugin has one worth overriding.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CorePlugin;
+
+impl Plugin for CorePlugin {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(
+            "core",
+            env!("CARGO_PKG_VERSION"),
+            "The agent loop, the built-in provider and executor, and the system prompt",
+        )
+    }
+
+    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        // The base prompt and the command index become prompt contributions with the
+        // prompt slice; until then core has nothing to add, and nothing to configure
+        // either: a `plugin.core` table with a key in it is a typo, not a setting.
+        config.expect_no_settings()?;
+        let _ = registry;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use servo_plugin_api::{Error, PromptContribution};
+    use servo_protocol::PromptEnv;
+
+    /// A plugin the tests write inline, so a validation rule can be broken one field
+    /// at a time.
+    struct TestPlugin {
+        manifest: Manifest,
+        /// `Err` makes `register` fail the way a plugin with bad settings does.
+        fail: bool,
+        blocks: Vec<(&'static str, i32)>,
+    }
+
+    impl TestPlugin {
+        fn new(id: &'static str) -> Self {
+            Self {
+                manifest: Manifest::new(id, "0.0.1", "a test plugin"),
+                fail: false,
+                blocks: Vec::new(),
+            }
+        }
+
+        fn with_block(mut self, text: &'static str, order: i32) -> Self {
+            self.blocks.push((text, order));
+            self
+        }
+
+        fn failing(mut self) -> Self {
+            self.fail = true;
+            self
+        }
+    }
+
+    impl Plugin for TestPlugin {
+        fn manifest(&self) -> Manifest {
+            self.manifest
+        }
+
+        fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> Result<()> {
+            if self.fail {
+                return Err(Error::Invalid("bad settings".to_owned()));
+            }
+            for (text, order) in &self.blocks {
+                registry.prompt(Arc::new(Block {
+                    text,
+                    order: *order,
+                }));
+            }
+            Ok(())
+        }
+    }
+
+    struct Block {
+        text: &'static str,
+        order: i32,
+    }
+
+    impl PromptContribution for Block {
+        fn order(&self) -> i32 {
+            self.order
+        }
+
+        fn render(&self, _: &PromptEnv) -> Option<String> {
+            Some((*self.text).to_owned())
+        }
+    }
+
+    /// A plugin whose settings type refuses keys it does not know, the way a real
+    /// one would.
+    struct StrictPlugin;
+
+    #[derive(Default, serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Strict {
+        mine: u32,
+    }
+
+    impl Plugin for StrictPlugin {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("jobs", "0.0.1", "a plugin with strict settings")
+        }
+
+        fn register(&self, _registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+            let settings: Strict = config.parse()?;
+            assert_eq!(settings.mine, 7);
+            Ok(())
+        }
+    }
+
+    /// A `plugin.<id>` table, built the way the config layer builds it: an entry
+    /// that is not an object is dropped, not reported.
+    fn settings(json: &str) -> PluginSettings {
+        let value: Value = serde_json::from_str(json).expect("test settings are JSON");
+        let Value::Object(table) = value else {
+            panic!("test settings are an object");
+        };
+        table
+            .into_iter()
+            .filter_map(|(id, value)| match value {
+                Value::Object(settings) => Some((id, settings)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn arced(plugins: Vec<TestPlugin>) -> Vec<Arc<dyn Plugin>> {
+        plugins
+            .into_iter()
+            .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>)
+            .collect()
+    }
+
+    #[test]
+    fn an_enabled_plugin_contributes_with_its_id_attached() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_block("base", 0),
+            TestPlugin::new("jobs").with_block("jobs", 120),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap();
+        let ids: Vec<&str> = set
+            .contributions()
+            .prompts()
+            .iter()
+            .map(servo_plugin_api::RegisteredPrompt::plugin)
+            .collect();
+        assert_eq!(ids, ["core", "jobs"]);
+    }
+
+    #[test]
+    fn a_disabled_plugin_is_not_asked_to_register() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").failing(),
+        ]);
+        let set = PluginSet::load(
+            &plugins,
+            &settings(r#"{"jobs": {"disabled": true}}"#),
+            &["core"],
+        )
+        .expect("a disabled plugin does not register");
+        let ids: Vec<&str> = set.enabled().iter().map(|manifest| manifest.id).collect();
+        assert_eq!(ids, ["core"]);
+    }
+
+    #[test]
+    fn the_enabled_set_is_the_static_list_order() {
+        let plugins = arced(vec![TestPlugin::new("zeta"), TestPlugin::new("alpha")]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let ids: Vec<&str> = set.enabled().iter().map(|manifest| manifest.id).collect();
+        assert_eq!(ids, ["zeta", "alpha"], "priority does not reorder plugins");
+    }
+
+    #[test]
+    fn the_log_records_id_and_version() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let refs: Vec<(String, String)> = set
+            .refs()
+            .into_iter()
+            .map(|plugin| (plugin.id, plugin.version))
+            .collect();
+        assert_eq!(refs, [("core".to_owned(), "0.0.1".to_owned())]);
+    }
+
+    #[test]
+    fn a_required_plugin_cannot_be_disabled() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let error = PluginSet::load(
+            &plugins,
+            &settings(r#"{"core": {"disabled": true}}"#),
+            &["core"],
+        )
+        .unwrap_err();
+        assert!(
+            error.problem().contains("`core` plugin cannot be disabled"),
+            "{error}"
+        );
+        assert!(error.hint().contains("plugin.core.disabled"), "{error}");
+    }
+
+    #[test]
+    fn disabling_a_plugin_that_is_not_required_is_allowed() {
+        let plugins = arced(vec![TestPlugin::new("core"), TestPlugin::new("jobs")]);
+        let set = PluginSet::load(
+            &plugins,
+            &settings(r#"{"jobs": {"disabled": true}}"#),
+            &["core"],
+        )
+        .unwrap();
+        assert_eq!(set.enabled().len(), 1);
+    }
+
+    #[test]
+    fn a_false_disable_leaves_the_plugin_on() {
+        let plugins = arced(vec![TestPlugin::new("jobs")]);
+        let set =
+            PluginSet::load(&plugins, &settings(r#"{"jobs": {"disabled": false}}"#), &[]).unwrap();
+        assert_eq!(set.enabled().len(), 1);
+    }
+
+    #[test]
+    fn an_unknown_plugin_block_is_refused() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let error = PluginSet::load(&plugins, &settings(r#"{"seats": {}}"#), &[]).unwrap_err();
+        assert!(error.problem().contains("no plugin"), "{error}");
+        assert!(error.hint().contains("core"), "{error}");
+    }
+
+    #[test]
+    fn an_empty_build_names_no_plugins_to_configure() {
+        let error = PluginSet::load(&[], &settings(r#"{"seats": {}}"#), &[]).unwrap_err();
+        assert!(error.hint().contains("installs no plugins"), "{error}");
+    }
+
+    #[test]
+    fn a_malformed_id_is_refused() {
+        let plugins = arced(vec![TestPlugin::new("Bad_Id")]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("not a usable plugin id"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_plugins_with_one_id_are_refused() {
+        let plugins = arced(vec![TestPlugin::new("jobs"), TestPlugin::new("jobs")]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(error.problem().contains("named `jobs`"), "{error}");
+        assert_eq!(
+            error.hint(),
+            "a plugin id is how the config and the log name a plugin, so it has to be unique; this is a bug in the build"
+        );
+    }
+
+    #[test]
+    fn a_plugin_from_another_api_major_is_refused() {
+        let mut plugin = TestPlugin::new("jobs");
+        plugin.manifest.api_version = API_VERSION + 1;
+        let error = PluginSet::load(&arced(vec![plugin]), &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("targets servo-plugin-api"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_register_failure_names_the_plugin() {
+        let plugins = arced(vec![TestPlugin::new("jobs").failing()]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("`jobs` plugin could not register"),
+            "{error}"
+        );
+        assert!(error.hint().contains("plugin.jobs"), "{error}");
+    }
+
+    #[test]
+    fn the_reserved_keys_do_not_reach_the_plugin() {
+        let plugins = vec![Arc::new(StrictPlugin) as Arc<dyn Plugin>];
+        PluginSet::load(
+            &plugins,
+            &settings(r#"{"jobs": {"disabled": false, "hook_timeout_s": 5, "mine": 7}}"#),
+            &[],
+        )
+        .expect("the keys core reserved are not the plugin's to parse");
+    }
+
+    #[test]
+    fn a_required_plugin_is_reported_off_before_anything_registers() {
+        // `bad` is first in the list and its `register` fails, so a load that
+        // registered as it decided would report that instead of the real problem:
+        // this config turns off a plugin the build cannot run without.
+        let plugins = arced(vec![
+            TestPlugin::new("bad").failing(),
+            TestPlugin::new("core"),
+        ]);
+        let error = PluginSet::load(
+            &plugins,
+            &settings(r#"{"core": {"disabled": true}}"#),
+            &["core"],
+        )
+        .unwrap_err();
+        assert!(
+            error.problem().contains("`core` plugin cannot be disabled"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_plugin_with_no_settings_refuses_a_table() {
+        let plugins = vec![Arc::new(CorePlugin) as Arc<dyn Plugin>];
+        let error = PluginSet::load(&plugins, &settings(r#"{"core": {"disabeld": true}}"#), &[])
+            .unwrap_err();
+        assert!(
+            error.problem().contains("`core` plugin could not register"),
+            "{error}"
+        );
+        assert!(
+            error
+                .problem()
+                .contains("takes none, but was given `disabeld`"),
+            "{error}"
+        );
+        PluginSet::load(&plugins, &settings("{}"), &[]).expect("no settings is the normal case");
+    }
+
+    #[test]
+    fn the_core_plugin_is_the_loop_and_cannot_guess_at_a_surface() {
+        let manifest = CorePlugin.manifest();
+        assert_eq!(manifest.id, "core");
+        assert_eq!(manifest.api_version, API_VERSION);
+        assert!(Manifest::is_valid_id(manifest.id));
+    }
+}

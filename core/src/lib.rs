@@ -6,8 +6,9 @@
 //! single handle, which is the only entry point the harness exposes.
 //!
 //! The design lives in `spec/tech-spec.md`; this crate holds the module layout,
-//! the configuration loader, the system prompt builder, the local executor and
-//! shell manager, the `chat-completions` encoder, and the retry wrapper so far.
+//! the configuration loader, the plugin loader, the system prompt builder, the
+//! local executor and shell manager, the `chat-completions` encoder, and the retry
+//! wrapper so far.
 
 mod clock;
 mod config;
@@ -16,6 +17,7 @@ mod exec;
 mod fold;
 mod hash;
 mod id;
+mod plugins;
 mod prompt;
 mod provider;
 mod recover;
@@ -35,6 +37,7 @@ pub use exec::LocalExecutor;
 pub use fold::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use id::new_session_id;
+pub use plugins::{CorePlugin, PluginError, PluginSet, PluginSettings};
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, IndexEntry, Prompt, SOFT_BUDGET_TOKENS, Size,
     estimate_tokens, render,
