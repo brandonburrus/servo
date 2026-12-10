@@ -7,7 +7,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use servo_core::{OpenSession, SessionStore, Sources, StoreError};
+use servo_core::{OpenSession, SessionStore, Skipped, Sources, StoreError};
 use servo_protocol::{SessionId, SessionMeta, SessionStatus};
 
 use crate::args::{Fail, Resume};
@@ -73,7 +73,16 @@ pub(crate) fn resume(
 ) -> Result<OpenSession, Fail> {
     let id = match request {
         Resume::Id(id) => SessionId::from(id.clone()),
-        Resume::Latest => store.latest_in(cwd).map_err(fail)?,
+        Resume::Latest => {
+            let (id, bypassed) = store.latest_in(cwd).map_err(fail)?;
+            // The newest session may be one this listing could not read, and
+            // resuming an older one without a word would look like the newest
+            // conversation simply continued.
+            for skipped in &bypassed {
+                eprintln!("{}", skipped_line(skipped));
+            }
+            id
+        }
     };
     store.open_locked(&id).map_err(fail)
 }
@@ -95,6 +104,15 @@ pub(crate) fn fail(error: StoreError) -> Fail {
     Fail::new(error.to_string(), hint)
 }
 
+/// The one line a session that had to be passed over costs.
+///
+/// Both places that can pass one over print the same line: a listing showing what
+/// it left out, and `--resume` continuing an older conversation because the newest
+/// one could not be read.
+fn skipped_line(skipped: &Skipped) -> String {
+    format!("warning: skipped {skipped}")
+}
+
 /// Print the stored sessions, newest first.
 ///
 /// A session that cannot be read is one warning on stderr, not a failed
@@ -104,7 +122,7 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let filter = (!all).then_some(cwd.as_str());
     let listed = store.list(filter).map_err(fail)?;
     for skipped in &listed.skipped {
-        eprintln!("warning: skipped {skipped}");
+        eprintln!("{}", skipped_line(skipped));
     }
     let metas = listed.entries;
     if json {
@@ -216,6 +234,25 @@ mod tests {
             status: SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
+    }
+
+    /// A session a resume cannot read is named on stderr before the older one is
+    /// opened, so the person is not left believing the newest conversation simply
+    /// continued.
+    #[test]
+    fn a_skipped_session_is_named_with_its_reason() {
+        let skipped = Skipped {
+            id: SessionId::from("20260101-120000-dead".to_owned()),
+            error: StoreError::Corrupt {
+                path: PathBuf::from("/state/sessions/20260101-120000-dead/events.jsonl"),
+                reason: "expected value at line 1".to_owned(),
+            },
+        };
+
+        let line = skipped_line(&skipped);
+        assert!(line.starts_with("warning: skipped "), "{line}");
+        assert!(line.contains(skipped.id.as_str()), "{line}");
+        assert!(line.contains("expected value at line 1"), "{line}");
     }
 
     #[test]

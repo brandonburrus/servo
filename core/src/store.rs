@@ -284,17 +284,21 @@ impl SessionStore {
         }
     }
 
-    /// The newest session started in `cwd`, which is what `--resume` means.
+    /// The newest session started in `cwd`, which is what `--resume` means, and
+    /// the directories a listing had to leave out while choosing it.
     ///
     /// A session that cannot be read is passed over in favour of an older one
-    /// that can. When nothing can be read and something could not, that
+    /// that can, and comes back in the second half of the pair: it may be newer
+    /// than the one returned, so a caller that resumes the fallback silently
+    /// would continue an older conversation with no word about the one it
+    /// bypassed. When nothing can be read and something could not, that
     /// session's error is the answer: saying there is nothing to resume would
     /// hide a log that needs attention. An unreadable directory has no `cwd` to
     /// compare, so it counts as a candidate wherever the caller is.
-    pub fn latest_in(&self, cwd: &str) -> Result<SessionId, StoreError> {
+    pub fn latest_in(&self, cwd: &str) -> Result<(SessionId, Vec<Skipped>), StoreError> {
         let Listed { entries, skipped } = self.list(Some(cwd))?;
         if let Some(meta) = entries.into_iter().next() {
-            return Ok(meta.id);
+            return Ok((meta.id, skipped));
         }
         match skipped.into_iter().next() {
             Some(skipped) => Err(skipped.error),
@@ -481,8 +485,11 @@ impl OpenSession {
     /// only this file is still the only account of that command. An outcome
     /// this process reached itself is not here yet: it goes in with
     /// [`OpenSession::remember_reaped`].
-    #[must_use]
-    pub fn pending_reaped(&self) -> Vec<Reaped> {
+    ///
+    /// A missing file is no outcomes. A file that exists but cannot be read or
+    /// parsed is an error: it may hold a verdict about a group that is still
+    /// running, so a caller must not treat it as empty and then overwrite it.
+    pub fn pending_reaped(&self) -> Result<Vec<Reaped>, StoreError> {
         read_reaped(&self.dir)
     }
 
@@ -993,17 +1000,24 @@ impl From<StoredReaped> for Reaped {
 
 /// Outcomes a resume reached and has not recorded yet.
 ///
-/// A file that cannot be read or parsed is nothing rather than an error: it names
-/// no process to stop and no command to report, so there is nothing to act on,
-/// and failing a resume over it would be worse than the note it costs.
-fn read_reaped(dir: &Path) -> Vec<Reaped> {
-    let Ok(bytes) = fs::read(dir.join(REAPED_FILE)) else {
-        return Vec::new();
+/// A missing file is no outcomes, because there is nothing an earlier resume had
+/// to keep. A file that exists and cannot be read or parsed is an error rather
+/// than an empty list: it may hold a verdict about a group still running, and a
+/// caller that read it as nothing would go on to overwrite the only account of
+/// that command.
+fn read_reaped(dir: &Path) -> Result<Vec<Reaped>, StoreError> {
+    let path = dir.join(REAPED_FILE);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(StoreError::io(&path, error)),
     };
-    let Ok(stored) = serde_json::from_slice::<Vec<StoredReaped>>(&bytes) else {
-        return Vec::new();
-    };
-    stored.into_iter().map(Reaped::from).collect()
+    let stored: Vec<StoredReaped> =
+        serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
+            path,
+            reason: error.to_string(),
+        })?;
+    Ok(stored.into_iter().map(Reaped::from).collect())
 }
 
 /// Record the outcomes in one step, so a crash leaves either the previous list
@@ -1211,7 +1225,7 @@ mod tests {
         let listed = store.list(None).expect("list");
         assert_eq!(listed.entries.len(), 1);
         assert_eq!(listed.entries[0].id, id);
-        assert_eq!(store.latest_in("/work").expect("latest"), id);
+        assert_eq!(store.latest_in("/work").expect("latest").0, id);
 
         drop(events);
         drop(open);
@@ -1513,8 +1527,14 @@ mod tests {
             listed.skipped[0]
         );
 
-        // The newest session `--resume` can actually continue is what it gets.
-        assert_eq!(store.latest_in("/work").expect("latest"), good_id);
+        // The newest session `--resume` can actually continue is what it gets,
+        // together with the one it had to pass over: the pair is what lets the
+        // caller warn that the newest session may have been bypassed.
+        let (latest, bypassed) = store.latest_in("/work").expect("latest");
+        assert_eq!(latest, good_id);
+        assert_eq!(bypassed.len(), 1);
+        assert_eq!(bypassed[0].id, broken_id);
+        assert!(matches!(bypassed[0].error, StoreError::Corrupt { .. }));
 
         // Opening the broken one is still a hard error, not a silent skip.
         assert!(matches!(
@@ -1618,7 +1638,7 @@ mod tests {
         assert_eq!(only_here.len(), 1);
         assert_eq!(only_here[0].id, here_id);
         assert_eq!(only_here[0].title.as_deref(), Some("later"));
-        assert_eq!(store.latest_in("/here").expect("latest"), here_id);
+        assert_eq!(store.latest_in("/here").expect("latest").0, here_id);
     }
 
     #[test]
@@ -1831,7 +1851,7 @@ mod tests {
     fn the_outcomes_a_resume_reached_stay_until_they_are_recorded() {
         let (_home, store) = store();
         let open = store.create(new_session("/work")).expect("create");
-        assert!(open.pending_reaped().is_empty());
+        assert!(open.pending_reaped().expect("no outcomes").is_empty());
 
         let reaped = vec![
             Reaped::Stopped { pid: 4242 },
@@ -1844,22 +1864,43 @@ mod tests {
         open.remember_reaped(&reaped).expect("remember");
         // Reading is not what clears them, and a second process reads the same
         // list: the records the executor settled are gone from `run/` for good.
-        assert_eq!(open.pending_reaped(), reaped);
-        assert_eq!(open.pending_reaped(), reaped);
+        assert_eq!(open.pending_reaped().expect("the outcomes"), reaped);
+        assert_eq!(open.pending_reaped().expect("the outcomes"), reaped);
 
         open.forget_reaped();
-        assert!(open.pending_reaped().is_empty());
+        assert!(open.pending_reaped().expect("no outcomes").is_empty());
     }
 
     #[test]
-    fn an_outcome_file_a_crash_tore_is_nothing_rather_than_a_failure() {
+    fn an_outcome_file_a_crash_tore_is_reported_rather_than_read_as_nothing() {
         let (_home, store) = store();
         let open = store.create(new_session("/work")).expect("create");
-        fs::write(open.dir().join(REAPED_FILE), b"[{\"stopped\":").expect("write");
+        let path = open.dir().join(REAPED_FILE);
+        fs::write(&path, b"[{\"stopped\":").expect("write");
 
-        // It names no process to stop and no command to report, so a resume
-        // carries on with what this run found itself.
-        assert!(open.pending_reaped().is_empty());
+        // The file may hold a verdict about a group that is still running. Reading
+        // it as nothing would let the caller overwrite what it cannot interpret,
+        // so the failure is what comes back and the file is left alone.
+        match open.pending_reaped() {
+            Err(StoreError::Corrupt { path: reported, .. }) => assert_eq!(reported, path),
+            other => panic!("expected Corrupt, got {other:?}"),
+        }
+        assert_eq!(fs::read(&path).expect("read"), b"[{\"stopped\":");
+    }
+
+    #[test]
+    fn an_outcome_file_that_cannot_be_read_at_all_is_also_reported() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let path = open.dir().join(REAPED_FILE);
+        // A directory where the file should be: the read fails for a reason other
+        // than absence, which is not the same thing as no outcomes.
+        fs::create_dir(&path).expect("a directory in the file's place");
+
+        match open.pending_reaped() {
+            Err(StoreError::Io { path: reported, .. }) => assert_eq!(reported, path),
+            other => panic!("expected an io failure, got {other:?}"),
+        }
     }
 
     #[cfg(unix)]

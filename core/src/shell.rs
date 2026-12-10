@@ -235,8 +235,9 @@ impl fmt::Display for ShellError {
             ),
             Self::NoProcessRecord { path, error } => write!(
                 f,
-                "the command was not started because its process record could not be \
-                 written to `{}`: {error}",
+                "the command was launched and then stopped because its process record \
+                 could not be written to `{}`: {error}. It may already have had \
+                 effects, so check before running it again",
                 path.display()
             ),
             Self::Executor(error) => write!(f, "the command could not be run: {error}"),
@@ -465,8 +466,10 @@ impl Shell {
     /// Record how to reach a command's group after this process is gone.
     ///
     /// The name is unique per call: the pid of the servo that started it and a
-    /// counter, so nothing has to sanitize a model-supplied id to name it, and two
-    /// calls can never share a record.
+    /// counter, so nothing has to sanitize a model-supplied id to name it, and a
+    /// name another record already holds is skipped rather than reused. The path
+    /// is reserved before the executor is handed it, so its write can only land in
+    /// a file this call created.
     ///
     /// `Ok(None)` means no guard directory is configured, so nothing is recorded
     /// and nothing has to be cleaned up. A failed write is an error the caller must
@@ -475,15 +478,50 @@ impl Shell {
         let Some(dir) = self.settings.guard_dir.as_ref() else {
             return Ok(None);
         };
-        let ordinal = self.calls.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{}-{ordinal}.guard", std::process::id()));
-        child
-            .guard(&path)
-            .map_err(|error| ShellError::NoProcessRecord {
-                path: path.clone(),
-                error,
-            })?;
+        let path = self.reserve(dir)?;
+        if let Err(error) = child.guard(&path) {
+            // The reservation holds no group, so it is not a record: left behind,
+            // a later resume would read an empty file as a command to report.
+            let _ = std::fs::remove_file(&path);
+            return Err(ShellError::NoProcessRecord { path, error });
+        }
         Ok(Some(path))
+    }
+
+    /// Create the file a command's record will go in, under a name nothing else
+    /// owns, and hand back its path.
+    ///
+    /// A killed servo leaves its record behind, and this process can be given the
+    /// same pid the record names: a call's ordinal starting at zero would then
+    /// land on a path an older, possibly live group is recorded in, and the
+    /// executor's write would truncate the only account of it. So each candidate
+    /// is created exclusively and a taken name is skipped for the next ordinal.
+    /// The pid is fixed for the life of this process, so the ordinals past the
+    /// highest one already on disk are free and the loop terminates.
+    fn reserve(&self, dir: &Path) -> Result<PathBuf, ShellError> {
+        loop {
+            let ordinal = self.calls.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("{}-{ordinal}.guard", std::process::id()));
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            // Owner-only from the moment the name exists: the record names a group
+            // a later resume will signal, so another user must not write one.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
+            }
+            match options.open(&path) {
+                Ok(_) => return Ok(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(ShellError::NoProcessRecord {
+                        path,
+                        error: Error::Process(error.to_string()),
+                    });
+                }
+            }
+        }
     }
 
     /// Stop whatever a previous servo process left running in this session.
@@ -504,6 +542,19 @@ impl Shell {
     /// Called once, before a resumed session runs anything. A live session has no
     /// records to reconcile: its calls delete theirs when they finish.
     pub fn reconcile(&self) -> Reconciled {
+        self.reconcile_with(|_| {})
+    }
+
+    /// [`Shell::reconcile`], handing each verdict to `keep` the moment it is
+    /// reached.
+    ///
+    /// The executor deletes the record it settled as part of settling it, so a
+    /// verdict only collected at the end of the pass is lost if the process dies
+    /// before the pass returns. A caller that has to persist each one does it in
+    /// `keep`, which runs before the next record is touched; the window shrinks
+    /// from the whole pass to one verdict. It cannot be closed entirely from here:
+    /// the executor's own deletion happens before `keep` is called.
+    pub fn reconcile_with(&self, mut keep: impl FnMut(&Reaped)) -> Reconciled {
         let Some(dir) = self.settings.guard_dir.as_ref() else {
             return Reconciled::default();
         };
@@ -534,7 +585,10 @@ impl Shell {
                 continue;
             }
             match self.executor.reap(&path) {
-                Ok(reaped) => found.reaped.push(reaped),
+                Ok(reaped) => {
+                    keep(&reaped);
+                    found.reaped.push(reaped);
+                }
                 Err(error) => found.failed.push(format!("{}: {error}", path.display())),
             }
         }
@@ -1039,6 +1093,164 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_verdict_is_handed_over_before_the_next_record_is_touched() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        for name in ["one.guard", "two.guard"] {
+            // A record another executor wrote: it is dropped as `Gone`, which is
+            // the only verdict needed to see when the sink runs.
+            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
+                .expect("write");
+        }
+
+        let mut left = Vec::new();
+        let found = shell.reconcile_with(|_| {
+            left.push(
+                std::fs::read_dir(records.path())
+                    .expect("the record directory")
+                    .count(),
+            );
+        });
+
+        assert_eq!(found.reaped, [Reaped::Gone, Reaped::Gone]);
+        assert_eq!(
+            left,
+            [1, 0],
+            "a verdict arrives while the other record is still there"
+        );
+    }
+
+    /// A child that records the path it was handed, so a test can see what the
+    /// shell reserved before any executor wrote it.
+    struct StubChild {
+        fails: bool,
+        paths: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    }
+
+    impl ExecChild for StubChild {
+        fn stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
+            None
+        }
+
+        fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin> {
+            Box::new(tokio::io::empty())
+        }
+
+        fn signal_group(&self, _: Signal) -> servo_plugin_api::Result<()> {
+            Ok(())
+        }
+
+        fn guard(&self, path: &Path) -> servo_plugin_api::Result<()> {
+            if self.fails {
+                return Err(Error::Process("the record cannot be written".to_owned()));
+            }
+            self.paths
+                .lock()
+                .expect("the paths")
+                .push(path.to_path_buf());
+            Ok(())
+        }
+
+        fn wait(&mut self) -> futures::future::BoxFuture<'_, servo_plugin_api::Result<ExitStatus>> {
+            Box::pin(async {
+                Ok(ExitStatus {
+                    code: Some(0),
+                    signal: None,
+                })
+            })
+        }
+    }
+
+    fn stub(fails: bool) -> (StubChild, Arc<std::sync::Mutex<Vec<PathBuf>>>) {
+        let paths = Arc::new(std::sync::Mutex::new(Vec::new()));
+        (
+            StubChild {
+                fails,
+                paths: Arc::clone(&paths),
+            },
+            paths,
+        )
+    }
+
+    #[test]
+    fn a_record_name_another_record_holds_is_never_reused() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        // A record a killed servo left behind, on the ordinal this process would
+        // otherwise reach first. Its pid is this process's, which is the collision.
+        let existing = records
+            .path()
+            .join(format!("{}-0.guard", std::process::id()));
+        let original = b"none\t4242\t1700000000000\n";
+        std::fs::write(&existing, original).expect("the earlier record");
+
+        let (child, paths) = stub(false);
+        let reserved = shell
+            .record(&child)
+            .expect("a record path")
+            .expect("a configured directory");
+
+        assert_ne!(reserved, existing, "the taken name is skipped");
+        assert_eq!(
+            std::fs::read(&existing).expect("the earlier record survives"),
+            original,
+            "the older, possibly live group keeps its only record"
+        );
+        assert!(
+            reserved.exists(),
+            "the name is reserved before the executor is handed it"
+        );
+        assert_eq!(
+            paths.lock().expect("the paths").as_slice(),
+            std::slice::from_ref(&reserved)
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&reserved)
+                .expect("metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "a record names a process group");
+        }
+    }
+
+    #[test]
+    fn a_reserved_name_the_executor_cannot_fill_is_released() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let (child, _) = stub(true);
+        let error = shell
+            .record(&child)
+            .expect_err("an unrecorded command is not a success");
+
+        assert!(
+            matches!(error, ShellError::NoProcessRecord { .. }),
+            "{error:?}"
+        );
+        assert_eq!(
+            std::fs::read_dir(records.path())
+                .expect("the record directory")
+                .count(),
+            0,
+            "an empty reservation names no group and is not left behind"
+        );
+    }
+
     #[tokio::test]
     async fn a_guard_directory_that_cannot_be_read_is_reported() {
         let root = std::env::temp_dir();
@@ -1063,7 +1275,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_command_whose_record_cannot_be_written_is_stopped_unrun() {
+    async fn a_command_whose_record_cannot_be_written_is_stopped_and_says_so() {
         let root = std::env::temp_dir();
         let dir = tempfile::tempdir().expect("a temporary directory");
         let blocker = dir.path().join("blocked");
@@ -1085,8 +1297,16 @@ mod tests {
             matches!(error, ShellError::NoProcessRecord { .. }),
             "{error:?}"
         );
+        // The child is spawned before there is anywhere to record it, so the call
+        // may not claim it never started: a model told that would run it again.
         let message = error.to_string();
-        assert!(message.contains("was not started"), "{message}");
+        assert!(message.contains("was launched"), "{message}");
+        assert!(message.contains("then stopped"), "{message}");
+        assert!(
+            message.contains("may already have had effects"),
+            "{message}"
+        );
+        assert!(!message.contains("was not started"), "{message}");
         assert!(message.contains("process record"), "{message}");
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(

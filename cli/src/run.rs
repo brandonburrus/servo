@@ -5,7 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use servo_core::{
-    BlobStore, Emitter, NewSession, OpenSession, Session, SessionSettings, SinkError, Turn,
+    BlobStore, Emitter, NewSession, OpenSession, Session, SessionSettings, SinkError, StoreError,
+    Turn,
 };
 use servo_plugin_api::Error;
 use servo_plugin_api::Reaped;
@@ -92,19 +93,30 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // before: a log this process cannot read is a reason to say so, not a
     // reason to leave a command of the killed one running unsupervised.
     let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
-    let found = shell.reconcile();
-    // Stored before anything else can fail. The executor deleted the record it
-    // settled, so until `Session::resume` commits the outcomes this file is the
-    // only account of them.
-    let left_behind = keep_reaped(
-        &open,
-        if resuming {
-            open.pending_reaped()
-        } else {
-            Vec::new()
-        },
-        found.reaped,
-    );
+
+    // A session that is not being resumed has no earlier resume to read.
+    let (mut left_behind, rewrite) = if resuming {
+        pending_outcomes(open.pending_reaped())
+    } else {
+        (Vec::new(), true)
+    };
+    // Each verdict is stored as the executor reaches it, before the next record is
+    // touched. The executor deletes the record it settled, so the file is the only
+    // account of that command until `Session::resume` commits it, and a crash
+    // during the pass would otherwise take every verdict already reached with it.
+    // One window remains, and only storage inside the executor could close it: a
+    // crash between the executor's own deletion and this call loses that verdict.
+    let mut unstoreable = false;
+    let found = shell.reconcile_with(|outcome| {
+        merge_verdict(&mut left_behind, outcome);
+        if rewrite
+            && !unstoreable
+            && let Err(error) = open.remember_reaped(&left_behind)
+        {
+            unstoreable = true;
+            eprintln!("warning: what the resume found running could not be stored: {error}");
+        }
+    });
     // A record that could not be reconciled names a command that may still be
     // running. The resume goes on, but the person is told rather than left with a
     // workspace something might still be writing to.
@@ -174,8 +186,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that
     // landed despite one is replayed once, which repeats a line rather than
-    // losing it.
-    if session.log_failure().is_none() {
+    // losing it. A file this run could not read is not its to remove.
+    if session.log_failure().is_none() && rewrite {
         open.forget_reaped();
     }
 
@@ -198,56 +210,60 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     }
 }
 
-/// Keep the outcomes where a crash cannot take them, and return all of them.
-///
-/// `pending` is what an earlier resume reached and did not record; `fresh` is
-/// what this one did. The merged list is written to the session directory before
-/// anything else can fail, because the executor has already deleted the record it
-/// settled: the file is the only account of the command until `Session::resume`
-/// commits it.
-///
-/// A failure to store them is a warning and not an error. The outcomes this
-/// process holds are applied either way, and losing them to a crash in the next
-/// few milliseconds is not a reason to refuse a resume that is otherwise sound.
-fn keep_reaped(open: &OpenSession, pending: Vec<Reaped>, fresh: Vec<Reaped>) -> Vec<Reaped> {
-    let merged = merge_reaped(pending, fresh);
-    if !merged.is_empty()
-        && let Err(error) = open.remember_reaped(&merged)
-    {
-        eprintln!("warning: what the resume found running could not be stored: {error}");
-    }
-    merged
-}
-
-/// The outcomes an earlier resume reached and the ones this one reached, with a
-/// record counted once.
+/// Fold one verdict into what the resume has to report, with a record counted
+/// once.
 ///
 /// A settled record is deleted by the executor, so `Stopped` and `Gone` normally
 /// arrive once. An `Unverified` record is kept for a later attempt, so the same
-/// number arrives again on every resume: that verdict is one record, its fresh
-/// reason replaces the stale one, and it must not become two events or two lines
+/// number arrives again on every resume, and a record that was `Unverified` and is
+/// settled this time carries its number in both. Either way the fresh verdict
+/// replaces the pending one rather than becoming a second event or a second line
 /// of warning in a single resume.
-fn merge_reaped(pending: Vec<Reaped>, fresh: Vec<Reaped>) -> Vec<Reaped> {
-    let mut merged = pending;
-    for outcome in fresh {
-        merged.retain(|kept| !same_record(kept, &outcome));
-        merged.push(outcome);
+fn merge_verdict(merged: &mut Vec<Reaped>, outcome: &Reaped) {
+    merged.retain(|kept| !same_record(kept, outcome));
+    merged.push(outcome.clone());
+}
+
+/// Outcomes an earlier resume reached, and whether this run may rewrite the file
+/// they live in.
+///
+/// A file that cannot be read or parsed may hold a verdict about a group that is
+/// still running, so it is left exactly as it is rather than replaced: the warning
+/// is the only trace until someone looks at it. The verdicts this run reaches are
+/// still applied, they only have nowhere durable to go.
+fn pending_outcomes(pending: Result<Vec<Reaped>, StoreError>) -> (Vec<Reaped>, bool) {
+    match pending {
+        Ok(outcomes) => (outcomes, true),
+        Err(error) => {
+            eprintln!("warning: what an earlier resume found running could not be read: {error}");
+            (Vec::new(), false)
+        }
     }
-    merged
 }
 
 /// Whether two outcomes are the same verdict on the same process.
 ///
 /// All the store keeps of a record is the group leader's number, so that is all
-/// this can compare. Two `Gone` verdicts name no number at all and are one fact.
+/// this can compare. A pending outcome and a fresh one for the same number are one
+/// record even when they disagree on the verdict: an `Unverified` record kept by
+/// the executor is settled as `Stopped` on the next resume, and recovery must read
+/// the fresh verdict rather than the pending note. Two `Gone` verdicts name no
+/// number at all and are one fact.
 fn same_record(one: &Reaped, other: &Reaped) -> bool {
-    match (one, other) {
-        (Reaped::Gone, Reaped::Gone) => true,
-        (Reaped::Stopped { pid: one }, Reaped::Stopped { pid: other }) => one == other,
-        (Reaped::Unverified { pid: one, .. }, Reaped::Unverified { pid: other, .. }) => {
-            one == other
-        }
+    match (pid(one), pid(other)) {
+        (Some(one), Some(other)) => one == other,
+        // Only `Gone` names no process, and two of those are one fact: there was
+        // nothing left to stop or to report.
+        (None, None) => true,
         _ => false,
+    }
+}
+
+/// The process group an outcome names, when it names one.
+fn pid(reaped: &Reaped) -> Option<u32> {
+    match reaped {
+        Reaped::Stopped { pid } | Reaped::Unverified { pid, .. } => Some(*pid),
+        Reaped::Gone => None,
     }
 }
 
@@ -398,7 +414,9 @@ mod tests {
     use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError};
     use servo_plugin_api::{Error, Reaped};
 
-    use super::{failure_lines, merge_reaped, store_prompt, torn_log_warning};
+    use super::{
+        StoreError, failure_lines, merge_verdict, pending_outcomes, store_prompt, torn_log_warning,
+    };
 
     /// The sink already showed the model error; the storage failure still has to
     /// be named, because it is the one that changes what the log holds.
@@ -547,12 +565,33 @@ mod tests {
         // The next resume takes the lock the way `sessions::resume` does, finds
         // nothing of its own to reap, and still has the lost outcome to apply.
         let next = store.open_locked(&id).expect("the lock");
-        assert_eq!(next.pending_reaped(), reaped);
         assert_eq!(
-            merge_reaped(next.pending_reaped(), Vec::new()),
+            next.pending_reaped().expect("the outcomes"),
             reaped,
             "a `Gone` verdict carries no event, so losing it would cost the note"
         );
+    }
+
+    /// An outcome file a crash tore can hold the only account of a group that is
+    /// still running. It is reported and left where it is, rather than read as
+    /// nothing and then replaced with what this resume happened to find, so the
+    /// outcomes it might hold are not lost to a second crash either.
+    #[test]
+    fn an_outcome_file_that_cannot_be_read_is_kept_rather_than_replaced() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, _session_dir) = indexed_session(&store);
+        let open = store.open_locked(&id).expect("the lock");
+
+        let reaped = vec![Reaped::Stopped { pid: 4242 }];
+        open.remember_reaped(&reaped).expect("remember");
+        assert_eq!(pending_outcomes(open.pending_reaped()), (reaped, true));
+
+        let corrupt = StoreError::Corrupt {
+            path: open.dir().join("reaped"),
+            reason: "a torn array".to_owned(),
+        };
+        assert_eq!(pending_outcomes(Err(corrupt)), (Vec::new(), false));
     }
 
     /// An `Unverified` record is kept by the executor and reported again on every
@@ -560,22 +599,21 @@ mod tests {
     /// that counts.
     #[test]
     fn a_verdict_that_is_both_pending_and_fresh_is_counted_once() {
-        let merged = merge_reaped(
-            vec![
-                Reaped::Unverified {
-                    pid: 7,
-                    reason: "still running".to_owned(),
-                },
-                Reaped::Gone,
-            ],
-            vec![
-                Reaped::Unverified {
-                    pid: 7,
-                    reason: "ps could not be read".to_owned(),
-                },
-                Reaped::Stopped { pid: 8 },
-            ],
+        let mut merged = vec![
+            Reaped::Unverified {
+                pid: 7,
+                reason: "still running".to_owned(),
+            },
+            Reaped::Gone,
+        ];
+        merge_verdict(
+            &mut merged,
+            &Reaped::Unverified {
+                pid: 7,
+                reason: "ps could not be read".to_owned(),
+            },
         );
+        merge_verdict(&mut merged, &Reaped::Stopped { pid: 8 });
         assert_eq!(
             merged,
             [
@@ -589,24 +627,37 @@ mod tests {
         );
     }
 
-    /// Two records that happen to share a verdict are two outcomes: only the same
-    /// number on the same verdict is the same record.
+    /// Two records are two outcomes: only the same number is the same record,
+    /// whatever the verdicts on it are.
     #[test]
     fn a_different_record_is_kept_apart() {
-        let merged = merge_reaped(
-            vec![Reaped::Unverified {
-                pid: 7,
+        let mut merged = vec![Reaped::Unverified {
+            pid: 7,
+            reason: "still running".to_owned(),
+        }];
+        merge_verdict(
+            &mut merged,
+            &Reaped::Unverified {
+                pid: 9,
                 reason: "still running".to_owned(),
-            }],
-            vec![
-                Reaped::Unverified {
-                    pid: 9,
-                    reason: "still running".to_owned(),
-                },
-                Reaped::Stopped { pid: 8 },
-            ],
+            },
         );
+        merge_verdict(&mut merged, &Reaped::Stopped { pid: 8 });
         assert_eq!(merged.len(), 3, "{merged:?}");
+    }
+
+    /// A resume can save `Unverified` for a group and die before committing it,
+    /// and a later resume can stop that same group. Both name one record, so the
+    /// fresh verdict replaces the pending one: recovery reads one outcome, and it
+    /// is the one this resume actually reached.
+    #[test]
+    fn a_settled_verdict_replaces_a_pending_one_for_the_same_group() {
+        let mut merged = vec![Reaped::Unverified {
+            pid: 42,
+            reason: "the group started 3600s away from the record".to_owned(),
+        }];
+        merge_verdict(&mut merged, &Reaped::Stopped { pid: 42 });
+        assert_eq!(merged, [Reaped::Stopped { pid: 42 }]);
     }
 
     /// A session whose log cannot be read still hands back the directory a
