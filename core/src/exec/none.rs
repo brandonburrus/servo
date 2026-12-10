@@ -114,7 +114,10 @@ impl Executor for LocalExecutor {
     ///   member remains.
     ///
     /// An unverifiable record is reported, not killed, and kept so a later resume
-    /// can look again. Past [`UNVERIFIED_MAX_AGE_MS`] it is dropped instead, rather
+    /// can look again. A group `killpg` refused to signal is unverifiable in the
+    /// same sense: the error says nothing about whether the group is still running,
+    /// so that record is reported and kept like any other one with no verdict. Past
+    /// [`UNVERIFIED_MAX_AGE_MS`] an unverifiable record is dropped instead, rather
     /// than warned about on every resume for the rest of the session's life. Even
     /// then the verdict is [`Reaped::Unverified`] with the number the record named,
     /// because a dropped record is not evidence that the group ended.
@@ -227,9 +230,17 @@ impl Executor for LocalExecutor {
                 let _ = std::fs::remove_file(guard);
                 Ok(Reaped::Gone)
             }
-            Err(error) => Err(Error::Process(format!(
-                "could not stop the group a previous servo left running: {error}"
-            ))),
+            // A group this process could not signal may still be running, so no
+            // verdict claims it stopped. Reporting it as unverifiable is what makes
+            // the expiry in `unverified` apply: otherwise a record that can never
+            // be signalled, such as one written by a session running as another
+            // user, warns on every resume for the rest of the session's life.
+            Err(error) => Ok(unverified(
+                guard,
+                pid,
+                expected,
+                format!("the group could not be signalled: {error}"),
+            )),
         }
     }
 }
@@ -354,6 +365,14 @@ const START_LATE_TOLERANCE_MS: i64 = 1_000;
 /// printed on every resume for the life of the session.
 const UNVERIFIED_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
 
+/// How long one `ps` call may run before it is killed and its output abandoned.
+///
+/// A process-table read answers in tens of milliseconds, so a second is generous.
+/// Without a bound a stalled `ps` would hold `reap` open, and the resume with it,
+/// forever; a timed-out call is treated exactly like one that could not run, so no
+/// caller has to learn a new outcome.
+const PS_CAPTURE_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Whether an observed start time is close enough to the record to be the same
 /// group.
 ///
@@ -414,8 +433,8 @@ impl Process {
     }
 }
 
-/// Every process on the machine, or `None` when `ps` cannot run or its output cannot
-/// be parsed.
+/// Every process on the machine, or `None` when `ps` cannot run, does not finish
+/// before [`PS_CAPTURE_BUDGET`], or its output cannot be parsed.
 ///
 /// `ps -A -o pid=,pgid=,stat=,etime=` is the portable spelling: macOS and Linux both
 /// answer it, and both report a process group for every process. `etime` is included
@@ -428,16 +447,74 @@ impl Process {
 /// tolerance in [`within_window`], which is the narrow side; read first, the same
 /// error falls toward the five-second early tolerance instead.
 fn group_members() -> Option<Vec<Process>> {
+    group_members_before(std::time::Instant::now() + PS_CAPTURE_BUDGET)
+}
+
+/// The same listing, abandoned if `ps` has not finished by `deadline`.
+///
+/// A caller that waits on repeated listings passes one deadline of its own, so a
+/// stalled `ps` cannot spend a fresh budget on every poll.
+fn group_members_before(deadline: std::time::Instant) -> Option<Vec<Process>> {
     let now = now_ms().cast_signed();
-    let output = std::process::Command::new("ps")
+    let mut command = std::process::Command::new("ps");
+    command
         .env("LC_ALL", "C")
-        .args(["-A", "-o", "pid=,pgid=,stat=,etime="])
-        .output()
-        .ok()?;
-    if !output.status.success() {
+        .args(["-A", "-o", "pid=,pgid=,stat=,etime="]);
+    let stdout = capture(command, deadline)?;
+    parse_members(&String::from_utf8_lossy(&stdout), now)
+}
+
+/// Run a command and return its standard output, or `None` when it fails or has not
+/// finished by `deadline`.
+///
+/// The read runs on its own thread because `ps -A` prints more than a pipe buffer
+/// holds on a large machine, and a child blocked writing to a full pipe never exits,
+/// so polling it from the thread that also reads would deadlock. A command that
+/// outlives the deadline is killed and waited for, so nothing is left running or
+/// unreaped. Both paths take the output from a channel rather than joining the
+/// reader, because a descendant that inherited the write end keeps the pipe open
+/// after the child is gone: waiting on a `join` there would hang the resume, which is
+/// the whole thing the deadline exists to prevent, and a reader that never sees the
+/// end of the pipe is left to it instead.
+fn capture(mut command: std::process::Command, deadline: std::time::Instant) -> Option<Vec<u8>> {
+    let mut child = command.stdout(Stdio::piped()).spawn().ok()?;
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
         return None;
+    };
+    let (sender, reader) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        // The receiver is gone when the capture gave up, which is not a failure.
+        let _ = sender.send(stdout.read_to_end(&mut bytes).ok().map(|_| bytes));
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(_) => break None,
+        }
+        if std::time::Instant::now() >= deadline {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    if let Some(status) = status
+        && status.success()
+    {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        // A child that has exited has usually closed the pipe already, so this only
+        // waits when something else is still holding it.
+        return reader
+            .recv_timeout(remaining.max(std::time::Duration::from_millis(50)))
+            .ok()
+            .flatten();
     }
-    parse_members(&String::from_utf8_lossy(&output.stdout), now)
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
 /// Parse `ps -A -o pid=,pgid=,stat=,etime=` output.
@@ -471,6 +548,10 @@ fn parse_members(listing: &str, now_ms: i64) -> Option<Vec<Process>> {
         .collect()
 }
 
+/// How long a signalled group is given to disappear, across every `ps` call that
+/// watches it.
+const WAIT_FOR_EXIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Wait up to two seconds for a signalled group to stop existing.
 ///
 /// `Some(true)` when no live member remains, `Some(false)` when members are still
@@ -479,9 +560,15 @@ fn parse_members(listing: &str, now_ms: i64) -> Option<Vec<Process>> {
 /// uninterruptible kernel I/O, so the signal being sent is not proof the group is
 /// gone.
 fn wait_for_exit(pid: u32) -> Option<bool> {
+    // One deadline covers every listing below, so a stalled `ps` costs this wait its
+    // two seconds rather than a fresh second on each of the twenty polls.
+    let deadline = std::time::Instant::now() + WAIT_FOR_EXIT_BUDGET;
     let mut read_any = false;
     for _ in 0..20 {
-        if let Some(members) = group_members() {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        if let Some(members) = group_members_before(deadline) {
             read_any = true;
             if !members
                 .iter()
@@ -864,6 +951,67 @@ mod tests {
 
         nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
             .expect("the test cleans up after itself");
+    }
+
+    /// A command that never exits must not hold the capture, and the resume, open.
+    #[test]
+    fn a_capture_that_does_not_exit_is_given_up_on() {
+        let started = std::time::Instant::now();
+        // `exec` makes the shell become the sleep, so killing the child closes the
+        // pipe the reader waits on rather than leaving it open in a grandchild.
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "exec sleep 5"]);
+        assert!(
+            capture(command, started + std::time::Duration::from_millis(200)).is_none(),
+            "a command that outlives its deadline is unreadable, not waited on"
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(3),
+            "the capture is bounded by its deadline: {elapsed:?}"
+        );
+    }
+
+    /// A child that exits while something it started still holds the pipe must not
+    /// hold the capture either: the read is bounded, not joined.
+    #[test]
+    fn a_capture_whose_pipe_outlives_its_child_is_given_up_on() {
+        let started = std::time::Instant::now();
+        let mut command = std::process::Command::new("/bin/sh");
+        // The backgrounded `sleep` inherits the write end, so the reader never sees
+        // the end of the pipe even though the shell itself exits.
+        command.args(["-c", "printf 'x\\n'; sleep 0.4 &"]);
+        assert!(
+            capture(command, started + std::time::Duration::from_millis(200)).is_none(),
+            "output that never ends is unreadable, not waited on"
+        );
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "the read is bounded by its deadline, not by the pipe: {elapsed:?}"
+        );
+        // The holder outlives the capture on purpose; outlive it here rather than
+        // leave a process behind for the rest of the suite.
+        std::thread::sleep(std::time::Duration::from_millis(400));
+    }
+
+    #[test]
+    fn a_capture_of_a_command_that_fails_is_unreadable() {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "exit 3"]);
+        assert!(
+            capture(command, std::time::Instant::now() + PS_CAPTURE_BUDGET).is_none(),
+            "a non-zero exit means the table could not be read"
+        );
+    }
+
+    #[test]
+    fn a_capture_returns_what_the_command_printed() {
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "printf 'a\\nb\\n'"]);
+        let stdout = capture(command, std::time::Instant::now() + PS_CAPTURE_BUDGET)
+            .expect("the command prints and succeeds");
+        assert_eq!(stdout, b"a\nb\n".to_vec());
     }
 
     #[test]
