@@ -29,18 +29,18 @@ mod store;
 pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
-    DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, ProviderConfig, ResolvedModel, SandboxConfig,
-    Sources, load, load_prompt_config,
+    DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, PromptSetup, ProviderConfig, ResolvedModel,
+    SandboxConfig, Sources, load, load_prompt_config,
 };
 pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
 pub use exec::LocalExecutor;
 pub use fold::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use id::new_session_id;
-pub use plugins::{CorePlugin, PluginError, PluginSet, PluginSettings};
+pub use plugins::{CorePlugin, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS};
 pub use prompt::{
-    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, IndexEntry, Prompt, SOFT_BUDGET_TOKENS, Size,
-    estimate_tokens, render,
+    BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
+    SOFT_BUDGET_TOKENS, Size, estimate_tokens, render,
 };
 pub use provider::ChatCompletions;
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};

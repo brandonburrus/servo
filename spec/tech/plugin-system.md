@@ -38,7 +38,7 @@ sequenceDiagram
 3. **The enabled set.** `plugin.<id>.disabled: true` (user config only) drops the plugin before it is asked to register. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
-The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks, hook chains — and never reorders the list.
+The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()`, the command index, hook chains — and never reorders the list.
 
 ## Core traits
 
@@ -74,7 +74,7 @@ impl Registry {
 }
 ```
 
-Each contribution is tagged with the registering plugin's id. The prompt budget breakdown uses that tag; a plugin listing returns with the registry.
+Each contribution is tagged with the registering plugin's id and with its `Manifest::priority`; `Registry::with_priority` is what the host sets the latter with, so a plugin never states its own. The prompt budget breakdown uses the id tag, and ordering uses both; a plugin listing returns with the registry.
 
 ## Commands
 
@@ -96,14 +96,18 @@ pub struct Invocation {
     pub cwd: PathBuf,               // caller's cwd
     pub env: BTreeMap<String,String>, // caller's SERVO_* plus vars listed in spec allowlist
     pub stdin: Option<Bytes>,       // present when caller's stdin was not /dev/null (≤8 MiB)
-    pub session: Arc<dyn SessionHandle>,
-    pub ctx: SessionCtx,
+    // session: Arc<dyn SessionHandle> and ctx: SessionCtx join these with child
+    // sessions (M1); nothing reads them yet, so they are not in the struct.
 }
 
 pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the socket */ }
 ```
 
 - `--help` and `-h` as the **only** argument are answered by the core from `spec().help`. `invoke` never sees them.
+- `name` is checked at startup against `^[a-z][a-z0-9-]{1,31}$`. It is a program name the model types and an index line, so a plugin that installs anything else fails the load rather than putting an unusable shim on `PATH`.
+- The host collapses runs of whitespace in a summary before it renders the index, so a summary may be wrapped in the source and still be one line. The word count is taken after collapsing.
+- Two plugins may not install one name. Registration order would settle it silently, which reads as "the wrong command ran", so it is a startup error naming both plugins.
+- A summary over 60 words is a warning, not a failure: the session starts and says so on stderr. The command still works; only the index line is over its budget. A summary with no words at all also warns, since the index then lists the name with nothing about when to reach for it.
 - Commands run on the session's tokio runtime. A command can call `session.spawn_child(...)` but must not call `send` on its **own** session: that would deadlock, since the turn is waiting on the command. The handle returns `Error::Reentrant` if it tries.
 - Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span.
 
@@ -160,6 +164,7 @@ pub struct PromptEnv {
 }
 
 pub trait PromptContribution: Send + Sync {
+    fn id(&self) -> &'static str;                             // unique within the plugin
     fn order(&self) -> i32;                                   // base = 0, index = 100
     fn render(&self, env: &PromptEnv) -> Option<String>;     // None = contributes nothing
 }
@@ -185,7 +190,10 @@ pub trait Frontend: Send + Sync {
 }
 ```
 
-- **Prompt contributions** are rendered once per session (tech spec A5). The base prompt and the command index are core contributions with ids `core.base` and `core.index`.
+- **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
+- **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.
+- **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
+- **Separators are attributed to the block they introduce**, so the per-contribution byte counts add up to the prompt's size exactly.
 - **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed for the session's lifetime: the prompt is built once and hashed into `session.created`, so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
 - **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, and `open_view(view)` (M2). Each frontend implements those its own way. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/prompt`, `/quit`) are registered by the TUI plugin itself.
 - **Context policy:** exactly one is active. M0 has only `core.identity`. How a policy is selected is decided with the context management work (M1). Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
@@ -257,7 +265,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 ### `hello` command (fixture)
 
-Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`, which `servo-cli` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input.
+Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`, which `servo-cli` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
 
 ## Adapters (M1)
 

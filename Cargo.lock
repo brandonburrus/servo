@@ -1418,8 +1418,10 @@ dependencies = [
 name = "servo-fixture-plugin"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "servo-plugin-api",
  "servo-protocol",
+ "tokio",
 ]
 
 [[package]]

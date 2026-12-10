@@ -63,13 +63,18 @@ fn main() -> ExitCode {
 }
 
 fn inspect_prompt(json: bool) -> ExitCode {
-    let prompt = match app::render_prompt() {
-        Ok(prompt) => prompt,
+    let rendered = match app::render_prompt() {
+        Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
+    let app::Rendered { prompt, plugins } = rendered;
+    let commands = plugins.index();
     let tools = vec![servo_protocol::bash_tool_schema()];
+    for warning in plugins.warnings() {
+        eprintln!("warning: {warning}");
+    }
     if json {
-        match serde_json::to_string_pretty(&inspect::report(&prompt, &tools)) {
+        match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
             Ok(text) => {
                 println!("{text}");
                 ExitCode::SUCCESS

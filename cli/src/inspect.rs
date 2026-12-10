@@ -6,11 +6,15 @@
 
 use std::fmt::Write as _;
 
-use servo_core::{BASE_PROMPT_MAX_TOKENS, Prompt, estimate_tokens};
+use servo_core::{BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, estimate_tokens};
 use servo_protocol::ToolDefinition;
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
-pub(crate) fn report(prompt: &Prompt, tools: &[ToolDefinition]) -> serde_json::Value {
+pub(crate) fn report(
+    prompt: &Prompt,
+    tools: &[ToolDefinition],
+    commands: &[IndexEntry],
+) -> serde_json::Value {
     let contributions: Vec<serde_json::Value> = prompt
         .sizes()
         .iter()
@@ -33,6 +37,15 @@ pub(crate) fn report(prompt: &Prompt, tools: &[ToolDefinition]) -> serde_json::V
             })
         })
         .collect();
+    let commands_json: Vec<serde_json::Value> = commands
+        .iter()
+        .map(|entry| {
+            serde_json::json!({
+                "name": entry.name,
+                "summary": entry.summary,
+            })
+        })
+        .collect();
     serde_json::json!({
         "schema_version": 1,
         "soft_budget_tokens": prompt.soft_budget_tokens(),
@@ -41,6 +54,7 @@ pub(crate) fn report(prompt: &Prompt, tools: &[ToolDefinition]) -> serde_json::V
         "total_tokens": prompt.total_tokens(),
         "over_soft_budget": prompt.over_soft_budget(),
         "contributions": contributions,
+        "commands": commands_json,
         "tools": tools_json,
         "prompt": prompt.text(),
         "tool_schema": tools,
@@ -91,19 +105,33 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_core::{IndexEntry, render};
+    use servo_core::{PluginSet, PluginSettings, render};
     use servo_protocol::{PromptEnv, bash_tool_schema};
 
-    fn sample() -> (Prompt, Vec<ToolDefinition>) {
+    use crate::plugins;
+
+    /// The plugins a build with no optional ones has, which is what `inspect` runs.
+    fn plugins() -> PluginSet {
+        PluginSet::load(
+            &plugins::builtins(),
+            &PluginSettings::default(),
+            plugins::REQUIRED,
+        )
+        .expect("the built-in plugins load with no settings")
+    }
+
+    fn sample() -> (Prompt, Vec<ToolDefinition>, Vec<IndexEntry>) {
+        let plugins = plugins();
         let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
-        let prompt = render(&env, &[], 2000);
-        (prompt, vec![bash_tool_schema()])
+        let commands = plugins.index();
+        let prompt = render(&env, plugins.contributions(), &commands, 2000);
+        (prompt, vec![bash_tool_schema()], commands)
     }
 
     #[test]
     fn the_json_report_carries_the_budget_numbers_the_check_reads() {
-        let (prompt, tools) = sample();
-        let report = report(&prompt, &tools);
+        let (prompt, tools, commands) = sample();
+        let report = report(&prompt, &tools, &commands);
         assert_eq!(report["schema_version"], 1);
         assert_eq!(report["base_budget_tokens"], BASE_PROMPT_MAX_TOKENS);
         assert_eq!(report["base_tokens"], prompt.base_tokens());
@@ -117,7 +145,7 @@ mod tests {
 
     #[test]
     fn the_human_report_prints_the_prompt_then_its_sizes() {
-        let (prompt, tools) = sample();
+        let (prompt, tools, _) = sample();
         let text = human(&prompt, &tools);
         assert!(text.starts_with("You are servo"), "{text}");
         assert!(text.contains("tools:"));
@@ -126,14 +154,36 @@ mod tests {
         assert!(text.contains("prompt total:"));
     }
 
+    /// What the model reads in a build with the fixture installed: the base
+    /// prompt, the plugin's block between it and the index, and the index line.
+    #[cfg(feature = "fixtures")]
+    #[test]
+    fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
+        let plugins = plugins();
+        let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
+        let commands = plugins.index();
+        let prompt = render(&env, plugins.contributions(), &commands, 2000);
+        insta::assert_snapshot!(prompt.text());
+    }
+
     #[test]
     fn a_command_index_shows_up_as_its_own_contribution() {
+        let plugins = plugins();
         let env = PromptEnv::new("linux", "x86_64", "/repo", "2026-12-09");
-        let entries = vec![IndexEntry::new("jobs", "Background jobs")];
-        let prompt = render(&env, &entries, 2000);
+        let entries = [IndexEntry::new("job", "Background jobs")];
+        let prompt = render(&env, plugins.contributions(), &entries, 2000);
         let text = human(&prompt, &[]);
-        assert!(text.contains("jobs"), "{text}");
-        let report = report(&prompt, &[]);
-        assert_eq!(report["contributions"].as_array().unwrap().len(), 2);
+        assert!(text.contains("job"), "{text}");
+        let report = report(&prompt, &[], &entries);
+        let ids: Vec<&str> = report["contributions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|size| size["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids.first(), Some(&"core.base"), "{ids:?}");
+        assert_eq!(ids.last(), Some(&"core.index"), "{ids:?}");
+        assert_eq!(report["commands"][0]["name"], "job");
+        assert_eq!(report["commands"][0]["summary"], "Background jobs");
     }
 }

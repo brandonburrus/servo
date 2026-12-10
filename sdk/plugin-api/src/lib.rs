@@ -13,6 +13,7 @@
 //! loop cannot make a model call without a [`Provider`], cannot run `bash` without
 //! an [`Executor`], and cannot start a session without a system prompt.
 
+mod command;
 mod error;
 mod executor;
 mod manifest;
@@ -20,11 +21,14 @@ mod plugin;
 mod prompt;
 mod provider;
 
+pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use error::{Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use manifest::{API_VERSION, Manifest};
-pub use plugin::{Contributions, Plugin, PluginConfig, RegisteredPrompt, Registry};
+pub use plugin::{
+    Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredPrompt, Registry,
+};
 pub use prompt::PromptContribution;
 pub use provider::Provider;

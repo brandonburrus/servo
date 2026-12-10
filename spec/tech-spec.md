@@ -239,7 +239,7 @@ MCP tools and `@tool` functions (M1) are adapted into commands, one command per 
 
 ### System prompt
 
-Built by the prompt builder from ordered **prompt contributions**, each tagged with its source plugin for the budget breakdown. The base contribution is the draft below. It is descriptive and states no rules.
+Built by the prompt builder from ordered **prompt contributions**, each tagged `<plugin>.<id>` for the budget breakdown. The rendered result for a session with commands is the draft below. It is descriptive and states no rules.
 
 ```text
 You are servo, a helpful coding agent.
@@ -259,10 +259,19 @@ before first use.
 When the task is complete, reply with an overview summary of what you did.
 ```
 
+Three contributions produce it, and the split is what lets a plugin place its own block:
+
+- `core.base` — the opening and the `Environment:` list. Order 0.
+- `core.index` — the command section, heading included. Order 100, so a plugin block at a lower order renders between the base prompt and the index and one at a higher order renders just before the closing line. The index sorts at `i32::MAX` priority within its order, so a block that asks for 100 still renders above it.
+- The closing line is written by the builder after every contribution and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
+
 - The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
 - Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block.
 - The `session` clause appears in the tool description once persistent shells ship. Until then the tool schema has no `session` field, so no prompt or description names a parameter that would silently do nothing.
-- The index section is omitted entirely when no plugin contributes a command, headings included. M0 has no commands: `bash` is the only model-facing capability.
+- The index section is omitted entirely when no plugin contributes a command, headings included. M0's default build has no commands: `bash` is the only model-facing capability.
+- `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.
+
+The plugin-system spec owns the ordering rule, the duplicate-name error, and the contribution trait.
 - Budget:
   - Base contribution: ≤400 tokens (checked by `servo session inspect --system-prompt --json` in `task verify`).
   - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.

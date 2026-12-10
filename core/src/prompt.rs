@@ -8,6 +8,9 @@
 //! prompt grows past the soft limit, the answer to "what do I trim" has to be a
 //! list, not a number.
 
+use std::sync::Arc;
+
+use servo_plugin_api::{Contributions, PromptContribution};
 use servo_protocol::PromptEnv;
 
 /// The most tokens the base contribution may spend (tech spec, "System prompt").
@@ -25,6 +28,13 @@ pub const CORE_BASE: &str = "core.base";
 /// The id the command index is attributed to.
 pub const CORE_INDEX: &str = "core.index";
 
+/// The order the command index renders at.
+///
+/// A contribution below it lands between the environment block and the index, one
+/// above it follows the index. The index is last among the blocks at this order, so
+/// a contribution that chose 100 renders before it.
+pub const INDEX_ORDER: i32 = 100;
+
 const INTRODUCTION: &str = "You are servo, a helpful coding agent.";
 
 const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for this session. Run `<name> --help`\n\
@@ -37,7 +47,7 @@ const CLOSING: &str = "When the task is complete, reply with an overview summary
 pub struct IndexEntry {
     /// The command name, without `--help`.
     pub name: String,
-    /// The one-line summary, already trimmed by the registry.
+    /// The one-line summary, whitespace already collapsed by the registry.
     pub summary: String,
 }
 
@@ -142,52 +152,125 @@ pub fn estimate_tokens(bytes: usize) -> u64 {
     u64::try_from(bytes / 4).unwrap_or(u64::MAX)
 }
 
-/// Render the prompt for `env` with `commands` in the index.
+/// The base prompt, as a contribution core registers.
+///
+/// Being a contribution rather than a literal is what lets another plugin render
+/// before it: the environment block a plugin needs above the base uses a negative
+/// order, and nothing about the base changes for it.
+pub(crate) fn base() -> Arc<dyn PromptContribution> {
+    Arc::new(Base)
+}
+
+struct Base;
+
+impl PromptContribution for Base {
+    fn id(&self) -> &'static str {
+        "base"
+    }
+
+    fn order(&self) -> i32 {
+        0
+    }
+
+    fn render(&self, env: &PromptEnv) -> Option<String> {
+        Some(format!(
+            "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
+            env.os, env.arch, env.workspace_root, env.date
+        ))
+    }
+}
+
+/// One rendered block, with everything needed to place it.
+struct Block {
+    order: i32,
+    priority: i32,
+    id: String,
+    text: String,
+}
+
+/// Render the prompt for `env` from the registered contributions.
+///
+/// Blocks render at the order they asked for, and at equal order by their plugin's
+/// priority and then by registration order, with the command index after the blocks
+/// that share [`INDEX_ORDER`]. The closing line always comes last: it is what the
+/// model reads immediately before answering, so a plugin cannot render underneath
+/// it.
 ///
 /// `soft_budget_tokens` comes from config; the caller decides whether an
 /// over-budget prompt is a warning or a failure. Here it only measures.
-pub fn render(env: &PromptEnv, commands: &[IndexEntry], soft_budget_tokens: u64) -> Prompt {
-    let environment = format!(
-        "Environment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
-        env.os, env.arch, env.workspace_root, env.date
-    );
-
-    let mut text = String::new();
-    text.push_str(INTRODUCTION);
-    text.push_str("\n\n");
-    text.push_str(&environment);
-
+pub fn render(
+    env: &PromptEnv,
+    contributions: &Contributions,
+    commands: &[IndexEntry],
+    soft_budget_tokens: u64,
+) -> Prompt {
+    let mut blocks: Vec<Block> = contributions
+        .prompts()
+        .iter()
+        .filter_map(|registered| {
+            let text = registered.contribution().render(env)?;
+            Some(Block {
+                order: registered.contribution().order(),
+                priority: registered.priority(),
+                id: format!("{}.{}", registered.plugin(), registered.contribution().id()),
+                text,
+            })
+        })
+        .collect();
     let index = index_block(commands);
-    let index_region = if index.is_empty() {
-        0
-    } else {
-        text.push_str("\n\n");
-        text.push_str(&index);
-        index.len() + 2
-    };
-
-    text.push_str("\n\n");
-    text.push_str(CLOSING);
-
-    let base_bytes = text.len() - index_region;
-    let mut sizes = vec![Size {
-        id: CORE_BASE.to_owned(),
-        bytes: base_bytes,
-        tokens: estimate_tokens(base_bytes),
-    }];
-    if index_region > 0 {
-        sizes.push(Size {
+    if !index.is_empty() {
+        // `i32::MAX` puts the index after every block that chose its order, which is
+        // what keeps the heading last without a second sort.
+        blocks.push(Block {
+            order: INDEX_ORDER,
+            priority: i32::MAX,
             id: CORE_INDEX.to_owned(),
-            bytes: index_region,
-            tokens: estimate_tokens(index_region),
+            text: index,
         });
     }
+    // Stable, so blocks that share an order and a priority keep registration order.
+    blocks.sort_by_key(|block| (block.order, block.priority));
+
+    let mut text = String::new();
+    let mut sizes: Vec<Size> = Vec::new();
+    for block in &blocks {
+        let separator = if text.is_empty() { 0 } else { 2 };
+        if separator > 0 {
+            text.push_str("\n\n");
+        }
+        let start = text.len();
+        text.push_str(&block.text);
+        // The separator belongs to the block it introduces, so every byte is
+        // counted exactly once.
+        push_size(&mut sizes, &block.id, text.len() - start + separator);
+    }
+
+    // Degenerate case: a set with no base block renders the closing line alone.
+    let separator = if text.is_empty() { 0 } else { 2 };
+    text.push_str(&"\n\n"[..separator]);
+    text.push_str(CLOSING);
+    push_size(&mut sizes, CORE_BASE, CLOSING.len() + separator);
 
     Prompt {
         text,
         sizes,
         soft_budget_tokens,
     }
+}
+
+/// Add one block's bytes to its contribution's line, creating the line if this is
+/// the first block that contribution rendered.
+fn push_size(sizes: &mut Vec<Size>, id: &str, bytes: usize) {
+    if let Some(size) = sizes.iter_mut().find(|size| size.id == id) {
+        size.bytes += bytes;
+        size.tokens = estimate_tokens(size.bytes);
+        return;
+    }
+    sizes.push(Size {
+        id: id.to_owned(),
+        bytes,
+        tokens: estimate_tokens(bytes),
+    });
 }
 
 /// The index section, or an empty string when there are no commands.
@@ -208,10 +291,76 @@ fn index_block(commands: &[IndexEntry]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use servo_plugin_api::Registry;
+
     use super::*;
 
     fn env() -> PromptEnv {
         PromptEnv::new("macos", "aarch64", "/Users/u/src/repo", "2026-12-09")
+    }
+
+    /// The core base alone, which is what a build with no optional plugins has.
+    fn base_only() -> Contributions {
+        register("core", vec![base()])
+    }
+
+    /// Another plugin's blocks on top of the core base, the way a real build has them.
+    fn with_base(other: Registry) -> Contributions {
+        let mut contributions = base_only();
+        contributions.add(other);
+        contributions
+    }
+
+    fn registry(plugin: &str, blocks: Vec<Arc<dyn PromptContribution>>) -> Registry {
+        let mut registry = Registry::new(plugin);
+        for block in blocks {
+            registry.prompt(block);
+        }
+        registry
+    }
+
+    fn register(plugin: &str, blocks: Vec<Arc<dyn PromptContribution>>) -> Contributions {
+        let mut contributions = Contributions::default();
+        contributions.add(registry(plugin, blocks));
+        contributions
+    }
+
+    struct Stub {
+        id: &'static str,
+        order: i32,
+        text: Option<String>,
+    }
+
+    impl Stub {
+        fn text(id: &'static str, order: i32) -> Arc<dyn PromptContribution> {
+            Arc::new(Self {
+                id,
+                order,
+                text: Some(id.to_owned()),
+            })
+        }
+
+        fn silent(id: &'static str, order: i32) -> Arc<dyn PromptContribution> {
+            Arc::new(Self {
+                id,
+                order,
+                text: None,
+            })
+        }
+    }
+
+    impl PromptContribution for Stub {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+
+        fn order(&self) -> i32 {
+            self.order
+        }
+
+        fn render(&self, _: &PromptEnv) -> Option<String> {
+            self.text.clone()
+        }
     }
 
     fn commands() -> Vec<IndexEntry> {
@@ -223,13 +372,13 @@ mod tests {
 
     #[test]
     fn the_prompt_is_the_draft_filled_in() {
-        let prompt = render(&env(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
         insta::assert_snapshot!(prompt.text());
     }
 
     #[test]
     fn the_environment_block_lists_one_field_per_line() {
-        let prompt = render(&env(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
         assert!(
             prompt.text().contains(
                 "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n- date: 2026-12-09\n- shell: bash"
@@ -248,7 +397,7 @@ mod tests {
             "/Users/someone/conductor/repos/very-long-checkout-name",
             "2026-12-09",
         );
-        let prompt = render(&long, &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&long, &base_only(), &[], SOFT_BUDGET_TOKENS);
         assert!(
             prompt.base_tokens() <= BASE_PROMPT_MAX_TOKENS,
             "base prompt is about {} tokens",
@@ -258,7 +407,7 @@ mod tests {
 
     #[test]
     fn no_commands_means_no_index_section_at_all() {
-        let prompt = render(&env(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
         assert!(
             !prompt.text().contains("installed on PATH"),
             "{}",
@@ -276,7 +425,7 @@ mod tests {
 
     #[test]
     fn the_index_lists_one_line_per_command_in_order() {
-        let prompt = render(&env(), &commands(), SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
         assert!(
             prompt.text().contains(
                 "The commands below are installed on PATH for this session. Run `<name> --help`\n\
@@ -300,10 +449,102 @@ mod tests {
     #[test]
     fn the_sizes_account_for_every_byte() {
         for commands in [Vec::new(), commands()] {
-            let prompt = render(&env(), &commands, SOFT_BUDGET_TOKENS);
+            let prompt = render(&env(), &base_only(), &commands, SOFT_BUDGET_TOKENS);
             let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
             assert_eq!(summed, prompt.text().len());
         }
+    }
+
+    #[test]
+    fn a_contribution_below_the_index_renders_between_the_environment_and_it() {
+        let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
+        let prompt = render(&env(), &contributions, &commands(), SOFT_BUDGET_TOKENS);
+        let text = prompt.text();
+        let environment = text.find("- shell: bash").expect("environment block");
+        let block = text.find("\n\nstatus").expect("the contribution");
+        let index = text.find("installed on PATH").expect("the index");
+        assert!(environment < block && block < index, "{text}");
+
+        let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
+        assert_eq!(ids, vec![CORE_BASE, "jobs.status", CORE_INDEX]);
+    }
+
+    #[test]
+    fn a_contribution_above_the_index_renders_before_the_closing_line() {
+        let contributions = with_base(registry("agents-md", vec![Stub::text("root", 150)]));
+        let prompt = render(&env(), &contributions, &commands(), SOFT_BUDGET_TOKENS);
+        let text = prompt.text();
+        let index = text.find("installed on PATH").expect("the index");
+        let block = text.find("\n\nroot").expect("the contribution");
+        let closing = text.find(CLOSING).expect("the closing line");
+        assert!(index < block && block < closing, "{text}");
+    }
+
+    #[test]
+    fn a_contribution_that_renders_nothing_leaves_no_separator_but_keeps_its_neighbours() {
+        let contributions = with_base(registry(
+            "skills",
+            vec![Stub::silent("none", 40), Stub::text("list", 60)],
+        ));
+        let prompt = render(&env(), &contributions, &[], SOFT_BUDGET_TOKENS);
+        assert!(!prompt.text().contains("\n\n\n"), "{}", prompt.text());
+        let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![CORE_BASE, "skills.list"],
+            "a silent block costs nothing, not even a separator"
+        );
+    }
+
+    #[test]
+    fn priority_orders_blocks_that_chose_the_same_order() {
+        let mut contributions = base_only();
+        contributions.add(registry("late", vec![Stub::text("late", 50)]).with_priority(10));
+        contributions.add(registry("early", vec![Stub::text("early", 50)]).with_priority(-10));
+        let prompt = render(&env(), &contributions, &[], SOFT_BUDGET_TOKENS);
+        let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![CORE_BASE, "early.early", "late.late"],
+            "the lower priority renders first, whatever order they registered in"
+        );
+    }
+
+    #[test]
+    fn a_set_with_no_blocks_renders_the_closing_line_alone() {
+        let prompt = render(&env(), &Contributions::default(), &[], SOFT_BUDGET_TOKENS);
+        assert_eq!(prompt.text(), CLOSING);
+        let sizes = prompt.sizes();
+        assert_eq!(sizes.len(), 1);
+        assert_eq!(sizes[0].id, CORE_BASE);
+        assert_eq!(sizes[0].bytes, CLOSING.len());
+    }
+
+    #[test]
+    fn two_blocks_with_one_id_share_a_budget_line() {
+        let contributions = with_base(registry(
+            "context",
+            vec![Stub::text("meter", 20), Stub::text("meter", 30)],
+        ));
+        let prompt = render(&env(), &contributions, &[], SOFT_BUDGET_TOKENS);
+        let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
+        assert_eq!(ids, vec![CORE_BASE, "context.meter"]);
+        let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
+        assert_eq!(summed, prompt.text().len());
+    }
+
+    #[test]
+    fn the_closing_line_is_attributed_to_the_base() {
+        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
+        let base = prompt
+            .sizes()
+            .iter()
+            .find(|size| size.id == CORE_BASE)
+            .expect("the base line");
+        assert!(
+            base.bytes > CLOSING.len(),
+            "the base includes the closing line"
+        );
     }
 
     #[test]
@@ -316,21 +557,21 @@ mod tests {
 
     #[test]
     fn the_same_inputs_render_the_same_bytes() {
-        let first = render(&env(), &commands(), SOFT_BUDGET_TOKENS);
-        let second = render(&env(), &commands(), SOFT_BUDGET_TOKENS);
+        let first = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
+        let second = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
         assert_eq!(first, second);
     }
 
     #[test]
     fn a_prompt_inside_the_budget_has_no_warning() {
-        let prompt = render(&env(), &commands(), SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
         assert!(!prompt.over_soft_budget());
         assert_eq!(prompt.budget_warning(), None);
     }
 
     #[test]
     fn an_over_budget_prompt_names_its_largest_contributions() {
-        let prompt = render(&env(), &commands(), 10);
+        let prompt = render(&env(), &base_only(), &commands(), 10);
         assert!(prompt.over_soft_budget());
         let warning = prompt.budget_warning().expect("over budget");
         assert!(

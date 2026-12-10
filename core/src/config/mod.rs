@@ -336,22 +336,37 @@ pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, Confi
     })
 }
 
-/// The keys a rendered prompt depends on, read and validated without resolving
-/// a model.
+/// The keys a rendered prompt depends on.
+///
+/// The prompt is the base contribution plus whatever the plugins contribute, so
+/// the plugin table belongs here beside the budget: a surface that renders the
+/// prompt without a model still has to load the same plugins a session would.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptSetup {
+    /// The prompt's own settings.
+    pub prompt: PromptConfig,
+    /// The `plugin.<id>` table, unvalidated: only the plugins know their keys.
+    pub plugin: BTreeMap<String, Map<String, Value>>,
+}
+
+/// Read and validate the keys a rendered prompt depends on, without resolving a
+/// model.
 ///
 /// `servo inspect --system-prompt` has to answer on a machine that has not been
 /// pointed at an endpoint yet: the prompt is the same whichever model serves it,
 /// and asking for its size should not cost an API key. Every other key is still
 /// validated, so a config that would fail a session fails inspection too.
-pub fn load_prompt_config(sources: &Sources) -> Result<PromptConfig, ConfigError> {
+pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError> {
     let (merged, _) = read_layers(sources)?;
     // The other keys are validated and discarded: only the prompt's own budget
-    // reaches the caller.
+    // and the plugin table reach the caller.
     extract_providers(&merged)?;
     extract_sandbox(&merged)?;
     extract_bash(&merged)?;
-    extract_plugin(&merged);
-    extract_prompt(&merged)
+    Ok(PromptSetup {
+        prompt: extract_prompt(&merged)?,
+        plugin: extract_plugin(&merged),
+    })
 }
 
 /// Read every layer, oldest first, and the model the newest one to name one named.
@@ -850,6 +865,7 @@ mod tests {
         assert_eq!(
             load_prompt_config(&sources)
                 .expect("loads")
+                .prompt
                 .soft_budget_tokens,
             3000
         );

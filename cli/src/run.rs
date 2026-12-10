@@ -127,6 +127,9 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             .map_or_else(|| cwd.clone(), str::to_owned)
     });
     let prompt = prepared.prompt_for(&session_cwd);
+    for warning in prepared.plugins.warnings() {
+        eprintln!("warning: {warning}");
+    }
     if let Some(warning) = app::budget_warning(&prompt) {
         eprintln!("warning: {warning}");
     }
