@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_core::{Emitter, NewSession, Session, SessionSettings, Turn};
+use servo_core::{Emitter, NewSession, OpenSession, Session, SessionSettings, Turn};
 use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
@@ -51,14 +51,17 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         }
         (None, None) => None,
     };
-    let prepared = app::prepare(spec.as_deref())?;
+    let stored_cwd = resumed.as_ref().map(|open| open.meta().cwd);
+    let prepared = app::prepare(
+        spec.as_deref(),
+        // The stored directory, so the project layers are the workspace's and not
+        // wherever the resume was typed: B's config cannot change or block A.
+        stored_cwd.as_deref().map(Path::new),
+    )?;
 
     // A resumed session keeps the directory it was started in, so its prompt
     // describes that workspace and not wherever the resume was typed.
-    let session_cwd = match &resumed {
-        Some(open) => open.meta().cwd,
-        None => prepared.cwd.to_string_lossy().into_owned(),
-    };
+    let session_cwd = stored_cwd.unwrap_or_else(|| prepared.cwd.to_string_lossy().into_owned());
     let prompt = prepared.prompt_for(&session_cwd);
     if let Some(warning) = app::budget_warning(&prompt) {
         eprintln!("warning: {warning}");
@@ -87,11 +90,11 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     }
 
     // The prompt is stored as well as hashed, so the one this session ran with
-    // can be read back. Losing that costs a rebuild, not the run.
-    if let Err(error) = open.write_blob(prompt.text().as_bytes()) {
-        eprintln!("warning: the system prompt was not stored: {error}");
-    }
-    let shell = prepared.shell(Path::new(&session_cwd), Some(open.outputs_dir()))?;
+    // can be read back. A record pointing at a blob that was never written
+    // cannot be rebuilt once the date or the directory changes, so this fails
+    // before the first event is committed or any request is sent.
+    store_prompt(&open, prompt.text())?;
+    let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
 
     let mode = if events_jsonl {
         Mode::Jsonl
@@ -151,6 +154,25 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             Ok(1)
         }
     }
+}
+
+/// Store the prompt this run will send, or refuse to run.
+///
+/// The log records the prompt's hash, so a prompt that is not stored leaves a
+/// record that cannot be resolved or reproduced later. Failing here leaves the
+/// session with no committed event, which is a session that never started.
+fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail> {
+    open.write_blob(prompt.as_bytes())
+        .map(|_| ())
+        .map_err(|error| {
+            Fail::new(
+                format!("the system prompt could not be stored: {error}"),
+                format!(
+                    "check that {} is writable, then run it again",
+                    open.dir().display()
+                ),
+            )
+        })
 }
 
 /// What to say about a log whose last record did not parse.
@@ -254,7 +276,11 @@ fn watch_interrupt(cancel: CancellationToken) {
 
 #[cfg(test)]
 mod tests {
-    use super::torn_log_warning;
+    use std::fs;
+
+    use servo_core::{BLOBS_DIR, NewSession, SessionStore};
+
+    use super::{store_prompt, torn_log_warning};
 
     #[test]
     fn a_whole_log_says_nothing() {
@@ -266,5 +292,65 @@ mod tests {
         let warning = torn_log_warning(17).expect("a warning");
         assert!(warning.starts_with("17 bytes"), "{warning}");
         assert!(warning.contains("dropped"), "{warning}");
+    }
+
+    /// A session whose blob directory a regular file occupies, so no prompt can
+    /// be stored in it.
+    fn open_with_a_blocked_blob_dir() -> (tempfile::TempDir, servo_core::OpenSession) {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let open = store
+            .create(NewSession {
+                cwd: dir.path().to_string_lossy().into_owned(),
+                model: "gpt-5".to_owned(),
+                provider: "openai".to_owned(),
+                api: "chat-completions".to_owned(),
+                servo_version: "0.1.0".to_owned(),
+            })
+            .expect("a session");
+        let blobs = open.dir().join(BLOBS_DIR);
+        if blobs.is_dir() {
+            fs::remove_dir_all(&blobs).expect("remove the blob directory");
+        }
+        fs::write(&blobs, b"not a directory").expect("block the blob path");
+        (dir, open)
+    }
+
+    #[test]
+    fn a_prompt_that_cannot_be_stored_fails_the_run() {
+        let (_dir, open) = open_with_a_blocked_blob_dir();
+        let error =
+            store_prompt(&open, "the system prompt").expect_err("the blob cannot be written");
+        assert!(
+            error
+                .to_string()
+                .contains("system prompt could not be stored"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_stored_prompt_reads_back() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let open = store
+            .create(NewSession {
+                cwd: dir.path().to_string_lossy().into_owned(),
+                model: "gpt-5".to_owned(),
+                provider: "openai".to_owned(),
+                api: "chat-completions".to_owned(),
+                servo_version: "0.1.0".to_owned(),
+            })
+            .expect("a session");
+        store_prompt(&open, "the system prompt").expect("stored");
+        let stored = fs::read_dir(open.dir().join(BLOBS_DIR))
+            .expect("the blob directory")
+            .next()
+            .expect("one blob")
+            .expect("a blob entry");
+        assert_eq!(
+            fs::read(stored.path()).expect("the blob"),
+            b"the system prompt"
+        );
     }
 }

@@ -17,15 +17,35 @@ use crate::args::Fail;
 #[derive(Debug)]
 pub(crate) struct Prepared {
     pub config: Config,
+    /// The directory the project layers were discovered from: the workspace on a
+    /// resume, this process's directory otherwise.
     pub cwd: PathBuf,
 }
 
-/// Read the config layers and resolve the model.
+/// Read the config layers and resolve the model, for a workspace.
+///
+/// `cwd` is the directory the project layers are discovered from. A resumed
+/// session passes the directory it was stored in, because that is the workspace
+/// it runs in: resuming project A from project B must load A's `.servo.json` and
+/// not B's. `None` means this process's working directory.
 ///
 /// The prompt waits: a resumed session renders it for the directory it was
 /// stored in, which is not always the one this process was started in.
-pub(crate) fn prepare(model: Option<&str>) -> Result<Prepared, Fail> {
-    let sources = Sources::from_process().map_err(fail_from)?;
+pub(crate) fn prepare(model: Option<&str>, cwd: Option<&Path>) -> Result<Prepared, Fail> {
+    let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
+    prepare_from(sources, model)
+}
+
+/// Point the project layers at `cwd`, leaving the user layer and environment
+/// alone: those belong to the person running servo, not to the workspace.
+fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
+    if let Some(cwd) = cwd {
+        sources.cwd = cwd.to_path_buf();
+    }
+    sources
+}
+
+fn prepare_from(sources: Sources, model: Option<&str>) -> Result<Prepared, Fail> {
     let config = load(&sources, model).map_err(fail_from)?;
     Ok(Prepared {
         config,
@@ -84,10 +104,15 @@ impl Prepared {
 
     /// The executor `sandbox.mode` names, and a shell over it.
     ///
-    /// `workspace` is the root commands run in and `outputs` is where a
-    /// truncated result's full text is saved; both come from the session, which
-    /// on a resume is the stored one rather than this process's.
-    pub(crate) fn shell(&self, workspace: &Path, outputs: Option<PathBuf>) -> Result<Shell, Fail> {
+    /// `workspace` is the root commands run in, and `session` is the stored one
+    /// when there is one, which on a resume is not this process's: its `outputs/`
+    /// takes the full text of a truncated result and its `run/` takes what a
+    /// command that outlives this process has to be found by.
+    pub(crate) fn shell(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_core::OpenSession>,
+    ) -> Result<Shell, Fail> {
         let mode = &self.config.sandbox.mode;
         if mode != DEFAULT_SANDBOX_MODE {
             return Err(Fail::new(
@@ -96,7 +121,9 @@ impl Prepared {
             ));
         }
         let mut settings = ShellSettings::from_config(&self.config, workspace);
-        settings.outputs_dir = outputs;
+        if let Some(session) = session {
+            settings.outputs_dir = Some(session.outputs_dir());
+        }
         Ok(Shell::new(
             std::sync::Arc::new(LocalExecutor::new()),
             settings,
@@ -126,4 +153,63 @@ fn fail_from(error: ConfigError) -> Fail {
         None => error.problem().to_owned(),
     };
     Fail::new(problem, error.hint())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    const USER_CONFIG: &str = r#"{
+        "model": "openai/gpt-5",
+        "providers": {
+            "openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K"
+            }
+        }
+    }"#;
+
+    /// A temp directory with the given files, each written at its own path.
+    fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (path, contents) in files {
+            let path = dir.path().join(path);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+            fs::write(&path, contents).expect("write");
+        }
+        dir
+    }
+
+    /// Sources whose user layer is `dir/home/config.json` and whose project
+    /// layers come from `dir/<name>`.
+    fn sources_in(dir: &Path, name: &str) -> Sources {
+        Sources::new(dir.join(name))
+            .with_user_config(dir.join("home/config.json"))
+            .with_env("K", "sk-test")
+    }
+
+    #[test]
+    fn a_resume_reads_the_project_layer_of_the_stored_directory() {
+        let dir = tree(&[
+            ("home/config.json", USER_CONFIG),
+            ("a/.servo.json", r#"{"bash": {"default_timeout_s": 7}}"#),
+            ("b/.servo.json", r#"{"bash": {"default_timeout_s": 11}}"#),
+        ]);
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+
+        // Resuming A's session from B: the workspace is A, so A's layer wins.
+        let sources = with_cwd(sources_in(dir.path(), "b"), Some(&a));
+        let prepared = prepare_from(sources, Some("openai/gpt-5")).expect("loads");
+        assert_eq!(prepared.config.bash.default_timeout_s, 7);
+        assert_eq!(prepared.cwd, a);
+
+        // And a fresh run from B keeps B's layer.
+        let sources = with_cwd(sources_in(dir.path(), "b"), None);
+        let prepared = prepare_from(sources, Some("openai/gpt-5")).expect("loads");
+        assert_eq!(prepared.config.bash.default_timeout_s, 11);
+        assert_eq!(prepared.cwd, b);
+    }
 }
