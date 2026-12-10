@@ -698,14 +698,7 @@ impl Session {
     /// within one turn, so one stored result answers one call, and a second call
     /// with the same id still needs its own.
     fn answer_unrun_calls(&mut self, calls: &[ToolCall]) {
-        let mut answered: Vec<&CallId> = self
-            .transcript
-            .iter()
-            .filter_map(|(_, message)| match message {
-                Message::Tool { tool_call_id, .. } => Some(tool_call_id),
-                _ => None,
-            })
-            .collect();
+        let mut answered = self.results_after_current_reply();
         let mut unrun: Vec<&CallId> = Vec::new();
         for call in calls {
             match answered
@@ -742,6 +735,31 @@ impl Session {
         }
     }
 
+    /// The results that may answer the current reply's calls, taken only from the
+    /// part of the transcript that follows it.
+    ///
+    /// The reply is appended before its calls run, so the last assistant message
+    /// is the one being answered and every tool result before it belongs to an
+    /// earlier reply. A provider may reuse a call id between replies, so a result
+    /// from before the current reply must not count against it: it already
+    /// answered the call it was written for, and counting it would leave the
+    /// current call unanswered in a turn that is finished. With no reply in the
+    /// transcript there is nothing to scope to, so the whole of it is used.
+    fn results_after_current_reply(&self) -> Vec<&CallId> {
+        let start = self
+            .transcript
+            .iter()
+            .rposition(|(_, message)| matches!(message, Message::Assistant { .. }))
+            .map_or(0, |index| index + 1);
+        self.transcript[start..]
+            .iter()
+            .filter_map(|(_, message)| match message {
+                Message::Tool { tool_call_id, .. } => Some(tool_call_id),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn mint(&self, prefix: &str) -> String {
         let n = self.next_id.fetch_add(1, Ordering::Relaxed);
         format!("{prefix}_{n}")
@@ -753,8 +771,15 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
-/// The one thing a set of reaped records says about the turn's command. A
-/// stopped group is the strongest answer, and a gone one the weakest.
+/// The one thing a set of reaped records says about the turn's command.
+///
+/// A record that survives a resume is one this process did not settle, so an
+/// `Unverified` record can come back on a later resume and belong to a turn of its
+/// own. The record carries no call id and no turn id to tell which turn it came
+/// from, so when more than one survives the verdicts cannot be attributed and the
+/// weakest one is the honest answer: a set that contains an unverified record
+/// never claims the command was stopped. A single survivor, the common case since
+/// every record this process settles is deleted, reads the same either way.
 fn leftover_of(reaped: &[Reaped]) -> Option<crate::recover::Leftover> {
     use crate::recover::Leftover;
     let rank = |leftover: &Leftover| match leftover {
@@ -769,7 +794,7 @@ fn leftover_of(reaped: &[Reaped]) -> Option<crate::recover::Leftover> {
             Reaped::Unverified { .. } => Leftover::LeftAlone,
             Reaped::Gone => Leftover::Ended,
         })
-        .max_by_key(rank)
+        .min_by_key(rank)
 }
 
 fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
@@ -1110,6 +1135,61 @@ mod tests {
         );
     }
 
+    /// A turn can hold two replies, and the second may reuse the first's call id.
+    /// The first reply's result answers the first call only: the second call was
+    /// cancelled before it ran, so it needs its own interrupted result, or a
+    /// finished turn keeps a call with no answer that recovery never fills.
+    #[test]
+    fn an_earlier_replys_result_does_not_answer_the_current_replys_call() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        session.transcript.push((
+            MsgId::from("msg_0"),
+            Message::Assistant {
+                content: String::new(),
+                tool_calls: vec![call()],
+            },
+        ));
+        session.transcript.push((
+            MsgId::from("msg_1"),
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "ran".to_owned(),
+            },
+        ));
+        session.transcript.push((
+            MsgId::from("msg_2"),
+            Message::Assistant {
+                content: String::new(),
+                tool_calls: vec![call()],
+            },
+        ));
+
+        session.answer_unrun_calls(&[call()]);
+
+        let results: Vec<_> = session
+            .transcript
+            .iter()
+            .filter_map(|(_, message)| match message {
+                Message::Tool { .. } => Some(message.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(results.len(), 2, "one result per occurrence: {results:?}");
+        assert_eq!(
+            results[0],
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "ran".to_owned(),
+            }
+        );
+        assert!(
+            matches!(&results[1], Message::Tool { content, .. } if content == "interrupted by user"),
+            "{:?}",
+            results[1]
+        );
+    }
+
     #[test]
     fn a_record_the_executor_could_not_verify_still_says_something() {
         let reaped = [Reaped::Unverified {
@@ -1119,34 +1199,29 @@ mod tests {
         assert_eq!(leftover_of(&reaped), Some(Leftover::LeftAlone));
     }
 
-    /// Two records for one turn is not the shape the loop produces, but a
-    /// triggered sandbox could reconcile more than one: the strongest answer is
-    /// the one the result should carry.
+    /// Two records can survive at once, and neither says which turn it came from.
+    /// Naming a single verdict would attribute another turn's record to this one,
+    /// so the weakest one is read: an unverified record still leaves open that
+    /// its process is running, and a stopped one is never claimed beside it.
     #[test]
-    fn a_stopped_group_outranks_one_whose_fate_is_unknown() {
-        let reaped = [
-            Reaped::Unverified {
-                pid: 10,
-                reason: "the group started 3600s away from the record".to_owned(),
-            },
-            Reaped::Stopped { pid: 11 },
-        ];
-        assert_eq!(leftover_of(&reaped), Some(Leftover::Stopped));
+    fn an_ambiguous_set_reads_as_its_weakest_verdict() {
+        let unverified = |pid| Reaped::Unverified {
+            pid,
+            reason: "the group started 3600s away from the record".to_owned(),
+        };
+        assert_eq!(
+            leftover_of(&[unverified(10), Reaped::Stopped { pid: 11 }]),
+            Some(Leftover::LeftAlone)
+        );
+        assert_eq!(
+            leftover_of(&[Reaped::Gone, unverified(12)]),
+            Some(Leftover::Ended)
+        );
     }
 
     #[test]
     fn nothing_left_running_says_nothing_worth_saying() {
         assert_eq!(leftover_of(&[]), None);
         assert_eq!(leftover_of(&[Reaped::Gone]), Some(Leftover::Ended));
-        assert_eq!(
-            leftover_of(&[
-                Reaped::Gone,
-                Reaped::Unverified {
-                    pid: 10,
-                    reason: "the group started 3600s away from the record".to_owned(),
-                }
-            ]),
-            Some(Leftover::LeftAlone)
-        );
     }
 }
