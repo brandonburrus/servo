@@ -176,8 +176,10 @@ pub trait Executor: Send + Sync {
     /// innocent process is worse than leaving a stray one, so an executor that
     /// cannot tell reports [`Reaped::Unverified`] and sends nothing.
     ///
-    /// The record is deleted once the executor has finished with it, so a stale
-    /// record is never read twice.
+    /// The record is deleted once the executor has finished with it: when the
+    /// group is [`Reaped::Gone`] or stopped, and when an [`Reaped::Unverified`]
+    /// record is past its expiry. A record that is kept is one the executor could
+    /// not settle, so keeping it is what gives a later resume another look.
     ///
     /// The default reports [`Reaped::Gone`], which is right for a sandbox whose
     /// children cannot outlive it: it has nothing to reconcile, and any record
@@ -206,6 +208,9 @@ pub trait ExecChild: Send {
     ///
     /// Called once, right after the spawn, because that is the only moment at
     /// which a crash cannot yet have orphaned the command. The shell manager
+    /// asks for it before it reads a byte of output, and when a guard directory
+    /// is configured a failure here ends the call: a command that cannot be
+    /// recorded is one a later resume could not stop. The shell manager
     /// deletes the record when the call ends, so a record that survives a servo
     /// means the command outlived it.
     ///

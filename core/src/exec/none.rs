@@ -92,18 +92,30 @@ impl Executor for LocalExecutor {
     /// Stop a group a killed servo left running.
     ///
     /// The record is only a hint: between one servo dying and the next one reading
-    /// the file, the number may belong to something else entirely. So two things
-    /// are checked before anything is signalled. The number must still lead its own
-    /// group, which a reused number that became a member of someone else's does
-    /// not; and the group must have started when the record says it did, within a
-    /// tolerance that pid reuse wraps the whole number space to reach. A mismatch is
-    /// reported, not killed, and the record is kept so a later resume can look again.
-    /// Past [`UNVERIFIED_MAX_AGE_MS`] it is dropped instead, rather than warned
-    /// about on every resume for the rest of the session's life.
+    /// the file, the number may belong to something else entirely. So three things
+    /// are checked before anything is signalled, and each of them fails toward
+    /// "do not signal":
     ///
-    /// The leader's program name is deliberately not part of that: `bash -c` replaces
-    /// itself with the command when it can, so the leader of a `sleep 30` call is
-    /// `sleep`, and a name check would refuse to stop every command worth stopping.
+    /// - Membership, not the leader's liveness, decides whether the group exists. A
+    ///   leader can exit while the children it started keep the group alive, so the
+    ///   process table is asked for live members of group `pid`. No live member
+    ///   means the group is gone; live members without the recorded leader mean the
+    ///   group cannot be identified, because the leader is the only process whose
+    ///   start time the record can be compared against.
+    /// - The leader's start time must fall inside [`within_window`]'s asymmetric
+    ///   window. That is the only identity a portable `ps` can establish: macOS has
+    ///   no `/proc`, and a program name cannot be used because `bash -c` replaces
+    ///   itself with the command, so the leader of a `sleep 30` call is `sleep`.
+    ///   Whenever identity is not established, the decision is to leave the group
+    ///   alone.
+    /// - The group must then actually exit after `SIGKILL`. `killpg` returning only
+    ///   says the signal was sent, so membership is polled for about two seconds;
+    ///   [`Reaped::Stopped`] is reported, and the record deleted, only once no live
+    ///   member remains.
+    ///
+    /// An unverifiable record is reported, not killed, and kept so a later resume
+    /// can look again. Past [`UNVERIFIED_MAX_AGE_MS`] it is dropped instead, rather
+    /// than warned about on every resume for the rest of the session's life.
     fn reap(&self, guard: &Path) -> Result<Reaped> {
         let Ok(record) = std::fs::read_to_string(guard) else {
             let _ = std::fs::remove_file(guard);
@@ -120,36 +132,63 @@ impl Executor for LocalExecutor {
             let _ = std::fs::remove_file(guard);
             return Ok(Reaped::Gone);
         }
-        let Some(facts) = group_facts(pid) else {
-            let _ = std::fs::remove_file(guard);
-            return Ok(Reaped::Gone);
+        let expected = i64::try_from(started_ms).unwrap_or(i64::MAX);
+        let Some(members) = group_members() else {
+            // `ps` could not run or could not be parsed. That is not proof the
+            // group is gone, so the record is kept for the next resume.
+            return Ok(unverified(
+                guard,
+                pid,
+                expected,
+                "`ps` could not list the process table".to_owned(),
+            ));
         };
-        if facts.pgid != pid {
-            // The number exists, but it no longer leads a group: the leader exited
-            // and something else inherited the number.
+        let live: Vec<&Process> = members
+            .iter()
+            .filter(|process| process.pgid == pid && process.is_alive())
+            .collect();
+        if live.is_empty() {
+            // No live member: the group is gone, whether the leader exited cleanly
+            // or is only a zombie waiting to be reaped.
             let _ = std::fs::remove_file(guard);
             return Ok(Reaped::Gone);
         }
-        let expected = i64::try_from(started_ms).unwrap_or(i64::MAX);
-        let drift = (facts.started_ms - expected).abs();
-        if drift > START_TOLERANCE_MS {
-            // Past the window, the number is not worth asking about again: the
-            // person has been told once, and a record that outlives its session
-            // would otherwise warn on every resume from now on.
-            if now_ms().cast_signed() - expected > UNVERIFIED_MAX_AGE_MS {
-                let _ = std::fs::remove_file(guard);
-                return Ok(Reaped::Gone);
-            }
-            return Ok(Reaped::Unverified {
+        let Some(leader) = live.iter().find(|process| process.pid == pid) else {
+            return Ok(unverified(
+                guard,
                 pid,
-                reason: format!("the group started {}s away from the record", drift / 1000),
-            });
+                expected,
+                "the recorded leader had exited, so the group could not be identified".to_owned(),
+            ));
+        };
+        if !within_window(leader.started_ms, expected) {
+            let drift = (leader.started_ms - expected).abs();
+            return Ok(unverified(
+                guard,
+                pid,
+                expected,
+                format!("the group started {}s away from the record", drift / 1000),
+            ));
         }
         match killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(guard);
-                Ok(Reaped::Stopped { pid })
-            }
+            Ok(()) => match wait_for_exit(pid) {
+                Some(true) => {
+                    let _ = std::fs::remove_file(guard);
+                    Ok(Reaped::Stopped { pid })
+                }
+                Some(false) => Ok(unverified(
+                    guard,
+                    pid,
+                    expected,
+                    "the group did not exit after it was signalled".to_owned(),
+                )),
+                None => Ok(unverified(
+                    guard,
+                    pid,
+                    expected,
+                    "`ps` could not confirm the group had exited".to_owned(),
+                )),
+            },
             // It exited between the check and the signal, which is the outcome
             // everyone wanted anyway.
             Err(nix::errno::Errno::ESRCH) => {
@@ -209,7 +248,7 @@ impl ExecChild for LocalChild {
             pgid.as_raw(),
             self.started_ms
         );
-        std::fs::write(path, record)
+        write_private(path, record.as_bytes())
             .map_err(|error| Error::Process(format!("could not record the process group: {error}")))
     }
 
@@ -226,6 +265,25 @@ impl ExecChild for LocalChild {
     }
 }
 
+/// Write the record owner-only, the same promise the store makes for session files.
+///
+/// The record names a process group this session will signal on the next resume, so
+/// another user being able to rewrite it would be an ability to aim that signal.
+/// `mode` covers a new file; the explicit permissions also cover a stale record that
+/// already sits at the path because a previous servo had this process number.
+fn write_private(path: &Path, record: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(record)
+}
+
 /// The `nix` name for a signal the harness can send.
 fn nix_signal(signal: Signal) -> nix::sys::signal::Signal {
     use nix::sys::signal::Signal as Nix;
@@ -236,13 +294,21 @@ fn nix_signal(signal: Signal) -> nix::sys::signal::Signal {
     }
 }
 
-/// How far a group's start time may be from the recorded one and still be the
-/// same group.
+/// How far before the record a group's start time may be and still be the same
+/// group.
 ///
 /// The record is written after the spawn returns, so the group always starts a
-/// little before it. Rounding in `ps -o etime` and a slow spawn widen that, but
-/// not by seconds, and a reused process number is always much further away.
+/// little before it. A slow spawn and the coarseness of `ps -o etime` widen that,
+/// but not by seconds.
 const START_TOLERANCE_MS: i64 = 5_000;
+
+/// How far after the record a group's start time may be.
+///
+/// A process that reused the number necessarily started after the record was
+/// written, so lateness is the direction that identifies a reuse. The only reason
+/// to allow any at all is that `ps -o etime` rounds down to whole seconds, which
+/// can make a genuine start look up to one second later than it was.
+const START_LATE_TOLERANCE_MS: i64 = 1_000;
 
 /// How long a record this executor cannot verify is kept, and retried.
 ///
@@ -253,6 +319,34 @@ const START_TOLERANCE_MS: i64 = 5_000;
 /// printed on every resume for the life of the session.
 const UNVERIFIED_MAX_AGE_MS: i64 = 24 * 60 * 60 * 1_000;
 
+/// Whether an observed start time is close enough to the record to be the same
+/// group.
+///
+/// The window is asymmetric on purpose. The record is written just after the spawn
+/// returns, so a genuine leader started slightly *before* it; a process that reused
+/// the number started *after* it. `ps -o etime` rounds down to whole seconds, which
+/// can shift a genuine start up to a second later, so lateness gets that second and
+/// earliness gets the wider [`START_TOLERANCE_MS`]. A reused number inside that
+/// narrow late window is vanishingly unlikely, and a symmetric window would accept
+/// a new group leader that took the number seconds after the record was written.
+fn within_window(observed_ms: i64, recorded_ms: i64) -> bool {
+    observed_ms >= recorded_ms - START_TOLERANCE_MS
+        && observed_ms <= recorded_ms + START_LATE_TOLERANCE_MS
+}
+
+/// Report a record this executor cannot act on, keeping it for a later attempt.
+///
+/// The record is dropped once it is older than [`UNVERIFIED_MAX_AGE_MS`]: the person
+/// has been told once, and a record that outlives its session would otherwise warn
+/// on every resume from now on.
+fn unverified(guard: &Path, pid: u32, recorded_ms: i64, reason: String) -> Reaped {
+    if now_ms().cast_signed() - recorded_ms > UNVERIFIED_MAX_AGE_MS {
+        let _ = std::fs::remove_file(guard);
+        return Reaped::Gone;
+    }
+    Reaped::Unverified { pid, reason }
+}
+
 /// What the record says: which executor wrote it, the group, and when it started.
 fn parse_guard(record: &str) -> Option<(&str, u32, u64)> {
     let mut fields = record.trim_end().split('\t');
@@ -262,35 +356,95 @@ fn parse_guard(record: &str) -> Option<(&str, u32, u64)> {
     Some((owner, pid, started_ms))
 }
 
-/// What a live process says about itself.
-struct Facts {
+/// One process in the table `ps -A` lists.
+struct Process {
+    pid: u32,
     pgid: u32,
+    /// The state `ps -o stat` prints. A leading `Z` means the process has exited and
+    /// its parent has not reaped it, which is not something worth signalling.
+    stat: String,
     started_ms: i64,
 }
 
-/// Ask `ps` about `pid`, or `None` when nothing is running under that number.
+impl Process {
+    fn is_alive(&self) -> bool {
+        !self.stat.starts_with('Z')
+    }
+}
+
+/// Every process on the machine, or `None` when `ps` cannot run or its output cannot
+/// be parsed.
 ///
-/// `ps` rather than `/proc`, because this executor is Unix and not only Linux; the
-/// only things wanted are a group id and a start time, and every Unix `ps` answers
-/// both.
-fn group_facts(pid: u32) -> Option<Facts> {
+/// `ps -A -o pid=,pgid=,stat=,etime=` is the portable spelling: macOS and Linux both
+/// answer it, and both report a process group for every process. `etime` is included
+/// so the leader's start time comes from the same snapshot as the membership it is
+/// compared with, rather than from a second `ps` that could see a different table.
+fn group_members() -> Option<Vec<Process>> {
     let output = std::process::Command::new("ps")
         .env("LC_ALL", "C")
-        .args(["-p", &pid.to_string(), "-o", "pgid=,etime="])
+        .args(["-A", "-o", "pid=,pgid=,stat=,etime="])
         .output()
         .ok()?;
     if !output.status.success() {
         return None;
     }
-    let line = String::from_utf8_lossy(&output.stdout);
-    let line = line.trim();
-    let mut fields = line.split_whitespace();
-    let pgid = fields.next()?.parse().ok()?;
-    let elapsed = elapsed_ms(fields.next()?)?;
-    Some(Facts {
-        pgid,
-        started_ms: now_ms().cast_signed() - elapsed,
-    })
+    let now = now_ms().cast_signed();
+    parse_members(&String::from_utf8_lossy(&output.stdout), now)
+}
+
+/// Parse `ps -A -o pid=,pgid=,stat=,etime=` output.
+///
+/// `None` if any row is malformed: a partial table cannot decide whether a group is
+/// gone, so it is treated as unreadable rather than as an empty group.
+fn parse_members(listing: &str, now_ms: i64) -> Option<Vec<Process>> {
+    // `ps -A` always lists at least the process that ran it, so empty output means
+    // the command failed to report rather than that nothing is running.
+    if listing.trim().is_empty() {
+        return None;
+    }
+    listing
+        .lines()
+        .map(|line| {
+            let mut fields = line.split_whitespace();
+            let pid = fields.next()?.parse().ok()?;
+            let pgid = fields.next()?.parse().ok()?;
+            let stat = fields.next()?.to_owned();
+            let elapsed = elapsed_ms(fields.next()?)?;
+            if fields.next().is_some() {
+                return None;
+            }
+            Some(Process {
+                pid,
+                pgid,
+                stat,
+                started_ms: now_ms - elapsed,
+            })
+        })
+        .collect()
+}
+
+/// Wait up to two seconds for a signalled group to stop existing.
+///
+/// `Some(true)` when no live member remains, `Some(false)` when members are still
+/// there after the bound, and `None` when `ps` never answered and the outcome cannot
+/// be confirmed. `SIGKILL` is delivered asynchronously and a process can sit in
+/// uninterruptible kernel I/O, so the signal being sent is not proof the group is
+/// gone.
+fn wait_for_exit(pid: u32) -> Option<bool> {
+    let mut read_any = false;
+    for _ in 0..20 {
+        if let Some(members) = group_members() {
+            read_any = true;
+            if !members
+                .iter()
+                .any(|process| process.pgid == pid && process.is_alive())
+            {
+                return Some(true);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    read_any.then_some(false)
 }
 
 /// Milliseconds since the Unix epoch.
@@ -324,7 +478,15 @@ fn elapsed_ms(etime: &str) -> Option<i64> {
 mod tests {
     use super::*;
 
-    /// The spec the shell manager builds for a `bash -c` call.
+    /// Whether the group still has a live member, the same question `reap` asks.
+    fn group_is_running(pid: u32) -> bool {
+        group_members().is_some_and(|members| {
+            members
+                .iter()
+                .any(|process| process.pgid == pid && process.is_alive())
+        })
+    }
+
     /// Whether the process is still doing anything. `ps` keeps listing a killed
     /// child as a zombie until its parent reaps it, and the parent here is the test,
     /// which never waits, so a stopped group has to be recognized by its state.
@@ -349,6 +511,26 @@ mod tests {
         panic!("the group is still running after two seconds");
     }
 
+    /// Wait until the group has at least `count` live members, so a test that kills
+    /// the leader does so after it has started the children that keep the group
+    /// alive.
+    fn wait_for_members(pid: u32, count: usize) {
+        for _ in 0..100 {
+            let live = group_members().map_or(0, |members| {
+                members
+                    .iter()
+                    .filter(|process| process.pgid == pid && process.is_alive())
+                    .count()
+            });
+            if live >= count {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the group never had {count} members");
+    }
+
+    /// The spec the shell manager builds for a `bash -c` call.
     fn bash(cwd: &Path, command: &str) -> SpawnSpec {
         let mut spec = SpawnSpec::new("bash", cwd);
         spec.args = vec!["-c".to_owned(), command.to_owned()];
@@ -375,6 +557,38 @@ mod tests {
         assert_eq!(parse_guard("none\tnot-a-pid\t0"), None);
     }
 
+    #[test]
+    fn a_start_time_is_trusted_only_inside_an_asymmetric_window() {
+        let recorded = 1_700_000_000_000;
+        assert!(within_window(recorded, recorded));
+        assert!(within_window(recorded - START_TOLERANCE_MS, recorded));
+        assert!(!within_window(recorded - START_TOLERANCE_MS - 1, recorded));
+        assert!(within_window(recorded + START_LATE_TOLERANCE_MS, recorded));
+        assert!(
+            !within_window(recorded + START_LATE_TOLERANCE_MS + 1, recorded),
+            "a leader that started after the record is a reused number"
+        );
+    }
+
+    #[test]
+    fn a_zombie_is_not_a_member_that_keeps_its_group_alive() {
+        let listing = "  100   100 S+   00:04\n  101   100 Z    00:06\n  102   102 S    00:01\n";
+        let members = parse_members(listing, 1_700_000_000_000).expect("a table");
+        assert_eq!(members.len(), 3);
+        assert!(members[0].is_alive());
+        assert!(!members[1].is_alive(), "a reaped-in-waiting leader is gone");
+        assert_eq!(members[1].started_ms, 1_700_000_000_000 - 6_000);
+        assert_eq!(members[0].pgid, 100);
+        assert!(
+            parse_members("  100   100 S+\n", 1_700_000_000_000).is_none(),
+            "a partial row makes the table unreadable, not empty"
+        );
+        assert!(
+            parse_members("  \n", 1_700_000_000_000).is_none(),
+            "an empty table cannot decide whether a group is gone"
+        );
+    }
+
     #[tokio::test]
     async fn a_group_a_dead_servo_left_behind_is_stopped() {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -386,7 +600,7 @@ mod tests {
         let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
             .expect("a record")
             .1;
-        assert!(group_facts(pid).is_some(), "the command is running");
+        assert!(group_is_running(pid), "the command is running");
 
         // Dropping the handle is what a killed servo does: nothing is signalled,
         // so the command keeps going.
@@ -399,6 +613,125 @@ mod tests {
         );
         wait_until_stopped(pid);
         assert!(!guard.exists(), "the record is deleted once it is used");
+    }
+
+    #[tokio::test]
+    async fn a_record_is_written_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        let child = LocalExecutor::new()
+            .spawn(bash(dir.path(), "exec sleep 30"))
+            .expect("the command starts");
+        child.guard(&guard).expect("the group is recorded");
+        let mode = std::fs::metadata(&guard)
+            .expect("the record")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "another user must not be able to aim the signal"
+        );
+
+        let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
+            .expect("a record")
+            .1;
+        nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
+            .expect("the test cleans up after itself");
+    }
+
+    #[tokio::test]
+    async fn a_group_whose_leader_exited_is_reported_and_kept() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        let child = LocalExecutor::new()
+            .spawn(bash(dir.path(), "sleep 30 & sleep 30"))
+            .expect("the command starts");
+        child.guard(&guard).expect("the group is recorded");
+        let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
+            .expect("a record")
+            .1;
+        wait_for_members(pid, 2);
+        nix::sys::signal::kill(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
+            .expect("the leader is killed");
+        wait_until_stopped(pid);
+        assert!(group_is_running(pid), "a child keeps the group alive");
+
+        let reaped = LocalExecutor::new()
+            .reap(&guard)
+            .expect("the record is read");
+        match reaped {
+            Reaped::Unverified { pid: found, reason } => {
+                assert_eq!(found, pid);
+                assert!(reason.contains("leader"), "{reason}");
+            }
+            other => panic!("a group without its leader is reported, not killed: {other:?}"),
+        }
+        assert!(group_is_running(pid), "nothing was signalled");
+        assert!(guard.exists(), "the record is kept for a later attempt");
+
+        nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
+            .expect("the test cleans up after itself");
+    }
+
+    #[tokio::test]
+    async fn a_group_that_started_after_the_record_is_reported_and_kept() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        let child = LocalExecutor::new()
+            .spawn(bash(dir.path(), "exec sleep 30"))
+            .expect("the command starts");
+        child.guard(&guard).expect("the group is recorded");
+        let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
+            .expect("a record")
+            .1;
+        // The record claims a start four seconds ago, but the group started at or
+        // after the rewrite, which is later than the one-second allowance.
+        let earlier = now_ms() - 4_000;
+        std::fs::write(&guard, format!("none\t{pid}\t{earlier}\n")).expect("a rewritten record");
+
+        let reaped = LocalExecutor::new()
+            .reap(&guard)
+            .expect("the record is read");
+        match reaped {
+            Reaped::Unverified { pid: found, reason } => {
+                assert_eq!(found, pid);
+                assert!(reason.contains("started"), "{reason}");
+            }
+            other => panic!("a group that started later is reported, not killed: {other:?}"),
+        }
+        assert!(group_is_running(pid), "nothing was signalled");
+        assert!(guard.exists(), "the record is kept for a later attempt");
+
+        nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
+            .expect("the test cleans up after itself");
+    }
+
+    #[tokio::test]
+    async fn a_group_left_as_a_zombie_is_gone() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        let child = LocalExecutor::new()
+            .spawn(bash(dir.path(), "exec sleep 30"))
+            .expect("the command starts");
+        child.guard(&guard).expect("the group is recorded");
+        let pid = parse_guard(&std::fs::read_to_string(&guard).expect("a record"))
+            .expect("a record")
+            .1;
+        nix::sys::signal::kill(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
+            .expect("the leader is killed");
+        wait_until_stopped(pid);
+        assert!(!group_is_running(pid), "a zombie is not a live member");
+
+        assert_eq!(
+            LocalExecutor::new()
+                .reap(&guard)
+                .expect("the record is read"),
+            Reaped::Gone
+        );
+        assert!(!guard.exists(), "a gone group's record is deleted");
     }
 
     #[tokio::test]
@@ -445,7 +778,7 @@ mod tests {
             }
             other => panic!("a mismatched group is reported, not killed: {other:?}"),
         }
-        assert!(group_facts(pid).is_some(), "the command is still running");
+        assert!(group_is_running(pid), "the command is still running");
         assert!(guard.exists(), "the record is kept for a later attempt");
 
         nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
@@ -476,7 +809,7 @@ mod tests {
             "a record past its window is not reported again"
         );
         assert!(!guard.exists(), "a dropped record is not retried");
-        assert!(group_facts(pid).is_some(), "nothing was signalled");
+        assert!(group_is_running(pid), "nothing was signalled");
 
         nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
             .expect("the test cleans up after itself");
