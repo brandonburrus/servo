@@ -116,10 +116,30 @@ impl Executor for LocalExecutor {
     /// An unverifiable record is reported, not killed, and kept so a later resume
     /// can look again. Past [`UNVERIFIED_MAX_AGE_MS`] it is dropped instead, rather
     /// than warned about on every resume for the rest of the session's life.
+    ///
+    /// A read failure is not evidence of absence either. A record that is missing
+    /// ([`std::io::ErrorKind::NotFound`]) or that does not parse names no group
+    /// this executor is responsible for, so it is dropped as [`Reaped::Gone`]. Any
+    /// other read error, a permission failure or an I/O fault, leaves the record
+    /// meaningful: it still names a group that may be running. That record is kept
+    /// and the error is returned, which turns into a `warning:` line for the person
+    /// resuming rather than a deleted record and a silent [`Reaped::Gone`].
     fn reap(&self, guard: &Path) -> Result<Reaped> {
-        let Ok(record) = std::fs::read_to_string(guard) else {
-            let _ = std::fs::remove_file(guard);
-            return Ok(Reaped::Gone);
+        let record = match std::fs::read_to_string(guard) {
+            Ok(record) => record,
+            // Already gone between the listing and this read: nothing to own, and
+            // nothing a deletion would add.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Reaped::Gone);
+            }
+            // The record exists but cannot be interpreted. Deleting it would erase
+            // the only trace of a command that may still be running, so it is kept
+            // for a later resume and the failure is reported.
+            Err(error) => {
+                return Err(Error::Process(format!(
+                    "could not read the process record: {error}"
+                )));
+            }
         };
         let Some((owner, pid, started_ms)) = parse_guard(&record) else {
             let _ = std::fs::remove_file(guard);
@@ -379,7 +399,14 @@ impl Process {
 /// answer it, and both report a process group for every process. `etime` is included
 /// so the leader's start time comes from the same snapshot as the membership it is
 /// compared with, rather than from a second `ps` that could see a different table.
+///
+/// The clock is read before `ps` is spawned. `etime` is sampled while `ps` runs, so
+/// subtracting it from a reading taken after `ps` exits would add the rest of that
+/// latency to every derived start time. That bias points at the one-second late
+/// tolerance in [`within_window`], which is the narrow side; read first, the same
+/// error falls toward the five-second early tolerance instead.
 fn group_members() -> Option<Vec<Process>> {
+    let now = now_ms().cast_signed();
     let output = std::process::Command::new("ps")
         .env("LC_ALL", "C")
         .args(["-A", "-o", "pid=,pgid=,stat=,etime="])
@@ -388,7 +415,6 @@ fn group_members() -> Option<Vec<Process>> {
     if !output.status.success() {
         return None;
     }
-    let now = now_ms().cast_signed();
     parse_members(&String::from_utf8_lossy(&output.stdout), now)
 }
 
@@ -813,6 +839,40 @@ mod tests {
 
         nix::sys::signal::killpg(Pid::from_raw(pid as i32), nix::sys::signal::Signal::SIGKILL)
             .expect("the test cleans up after itself");
+    }
+
+    #[test]
+    fn a_missing_record_is_nothing_to_own() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+
+        assert_eq!(
+            LocalExecutor::new()
+                .reap(&guard)
+                .expect("a missing record is not an error"),
+            Reaped::Gone
+        );
+        assert!(!guard.exists());
+    }
+
+    #[test]
+    fn an_unreadable_record_is_reported_and_kept() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        // A directory at the record's path has the right name and fails to read as
+        // a record, the same shape a `PermissionDenied` or an `EIO` takes. The group
+        // it might name cannot be shown to be gone, so the record stays.
+        std::fs::create_dir(&guard).expect("a directory at the record's path");
+
+        let error = LocalExecutor::new()
+            .reap(&guard)
+            .expect_err("a record that cannot be read is not a group that is gone");
+        let message = error.to_string();
+        assert!(message.contains("could not read"), "{message}");
+        assert!(
+            guard.exists(),
+            "an unreadable record is kept so a later resume can try again"
+        );
     }
 
     #[test]
