@@ -71,6 +71,13 @@ impl Leftover {
     }
 }
 
+/// The note for a command the log says started, when opening the session found no
+/// verdict about it at all: no record survived, or the record could not be
+/// reconciled. Silence would read as "nothing happened" and invite a second run.
+const NO_VERDICT_NOTE: &str = "servo was killed while this command ran. Its outcome is \
+     unknown: it may have finished and it may still be running, so check before running \
+     it again.";
+
 /// What the log needs appended to be resumable.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recovery {
@@ -188,18 +195,26 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
             _ => None,
         })
         .flatten();
-    let note = leftover.map(Leftover::note);
+    // What became of it. A leftover is a verdict about the group; when there is
+    // none, the log still says the command started, and that alone is worth
+    // saying: it may have finished, and the resumed model must not assume it did
+    // not.
+    let note = running
+        .as_ref()
+        .map(|_| leftover.map_or(NO_VERDICT_NOTE, Leftover::note));
+    // The first unanswered occurrence of that id, not the last: the loop starts
+    // one command at a time in the order the reply listed them, so a reply that
+    // announced the same id twice ran the earlier occurrence first, and a crash
+    // during it leaves both unanswered.
     let noted = note
         .and(running.as_ref())
-        .and_then(|running| unanswered.iter().rposition(|call| call == running));
+        .and_then(|running| unanswered.iter().position(|call| call == running));
 
     for (index, call) in unanswered.into_iter().enumerate() {
-        // Whether the command had started does not change the answer. It may have
-        // produced output the dead process was holding, and a call that never
-        // started produced none; either way the result is the same synthesized
-        // interrupt the live path writes. The one exception is the call a record
-        // says was still running: that much is known, and leaving it out is what
-        // invites the resumed model to run the command a second time.
+        // A call that never started produced nothing, and a call the log says
+        // started but nobody can settle gets the note above instead of an empty
+        // result. Everything else is the same synthesized interrupt the live path
+        // writes: it may have produced output the dead process was holding.
         let note = if Some(index) == noted { note } else { None };
         recovery.repair.push(EventPayload::ToolFinished {
             call_id: call.clone(),
@@ -486,17 +501,15 @@ mod tests {
         assert_eq!(note, "", "the log does not say call_b started");
     }
 
-    /// Two calls can share an id within a turn; the note belongs to the last
-    /// unanswered one, which is the occurrence the loop was running.
+    /// One reply can announce the same id twice, and the loop runs them in order,
+    /// so a crash during the first leaves both occurrences unanswered. The note
+    /// belongs to the first, which is the one that actually started.
     #[test]
-    fn the_note_goes_to_the_last_unanswered_occurrence_of_the_running_call() {
+    fn the_note_goes_to_the_first_unanswered_occurrence_of_the_running_call() {
         let events = vec![
             committed(1, started("turn_1")),
-            committed(2, reply("req_2", "msg_3", &["call_a", "call_b"])),
+            committed(2, reply("req_2", "msg_3", &["call_a", "call_a"])),
             committed(3, tool_started("call_a")),
-            committed(4, tool_finished("call_a")),
-            committed(5, reply("req_5", "msg_6", &["call_b"])),
-            committed(6, tool_started("call_b")),
         ];
         let repair = recovery_with(&events, Some(Leftover::Stopped)).repair;
 
@@ -507,13 +520,52 @@ mod tests {
                     call_id,
                     output_inline,
                     ..
-                } if call_id.as_str() == "call_b" => Some(output_inline.clone()),
+                } if call_id.as_str() == "call_a" => Some(output_inline.clone()),
                 _ => None,
             })
             .collect();
         assert_eq!(notes.len(), 2);
-        assert_eq!(notes[0], "", "the earlier occurrence is not what ran");
-        assert!(notes[1].contains("was stopped"), "{}", notes[1]);
+        assert!(notes[0].contains("was stopped"), "{}", notes[0]);
+        assert_eq!(notes[1], "", "the second occurrence never started");
+    }
+
+    /// The log says the command started, and nothing that outlived the process
+    /// says what became of it: no record was written, or the record could not be
+    /// reconciled. The result has to admit that rather than read as "nothing ran".
+    #[test]
+    fn a_started_call_with_no_verdict_says_its_outcome_is_unknown() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a", "call_b"])),
+            committed(3, tool_started("call_a")),
+        ];
+        let repair = recovery(&events).repair;
+
+        let (note, bytes, lines) = result_of(&repair, "call_a");
+        assert!(note.contains("outcome is unknown"), "{note}");
+        assert!(note.contains("check before running it again"), "{note}");
+        assert_eq!(bytes, note.len() as u64);
+        assert_eq!(lines, 1);
+
+        let (unstarted, bytes, lines) = result_of(&repair, "call_b");
+        assert_eq!(unstarted, "", "a call that never started claims nothing");
+        assert_eq!((bytes, lines), (0, 0));
+    }
+
+    /// A verdict still wins over the no-verdict note: the note is only for the
+    /// case where nobody could settle the call.
+    #[test]
+    fn a_verdict_is_preferred_to_the_no_verdict_note() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+        ];
+        let repair = recovery_with(&events, Some(Leftover::Ended)).repair;
+
+        let (note, _, _) = result_of(&repair, "call_a");
+        assert!(note.contains("may have finished"), "{note}");
+        assert!(!note.contains("outcome is"), "{note}");
     }
 
     #[test]

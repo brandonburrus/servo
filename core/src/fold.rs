@@ -91,7 +91,16 @@ pub fn tool_result_text(
     output: &str,
 ) -> String {
     if interrupted {
-        return "interrupted by user".to_owned();
+        // The interrupt line says why there is no exit code; whatever the command
+        // produced before it stopped still has to reach the model, which is how a
+        // recovery note explains what became of the call. An interrupt with no
+        // output renders as the line alone, the way a call that never ran does.
+        let mut text = "interrupted by user".to_owned();
+        if !output.is_empty() {
+            text.push('\n');
+            text.push_str(output);
+        }
+        return text;
     }
     // A command killed by a signal has no exit code of its own; the shell reports
     // it as `128 + signal`, and the header says which signal it was.
@@ -477,8 +486,13 @@ mod tests {
             "invalid arguments: bad"
         );
         assert_eq!(
-            tool_result_text(Some(1), None, false, true, 5, "ignored"),
+            tool_result_text(Some(1), None, false, true, 5, ""),
             "interrupted by user"
+        );
+        assert_eq!(
+            tool_result_text(Some(1), None, false, true, 5, "some of it"),
+            "interrupted by user\nsome of it",
+            "an interrupt keeps what the command produced before it stopped"
         );
         assert_eq!(
             tool_result_text(Some(137), Some(9), false, false, 12_345, ""),

@@ -786,3 +786,81 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
     );
     assert!(String::from_utf8(bytes).expect("utf-8").contains("stored"));
 }
+
+/// A resume where the log says the command started and nothing outlived the
+/// process to say what became of it: the note has to reach the transcript and the
+/// next request, or the resumed model runs the command a second time.
+#[tokio::test]
+async fn a_resume_says_what_became_of_a_started_command() {
+    let dir = tempdir();
+    let first = RecordingSink::new();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[(
+            "call_1",
+            "bash",
+            r#"{"command":"printf hi","description":"Print"}"#,
+        )])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider,
+        shell(&dir),
+        first.emitter(),
+    );
+    session
+        .send("go", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    drop(session);
+
+    // The log as a killed process left it: up to the `tool.started` it never
+    // answered. The shell has no guard directory, so no record outlived it either.
+    let mut events = first.committed();
+    let cut = events
+        .iter()
+        .position(|event| matches!(event.payload, EventPayload::ToolStarted { .. }))
+        .expect("the command started");
+    events.truncate(cut + 1);
+
+    let resumed_provider = ScriptedProvider::always(Script::Deltas(text_reply("carry on")));
+    let second = RecordingSink::new();
+    let mut resumed = Session::resume(
+        settings(&dir),
+        prompt(&dir),
+        resumed_provider.clone(),
+        shell(&dir),
+        second.emitter(),
+        &StoredLog {
+            events,
+            dropped_bytes: 0,
+        },
+        Vec::new(),
+    );
+
+    let note = resumed
+        .messages()
+        .iter()
+        .find_map(|message| match message {
+            Message::Tool { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .expect("the interrupted call has a result");
+    assert!(note.starts_with("interrupted by user"), "{note}");
+    assert!(note.contains("outcome is unknown"), "{note}");
+
+    resumed
+        .send("carry on", &CancellationToken::new())
+        .await
+        .expect("a turn after resuming");
+    let sent = &resumed_provider.requests()[0].messages;
+    let tool_text = sent
+        .iter()
+        .find_map(|message| match message {
+            Message::Tool { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+        .expect("the note is in the request, not just the log");
+    assert!(tool_text.contains("outcome is unknown"), "{tool_text}");
+}

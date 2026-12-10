@@ -381,13 +381,6 @@ impl Shell {
                 Ended::Stopped(stop) => (self.stop(child.as_mut()).await?, Some(stop)),
             };
         drain(output.as_mut(), &mut raw).await;
-        // The call is over, so the record has nothing left to describe. It is
-        // deleted here rather than in the error paths above as well: a record left
-        // behind by a failed call names a group that has already been stopped or
-        // waited on, and the next resume reads it as such.
-        if let Some(path) = guard {
-            tokio::fs::remove_file(path).await.ok();
-        }
         let duration = started.elapsed();
 
         let view = view(
@@ -406,7 +399,7 @@ impl Shell {
         } else {
             (None, None)
         };
-        Ok(Outcome {
+        let outcome = Outcome {
             status,
             stopped,
             duration,
@@ -418,7 +411,18 @@ impl Shell {
             output_bytes: view.bytes,
             output_lines: view.lines,
             binary: view.binary,
-        })
+        };
+        // The record is the last thing the call lets go of: everything else it
+        // does has finished, so a killed servo that finds the record still here
+        // has the whole call to reconcile and not a half-written one. A record
+        // left behind by a call that returned an error above names a group that
+        // was already stopped or waited on, and the next resume reads it as such.
+        // A `kill -9` between the save and this delete is the one window left,
+        // and recovery's no-verdict note is what covers it.
+        if let Some(path) = guard {
+            tokio::fs::remove_file(path).await.ok();
+        }
+        Ok(outcome)
     }
 
     /// Save the whole output as `outputs/<call_id>.txt` so the model can read
@@ -987,6 +991,33 @@ mod tests {
             "a record is deleted when the call ends"
         );
         assert!(shell.reconcile().reaped.is_empty(), "nothing to reconcile");
+    }
+
+    #[tokio::test]
+    async fn a_call_that_saves_its_output_still_leaves_no_record() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let outputs = scratch("guarded-spill");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 2;
+
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let outcome = shell
+            .run(call("printf 'a\\nb\\nc\\n'", 30), &CancellationToken::new())
+            .await
+            .expect("the command runs");
+
+        assert!(outcome.output_path.is_some(), "the output was spilled");
+        assert_eq!(
+            std::fs::read_dir(records.path())
+                .expect("the record directory")
+                .count(),
+            0,
+            "the record is deleted after the output is saved"
+        );
+        std::fs::remove_dir_all(&outputs).ok();
     }
 
     #[tokio::test]

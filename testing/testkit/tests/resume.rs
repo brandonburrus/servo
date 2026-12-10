@@ -8,7 +8,7 @@ use servo_core::{
     DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
     Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_protocol::{Event, EventPayload, Message, PromptEnv, TurnReason};
+use servo_protocol::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
 use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
 
@@ -121,18 +121,26 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     );
 
     // The transcript the dead turn had already produced is back, with the call it
-    // never answered closed as an interrupt.
+    // never answered closed as an interrupt. The call had started and no verdict
+    // answered for it, so it also says its outcome is unknown: silence would read
+    // as "it never ran" and invite the same command a second time.
     let messages = resumed.messages();
     assert_eq!(messages.len(), 3, "{messages:?}");
     assert_eq!(messages[0], Message::user("say hello"));
     assert!(matches!(&messages[1], Message::Assistant { tool_calls, .. } if tool_calls.len() == 1));
-    assert_eq!(
-        messages[2],
-        Message::Tool {
-            tool_call_id: "call_1".into(),
-            content: "interrupted by user".to_owned(),
-        }
-    );
+    let Message::Tool {
+        tool_call_id,
+        content,
+    } = &messages[2]
+    else {
+        panic!(
+            "the unanswered call is closed with a result: {:?}",
+            messages[2]
+        );
+    };
+    assert_eq!(tool_call_id, &CallId::from("call_1"));
+    assert!(content.starts_with("interrupted by user"), "{content}");
+    assert!(content.contains("outcome is unknown"), "{content}");
 
     // The repair went into the log, numbered after it, and the resume is recorded.
     let written = second.committed();
