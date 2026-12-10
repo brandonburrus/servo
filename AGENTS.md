@@ -36,7 +36,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `cli/` | `servo-cli` | The `servo` binary |
 | `plugins/tui/` | `servo-tui` | Terminal frontend |
 | `plugins/jobs/` | `servo-plugin-jobs` | Background job commands |
-| `plugins/hello/` | `servo-plugin-hello` | Reference plugin / template (MIT) |
+| `testing/fixture-plugin/` | `servo-fixture-plugin` | Test-only plugin behind `servo-cli`'s `fixtures` feature |
 | `testing/testkit/` | `servo-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-e2e` | Real-binary end-to-end tests |
 | `evals/benchmark/` | `servo-bench` (Python) | Harbor benchmark adapter |

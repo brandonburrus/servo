@@ -973,7 +973,7 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use futures::future::BoxFuture;
+    use async_trait::async_trait;
     use futures::stream::BoxStream;
     use servo_plugin_api::{Provider, Reaped};
     use servo_protocol::{ModelDelta, ModelRequest, PromptEnv, WireRequest};
@@ -990,6 +990,7 @@ mod tests {
     /// The pairing test never asks a model anything.
     struct UnusedProvider;
 
+    #[async_trait]
     impl Provider for UnusedProvider {
         fn id(&self) -> &str {
             "test"
@@ -1003,12 +1004,12 @@ mod tests {
             0
         }
 
-        fn send(
+        async fn send(
             &self,
             _wire: WireRequest,
             _cancel: CancellationToken,
-        ) -> BoxFuture<'_, super::Result<BoxStream<'static, super::Result<ModelDelta>>>> {
-            Box::pin(async { Err(super::Error::Other("the test never sends".to_owned())) })
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            Err(super::Error::Other("the test never sends".to_owned()))
         }
     }
 

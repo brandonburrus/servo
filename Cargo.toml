@@ -3,12 +3,12 @@ resolver = "3"
 members = [
   "cli",
   "core",
-  "plugins/hello",
   "plugins/jobs",
   "plugins/tui",
   "sdk/plugin-api",
   "sdk/protocol",
   "testing/e2e",
+  "testing/fixture-plugin",
   "testing/testkit",
 ]
 
@@ -25,6 +25,7 @@ servo-core = { path = "core" }
 servo-plugin-api = { path = "sdk/plugin-api" }
 servo-protocol = { path = "sdk/protocol" }
 servo-testkit = { path = "testing/testkit" }
+servo-fixture-plugin = { path = "testing/fixture-plugin" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/tech-spec.md).
@@ -32,6 +33,10 @@ servo-testkit = { path = "testing/testkit" }
 # which is what makes `encode` byte-deterministic.
 # The end-to-end suite's mock model server. The spec names it, and only
 # `servo-e2e` dev-depends on it: nothing the binary builds pulls it in.
+# Plugin traits are `async fn`. A hand-rolled `BoxFuture` in every trait forced
+# every implementation to pin a future itself, and the dispatcher and hooks add
+# enough async methods that the boxing belongs in one macro.
+async-trait = "0.1"
 axum = "0.8"
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
