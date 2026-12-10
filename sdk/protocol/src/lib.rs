@@ -20,8 +20,8 @@ mod session;
 mod tool;
 
 pub use event::{
-    BlobRef, CallId, ErrorKind, Event, EventPayload, MsgId, PluginRef, ReqId, SessionId, Sha256Hex,
-    StoppedBy, ToolCallDelta, TurnId, TurnReason,
+    BlobRef, CallId, ErrorKind, Event, EventPayload, MsgId, PluginRef, ReapOutcome, ReqId,
+    SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId, TurnReason,
 };
 pub use message::{
     ContentPart, FinishReason, Message, ModelDelta, ModelRequest, ToolCall, Usage, WireRequest,

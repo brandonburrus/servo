@@ -89,6 +89,17 @@ pub enum TurnReason {
     Stopped,
 }
 
+/// What opening a session did with a process group a dead process left behind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReapOutcome {
+    /// The group was proven to be the one the record named, and was killed.
+    Stopped,
+    /// A process was running under the recorded number but could not be proven
+    /// to be that group, so nothing was signalled.
+    Unverified,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoppedBy {
     pub plugin: String,
@@ -314,6 +325,19 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stopped_by: Option<StoppedBy>,
     },
+    /// A process group a dead process left behind, and what this run did with
+    /// it. The transcript's own account of that turn is a deliberate silence -
+    /// the result says the turn was interrupted and claims nothing about the
+    /// shell - so this is where the fact is kept.
+    #[serde(rename = "command.reaped")]
+    CommandReaped {
+        /// The process group the record named.
+        pid: u32,
+        outcome: ReapOutcome,
+        /// Why nothing was signalled. Present exactly when `unverified`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+    },
     #[serde(rename = "warning")]
     Warning { code: String, message: String },
 }
@@ -401,6 +425,43 @@ mod tests {
         assert!(json.get("status").is_none());
         assert_eq!(json["type"], "model.retry");
         assert_eq!(json["error_kind"], "connect");
+    }
+
+    /// The two outcomes are not the same shape: a stopped group has nothing to
+    /// explain, and an unverified one does.
+    #[test]
+    fn a_reaped_command_round_trips() {
+        let stopped = EventPayload::CommandReaped {
+            pid: 4711,
+            outcome: ReapOutcome::Stopped,
+            reason: None,
+        };
+        let json = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "command.reaped", "pid": 4711, "outcome": "stopped"})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            stopped
+        );
+
+        let unverified = EventPayload::CommandReaped {
+            pid: 4711,
+            outcome: ReapOutcome::Unverified,
+            reason: Some("the group started 3600s away from the record".to_owned()),
+        };
+        let json = serde_json::to_value(&unverified).unwrap();
+        assert_eq!(json["type"], "command.reaped");
+        assert_eq!(json["outcome"], "unverified");
+        assert!(
+            json["reason"].as_str().unwrap().contains("3600s"),
+            "the reason is part of the record"
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            unverified
+        );
     }
 
     /// A resume before anything was recovered, and without a model override, is

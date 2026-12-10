@@ -9,7 +9,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use servo_core::EventSink;
-use servo_protocol::{Event, EventPayload, TurnReason};
+use servo_protocol::{Event, EventPayload, ReapOutcome, TurnReason};
 
 use crate::hint;
 
@@ -58,9 +58,12 @@ impl EventSink for StreamSink {
                     let mut stdout = std::io::stdout().lock();
                     let _ = writeln!(stdout, "{line}");
                 }
-                // The log goes to stdout; a failure still deserves to be said
-                // once, in words, on stderr.
-                if let EventPayload::ModelError { .. } = &event.payload {
+                // The log goes to stdout; a failure, and a command a dead
+                // process left in the workspace, still deserve a line in words.
+                if matches!(
+                    &event.payload,
+                    EventPayload::ModelError { .. } | EventPayload::CommandReaped { .. }
+                ) {
                     self.human(&event, false);
                 }
             }
@@ -136,6 +139,15 @@ impl StreamSink {
             EventPayload::Warning { message, .. } => {
                 let _ = writeln!(stderr, "warning: {message}");
             }
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            } => {
+                if let Some(line) = reaped(*pid, *outcome, reason.as_deref()) {
+                    let _ = writeln!(stderr, "warning: {line}");
+                }
+            }
             EventPayload::TurnFinished { reason, .. } => {
                 if !quiet && *reason == TurnReason::Interrupted {
                     let _ = writeln!(stderr, "interrupted");
@@ -143,6 +155,21 @@ impl StreamSink {
             }
             _ => {}
         }
+    }
+}
+
+/// What to say about a command a killed servo left running: the workspace may
+/// have changed under the resumed turn, and nothing else in the log says so.
+fn reaped(pid: u32, outcome: ReapOutcome, reason: Option<&str>) -> Option<String> {
+    match outcome {
+        ReapOutcome::Stopped => Some(format!(
+            "a command from the interrupted turn was still running (pid {pid}) and was stopped"
+        )),
+        ReapOutcome::Unverified => Some(format!(
+            "a process is running as pid {pid} that may be the interrupted turn's command, \
+             so it was left alone: {}",
+            reason.unwrap_or("no reason given")
+        )),
     }
 }
 

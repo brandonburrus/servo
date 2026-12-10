@@ -440,8 +440,11 @@ How later features map onto the API (validation of "zero loop changes"):
    - append `tool.finished{interrupted}` for each started-but-unfinished call
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
+
+   Step 2 answers the one question this repair cannot: what became of the command. When it stopped a group, left one alone, or found one already gone, the result of the call the log says was running — the last `tool.started` with no `tool.finished` after it — says so in its `output_inline` instead of claiming nothing happened. A call that never started keeps an empty result ([ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md)).
 6. Rebuild the system prompt (A5), write it as a blob, and append `session.resumed{recovered_events, dropped_bytes, system_prompt_sha256, system_prompt_blob}`, plus `model` and `provider` when this run serves the session with a different model than the log recorded (`run --resume -m …`). Without the flags, a resume keeps the model the last run used.
-7. Rebuild `bin/` and the socket.
+7. Append `command.reaped{pid, outcome, reason?}` for each group step 2 stopped or left alone. Nothing is appended for a group that had already ended, and nothing is appended when there was no record. The frontend renders the line the person sees from these events, so the log and stderr cannot disagree.
+8. Rebuild `bin/` and the socket.
 
 The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. A prompt that cannot be stored fails the run before the first event is committed: a record must never reference a blob that was not written. Prompt and model are read back from the log, not from configuration: a resumed session is the session that was stored, and only an explicit `-m` moves it.
 

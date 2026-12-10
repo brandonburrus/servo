@@ -7,7 +7,8 @@
 //! purpose rather than guessed.
 
 use servo_protocol::{
-    CallId, Event, EventPayload, Message, MsgId, SessionId, Sha256Hex, TurnId, TurnReason,
+    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, SessionId, Sha256Hex, TurnId,
+    TurnReason,
 };
 
 use crate::shell::result_header;
@@ -32,6 +33,15 @@ pub struct TurnRecord {
     pub reason: Option<TurnReason>,
 }
 
+/// One process group a previous run left behind, as the log recorded it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReapedRecord {
+    pub pid: u32,
+    pub outcome: ReapOutcome,
+    /// Why nothing was signalled, when nothing was.
+    pub reason: Option<String>,
+}
+
 /// Everything the log says, in the shape a frontend or the next request needs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionSnapshot {
@@ -49,6 +59,9 @@ pub struct SessionSnapshot {
     pub model_errors: Vec<String>,
     /// One per `model.retry`, as `<kind> after attempt <n>`.
     pub retries: Vec<String>,
+    /// Commands a dead process left running, and what opening the session did
+    /// with them. The turn's own result says only that it was interrupted.
+    pub reaped: Vec<ReapedRecord>,
 }
 
 impl SessionSnapshot {
@@ -224,6 +237,15 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     turn.reason = Some(reason);
                 }
             }
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            } => snapshot.reaped.push(ReapedRecord {
+                pid,
+                outcome,
+                reason,
+            }),
             EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
             EventPayload::ModelError {
                 error_kind: kind,
@@ -503,6 +525,47 @@ mod tests {
         assert_eq!(snapshot.retries, vec!["http_status after attempt 1"]);
         assert_eq!(snapshot.model_errors, vec!["stream: the reply broke"]);
         assert_eq!(snapshot.warnings, vec!["reply hit the token limit"]);
+    }
+
+    /// A resume commits what it did with the previous process's command, so a
+    /// later reader sees why the turn's own result says nothing about the shell.
+    #[test]
+    fn commands_reaped_at_a_resume_are_collected_in_order() {
+        let events = vec![
+            committed(
+                1,
+                EventPayload::CommandReaped {
+                    pid: 4711,
+                    outcome: ReapOutcome::Stopped,
+                    reason: None,
+                },
+            ),
+            committed(
+                2,
+                EventPayload::CommandReaped {
+                    pid: 4712,
+                    outcome: ReapOutcome::Unverified,
+                    reason: Some("the group started 3600s away from the record".to_owned()),
+                },
+            ),
+        ];
+
+        let snapshot = fold(events);
+        assert_eq!(
+            snapshot.reaped,
+            vec![
+                ReapedRecord {
+                    pid: 4711,
+                    outcome: ReapOutcome::Stopped,
+                    reason: None,
+                },
+                ReapedRecord {
+                    pid: 4712,
+                    outcome: ReapOutcome::Unverified,
+                    reason: Some("the group started 3600s away from the record".to_owned()),
+                },
+            ]
+        );
     }
 
     #[test]

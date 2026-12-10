@@ -14,8 +14,8 @@ use std::time::Instant;
 use servo_plugin_api::{Error, Provider, Reaped, Result};
 use servo_protocol::{
     BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, Message, ModelDelta,
-    ModelRequest, MsgId, PluginRef, ReqId, SessionId, Sha256Hex, ToolCall, ToolCallDelta,
-    ToolDefinition, TurnId, TurnReason, Usage,
+    ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId, Sha256Hex, ToolCall,
+    ToolCallDelta, ToolDefinition, TurnId, TurnReason, Usage,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -71,9 +71,6 @@ pub struct Session {
     /// message carries its `tool_call_id` instead and is not among them.
     logged: Vec<MsgId>,
     next_id: AtomicU64,
-    /// What a resume found of the previous process's commands, and stopped. Empty
-    /// for a session that was started rather than resumed.
-    left_behind: Vec<Reaped>,
 }
 
 impl fmt::Debug for Session {
@@ -120,7 +117,6 @@ impl Session {
             transcript: Vec::new(),
             logged: Vec::new(),
             next_id: AtomicU64::new(1),
-            left_behind: Vec::new(),
         }
     }
 
@@ -147,7 +143,7 @@ impl Session {
         log: &crate::recover::StoredLog,
     ) -> Self {
         let left_behind = shell.reconcile();
-        let recovery = crate::recover::recovery(&log.events);
+        let recovery = crate::recover::recovery_with(&log.events, leftover_of(&left_behind));
         let dropped_bytes = log.dropped_bytes;
         emitter.adopt_seq(recovery.last_seq);
         for payload in recovery.repair.iter().cloned() {
@@ -178,6 +174,24 @@ impl Session {
             provider: provider_name,
         });
 
+        // A record can only belong to the call the log says was running, and the
+        // group it named is a fact the transcript would otherwise lose: the
+        // interrupted result claims nothing about the shell.
+        for reaped in &left_behind {
+            let (pid, outcome, reason) = match reaped {
+                Reaped::Stopped { pid } => (*pid, ReapOutcome::Stopped, None),
+                Reaped::Unverified { pid, reason } => {
+                    (*pid, ReapOutcome::Unverified, Some(reason.clone()))
+                }
+                Reaped::Gone => continue,
+            };
+            emitter.commit(EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            });
+        }
+
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
         // through a second clock read to stamp them.
         let repaired: Vec<servo_protocol::Event> = log
@@ -204,7 +218,6 @@ impl Session {
             transcript: Vec::new(),
             logged: Vec::new(),
             next_id: AtomicU64::new(recovery.last_counter + 1),
-            left_behind,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -236,16 +249,6 @@ impl Session {
     #[must_use]
     pub fn prompt(&self) -> &Prompt {
         &self.prompt
-    }
-
-    /// What a resume found of the previous process's commands, and stopped.
-    ///
-    /// A frontend tells the person: a command that kept running after the last
-    /// servo died may have changed the workspace, and the turn it belonged to is
-    /// recorded as interrupted.
-    #[must_use]
-    pub fn left_behind(&self) -> &[Reaped] {
-        &self.left_behind
     }
 
     /// Take one user message as far as it goes.
@@ -689,6 +692,25 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
+/// The one thing a set of reaped records says about the turn's command. A
+/// stopped group is the strongest answer, and a gone one the weakest.
+fn leftover_of(reaped: &[Reaped]) -> Option<crate::recover::Leftover> {
+    use crate::recover::Leftover;
+    let rank = |leftover: &Leftover| match leftover {
+        Leftover::Stopped => 2,
+        Leftover::LeftAlone => 1,
+        Leftover::Ended => 0,
+    };
+    reaped
+        .iter()
+        .map(|reaped| match reaped {
+            Reaped::Stopped { .. } => Leftover::Stopped,
+            Reaped::Unverified { .. } => Leftover::LeftAlone,
+            Reaped::Gone => Leftover::Ended,
+        })
+        .max_by_key(rank)
+}
+
 fn last_req(slot: &Mutex<Option<ReqId>>) -> ReqId {
     slot.lock()
         .expect("the request slot is only locked here")
@@ -842,5 +864,53 @@ impl Reply {
                 arguments_raw: call.arguments.clone(),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_plugin_api::Reaped;
+
+    use super::leftover_of;
+    use crate::recover::Leftover;
+
+    #[test]
+    fn a_record_the_executor_could_not_verify_still_says_something() {
+        let reaped = [Reaped::Unverified {
+            pid: 10,
+            reason: "the group started 3600s away from the record".to_owned(),
+        }];
+        assert_eq!(leftover_of(&reaped), Some(Leftover::LeftAlone));
+    }
+
+    /// Two records for one turn is not the shape the loop produces, but a
+    /// triggered sandbox could reconcile more than one: the strongest answer is
+    /// the one the result should carry.
+    #[test]
+    fn a_stopped_group_outranks_one_whose_fate_is_unknown() {
+        let reaped = [
+            Reaped::Unverified {
+                pid: 10,
+                reason: "the group started 3600s away from the record".to_owned(),
+            },
+            Reaped::Stopped { pid: 11 },
+        ];
+        assert_eq!(leftover_of(&reaped), Some(Leftover::Stopped));
+    }
+
+    #[test]
+    fn nothing_left_running_says_nothing_worth_saying() {
+        assert_eq!(leftover_of(&[]), None);
+        assert_eq!(leftover_of(&[Reaped::Gone]), Some(Leftover::Ended));
+        assert_eq!(
+            leftover_of(&[
+                Reaped::Gone,
+                Reaped::Unverified {
+                    pid: 10,
+                    reason: "the group started 3600s away from the record".to_owned(),
+                }
+            ]),
+            Some(Leftover::LeftAlone)
+        );
     }
 }

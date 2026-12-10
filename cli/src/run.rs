@@ -5,7 +5,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use servo_core::{Emitter, NewSession, OpenSession, Session, SessionSettings, Turn};
-use servo_plugin_api::Reaped;
 use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
@@ -135,15 +134,6 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
 
-    // A resumed session says what it found: a command that kept running after the
-    // last servo died may have changed the workspace, and the turn it belonged to
-    // is recorded as interrupted rather than finished.
-    for reaped in session.left_behind() {
-        if let Some(warning) = left_behind(reaped) {
-            eprintln!("warning: {warning}");
-        }
-    }
-
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
 
@@ -192,23 +182,6 @@ fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail> {
 fn torn_log_warning(dropped: u64) -> Option<String> {
     (dropped > 0)
         .then(|| format!("{dropped} bytes at the end of the log were incomplete and were dropped"))
-}
-
-/// What to say about a command a killed servo left running.
-///
-/// Nothing is said about one that had already finished: the record is only there
-/// because the process that wrote it did not get to delete it.
-fn left_behind(reaped: &Reaped) -> Option<String> {
-    match reaped {
-        Reaped::Gone => None,
-        Reaped::Stopped { pid } => Some(format!(
-            "a command from the interrupted turn was still running (pid {pid}) and was stopped"
-        )),
-        Reaped::Unverified { pid, reason } => Some(format!(
-            "a process is running as pid {pid} that may be the interrupted turn's command, \
-             so it was left alone: {reason}"
-        )),
-    }
 }
 
 /// The task text, from the arguments or from stdin.

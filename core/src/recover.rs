@@ -35,6 +35,42 @@ impl StoredLog {
     }
 }
 
+/// What opening the session found of the command the dead process was running.
+///
+/// This is the one thing about that turn the log cannot answer, and the one thing
+/// a resumed model needs before it decides to run the command again: the result
+/// it reads says only that the turn was interrupted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leftover {
+    /// It was still running, and was stopped at the resume.
+    Stopped,
+    /// A process that may have been it was left running, because the record
+    /// could not be proven to name it.
+    LeftAlone,
+    /// Its group was already gone: it ended while nothing was watching.
+    Ended,
+}
+
+impl Leftover {
+    fn note(self) -> &'static str {
+        match self {
+            Self::Stopped => {
+                "servo was killed while this command ran. It was still running at the \
+                 resume and was stopped, so whatever it did up to that point happened."
+            }
+            Self::LeftAlone => {
+                "servo was killed while this command ran. A process that may have been \
+                 it was still running at the resume and was left alone, so what it did \
+                 is unknown."
+            }
+            Self::Ended => {
+                "servo was killed while this command ran. Its process was gone at the \
+                 resume, so it may have finished."
+            }
+        }
+    }
+}
+
 /// What the log needs appended to be resumable.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recovery {
@@ -64,6 +100,14 @@ impl Recovery {
 /// conversation has moved past it.
 #[must_use]
 pub fn recovery(events: &[Event]) -> Recovery {
+    recovery_with(events, None)
+}
+
+/// The same repair, with what opening the session found of the command the dead
+/// process was running. The log alone cannot say, so a caller that has asked the
+/// executor passes the answer in, and the one call it can belong to says so.
+#[must_use]
+pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     let last_seq = events
         .iter()
         .filter_map(|event| event.seq)
@@ -123,16 +167,40 @@ pub fn recovery(events: &[Event]) -> Recovery {
 
     // In the order the model asked for them, which is the order the live loop
     // would have answered them in.
+    let mut unanswered: Vec<CallId> = Vec::new();
     for call in calls(&in_flight) {
         if let Some(index) = answered.iter().position(|answered| **answered == call) {
             answered.remove(index);
             continue;
         }
+        unanswered.push(call);
+    }
+
+    // The call the dead process was running, if it was running one: the last
+    // thing the log says about the shell. Only that call can a record belong to,
+    // because the loop starts one command at a time.
+    let running = in_flight
+        .iter()
+        .rev()
+        .find_map(|event| match &event.payload {
+            EventPayload::ToolStarted { call_id, .. } => Some(Some(call_id.clone())),
+            EventPayload::ToolFinished { .. } => Some(None),
+            _ => None,
+        })
+        .flatten();
+    let note = leftover.map(Leftover::note);
+    let noted = note
+        .and(running.as_ref())
+        .and_then(|running| unanswered.iter().rposition(|call| call == running));
+
+    for (index, call) in unanswered.into_iter().enumerate() {
         // Whether the command had started does not change the answer. It may have
         // produced output the dead process was holding, and a call that never
         // started produced none; either way the result is the same synthesized
-        // interrupt the live path writes, which is what keeps the conversation
-        // valid without claiming what happened in the shell.
+        // interrupt the live path writes. The one exception is the call a record
+        // says was still running: that much is known, and leaving it out is what
+        // invites the resumed model to run the command a second time.
+        let note = if Some(index) == noted { note } else { None };
         recovery.repair.push(EventPayload::ToolFinished {
             call_id: call.clone(),
             exit_code: None,
@@ -142,10 +210,10 @@ pub fn recovery(events: &[Event]) -> Recovery {
             shell_reset: false,
             cwd: None,
             duration_ms: 0,
-            output_inline: String::new(),
+            output_bytes: note.map_or(0, |note| note.len() as u64),
+            output_lines: u64::from(note.is_some()),
+            output_inline: note.unwrap_or_default().to_owned(),
             output_path: None,
-            output_bytes: 0,
-            output_lines: 0,
             binary: false,
         });
     }
@@ -348,6 +416,104 @@ mod tests {
                 assert!(interrupted);
             }
         }
+    }
+
+    fn result_of(repair: &[EventPayload], call_id: &str) -> (String, u64, u64) {
+        repair
+            .iter()
+            .find_map(|payload| match payload {
+                EventPayload::ToolFinished {
+                    call_id: id,
+                    output_inline,
+                    output_bytes,
+                    output_lines,
+                    ..
+                } if id.as_str() == call_id => {
+                    Some((output_inline.clone(), *output_bytes, *output_lines))
+                }
+                _ => None,
+            })
+            .expect("the call has a result")
+    }
+
+    /// The log says the command started and never finished, and the executor
+    /// says it was still running: the result the resumed model reads has to say
+    /// so, or it will run the command a second time.
+    #[test]
+    fn the_command_that_was_still_running_says_it_was_stopped() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+        ];
+        let repair = recovery_with(&events, Some(Leftover::Stopped)).repair;
+
+        let (note, bytes, lines) = result_of(&repair, "call_a");
+        assert!(note.contains("was stopped"), "{note}");
+        assert_eq!(bytes, note.len() as u64);
+        assert_eq!(lines, 1);
+    }
+
+    /// A call the turn never started produced nothing, so there is nothing to
+    /// report even when a record was found.
+    #[test]
+    fn a_call_that_never_started_is_not_given_the_note() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+        ];
+        let repair = recovery_with(&events, Some(Leftover::Ended)).repair;
+
+        let (note, bytes, lines) = result_of(&repair, "call_a");
+        assert_eq!(note, "");
+        assert_eq!((bytes, lines), (0, 0));
+    }
+
+    /// A record can outlive its own call: the command finished and the process
+    /// was killed before the record was deleted. Nothing was running, so the
+    /// result claims nothing.
+    #[test]
+    fn a_result_the_log_already_answered_is_not_given_the_note() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a", "call_b"])),
+            committed(3, tool_started("call_a")),
+            committed(4, tool_finished("call_a")),
+        ];
+        let repair = recovery_with(&events, Some(Leftover::Ended)).repair;
+
+        let (note, _, _) = result_of(&repair, "call_b");
+        assert_eq!(note, "", "the log does not say call_b started");
+    }
+
+    /// Two calls can share an id within a turn; the note belongs to the last
+    /// unanswered one, which is the occurrence the loop was running.
+    #[test]
+    fn the_note_goes_to_the_last_unanswered_occurrence_of_the_running_call() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a", "call_b"])),
+            committed(3, tool_started("call_a")),
+            committed(4, tool_finished("call_a")),
+            committed(5, reply("req_5", "msg_6", &["call_b"])),
+            committed(6, tool_started("call_b")),
+        ];
+        let repair = recovery_with(&events, Some(Leftover::Stopped)).repair;
+
+        let notes: Vec<String> = repair
+            .iter()
+            .filter_map(|payload| match payload {
+                EventPayload::ToolFinished {
+                    call_id,
+                    output_inline,
+                    ..
+                } if call_id.as_str() == "call_b" => Some(output_inline.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0], "", "the earlier occurrence is not what ran");
+        assert!(notes[1].contains("was stopped"), "{}", notes[1]);
     }
 
     #[test]

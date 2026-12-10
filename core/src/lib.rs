@@ -32,7 +32,7 @@ pub use config::{
 };
 pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
 pub use exec::LocalExecutor;
-pub use fold::{SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
+pub use fold::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use id::new_session_id;
 pub use prompt::{
@@ -40,7 +40,7 @@ pub use prompt::{
     estimate_tokens, render,
 };
 pub use provider::ChatCompletions;
-pub use recover::{Recovery, StoredLog, recovery};
+pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use session::{SCHEMA_VERSION, Session, SessionSettings, Turn};
 pub use shell::{

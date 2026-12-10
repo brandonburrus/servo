@@ -27,7 +27,7 @@ The call deletes its own record when it ends. On resume, before the log is scann
   for the rest of the session's life;
 - otherwise `SIGKILL`s the group and returns `Stopped`.
 
-A record written by a different executor id — a resume under another `sandbox.mode` — is deleted unread, and an unparsable record is deleted too: neither can name a group this executor is responsible for. The session turns each outcome into one line on stderr, not an event: the model never needs this fact, and a committed event would mean a schema change for something no reader folds.
+A record written by a different executor id — a resume under another `sandbox.mode` — is deleted unread, and an unparsable record is deleted too: neither can name a group this executor is responsible for. The session turns each outcome into one line on stderr, and the log records it as `command.reaped` ([ADR-0009](0009-record-a-reaped-command-in-the-log.md), which supersedes the "stderr, not an event" reading of this decision).
 
 ## Alternatives Considered
 
@@ -72,4 +72,4 @@ A record written by a different executor id — a resume under another `sandbox.
 
 ## Related
 
-[Tech spec: Executors and sandboxing](../tech-spec.md#executors-and-sandboxing) · [Tech spec: Resume and recovery](../tech-spec.md#resume-and-recovery) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)
+[Tech spec: Executors and sandboxing](../tech-spec.md#executors-and-sandboxing) · [Tech spec: Resume and recovery](../tech-spec.md#resume-and-recovery) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)

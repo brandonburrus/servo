@@ -30,6 +30,10 @@ expect:
     - exit: 0
       stdout_contains:
         - session.resumed
+        - command.reaped
+        # The result of the call that was running says what became of it, so the
+        # model does not run it a second time.
+        - It was still running at the resume and was stopped
         - picked up where it left off
       # The sleep the killed process left behind is stopped before the turn
       # resumes, so it cannot run beside the commands the turn is about to issue.
@@ -40,5 +44,6 @@ expect:
     - type: session.created
     - type: tool.started
     - type: session.resumed
+    - type: command.reaped
     - type: turn.finished
       reason: completed
