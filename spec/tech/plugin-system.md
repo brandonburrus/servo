@@ -74,6 +74,8 @@ impl Registry {
 }
 ```
 
+**Built now:** `command`, `hook`, and `prompt`, plus `with_priority`, `plugin_id`, and `into_contributions`. The rest are the contract for the contribution kind they install, and no plugin may call one until its slice lands: `external_command` (hosting a command that is a separate executable), `slash_command` (with the frontend work), `provider`, `executor`, `context_policy` (with context management, M1), and `frontend`.
+
 Each contribution is tagged with the registering plugin's id and with its `Manifest::priority`; `Registry::with_priority` is what the host sets the latter with, so a plugin never states its own. The prompt budget breakdown uses the id tag, and ordering uses both; `servo plugin ls` reads the same tags, so a contribution is listed under the plugin that registered it. That listing reads the installed list the registry was built from, not the registry, which is why a plugin the settings disabled is named there with nothing under it.
 
 ## Commands
