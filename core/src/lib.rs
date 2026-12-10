@@ -48,6 +48,6 @@ pub use shell::{
     command_env, result_header,
 };
 pub use store::{
-    BLOBS_DIR, EVENTS_FILE, LOCK_FILE, META_FILE, NewSession, OUTPUTS_DIR, OpenSession,
+    BLOBS_DIR, EVENTS_FILE, LOCK_FILE, META_FILE, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR,
     SessionStore, StoreError,
 };

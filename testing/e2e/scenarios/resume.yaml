@@ -31,6 +31,11 @@ expect:
       stdout_contains:
         - session.resumed
         - picked up where it left off
+      # The sleep the killed process left behind is stopped before the turn
+      # resumes, so it cannot run beside the commands the turn is about to issue.
+      stderr_contains:
+        - still running (pid
+        - and was stopped
   events:
     - type: session.created
     - type: tool.started

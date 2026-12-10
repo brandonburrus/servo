@@ -121,9 +121,8 @@ impl Prepared {
             ));
         }
         let mut settings = ShellSettings::from_config(&self.config, workspace);
-        if let Some(session) = session {
-            settings.outputs_dir = Some(session.outputs_dir());
-        }
+        settings.outputs_dir = session.map(servo_core::OpenSession::outputs_dir);
+        settings.guard_dir = session.map(servo_core::OpenSession::run_dir);
         Ok(Shell::new(
             std::sync::Arc::new(LocalExecutor::new()),
             settings,

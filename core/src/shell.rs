@@ -14,9 +14,10 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Signal, SpawnSpec, Stdin};
+use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
 use servo_protocol::resolve_dir;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
@@ -56,6 +57,12 @@ pub struct ShellSettings {
     /// `None` means nothing is saved, so a result can only name what it left
     /// out. A session sets this to its own `outputs/` directory.
     pub outputs_dir: Option<PathBuf>,
+    /// Where a running command's process group is recorded, so a servo killed
+    /// mid-command can be reconciled on the next resume.
+    ///
+    /// `None` means nothing is recorded, and a command that outlives this process
+    /// is never accounted for. A session sets this to its own `run/` directory.
+    pub guard_dir: Option<PathBuf>,
     /// Variables removed from every command's environment.
     pub strip: Vec<String>,
     /// Variables added on top of the caller's environment.
@@ -76,6 +83,7 @@ impl ShellSettings {
             inline_output_bytes: bash.inline_output_bytes,
             inline_output_lines: bash.inline_output_lines,
             outputs_dir: None,
+            guard_dir: None,
             strip: bash.env_strip,
             extra_env: Vec::new(),
             grace: DEFAULT_GRACE,
@@ -241,6 +249,8 @@ pub struct Shell {
     executor: Arc<dyn Executor>,
     settings: ShellSettings,
     env: Vec<(String, String)>,
+    /// How many calls this shell has started, so two of them never share a record.
+    calls: AtomicU64,
 }
 
 impl fmt::Debug for Shell {
@@ -272,6 +282,7 @@ impl Shell {
             executor,
             settings,
             env,
+            calls: AtomicU64::new(0),
         }
     }
 
@@ -322,6 +333,11 @@ impl Shell {
                 stdin: Stdin::Null,
             })
             .map_err(ShellError::Executor)?;
+        // Before anything can go wrong: if this servo is killed from here on, the
+        // group is on disk for the next one to find. A record that cannot be
+        // written is not worth failing the call over, so the command runs unguarded
+        // and the worst case is the one this record exists to fix.
+        let guard = self.record(&*child);
         let mut output = child.output();
         let started = Instant::now();
 
@@ -332,6 +348,13 @@ impl Shell {
                 Ended::Stopped(stop) => (self.stop(child.as_mut()).await?, Some(stop)),
             };
         drain(output.as_mut(), &mut raw).await;
+        // The call is over, so the record has nothing left to describe. It is
+        // deleted here rather than in the error paths above as well: a record left
+        // behind by a failed call names a group that has already been stopped or
+        // waited on, and the next resume reads it as such.
+        if let Some(path) = guard {
+            tokio::fs::remove_file(path).await.ok();
+        }
         let duration = started.elapsed();
 
         let view = view(
@@ -400,6 +423,54 @@ impl Shell {
         };
         tokio::fs::create_dir_all(dir).await?;
         create_new_file(dir, &name, raw).await.map(Some)
+    }
+
+    /// Record how to reach a command's group after this process is gone.
+    ///
+    /// The name is unique per call: the pid of the servo that started it and a
+    /// counter, so nothing has to sanitize a model-supplied id to name it, and two
+    /// calls can never share a record. `None` means no guard directory is
+    /// configured, or the record could not be written.
+    fn record(&self, child: &dyn ExecChild) -> Option<PathBuf> {
+        let dir = self.settings.guard_dir.as_ref()?;
+        let ordinal = self.calls.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{}-{ordinal}.guard", std::process::id()));
+        child.guard(&path).ok()?;
+        Some(path)
+    }
+
+    /// Stop whatever a previous servo process left running in this session.
+    ///
+    /// A command keeps its own process group and that group outlives the servo that
+    /// started it, so a resumed session can find the previous run's command still
+    /// writing to the workspace. Every record a call left behind is handed back to
+    /// the executor, which is the only part of the harness that can tell its own
+    /// group from a process that inherited the number.
+    ///
+    /// Called once, before a resumed session runs anything. A live session has no
+    /// records to reconcile: its calls delete theirs when they finish.
+    pub fn reconcile(&self) -> Vec<Reaped> {
+        let Some(dir) = self.settings.guard_dir.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(std::ffi::OsStr::to_str) != Some("guard") {
+                continue;
+            }
+            match self.executor.reap(&path) {
+                Ok(reaped) => found.push(reaped),
+                // A record that cannot be read is not worth failing a resume over;
+                // the command it named is at worst still running, exactly as it was
+                // before this attempt.
+                Err(_) => continue,
+            }
+        }
+        found
     }
 
     /// Stop a command that outlived its budget or its turn, and reap it.
@@ -824,6 +895,44 @@ mod tests {
         assert_eq!(env.get("PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("GIT_PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("SERVO_SESSION_ID").map(String::as_str), Some("abc"));
+    }
+
+    #[tokio::test]
+    async fn a_finished_call_leaves_no_record_of_its_process_group() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            settings.clone(),
+            std::env::vars(),
+        );
+        shell
+            .run(call("exit 0", 30), &CancellationToken::new())
+            .await
+            .expect("the command runs");
+        assert_eq!(
+            std::fs::read_dir(records.path())
+                .expect("the record directory")
+                .count(),
+            0,
+            "a record is deleted when the call ends"
+        );
+        assert!(shell.reconcile().is_empty(), "nothing to reconcile");
+    }
+
+    #[tokio::test]
+    async fn reconciling_without_records_reports_nothing() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(root.join("definitely/not/here"));
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            settings.clone(),
+            std::env::vars(),
+        );
+        assert!(shell.reconcile().is_empty());
     }
 
     #[tokio::test]

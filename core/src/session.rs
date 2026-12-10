@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use servo_plugin_api::{Error, Provider, Result};
+use servo_plugin_api::{Error, Provider, Reaped, Result};
 use servo_protocol::{
     BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, Message, ModelDelta,
     ModelRequest, MsgId, PluginRef, ReqId, SessionId, Sha256Hex, ToolCall, ToolCallDelta,
@@ -71,6 +71,9 @@ pub struct Session {
     /// message carries its `tool_call_id` instead and is not among them.
     logged: Vec<MsgId>,
     next_id: AtomicU64,
+    /// What a resume found of the previous process's commands, and stopped. Empty
+    /// for a session that was started rather than resumed.
+    left_behind: Vec<Reaped>,
 }
 
 impl fmt::Debug for Session {
@@ -117,6 +120,7 @@ impl Session {
             transcript: Vec::new(),
             logged: Vec::new(),
             next_id: AtomicU64::new(1),
+            left_behind: Vec::new(),
         }
     }
 
@@ -130,6 +134,10 @@ impl Session {
     ///
     /// The log is the one the store found on disk, together with what a torn tail
     /// cost, which is recorded so a reader can say a line was lost.
+    ///
+    /// A command the dead process left running is stopped first. The commands this
+    /// session is about to run would otherwise race the previous one for the same
+    /// files, and the log says the previous one is over.
     pub fn resume(
         settings: SessionSettings,
         prompt: Prompt,
@@ -138,6 +146,7 @@ impl Session {
         emitter: Emitter,
         log: &crate::recover::StoredLog,
     ) -> Self {
+        let left_behind = shell.reconcile();
         let recovery = crate::recover::recovery(&log.events);
         let dropped_bytes = log.dropped_bytes;
         emitter.adopt_seq(recovery.last_seq);
@@ -147,18 +156,16 @@ impl Session {
 
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let recorded = fold(log.events.iter().cloned()).session;
-        // Only a model the log did not record is worth saying again: the whole
-        // point of the field is that this run differs from the one that was
-        // stored, which is what `-m` on a resume does.
-        let changed = recorded.as_ref().and_then(|info| {
-            (info.model != settings.model).then(|| {
-                let provider =
-                    (info.provider != settings.provider).then(|| settings.provider.clone());
-                (settings.model.clone(), provider)
-            })
-        });
-        let (model, provider_name) = match changed {
-            Some((model, provider)) => (Some(model), provider),
+        // Only a choice the log did not record is worth saying again: the whole
+        // point of each field is that this run differs from the one that was
+        // stored, which is what `-m` or a different endpoint on a resume does.
+        // Model and provider are compared on their own, so a provider-only
+        // override is recorded too.
+        let (model, provider_name) = match recorded.as_ref() {
+            Some(info) => (
+                (info.model != settings.model).then(|| settings.model.clone()),
+                (info.provider != settings.provider).then(|| settings.provider.clone()),
+            ),
             None => (None, None),
         };
         emitter.commit(EventPayload::SessionResumed {
@@ -197,6 +204,7 @@ impl Session {
             transcript: Vec::new(),
             logged: Vec::new(),
             next_id: AtomicU64::new(recovery.last_counter + 1),
+            left_behind,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -230,12 +238,31 @@ impl Session {
         &self.prompt
     }
 
+    /// What a resume found of the previous process's commands, and stopped.
+    ///
+    /// A frontend tells the person: a command that kept running after the last
+    /// servo died may have changed the workspace, and the turn it belonged to is
+    /// recorded as interrupted.
+    #[must_use]
+    pub fn left_behind(&self) -> &[Reaped] {
+        &self.left_behind
+    }
+
     /// Take one user message as far as it goes.
     ///
     /// A model failure ends the turn and is returned, because a caller has to
     /// decide what to tell a person; cancellation ends the turn as `Interrupted`
-    /// and is not an error.
+    /// and is not an error. A turn whose record lost an event is an error too,
+    /// whatever else it did: the log is the session.
     pub async fn send(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        let outcome = self.run_turn(input, cancel).await;
+        if let Some(error) = self.emitter.failure() {
+            return Err(store_error(error));
+        }
+        outcome
+    }
+
+    async fn run_turn(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
         let msg_id = MsgId::from(self.mint("msg"));
         self.emitter.commit(EventPayload::UserMessage {
             msg_id: msg_id.clone(),
@@ -413,6 +440,11 @@ impl Session {
                     body_sha256,
                     body_len: wire.body.len() as u64,
                 });
+                // A request the log could not take must not reach the network:
+                // this runs on every attempt, so a retry cannot slip past it.
+                if let Some(error) = emitter.failure() {
+                    return Err(store_error(error));
+                }
 
                 *partial.lock().expect("the reply slot is only locked here") = Reply::default();
                 let started = Instant::now();
@@ -520,6 +552,11 @@ impl Session {
             timeout_s: self.shell.applied_timeout_s(args.timeout),
             shell: None,
         });
+        // No command runs without its start in the log: the turn stops here and
+        // recovery closes the call the next time the session is opened.
+        if self.emitter.failure().is_some() {
+            return;
+        }
 
         let outcome = self
             .shell

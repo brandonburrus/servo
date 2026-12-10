@@ -45,6 +45,10 @@ pub const LOCK_FILE: &str = "lock";
 pub const BLOBS_DIR: &str = "blobs";
 /// Full command output, one file per call.
 pub const OUTPUTS_DIR: &str = "outputs";
+/// One record per running command, so a resumed session can stop a command that
+/// outlived the servo which started it. Empty except while a command runs, and
+/// after a servo is killed.
+pub const RUN_DIR: &str = "run";
 
 /// The longest title a listing shows, in characters.
 const TITLE_CHARS: usize = 60;
@@ -301,6 +305,7 @@ impl SessionStore {
             dir.to_path_buf(),
             dir.join(BLOBS_DIR),
             dir.join(OUTPUTS_DIR),
+            dir.join(RUN_DIR),
         ] {
             create_dir_private(&sub).map_err(|error| StoreError::io(&sub, error))?;
         }
@@ -427,6 +432,13 @@ impl OpenSession {
     #[must_use]
     pub fn outputs_dir(&self) -> PathBuf {
         self.dir.join(OUTPUTS_DIR)
+    }
+
+    /// Where a running command's process group is recorded, so the next resume can
+    /// tell what this process left running.
+    #[must_use]
+    pub fn run_dir(&self) -> PathBuf {
+        self.dir.join(RUN_DIR)
     }
 
     /// Rewrite the index, for fields a caller owns rather than the log.
@@ -1365,6 +1377,7 @@ mod tests {
         assert_eq!(mode(&dir), 0o700, "session directory");
         assert_eq!(mode(&dir.join(BLOBS_DIR)), 0o700, "blobs");
         assert_eq!(mode(&dir.join(OUTPUTS_DIR)), 0o700, "outputs");
+        assert_eq!(mode(&dir.join(RUN_DIR)), 0o700, "run");
         assert_eq!(mode(&dir.join(META_FILE)), 0o600, "index");
         assert_eq!(mode(&dir.join(EVENTS_FILE)), 0o600, "log");
         assert_eq!(mode(&dir.join(LOCK_FILE)), 0o600, "lock");
