@@ -11,7 +11,7 @@
 //!
 //! Protocol: `spec/tech/protocols.md#dispatcher-protocol`.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -275,8 +275,23 @@ impl Client {
 /// Everything else is the session's, and sending it would let one command see
 /// variables it was never given.
 fn session_env() -> std::collections::BTreeMap<String, String> {
-    std::env::vars()
-        .filter(|(key, _)| key.starts_with("SERVO_"))
+    from_env(std::env::vars_os())
+}
+
+/// The `SERVO_*` entries of `vars`.
+///
+/// Decoded lossily rather than with `std::env::vars`, which panics on a value
+/// that is not UTF-8: the environment here is the user's shell's, and a `SERVO_`
+/// variable is no more UTF-8 than any other.
+fn from_env(
+    vars: impl IntoIterator<Item = (OsString, OsString)>,
+) -> std::collections::BTreeMap<String, String> {
+    vars.into_iter()
+        .filter_map(|(key, value)| {
+            let key = key.into_string().ok()?;
+            key.starts_with("SERVO_")
+                .then(|| (key, value.to_string_lossy().into_owned()))
+        })
         .collect()
 }
 
