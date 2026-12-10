@@ -218,6 +218,9 @@ pub fn result_header(
 pub enum ShellError {
     /// `dir` is not an existing directory, so nothing ran.
     NoSuchDirectory(PathBuf),
+    /// The process record could not be written, so the command was stopped
+    /// instead of run unrecorded.
+    NoProcessRecord { path: PathBuf, error: Error },
     /// The executor could not start, signal, or wait on the process.
     Executor(Error),
 }
@@ -230,6 +233,12 @@ impl fmt::Display for ShellError {
                 "`{}` is not a directory, so the command did not run",
                 path.display()
             ),
+            Self::NoProcessRecord { path, error } => write!(
+                f,
+                "the command was not started because its process record could not be \
+                 written to `{}`: {error}",
+                path.display()
+            ),
             Self::Executor(error) => write!(f, "the command could not be run: {error}"),
         }
     }
@@ -239,9 +248,20 @@ impl std::error::Error for ShellError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NoSuchDirectory(_) => None,
-            Self::Executor(error) => Some(error),
+            Self::NoProcessRecord { error, .. } | Self::Executor(error) => Some(error),
         }
     }
+}
+
+/// What one reconcile pass found.
+#[derive(Debug, Default)]
+pub struct Reconciled {
+    /// Outcomes for records the executor reached a verdict on.
+    pub reaped: Vec<Reaped>,
+    /// Records whose reconciliation failed, as human-readable lines. Each one
+    /// names a command that may still be running, so it has to reach the person
+    /// rather than being dropped.
+    pub failed: Vec<String>,
 }
 
 /// Runs one `bash` call through an executor.
@@ -333,11 +353,24 @@ impl Shell {
                 stdin: Stdin::Null,
             })
             .map_err(ShellError::Executor)?;
-        // Before anything can go wrong: if this servo is killed from here on, the
-        // group is on disk for the next one to find. A record that cannot be
-        // written is not worth failing the call over, so the command runs unguarded
-        // and the worst case is the one this record exists to fix.
-        let guard = self.record(&*child);
+        // The record is written as the very first thing after `spawn` returns:
+        // before any output is read, before the child is asked for anything else,
+        // and before stdin could be written. That ordering is the invariant, not an
+        // accident -- until the record exists a killed servo has no way to find this
+        // group. The shell cannot close the gap between `spawn` returning and the
+        // write landing without a supervisor process, so it keeps that gap to one
+        // write and nothing else.
+        let guard = match self.record(&*child) {
+            Ok(guard) => guard,
+            Err(error) => {
+                // The command would run with no record of it, which is the exact
+                // state the record exists to prevent. A dropped handle leaves it
+                // running, so it is signalled and waited on before the call reports.
+                let _ = child.signal_group(Signal::Kill);
+                let _ = child.wait().await;
+                return Err(error);
+            }
+        };
         let mut output = child.output();
         let started = Instant::now();
 
@@ -429,14 +462,24 @@ impl Shell {
     ///
     /// The name is unique per call: the pid of the servo that started it and a
     /// counter, so nothing has to sanitize a model-supplied id to name it, and two
-    /// calls can never share a record. `None` means no guard directory is
-    /// configured, or the record could not be written.
-    fn record(&self, child: &dyn ExecChild) -> Option<PathBuf> {
-        let dir = self.settings.guard_dir.as_ref()?;
+    /// calls can never share a record.
+    ///
+    /// `Ok(None)` means no guard directory is configured, so nothing is recorded
+    /// and nothing has to be cleaned up. A failed write is an error the caller must
+    /// not ignore: a command with no record can outlive a killed servo invisibly.
+    fn record(&self, child: &dyn ExecChild) -> Result<Option<PathBuf>, ShellError> {
+        let Some(dir) = self.settings.guard_dir.as_ref() else {
+            return Ok(None);
+        };
         let ordinal = self.calls.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!("{}-{ordinal}.guard", std::process::id()));
-        child.guard(&path).ok()?;
-        Some(path)
+        child
+            .guard(&path)
+            .map_err(|error| ShellError::NoProcessRecord {
+                path: path.clone(),
+                error,
+            })?;
+        Ok(Some(path))
     }
 
     /// Stop whatever a previous servo process left running in this session.
@@ -447,27 +490,48 @@ impl Shell {
     /// the executor, which is the only part of the harness that can tell its own
     /// group from a process that inherited the number.
     ///
+    /// A record the executor could not read or act on is a command that may still
+    /// be running, so it is named in [`Reconciled::failed`] for the caller to say
+    /// out loud. It does not fail the resume: one unreadable record must not make
+    /// the session unusable. A record that does not parse is not a failure here:
+    /// the executor deletes it and reports `Gone`, because nothing in it names a
+    /// group it is responsible for.
+    ///
     /// Called once, before a resumed session runs anything. A live session has no
     /// records to reconcile: its calls delete theirs when they finish.
-    pub fn reconcile(&self) -> Vec<Reaped> {
+    pub fn reconcile(&self) -> Reconciled {
         let Some(dir) = self.settings.guard_dir.as_ref() else {
-            return Vec::new();
+            return Reconciled::default();
         };
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return Vec::new();
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            // Nothing was ever recorded here, so there is nothing to reconcile.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Reconciled::default();
+            }
+            Err(error) => {
+                return Reconciled {
+                    reaped: Vec::new(),
+                    failed: vec![format!("{}: {error}", dir.display())],
+                };
+            }
         };
-        let mut found = Vec::new();
-        for entry in entries.flatten() {
+        let mut found = Reconciled::default();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    found.failed.push(format!("{}: {error}", dir.display()));
+                    continue;
+                }
+            };
             let path = entry.path();
             if path.extension().and_then(std::ffi::OsStr::to_str) != Some("guard") {
                 continue;
             }
             match self.executor.reap(&path) {
-                Ok(reaped) => found.push(reaped),
-                // A record that cannot be read is not worth failing a resume over;
-                // the command it named is at worst still running, exactly as it was
-                // before this attempt.
-                Err(_) => continue,
+                Ok(reaped) => found.reaped.push(reaped),
+                Err(error) => found.failed.push(format!("{}: {error}", path.display())),
             }
         }
         found
@@ -600,11 +664,14 @@ async fn create_new_file(dir: &Path, name: &str, raw: &[u8]) -> std::io::Result<
             format!("{name}-{attempt}.txt")
         };
         let path = dir.join(file);
-        let opened = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .await;
+        let mut options = tokio::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        // Owner-only: a command's output can hold anything, and a session's files
+        // are 0600 for the same reason. `mode` applies only when the file is
+        // created, which `create_new` makes true for every handle that succeeds.
+        #[cfg(unix)]
+        options.mode(0o600);
+        let opened = options.open(&path).await;
         let mut handle = match opened {
             Ok(handle) => handle,
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -919,7 +986,7 @@ mod tests {
             0,
             "a record is deleted when the call ends"
         );
-        assert!(shell.reconcile().is_empty(), "nothing to reconcile");
+        assert!(shell.reconcile().reaped.is_empty(), "nothing to reconcile");
     }
 
     #[tokio::test]
@@ -932,7 +999,69 @@ mod tests {
             settings.clone(),
             std::env::vars(),
         );
-        assert!(shell.reconcile().is_empty());
+        let reconciled = shell.reconcile();
+        assert!(reconciled.reaped.is_empty());
+        assert!(
+            reconciled.failed.is_empty(),
+            "a directory that was never made is not a failure: {:?}",
+            reconciled.failed
+        );
+    }
+
+    #[tokio::test]
+    async fn a_guard_directory_that_cannot_be_read_is_reported() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        // A regular file where the record directory should be. The pass cannot
+        // tell whether anything is running, so it says so instead of reporting
+        // an idle session.
+        let blocker = records.path().join("not-a-directory");
+        std::fs::write(&blocker, b"in the way").expect("the blocker is written");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(blocker.clone());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let reconciled = shell.reconcile();
+        assert!(reconciled.reaped.is_empty());
+        assert_eq!(reconciled.failed.len(), 1, "{:?}", reconciled.failed);
+        assert!(
+            reconciled.failed[0].contains("not-a-directory"),
+            "the failed record is named: {}",
+            reconciled.failed[0]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_whose_record_cannot_be_written_is_stopped_unrun() {
+        let root = std::env::temp_dir();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let blocker = dir.path().join("blocked");
+        std::fs::write(&blocker, b"in the way").expect("the blocker is written");
+        let marker = dir.path().join("ran");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(blocker.join("run"));
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let error = shell
+            .run(
+                call(&format!("sleep 0.5; touch {}", marker.display()), 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("a command with no record does not run");
+
+        assert!(
+            matches!(error, ShellError::NoProcessRecord { .. }),
+            "{error:?}"
+        );
+        let message = error.to_string();
+        assert!(message.contains("was not started"), "{message}");
+        assert!(message.contains("process record"), "{message}");
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(
+            !marker.exists(),
+            "the child was stopped rather than left running unrecorded"
+        );
     }
 
     #[tokio::test]
@@ -1072,6 +1201,25 @@ mod tests {
             std::env::temp_dir().join(format!("servo-outputs-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&path).ok();
         path
+    }
+
+    #[tokio::test]
+    async fn a_saved_output_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let path = create_new_file(dir.path(), "call", b"secret")
+            .await
+            .expect("the output is saved");
+        let mode = std::fs::metadata(&path)
+            .expect("the saved output")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            mode, 0o600,
+            "another user must not be able to read a command's output"
+        );
     }
 
     #[tokio::test]

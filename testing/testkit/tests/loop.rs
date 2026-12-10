@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_core::{
-    BashConfig, LocalExecutor, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings,
-    Shell, ShellSettings, StoredLog, fold, render,
+    BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
+    SOFT_BUDGET_TOKENS, Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog,
+    fold, render, sha256_hex,
 };
 use servo_plugin_api::{Error, Provider};
 use servo_protocol::{
@@ -29,6 +30,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         plugins: Vec::new(),
         params: serde_json::Map::new(),
         retry: RetryPolicy::immediate(),
+        blobs: None,
     }
 }
 
@@ -698,16 +700,19 @@ async fn a_provider_only_override_is_recorded_on_resume() {
     let mut resumed = settings(&dir);
     resumed.provider = "other".to_owned();
     let second = RecordingSink::new();
+    let shell = shell(&dir);
+    let left_behind = shell.reconcile().reaped;
     let _session = Session::resume(
         resumed,
         prompt(&dir),
         ScriptedProvider::always(Script::Deltas(text_reply("done"))),
-        shell(&dir),
+        shell,
         second.emitter(),
         &StoredLog {
             events: first.committed(),
             dropped_bytes: 0,
         },
+        left_behind,
     );
 
     let recorded = second
@@ -721,4 +726,63 @@ async fn a_provider_only_override_is_recorded_on_resume() {
         })
         .expect("the resume is recorded");
     assert_eq!(recorded, (None, Some("other".to_owned())));
+}
+
+/// A `model.response` may cite a blob only after the bytes are written: the ref
+/// in the log has to resolve, or the reply cannot be read back.
+#[tokio::test]
+async fn a_model_response_blob_is_written_before_it_is_cited() {
+    let dir = tempdir();
+    let store = SessionStore::at(dir.join("home"));
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: dir.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat-completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let sink = RecordingSink::new();
+    let blobs: Arc<dyn BlobStore> = open.clone();
+    let mut session = Session::start(
+        SessionSettings {
+            blobs: Some(blobs),
+            ..settings(&dir)
+        },
+        prompt(&dir),
+        ScriptedProvider::always(Script::Deltas(text_reply("stored"))),
+        shell(&dir),
+        Emitter::new(open.sink(sink.clone())),
+    );
+    session
+        .send("say it", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    drop(session);
+
+    let (raw_blob, text) = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ModelResponse {
+                raw_blob,
+                text,
+                interrupted: false,
+                ..
+            } => Some((raw_blob, text)),
+            _ => None,
+        })
+        .expect("a recorded response");
+    assert_eq!(text, "stored");
+
+    let bytes = open.read_blob(&raw_blob).expect("the blob the log cites");
+    assert_eq!(
+        format!("sha256:{}", sha256_hex(&bytes)),
+        raw_blob.as_str(),
+        "the cited ref is the stored bytes"
+    );
+    assert!(String::from_utf8(bytes).expect("utf-8").contains("stored"));
 }

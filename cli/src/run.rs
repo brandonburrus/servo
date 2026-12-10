@@ -4,7 +4,10 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use servo_core::{Emitter, NewSession, OpenSession, Session, SessionSettings, Turn};
+use servo_core::{
+    BlobStore, Emitter, NewSession, OpenSession, Session, SessionSettings, SinkError, Turn,
+};
+use servo_plugin_api::Error;
 use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
@@ -66,7 +69,6 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     if let Some(warning) = app::budget_warning(&prompt) {
         eprintln!("warning: {warning}");
     }
-    let provider = prepared.provider()?;
 
     let open = match resumed {
         Some(open) => open,
@@ -89,12 +91,26 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         eprintln!("warning: {warning}");
     }
 
+    // The executor exists before anything else that can fail. A command the
+    // previous process left running is stopped here, so a prompt-storage or
+    // credential failure cannot end the run and leave that command racing the
+    // next session for the same files.
+    let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
+    let left_behind = shell.reconcile();
+    // A record that could not be reconciled names a command that may still be
+    // running. The resume goes on, but the person is told rather than left with a
+    // workspace something might still be writing to.
+    for line in &left_behind.failed {
+        eprintln!("warning: {line}");
+    }
+    let left_behind = left_behind.reaped;
+
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
     // cannot be rebuilt once the date or the directory changes, so this fails
     // before the first event is committed or any request is sent.
     store_prompt(&open, prompt.text())?;
-    let shell = prepared.shell(Path::new(&session_cwd), Some(&open))?;
+    let provider = prepared.provider()?;
 
     let mode = if events_jsonl {
         Mode::Jsonl
@@ -109,6 +125,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     };
     let sink = Arc::new(StreamSink::new(mode, context));
     let emitter = Emitter::new(open.sink(sink.clone()));
+    let blobs: Arc<dyn BlobStore> = open.clone();
     let settings = SessionSettings {
         session_id: open.meta().id,
         cwd: session_cwd,
@@ -120,6 +137,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         plugins: Vec::new(),
         params: serde_json::Map::new(),
         retry: servo_core::RetryPolicy::default(),
+        blobs: Some(blobs),
     };
     let mut session = if resume.is_some() {
         Session::resume(
@@ -129,6 +147,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             shell,
             emitter,
             &open.log(),
+            left_behind,
         )
     } else {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
@@ -145,15 +164,33 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             Ok(exit_code(turn))
         }
         Err(error) => {
-            // A model failure is already on stderr as the `model.error` event;
-            // anything else has not been said yet.
-            if !sink.told() {
-                eprintln!("error: {error}");
-                eprintln!("  hint: run it again with `--events jsonl` to see the log");
+            for line in failure_lines(sink.told(), session.log_failure().as_ref(), &error) {
+                eprintln!("{line}");
             }
             Ok(1)
         }
     }
+}
+
+/// What to say when a turn failed.
+///
+/// A log failure outranks the model's, and is said even when the frontend already
+/// rendered the model error: a reply that was not recorded is the thing the
+/// person can still act on, and silence about it makes the session look saved.
+fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> Vec<String> {
+    if let Some(failure) = log_failure {
+        return vec![
+            format!("error: the session log could not be written: {failure}"),
+            "  hint: check that the session directory is writable, then run it again".to_owned(),
+        ];
+    }
+    if told {
+        return Vec::new();
+    }
+    vec![
+        format!("error: {error}"),
+        "  hint: run it again with `--events jsonl` to see the log".to_owned(),
+    ]
 }
 
 /// Store the prompt this run will send, or refuse to run.
@@ -277,10 +314,35 @@ fn watch_interrupt(cancel: CancellationToken) {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
 
-    use servo_core::{BLOBS_DIR, NewSession, SessionStore};
+    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError};
+    use servo_plugin_api::Error;
 
-    use super::{store_prompt, torn_log_warning};
+    use super::{failure_lines, store_prompt, torn_log_warning};
+
+    /// The sink already showed the model error; the storage failure still has to
+    /// be named, because it is the one that changes what the log holds.
+    #[test]
+    fn a_latched_log_failure_is_reported_distinctly_from_a_model_error() {
+        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
+        let error = Error::Other("the model failed".to_owned());
+
+        let lines = failure_lines(true, Some(&failure), &error);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].contains("the session log could not be written"),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("no space left on device"), "{lines:?}");
+        assert!(!lines[0].contains("the model failed"), "{lines:?}");
+
+        // Without a log failure, a model error the sink already rendered is not
+        // repeated, and one it did not render still is.
+        assert!(failure_lines(true, None, &error).is_empty());
+        let lines = failure_lines(false, None, &error);
+        assert!(lines[0].contains("the model failed"), "{lines:?}");
+    }
 
     #[test]
     fn a_whole_log_says_nothing() {

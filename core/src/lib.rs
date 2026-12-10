@@ -42,12 +42,12 @@ pub use prompt::{
 pub use provider::ChatCompletions;
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
-pub use session::{SCHEMA_VERSION, Session, SessionSettings, Turn};
+pub use session::{BlobStore, SCHEMA_VERSION, Session, SessionSettings, Turn};
 pub use shell::{
-    DEFAULT_GRACE, DRAIN, Outcome, Shell, ShellCall, ShellError, ShellSettings, Stop, Truncation,
-    command_env, result_header,
+    DEFAULT_GRACE, DRAIN, Outcome, Reconciled, Shell, ShellCall, ShellError, ShellSettings, Stop,
+    Truncation, command_env, result_header,
 };
 pub use store::{
-    BLOBS_DIR, EVENTS_FILE, LOCK_FILE, META_FILE, NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR,
-    SessionStore, StoreError,
+    BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, META_FILE, NewSession, OUTPUTS_DIR,
+    OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
 };

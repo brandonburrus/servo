@@ -18,14 +18,15 @@ The executor owns a **process-group record**. Right after a spawn, before any ou
 <executor id>\t<pgid>\t<process start, ms since the epoch>
 ```
 
-The call deletes its own record when it ends. On resume, before the log is scanned, the session hands every file in `run/` to `Executor::reap`, which:
+The call deletes its own record when it ends. The record is created owner-only (`0600`), the same promise the session store makes for its own files: it names a process group a later resume will signal, so another user must not be able to write one. On resume, before the log is scanned, the session hands every file in `run/` to `Executor::reap`, which:
 
-- reads and parses the record, and returns `Gone` if the group is no longer there, or is no longer a leader of its own group;
-- returns `Unverified` if the group's start time is not within 5s of the record's, and leaves the
-  record alone for one day from its recorded start, after which the record is deleted and the
-  outcome is `Gone`: the person has been told once, and a record must not warn on every resume
-  for the rest of the session's life;
-- otherwise `SIGKILL`s the group and returns `Stopped`.
+- reads and parses the record, then lists the members of the recorded process group with `ps -A -o pid=,pgid=,stat=,etime=`. A group with no live member is `Gone`, and so is a group whose recorded number is only a zombie, because a zombie runs nothing. If `ps` cannot run or its output cannot be parsed, the outcome is `Unverified` and the record is kept: an unreadable process table is not proof that nothing is running;
+- returns `Unverified` when the group still has live members but the recorded leader is not among them. Descendants can outlive their leader, and the leader is the only process whose start time the record can be compared against, so the group cannot be identified and nothing is signalled;
+- returns `Unverified` when the leader's start time falls outside an asymmetric window: at most 5s before the record's `started_ms` and at most 1s after it. The record is written just after the spawn, so a genuine leader started slightly before it, while a process that reused the number necessarily started after; `ps -o etime` rounds down to whole seconds, which is what the one second of lateness covers. Start time is the only identity a portable `ps` can establish, because macOS has no `/proc`, so the decision is not to signal whenever identity is not established;
+- keeps an `Unverified` record for one day from its recorded start, after which the record is deleted and the outcome is `Gone`: the person has been told once, and a record must not warn on every resume for the rest of the session's life;
+- otherwise `SIGKILL`s the group, polls membership for about two seconds, and returns `Stopped` only once no live member remains. A group with a member still alive after the signal — one blocked in kernel I/O, for example — is `Unverified` with a reason saying it did not exit, and its record is kept. `ESRCH` from the signal means the group exited between the check and the signal, which is `Gone`.
+- writes the record as the first thing after `spawn` returns, before any output is read or stdin written. In reach: that ordering, and making a failed write fatal by signalling and waiting on the child and reporting that the command did not start, because an unrecorded command is exactly what the record exists to prevent. Out of reach: the instant between the spawn and the write, which cannot be closed without a supervisor process and is accepted as a known gap kept to one write;
+- reports a record it cannot read or act on as one `warning: <record>: <error>` line and continues the resume. A reconciliation failure is a verdict about the *record* — it could not be settled, and the command it names may still be running — which is distinct from `Unverified`, a verdict about a live group whose record is kept.
 
 A record written by a different executor id — a resume under another `sandbox.mode` — is deleted unread, and an unparsable record is deleted too: neither can name a group this executor is responsible for. The session turns each outcome into one line on stderr, and the log records it as `command.reaped` ([ADR-0009](0009-record-a-reaped-command-in-the-log.md), which supersedes the "stderr, not an event" reading of this decision).
 
@@ -48,7 +49,7 @@ A record written by a different executor id — a resume under another `sandbox.
 
 ### Trust the pid alone
 - **Pros**: the simplest possible reap.
-- **Cons**: pids are reused. Between the crash and the next resume the number can belong to anything, and `killpg` on an innocent group is worse than leaving a stray command. The leadership check and the start-time check are what make the number mean something.
+- **Cons**: pids are reused. Between the crash and the next resume the number can belong to anything, and `killpg` on an innocent group is worse than leaving a stray command. The membership check and the start-time check are what make the number mean something.
 - **Why rejected**: killing the wrong process is the one outcome this design must not have.
 
 ### Compare the leader's program name too
