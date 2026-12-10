@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use servo_core::{
     BashConfig, LocalExecutor, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings,
-    Shell, ShellSettings, fold, render,
+    Shell, ShellSettings, StoredLog, fold, render,
 };
 use servo_plugin_api::{Error, Provider};
 use servo_protocol::{
@@ -571,4 +571,154 @@ async fn a_log_that_dies_mid_turn_stops_before_the_next_request() {
         Some("tool.started"),
         "the failure lands between the call and its result"
     );
+}
+
+/// A command whose start cannot be recorded is not run: it would change the
+/// workspace with nothing in the log to say it did.
+#[tokio::test]
+async fn a_log_that_dies_on_tool_started_does_not_run_the_command() {
+    let dir = tempdir();
+    let marker = dir.join("ran");
+    let _ = std::fs::remove_file(&marker);
+    let arguments = serde_json::json!({
+        "command": "printf ran > ran",
+        "description": "Leave a marker",
+        "dir": dir.display().to_string(),
+    })
+    .to_string();
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[("call_1", "bash", &arguments)])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let sink = DyingSink::when(|payload| matches!(payload, EventPayload::ToolStarted { .. }));
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider.clone(),
+        shell(&dir),
+        sink.emitter(),
+    );
+
+    let error = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect_err("a call whose start cannot be recorded does not run");
+
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(
+        !marker.exists(),
+        "the command must not run without its start in the log"
+    );
+    assert_eq!(
+        provider.attempts(),
+        1,
+        "the turn stops after the first reply"
+    );
+}
+
+/// A request the log could not take never reaches the network.
+#[tokio::test]
+async fn a_log_that_dies_on_model_request_does_not_ask_the_model() {
+    let dir = tempdir();
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("done")));
+    let sink = DyingSink::when(|payload| matches!(payload, EventPayload::ModelRequest { .. }));
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider.clone(),
+        shell(&dir),
+        sink.emitter(),
+    );
+
+    let error = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect_err("a request that cannot be recorded is not sent");
+
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert_eq!(provider.attempts(), 0, "the request never reaches send");
+    assert_eq!(
+        sink.types().last().map(String::as_str),
+        Some("turn.started"),
+        "nothing is attempted after the hole"
+    );
+}
+
+/// A reply whose finish cannot be recorded is a failure, not a completed turn.
+#[tokio::test]
+async fn a_log_that_dies_on_turn_finished_reports_the_storage_error() {
+    let dir = tempdir();
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("done")));
+    let sink = DyingSink::when(|payload| matches!(payload, EventPayload::TurnFinished { .. }));
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider.clone(),
+        shell(&dir),
+        sink.emitter(),
+    );
+
+    let error = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect_err("a turn it could not close is not a success");
+
+    assert!(matches!(error, Error::Other(_)), "{error:?}");
+    assert!(
+        error.to_string().contains("could not be written"),
+        "{error}"
+    );
+    assert_eq!(
+        sink.types().last().map(String::as_str),
+        Some("model.response"),
+        "the failed turn.finished is the last attempt"
+    );
+}
+
+/// A resume that only changes the provider records that change: the model in the
+/// log is not the one the next run has to keep using.
+#[tokio::test]
+async fn a_provider_only_override_is_recorded_on_resume() {
+    let dir = tempdir();
+    let first = RecordingSink::new();
+    let provider = ScriptedProvider::always(Script::Deltas(text_reply("done")));
+    let mut session = Session::start(
+        settings(&dir),
+        prompt(&dir),
+        provider,
+        shell(&dir),
+        first.emitter(),
+    );
+    session
+        .send("hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    drop(session);
+
+    let mut resumed = settings(&dir);
+    resumed.provider = "other".to_owned();
+    let second = RecordingSink::new();
+    let _session = Session::resume(
+        resumed,
+        prompt(&dir),
+        ScriptedProvider::always(Script::Deltas(text_reply("done"))),
+        shell(&dir),
+        second.emitter(),
+        &StoredLog {
+            events: first.committed(),
+            dropped_bytes: 0,
+        },
+    );
+
+    let recorded = second
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::SessionResumed {
+                model, provider, ..
+            } => Some((model, provider)),
+            _ => None,
+        })
+        .expect("the resume is recorded");
+    assert_eq!(recorded, (None, Some("other".to_owned())));
 }

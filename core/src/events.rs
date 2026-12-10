@@ -135,12 +135,15 @@ impl Emitter {
     /// Stamp a payload committed to the log and pass it on.
     ///
     /// A sink failure does not surface here: every caller of `commit` is in the
-    /// middle of the record it is writing, and stopping there would leave a
-    /// `tool.started` with no result. The first failure latches, and the loop
-    /// asks [`Emitter::failure`] before it does the next piece of work; the
-    /// write is still attempted, because the one after it may be the one that
-    /// closes the turn rather than leaving it unfinished.
+    /// middle of the record it is writing, and the loop asks
+    /// [`Emitter::failure`] before it does the next piece of work. Once a write
+    /// has failed, no later one is attempted. A `turn.finished` that landed
+    /// after a lost `tool.finished` would make the log look complete, and
+    /// recovery would never synthesize the result it is missing.
     pub fn commit(&self, payload: EventPayload) {
+        if self.failure().is_some() {
+            return;
+        }
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         if let Err(error) = self
             .sink
@@ -279,8 +282,8 @@ mod tests {
         assert_eq!(emitter.next_seq(), 2);
     }
 
-    /// The first failure is the one reported, and later events are still
-    /// attempted: the event that closes the turn is worth one more try.
+    /// The first failure is the one reported, and it stops the record: a write
+    /// after a hole would let a later event make the log look complete.
     #[test]
     fn a_sink_failure_latches_the_first_error() {
         let full = Arc::new(Full(Mutex::new(0)));
@@ -290,7 +293,7 @@ mod tests {
 
         let failure = emitter.failure().expect("the sink failed");
         assert_eq!(failure.kind(), io::ErrorKind::StorageFull);
-        assert_eq!(*full.0.lock().unwrap(), 2);
+        assert_eq!(*full.0.lock().unwrap(), 1);
     }
 
     /// A transient event is a live broadcast, not the record: losing it is not a
