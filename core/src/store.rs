@@ -8,7 +8,7 @@
 //!   meta.json              # the index: what `session ls` reads
 //!   events.jsonl           # append-only event log, the source of truth
 //!   lock                   # flock held by the one process that may write
-//!   dropped                # bytes a torn tail cost, until a resume records them
+//!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   blobs/<sha256>         # content-addressed payloads
 //!   outputs/<call_id>.txt  # full bash output the log truncated
@@ -44,8 +44,9 @@ pub const META_FILE: &str = "meta.json";
 pub const EVENTS_FILE: &str = "events.jsonl";
 /// The file holding the writer's pid, and the `flock` that makes it exclusive.
 pub const LOCK_FILE: &str = "lock";
-/// How many bytes the log has lost to a torn tail and no `session.resumed` has
-/// recorded yet. Exists so the fact survives the process that made it.
+/// How many bytes the log has lost to torn tails and no `session.resumed` has
+/// recorded yet, together with the offset of the tail that count already
+/// accounts for. Exists so the fact survives the process that made it.
 pub const DROPPED_FILE: &str = "dropped";
 /// What a resume found running in `run/` and has not recorded in the log yet.
 /// Exists for the same reason as [`DROPPED_FILE`]: the executor deletes the
@@ -752,13 +753,29 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
     if !is_initialized(&read.events) {
         return Err(StoreError::NotInitialized(id.clone()));
     }
-    let (events, dropped) = truncate(&dir, read)?;
     // The count outlives this process: a resume that died before it could
     // record the loss leaves the number here for the next one to report.
-    let dropped_bytes = read_dropped(&dir) + dropped;
-    if dropped > 0 {
-        write_dropped(&dir, dropped_bytes)?;
+    let previous = read_dropped(&dir);
+    // A record naming this exact tail already accounts for it, so a scan
+    // retried after a crash adds nothing rather than counting it twice.
+    let counted_here = read.dropped > 0 && !previous.counts(read.good, read.dropped);
+    let dropped_bytes = previous.total + if counted_here { read.dropped } else { 0 };
+    if counted_here {
+        // The record goes down before the truncation, because truncating
+        // destroys the only evidence of how long the tail was: a crash between
+        // the two would otherwise leave a log that lost bytes and a sidecar
+        // that never said how many. The recorded tail is what lets a retried
+        // scan recognise the same bytes instead of counting them again.
+        write_dropped(
+            &dir,
+            DroppedRecord {
+                tail_at: Some(read.good),
+                tail_len: read.dropped,
+                total: dropped_bytes,
+            },
+        )?;
     }
+    let (events, _) = truncate(&dir, read)?;
 
     let meta = rebuild_meta(id, &events);
     let cached = read_meta(&dir).ok().filter(|cached| cached.id == *id);
@@ -948,20 +965,80 @@ fn read_pid(path: &Path) -> Option<u32> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// Bytes a torn tail has cost this log and no resume has recorded yet.
-fn read_dropped(dir: &Path) -> u64 {
-    fs::read_to_string(dir.join(DROPPED_FILE))
-        .ok()
-        .and_then(|text| text.trim().parse().ok())
-        .unwrap_or(0)
+/// What a `dropped` sidecar holds.
+///
+/// The offset and length together identify the one torn tail the total already
+/// accounts for. The offset alone would not: a log truncated at `at` that then
+/// takes a fresh torn tail at that same `at` is byte-for-byte the shape of a
+/// scan that never truncated at all, so the length is what tells the two apart.
+///
+/// Both are absent for a record written before the offset was kept: such a
+/// record knows how much was lost but not which tail it counted, so the next
+/// scan has to assume it counted none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DroppedRecord {
+    /// Where the already-counted torn tail begins in the log, when known.
+    tail_at: Option<u64>,
+    /// How long that torn tail was, when known.
+    tail_len: u64,
+    /// Every dropped byte no resume has recorded yet.
+    total: u64,
 }
 
-/// Record the running total of dropped bytes in one step, so a crash leaves
-/// either the previous count or the new one and never half of either.
-fn write_dropped(dir: &Path, bytes: u64) -> Result<(), StoreError> {
+impl DroppedRecord {
+    /// Parse the one-line record: `at 128, len 42, total 42` when the counted
+    /// tail is known, or a bare `42` for a legacy record.
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Ok(total) = text.parse::<u64>() {
+            return Some(Self {
+                tail_at: None,
+                tail_len: 0,
+                total,
+            });
+        }
+        let (at, rest) = text.strip_prefix("at ")?.split_once(',')?;
+        let (len, total) = rest.trim().strip_prefix("len ")?.split_once(',')?;
+        let total = total.trim().strip_prefix("total ")?;
+        Some(Self {
+            tail_at: Some(at.trim().parse().ok()?),
+            tail_len: len.trim().parse().ok()?,
+            total: total.trim().parse().ok()?,
+        })
+    }
+
+    /// Whether this record already accounts for the tail a scan found.
+    fn counts(&self, good: u64, dropped: u64) -> bool {
+        self.tail_at == Some(good) && self.tail_len == dropped
+    }
+}
+
+impl std::fmt::Display for DroppedRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.tail_at {
+            Some(at) => write!(f, "at {at}, len {}, total {}", self.tail_len, self.total),
+            None => write!(f, "{}", self.total),
+        }
+    }
+}
+
+/// What the log has lost to torn tails and no resume has recorded yet.
+///
+/// A missing or unreadable record reads as nothing dropped: a lost count costs
+/// a warning once, while failing here would cost the session.
+fn read_dropped(dir: &Path) -> DroppedRecord {
+    fs::read_to_string(dir.join(DROPPED_FILE))
+        .ok()
+        .and_then(|text| DroppedRecord::parse(&text))
+        .unwrap_or_default()
+}
+
+/// Write the record in one step, so a crash leaves either the previous one or
+/// the new one and never half of either.
+fn write_dropped(dir: &Path, record: DroppedRecord) -> Result<(), StoreError> {
     let path = dir.join(DROPPED_FILE);
     let temp = dir.join(format!("{DROPPED_FILE}.tmp"));
-    write_private(&temp, format!("{bytes}\n").as_bytes())
+    write_private(&temp, format!("{record}\n").as_bytes())
         .map_err(|error| StoreError::io(&temp, error))?;
     fs::rename(&temp, &path).map_err(|error| StoreError::io(&path, error))
 }
@@ -1383,7 +1460,15 @@ mod tests {
         let reopened = store.open(&id).expect("open");
         assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
         let recorded = fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar");
-        assert_eq!(recorded, format!("{}\n", torn.len()));
+        assert_eq!(
+            recorded,
+            format!(
+                "at {}, len {}, total {}\n",
+                good.len(),
+                torn.len(),
+                torn.len()
+            )
+        );
         drop(reopened);
 
         // The warning outlives the process that made it: an open that drops
@@ -1424,7 +1509,8 @@ mod tests {
         let dir = open.dir().to_path_buf();
         drop(open);
 
-        append(&dir, &jsonl(&[created(&id, "/work")]));
+        let good = jsonl(&[created(&id, "/work")]);
+        append(&dir, &good);
         let first = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
         append(&dir, first);
         let opened = store.open(&id).expect("open");
@@ -1439,7 +1525,7 @@ mod tests {
         assert_eq!(reopened.dropped_bytes(), total);
         assert_eq!(
             fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar"),
-            format!("{total}\n")
+            format!("at {}, len {}, total {total}\n", good.len(), second.len())
         );
         drop(reopened);
 
@@ -1447,6 +1533,132 @@ mod tests {
         // sidecar plus what it dropped again.
         let last = store.open(&id).expect("open");
         assert_eq!(last.dropped_bytes(), total);
+    }
+
+    #[test]
+    fn a_torn_tail_is_recorded_with_its_offset_and_length() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+        // The record names the tail and its length, so the truncated log it
+        // leaves behind still explains what it cost.
+        let recorded = fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar");
+        assert_eq!(
+            recorded,
+            format!(
+                "at {}, len {}, total {}\n",
+                good.len(),
+                torn.len(),
+                torn.len()
+            )
+        );
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            good.len() as u64
+        );
+        drop(reopened);
+
+        // The tail is gone, so this scan drops nothing, yet it still reports
+        // what the truncation cost.
+        let again = store.open(&id).expect("open");
+        assert_eq!(again.dropped_bytes(), torn.len() as u64);
+    }
+
+    #[test]
+    fn a_scan_retried_after_its_record_does_not_count_the_same_tail_twice() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+
+        // What a scan writes before truncating, left behind by a process that
+        // died before it could truncate.
+        write_dropped(
+            &dir,
+            DroppedRecord {
+                tail_at: Some(good.len() as u64),
+                tail_len: torn.len() as u64,
+                total: torn.len() as u64,
+            },
+        )
+        .expect("record the tail");
+
+        // The tail is still there, but the record already accounts for it.
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
+        // The retry still finishes the truncation the first scan never reached.
+        assert_eq!(
+            fs::metadata(dir.join(EVENTS_FILE)).expect("stat").len(),
+            good.len() as u64
+        );
+        drop(reopened);
+
+        let again = store.open(&id).expect("open");
+        assert_eq!(again.dropped_bytes(), torn.len() as u64);
+    }
+
+    #[test]
+    fn a_legacy_dropped_record_counts_its_own_total_and_the_tail_it_finds() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        let good = jsonl(&[created(&id, "/work")]);
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, &good);
+        append(&dir, torn);
+        // A record from before the tail was named: it knows how much was lost
+        // but not which tail it counted, so this scan's tail is new to it.
+        fs::write(dir.join(DROPPED_FILE), "7\n").expect("legacy record");
+
+        let total = 7 + torn.len() as u64;
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), total);
+        let recorded = fs::read_to_string(dir.join(DROPPED_FILE)).expect("sidecar");
+        assert_eq!(
+            recorded,
+            format!("at {}, len {}, total {total}\n", good.len(), torn.len())
+        );
+    }
+
+    #[test]
+    fn a_corrupt_dropped_record_reads_as_nothing_dropped() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        drop(open);
+
+        append(&dir, &jsonl(&[created(&id, "/work")]));
+        fs::write(dir.join(DROPPED_FILE), "not a count\n").expect("corrupt record");
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), 0);
+        drop(reopened);
+
+        // The lost count costs the old total, not the tail this scan can still
+        // measure for itself.
+        let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
+        append(&dir, torn);
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.dropped_bytes(), torn.len() as u64);
     }
 
     #[test]

@@ -36,7 +36,6 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // the evals already pass it.
     let _ = no_stream;
 
-    let task = read_task(task)?;
     let (store, cwd) = sessions::store()?;
 
     // The store comes first on a resume: its lock decides whether this run may
@@ -56,10 +55,18 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // not leave the killed servo's command racing the next session for the same
     // files. Nothing on this path needs a config that loaded or a log that read,
     // which is why it can come first.
-    let (left_behind, rewrite) = match stored.as_ref() {
+    let (left_behind, rewrite, unsettled) = match stored.as_ref() {
         Some(open) => reconcile(open),
-        None => (Vec::new(), true),
+        None => (Vec::new(), true, false),
     };
+
+    // The task is read only now. A `-` task waits for stdin to close, which can
+    // take as long as whatever is writing to it, and the command a killed servo
+    // left running must not keep writing to the workspace for that whole wait. A
+    // task that is empty or cannot be read fails the run, so reading it after the
+    // command is settled is also what leaves that command settled when the task
+    // itself ends the run.
+    let task = read_task(task)?;
 
     // The log is read and repaired here, and the index it rebuilds is what decides
     // the endpoint below: where the log recorded a model change that the index
@@ -171,6 +178,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             emitter,
             &open.log(),
             left_behind,
+            unsettled,
         )
     } else {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
@@ -210,9 +218,10 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 /// reconcile that could not read its own records would leave the group alone
 /// without saying so.
 ///
-/// Returns the verdicts `Session::resume` has to report, and whether this run may
-/// rewrite the file an earlier one wrote them to.
-fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool) {
+/// Returns the verdicts `Session::resume` has to report, whether this run may
+/// rewrite the file an earlier one wrote them to, and whether this pass left a
+/// record it could not settle.
+fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool, bool) {
     let (mut left_behind, rewrite) = pending_outcomes(open.pending_reaped());
     // Each verdict is stored as the executor reaches it, before the next record is
     // touched. The executor deletes the record it settled, so the file is the only
@@ -242,12 +251,21 @@ fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool) {
     for line in &found.failed {
         eprintln!("warning: {line}");
     }
+    // A record this pass could not settle, and a pass that could not read what an
+    // earlier one found, both leave a command that may still be running. Nothing
+    // here can say which turn either belonged to, so the resume must not claim the
+    // interrupted command was stopped or gone on the strength of another record.
+    // A sidecar that could not be read is treated the same way because the outcome
+    // it held — an unverified one included — is exactly the sort that says a group
+    // may still be running.
+    let unsettled = !found.failed.is_empty() || !rewrite;
     // `Session::resume` reports the verdicts; the records they settled have done
     // their work by now, and the log's `command.reaped` names a process, not a
     // file.
     (
         left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
         rewrite,
+        unsettled,
     )
 }
 

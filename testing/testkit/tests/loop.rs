@@ -701,7 +701,8 @@ async fn a_provider_only_override_is_recorded_on_resume() {
     resumed.provider = "other".to_owned();
     let second = RecordingSink::new();
     let shell = shell(&dir);
-    let left_behind = shell.reconcile().reaped;
+    let reconciled = shell.reconcile();
+    let left_behind = reconciled.reaped;
     let _session = Session::resume(
         resumed,
         prompt(&dir),
@@ -713,6 +714,7 @@ async fn a_provider_only_override_is_recorded_on_resume() {
             dropped_bytes: 0,
         },
         left_behind,
+        !reconciled.failed.is_empty(),
     );
 
     let recorded = second
@@ -837,6 +839,7 @@ async fn a_resume_says_what_became_of_a_started_command() {
             dropped_bytes: 0,
         },
         Vec::new(),
+        false,
     );
 
     let note = resumed

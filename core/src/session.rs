@@ -154,6 +154,9 @@ impl Session {
     /// about to run would otherwise race the previous one for the same files, and
     /// the log says the previous one is over. Taking the outcomes as a parameter
     /// is what lets the frontend reconcile before anything that can fail first.
+    /// `unsettled` says the caller could not settle at least one record, which
+    /// leaves the turn's command possibly running whatever `left_behind` says
+    /// about the others.
     // The constructor is `start`'s plus the log and what the executor reaped; a
     // bundle struct would only rename them at both call sites.
     #[allow(clippy::too_many_arguments)]
@@ -165,8 +168,10 @@ impl Session {
         emitter: Emitter,
         log: &crate::recover::StoredLog,
         left_behind: Vec<Reaped>,
+        unsettled: bool,
     ) -> Self {
-        let recovery = crate::recover::recovery_with(&log.events, leftover_of(&left_behind));
+        let recovery =
+            crate::recover::recovery_with(&log.events, leftover_of(&left_behind, unsettled));
         let dropped_bytes = log.dropped_bytes;
         emitter.adopt_seq(recovery.last_seq);
         for payload in recovery.repair.iter().cloned() {
@@ -784,8 +789,17 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
 /// record therefore never claims the command was stopped or gone. A single
 /// survivor, the common case since every record this process settles is deleted,
 /// reads the same either way.
-fn leftover_of(reaped: &[Reaped]) -> Option<crate::recover::Leftover> {
+///
+/// `unsettled` says a record could not be settled at all and so produced no verdict
+/// here. That record is a command that may still be running, and like another
+/// turn's record it cannot be attributed, so it leaves the outcome open before
+/// anything in `reaped` is ranked: a `Stopped` reached for a different record does
+/// not outrank a command this process could not settle.
+fn leftover_of(reaped: &[Reaped], unsettled: bool) -> Option<crate::recover::Leftover> {
     use crate::recover::Leftover;
+    if unsettled {
+        return Some(Leftover::LeftAlone);
+    }
     let rank = |leftover: &Leftover| match leftover {
         Leftover::LeftAlone => 0,
         Leftover::Ended => 1,
@@ -1200,7 +1214,7 @@ mod tests {
             pid: 10,
             reason: "the group started 3600s away from the record".to_owned(),
         }];
-        assert_eq!(leftover_of(&reaped), Some(Leftover::LeftAlone));
+        assert_eq!(leftover_of(&reaped, false), Some(Leftover::LeftAlone));
     }
 
     /// Two records can survive at once, and neither says which turn it came from.
@@ -1214,30 +1228,51 @@ mod tests {
             reason: "the group started 3600s away from the record".to_owned(),
         };
         assert_eq!(
-            leftover_of(&[unverified(10), Reaped::Stopped { pid: 11 }]),
+            leftover_of(&[unverified(10), Reaped::Stopped { pid: 11 }], false),
             Some(Leftover::LeftAlone)
         );
         assert_eq!(
-            leftover_of(&[Reaped::Gone, unverified(12)]),
+            leftover_of(&[Reaped::Gone, unverified(12)], false),
             Some(Leftover::LeftAlone),
             "a gone record beside an unverified one does not establish that anything ended"
         );
         assert_eq!(
-            leftover_of(&[unverified(13), Reaped::Gone, Reaped::Stopped { pid: 14 }]),
+            leftover_of(
+                &[unverified(13), Reaped::Gone, Reaped::Stopped { pid: 14 }],
+                false,
+            ),
             Some(Leftover::LeftAlone)
+        );
+    }
+
+    /// A record the executor could not settle at all produces no verdict, so a
+    /// `Stopped` reached for a different record would otherwise claim the turn's
+    /// command was stopped while the unsettled group may still be running.
+    #[test]
+    fn an_unsettled_record_leaves_the_outcome_open() {
+        let reaped = [Reaped::Stopped { pid: 10 }];
+        assert_eq!(
+            leftover_of(&reaped, true),
+            Some(Leftover::LeftAlone),
+            "an unsettled record outranks a stop reached for another record"
+        );
+        assert_eq!(
+            leftover_of(&reaped, false),
+            Some(Leftover::Stopped),
+            "the same verdict is a stop without an unsettled record beside it"
         );
     }
 
     #[test]
     fn nothing_left_running_says_nothing_worth_saying() {
-        assert_eq!(leftover_of(&[]), None);
+        assert_eq!(leftover_of(&[], false), None);
         assert_eq!(
-            leftover_of(&[Reaped::Gone]),
+            leftover_of(&[Reaped::Gone], false),
             Some(Leftover::Ended),
             "a lone gone record is a claim the command ended"
         );
         assert_eq!(
-            leftover_of(&[Reaped::Gone, Reaped::Stopped { pid: 15 }]),
+            leftover_of(&[Reaped::Gone, Reaped::Stopped { pid: 15 }], false),
             Some(Leftover::Ended),
             "a stop is never claimed when another record says the group was gone"
         );

@@ -109,7 +109,8 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
     let resumed_provider = ScriptedProvider::always(Script::Deltas(text_reply("resumed")));
     let second = RecordingSink::new();
     let shell = shell(&cwd);
-    let left_behind = shell.reconcile().reaped;
+    let reconciled = shell.reconcile();
+    let left_behind = reconciled.reaped;
     let mut resumed = Session::resume(
         settings(&cwd, "test-model"),
         prompt(&cwd),
@@ -118,6 +119,7 @@ async fn a_turn_cut_mid_command_resumes_with_the_call_marked_interrupted() {
         second.emitter(),
         &recovered,
         left_behind,
+        !reconciled.failed.is_empty(),
     );
 
     // The transcript the dead turn had already produced is back, with the call it
@@ -251,7 +253,8 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
     assert_eq!(open.events().len(), written, "the log survived the close");
     let provider = ScriptedProvider::always(Script::Deltas(text_reply("again")));
     let shell = shell(&cwd);
-    let left_behind = shell.reconcile().reaped;
+    let reconciled = shell.reconcile();
+    let left_behind = reconciled.reaped;
     let mut resumed = Session::resume(
         settings(&cwd, "test-model"),
         prompt(&cwd),
@@ -260,6 +263,7 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
         Emitter::new(open.sink(Arc::new(DiscardEvents))),
         &open.log(),
         left_behind,
+        !reconciled.failed.is_empty(),
     );
     assert_eq!(resumed.messages(), transcript, "the transcript came back");
     resumed
@@ -325,7 +329,8 @@ async fn a_resume_over_a_clean_log_asks_the_model_for_nothing_extra() {
     let provider = ScriptedProvider::always(Script::Deltas(text_reply("hi again")));
     let resumed_sink = RecordingSink::new();
     let shell = shell(&dir);
-    let left_behind = shell.reconcile().reaped;
+    let reconciled = shell.reconcile();
+    let left_behind = reconciled.reaped;
     let resumed = Session::resume(
         settings(&dir, "other-model"),
         prompt(&dir),
@@ -334,6 +339,7 @@ async fn a_resume_over_a_clean_log_asks_the_model_for_nothing_extra() {
         resumed_sink.emitter(),
         &StoredLog::from_slice(&events),
         left_behind,
+        !reconciled.failed.is_empty(),
     );
 
     // The model changed, so the resume records which one this run uses.
@@ -373,7 +379,8 @@ async fn a_resumed_session_does_not_reissue_an_id() {
     let provider = ScriptedProvider::always(Script::Deltas(text_reply("two")));
     let resumed_sink = RecordingSink::new();
     let shell = shell(&dir);
-    let left_behind = shell.reconcile().reaped;
+    let reconciled = shell.reconcile();
+    let left_behind = reconciled.reaped;
     let mut resumed = Session::resume(
         settings(&dir, "test-model"),
         prompt(&dir),
@@ -382,6 +389,7 @@ async fn a_resumed_session_does_not_reissue_an_id() {
         resumed_sink.emitter(),
         &StoredLog::from_slice(&events),
         left_behind,
+        !reconciled.failed.is_empty(),
     );
     resumed
         .send("second", &CancellationToken::new())
