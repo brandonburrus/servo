@@ -286,6 +286,7 @@ mod tests {
             provider: "p".to_owned(),
             api: "chat-completions".to_owned(),
             parent_id: None,
+            depth: 0,
             status: SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }

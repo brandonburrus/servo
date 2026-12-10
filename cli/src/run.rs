@@ -10,16 +10,17 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use servo_core::{
-    BlobStore, DiscardEvents, Dispatcher, Emitter, LockedDir, NewSession, OpenSession, PluginSet,
-    Session, SessionSettings, SinkError, StoreError, Turn,
+    BlobStore, ChildHost, Children, CurrentSession, DiscardEvents, Dispatcher, Emitter, Hosting,
+    LockedDir, NewSession, OpenSession, Session, SessionSettings, SinkError, StoreError, Turn,
 };
 use servo_plugin_api::Reaped;
-use servo_plugin_api::{EndReason, Error};
+use servo_plugin_api::{EndReason, Error, RegisteredCommand, SessionHandle};
 use servo_protocol::{Message, Refusal, SessionId, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
+use crate::child::{self, ChildSessions};
 use crate::hint;
 use crate::sessions;
 use crate::shim;
@@ -113,6 +114,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
     let prepared = app::prepare(
         spec.as_deref(),
+        // A run is the top of the tree: nothing spawned above it to inherit from.
+        None,
         // The stored directory, so the project layers are the workspace's and not
         // wherever the resume was typed: B's config cannot change or block A.
         stored_cwd.as_deref().map(Path::new),
@@ -131,11 +134,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             .to_str()
             .map_or_else(|| cwd.clone(), str::to_owned)
     });
-    let prompt = prepared.prompt_for(&session_cwd);
     for warning in prepared.plugins.warnings() {
-        eprintln!("warning: {warning}");
-    }
-    if let Some(warning) = app::budget_warning(&prompt) {
         eprintln!("warning: {warning}");
     }
 
@@ -155,6 +154,32 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // it above, and `create` hands one back as if it had been.
     let open = Arc::new(open);
 
+    // What this session hosts, and the prompt that says so. A resumed child keeps
+    // the filter it was spawned under: the session that started it recorded the
+    // spec, so a resume reads that back instead of this workspace's config, which
+    // would hand the child every command the config hosts -- the commands its
+    // parent deliberately left out among them.
+    let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
+    let commands: Vec<RegisteredCommand> = match &resumed {
+        Some(resumed) => resumed.commands.clone(),
+        None => prepared.plugins.commands().to_vec(),
+    };
+    let hosted: Vec<String> = commands
+        .iter()
+        .map(|registered| registered.spec().name.clone())
+        .collect();
+    // A spawned session describes the commands it hosts and not the ones it does
+    // not, and keeps the base its spawn put in place: the index in its prompt is
+    // what a model reads to decide what to try, and the base is the role it was
+    // started with.
+    let prompt = match &resumed {
+        Some(resumed) => prepared.child_prompt(&session_cwd, &hosted, resumed.base.as_deref()),
+        None => prepared.prompt_for(&session_cwd),
+    };
+    if let Some(warning) = app::budget_warning(&prompt) {
+        eprintln!("warning: {warning}");
+    }
+
     let mode = if events_jsonl {
         Mode::Jsonl
     } else {
@@ -173,11 +198,26 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // a plugin command by name is the `PATH` entry the dispatcher installs, and
     // what a `bash` call needs to have its invocations attributed is the same
     // handle. A session whose plugins host no command gets neither.
+    // The children this run starts outlive the handles on them, so one registry
+    // holds every driver: that is what lets them be ended before the process is.
+    let started_children = Children::new();
+    let children: Arc<dyn ChildHost> = ChildSessions::new(store.clone(), started_children.clone());
+    let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+        Hosting::new(open.meta().id.clone(), open.meta().depth, &session_cwd)
+            // What this session hosts and the model it asks: every child of it
+            // inherits both, and the child's filter can only narrow the first.
+            .with_commands(hosted)
+            .with_model(prepared.config.model_selector()),
+        children,
+        emitter.clone(),
+        started_children.clone(),
+    );
     let dispatcher = start_dispatcher(
         Some(open.meta().id),
         Some(open.bin_dir()),
-        &prepared.plugins,
+        &commands,
         emitter.clone(),
+        Some(handle),
     )?;
     let extra_env = dispatcher
         .as_ref()
@@ -198,6 +238,9 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let blobs: Arc<dyn BlobStore> = open.clone();
     let settings = SessionSettings {
         session_id: open.meta().id,
+        // A session started by hand is at the top, and nothing spawns above it.
+        parent_id: None,
+        depth: 0,
         cwd: session_cwd,
         model: prepared.config.model.id.clone(),
         provider: prepared.config.model.provider.clone(),
@@ -267,14 +310,21 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             (1, EndReason::Error, failure.is_some())
         }
     };
+    // Children first: a child is the parent's to clean up, and a driver that the
+    // process exited before was a `session.end` hook that never ran. A child whose
+    // own teardown could not be recorded is the run's record being short too.
+    let child_failure = started_children.shutdown().await;
     session.end(reason).await;
     // `end` writes too — a hook that fails while tearing down appends
     // `plugin.error` — so a sink that took everything until now can fail here,
     // after the lines above were already decided. The exit code is the last
     // place a run can still say its record is short.
+    let parent_failure = session.log_failure();
+    // Only the parent's own failure can have been named above: a child's teardown
+    // runs after the branch that reports the turn.
     Ok(report_teardown_failure(
-        session.log_failure().as_ref(),
-        named,
+        parent_failure.as_ref().or(child_failure.as_ref()),
+        named && parent_failure.is_some(),
         code,
     ))
 }
@@ -447,7 +497,7 @@ fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> 
 /// The log records the prompt's hash, so a prompt that is not stored leaves a
 /// record that cannot be resolved or reproduced later. Failing here leaves the
 /// session with no committed event, which is a session that never started.
-fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail> {
+pub(crate) fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail> {
     open.write_blob(prompt.as_bytes())
         .map(|_| ())
         .map_err(|error| {
@@ -544,14 +594,14 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
         })
 }
 
-/// Start the socket a session's plugin commands answer on, when it hosts any.
-///
 /// The per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
 ///
 /// Seconds, and at least one: a zero would turn every hook into an instant timeout,
 /// which is a plugin quietly switched off. A plugin that should not run hooks at
 /// all is one whose settings say `disabled`.
-fn hook_timeouts(plugin: &BTreeMap<String, Map<String, Value>>) -> BTreeMap<String, Duration> {
+pub(crate) fn hook_timeouts(
+    plugin: &BTreeMap<String, Map<String, Value>>,
+) -> BTreeMap<String, Duration> {
     plugin
         .iter()
         .filter_map(|(id, settings)| {
@@ -561,19 +611,22 @@ fn hook_timeouts(plugin: &BTreeMap<String, Map<String, Value>>) -> BTreeMap<Stri
         .collect()
 }
 
+/// Start the socket a session's plugin commands answer on, when it hosts any.
+///
 /// A session with no commands gets no socket and no `PATH` entry: there would be
 /// nothing to find and nothing to talk to, and an empty directory on `PATH` is
 /// one more thing for a shell to search.
 fn start_dispatcher(
     session: Option<SessionId>,
     bin: Option<std::path::PathBuf>,
-    plugins: &PluginSet,
+    commands: &[RegisteredCommand],
     emitter: Emitter,
+    handle: Option<Arc<dyn SessionHandle>>,
 ) -> Result<Option<Arc<Dispatcher>>, Fail> {
-    if plugins.commands().is_empty() {
+    if commands.is_empty() {
         return Ok(None);
     }
-    let dispatcher = Dispatcher::start(session, bin, plugins.commands(), emitter)
+    let dispatcher = Dispatcher::start(session, bin, commands, emitter, handle)
         .map_err(|error| Fail::new(error.problem(), error.hint()))?;
     // A command hidden behind another binary of the same name is worth knowing
     // about and not worth refusing: the shell decides which one it runs, and it
@@ -603,7 +656,9 @@ pub(crate) async fn command(argv: Vec<String>) -> Result<u8, Fail> {
     // anything, so a machine with no endpoint configured can still try one.
     let plugins = app::load_plugins()?;
     let emitter = Emitter::new(Arc::new(DiscardEvents));
-    let dispatcher = start_dispatcher(None, None, &plugins, emitter)?;
+    // `run --cmd` is a command with no session behind it, so a command that asks
+    // for a child is told there is no session to ask.
+    let dispatcher = start_dispatcher(None, None, plugins.commands(), emitter, None)?;
     // A build that hosts no commands at all has not found this name either, and a
     // shell beside `servo run --cmd` has to see the same status either way: an
     // unknown command is 127 whether or not something else was installed.

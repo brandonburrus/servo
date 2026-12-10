@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_plugin_api::{
-    Command, CommandIo, CommandSpec, Invocation, Manifest, Plugin, PluginConfig,
+    ChildSpec, Command, CommandIo, CommandSpec, Invocation, Manifest, Plugin, PluginConfig,
     PromptContribution, Registry, Result,
 };
 use servo_protocol::PromptEnv;
@@ -32,9 +32,22 @@ Print `hello, <name>`. Bytes piped to stdin are echoed after the greeting.
 The command exists so a build can prove that a plugin command reaches the model \
 through its shim and answers with the plugin's own code.";
 
+/// The `delegate` index line, for the child-session scenario.
+pub const DELEGATE_SUMMARY: &str = "Ask a child session a question; use to verify child sessions.";
+
+/// What `delegate --help` prints.
+pub const DELEGATE_HELP: &str = "\
+usage: delegate <task>
+
+Start a child session, run <task> in it, and print what it answered.
+
+The child is a session of its own: its own log, its own command socket, and a
+prompt that lists only the commands it was allowed to see. Use it when the work
+belongs to a session whose conversation should not clutter this one.";
+
 /// The block this plugin puts in the system prompt.
-pub const RULES: &str = "The `hello` command greets someone. It exists to prove plugin commands \
-                          work end to end.";
+pub const RULES: &str = "The `hello` command greets someone and `delegate` asks a child session \
+                          a question. Both exist to prove plugin commands work end to end.";
 
 /// The fixture plugin, for the composition root that installs it.
 ///
@@ -60,6 +73,7 @@ impl Plugin for Fixture {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
         registry.command(Arc::new(Hello));
+        registry.command(Arc::new(Delegate));
         registry.prompt(Arc::new(Rules));
         Ok(())
     }
@@ -85,6 +99,42 @@ impl Command for Hello {
         if let Some(stdin) = invocation.stdin.as_deref() {
             write(io.stdout(), stdin).await?;
         }
+        Ok(0)
+    }
+}
+
+/// `delegate`, as the registry sees it: a command that starts a session.
+#[derive(Clone, Copy, Debug, Default)]
+struct Delegate;
+
+#[async_trait]
+impl Command for Delegate {
+    fn spec(&self) -> CommandSpec {
+        CommandSpec::new("delegate", DELEGATE_SUMMARY, DELEGATE_HELP)
+    }
+
+    async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+        let Some(session) = &invocation.session else {
+            write(
+                io.stderr(),
+                b"delegate needs a session to start a child in\n",
+            )
+            .await?;
+            return Ok(1);
+        };
+        if invocation.argv.is_empty() {
+            write(io.stderr(), b"usage: delegate <task>\n").await?;
+            return Ok(2);
+        }
+        let task = invocation.argv.join(" ");
+        // Narrowed on purpose: the child keeps `delegate` and nothing else, so the
+        // resume scenario has a filter to come back to and a command it must not
+        // have afterwards.
+        let spec = ChildSpec::new(task).with_commands(servo_plugin_api::CommandFilter::Only(vec![
+            "delegate".to_owned(),
+        ]));
+        let spawned = session.spawn(spec).await?;
+        write(io.stdout(), format!("{}\n", spawned.reply).as_bytes()).await?;
         Ok(0)
     }
 }
@@ -125,7 +175,7 @@ mod tests {
     use std::sync::{Arc as Shared, Mutex};
     use std::task::{Context, Poll};
 
-    use servo_plugin_api::{API_VERSION, Contributions};
+    use servo_plugin_api::{API_VERSION, Contributions, SessionHandle, Spawned};
 
     use super::*;
 
@@ -183,19 +233,26 @@ mod tests {
     }
 
     #[test]
-    fn the_fixture_installs_one_command_and_one_block() {
+    fn the_fixture_installs_two_commands_and_one_block() {
         let contributions = contributions();
-        let command = contributions
+        let names: Vec<String> = contributions
             .commands()
-            .first()
-            .expect("the fixture installs a command");
-        let spec = command.spec();
-        assert_eq!(spec.name, "hello");
-        assert_eq!(spec.summary, HELLO_SUMMARY);
-        assert!(
-            spec.summary_words() <= 60,
-            "the summary fits the index rule"
+            .iter()
+            .map(|command| command.spec().name.clone())
+            .collect();
+        assert_eq!(
+            names,
+            ["hello", "delegate"],
+            "the registry keeps registration order"
         );
+        for command in contributions.commands() {
+            let spec = command.spec();
+            assert!(
+                spec.summary_words() <= 60,
+                "{} fits the index rule",
+                spec.name
+            );
+        }
         assert_eq!(contributions.prompts().len(), 1);
     }
 
@@ -235,6 +292,79 @@ mod tests {
             .expect("the sink accepts writes");
         assert_eq!(code, 2);
         assert_eq!(err.text(), "usage: hello <name>\n");
+    }
+
+    /// A handle that records the spec it was given and answers with a fixed reply,
+    /// so the command's half of a child session can be tested without one.
+    #[derive(Debug)]
+    struct Stub(Shared<Mutex<Option<ChildSpec>>>);
+
+    #[async_trait]
+    impl SessionHandle for Stub {
+        fn id(&self) -> servo_protocol::SessionId {
+            "sess_stub".into()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
+            let reply = format!("the child looked at {}", spec.task);
+            if let Ok(mut asked) = self.0.lock() {
+                *asked = Some(spec);
+            }
+            Ok(Spawned {
+                session: Arc::new(Stub(Shared::default())),
+                reply,
+            })
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Ok("more".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn delegate_starts_a_child_and_prints_what_it_answered() {
+        let asked = Shared::new(Mutex::new(None));
+        let invocation =
+            invocation(&["read", "the", "tests"], None).with_session(Arc::new(Stub(asked.clone())));
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let code = Delegate
+            .invoke(invocation, io)
+            .await
+            .expect("the child starts");
+        assert_eq!(code, 0);
+        assert_eq!(out.text(), "the child looked at read the tests\n");
+        let spec = asked.lock().unwrap().clone().expect("a child was asked");
+        assert_eq!(spec.task, "read the tests");
+    }
+
+    #[tokio::test]
+    async fn delegate_without_a_session_says_why_it_cannot_run() {
+        let err = Capture::default();
+        let io = CommandIo::new(Capture::default(), err.clone());
+        let code = Delegate
+            .invoke(invocation(&["do", "it"], None), io)
+            .await
+            .expect("the command reports its own failure");
+        assert_eq!(code, 1);
+        assert_eq!(err.text(), "delegate needs a session to start a child in\n");
+    }
+
+    #[tokio::test]
+    async fn delegate_with_no_task_says_how_to_use_it() {
+        let err = Capture::default();
+        let io = CommandIo::new(Capture::default(), err.clone());
+        let invocation = invocation(&[], None).with_session(Arc::new(Stub(Shared::default())));
+        let code = Delegate
+            .invoke(invocation, io)
+            .await
+            .expect("the command reports its own failure");
+        assert_eq!(code, 2);
+        assert_eq!(err.text(), "usage: delegate <task>\n");
     }
 
     #[test]

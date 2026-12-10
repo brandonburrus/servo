@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::io::AsyncWrite;
 
 use crate::Result;
+use crate::session::SessionHandle;
 
 /// Everything the model can be told about a command without running it.
 ///
@@ -93,11 +95,12 @@ pub trait Command: Send + Sync {
 
 /// What a caller asked for: the argv after the program name, and where from.
 ///
-/// Every field is the caller's, not the session's: a command runs in the cwd of the
-/// `bash` call that reached it, with the environment that call was given. Non-
-/// exhaustive because the session handle joins it once child sessions exist.
+/// The first four fields are the caller's, not the session's: a command runs in the
+/// cwd of the `bash` call that reached it, with the environment that call was
+/// given. `session` is the one thing that is the session's, because a command that
+/// starts a child needs a handle to the session it is running in.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct Invocation {
     /// The arguments, `argv[0]` excluded: `["world"]` for `hello world`.
     pub argv: Vec<String>,
@@ -107,10 +110,12 @@ pub struct Invocation {
     pub env: BTreeMap<String, String>,
     /// The caller's stdin, when it was not `/dev/null` and fit the size cap.
     pub stdin: Option<Vec<u8>>,
+    /// The session this command is running inside, when a session hosts it.
+    pub session: Option<Arc<dyn SessionHandle>>,
 }
 
 impl Invocation {
-    /// A call with no environment and no stdin, for a command that needs neither.
+    /// A call with no environment, no stdin, and no session.
     #[must_use]
     pub fn new(argv: Vec<String>, cwd: PathBuf) -> Self {
         Self {
@@ -118,6 +123,7 @@ impl Invocation {
             cwd,
             env: BTreeMap::new(),
             stdin: None,
+            session: None,
         }
     }
 
@@ -135,7 +141,40 @@ impl Invocation {
         self.stdin = Some(stdin);
         self
     }
+
+    /// The session the command runs inside.
+    #[must_use]
+    pub fn with_session(mut self, session: Arc<dyn SessionHandle>) -> Self {
+        self.session = Some(session);
+        self
+    }
 }
+
+impl fmt::Debug for Invocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Invocation")
+            .field("argv", &self.argv)
+            .field("cwd", &self.cwd)
+            .field("env", &self.env)
+            .field("stdin", &self.stdin)
+            .field("session", &self.session.as_deref())
+            .finish()
+    }
+}
+
+/// The handle is context, so two calls that differ only in it are the same call.
+impl PartialEq for Invocation {
+    fn eq(&self, other: &Self) -> bool {
+        self.argv == other.argv
+            && self.cwd == other.cwd
+            && self.env == other.env
+            && self.stdin == other.stdin
+            && self.session.as_ref().map(|session| session.id())
+                == other.session.as_ref().map(|session| session.id())
+    }
+}
+
+impl Eq for Invocation {}
 
 /// Where a command writes while it runs.
 ///

@@ -26,6 +26,8 @@ fn tempdir(name: &str) -> PathBuf {
 fn settings(cwd: &Path, model: &str) -> SessionSettings {
     SessionSettings {
         session_id: "sess_1".into(),
+        parent_id: None,
+        depth: 0,
         cwd: cwd.display().to_string(),
         model: model.to_owned(),
         provider: "test".to_owned(),

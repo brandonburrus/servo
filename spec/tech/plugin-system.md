@@ -96,8 +96,7 @@ pub struct Invocation {
     pub cwd: PathBuf,               // caller's cwd
     pub env: BTreeMap<String,String>, // caller's SERVO_* plus vars listed in spec allowlist
     pub stdin: Option<Bytes>,       // present when caller's stdin was not /dev/null (≤8 MiB)
-    // session: Arc<dyn SessionHandle> and ctx: SessionCtx join these with child
-    // sessions (M1); nothing reads them yet, so they are not in the struct.
+    pub session: Option<Arc<dyn SessionHandle>>, // the session it runs inside; None for `run --cmd`
 }
 
 pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the socket */ }
@@ -110,7 +109,7 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 - `servo` and `bash` cannot be installed as names. The shim directory is the first `PATH` entry the session's shell sees, so a `servo` shim would replace the harness binary the model is told to call, and a `bash` shim would replace the shell every tool call runs through. Both are startup errors.
 - A name `bash` answers itself — `echo`, `printf`, `test`, and the rest of its builtins, or a word it parses as syntax such as `if`, `for`, or `time` — is a startup warning, not an error. The shim is installed and unreachable: the shell answers the name itself, so the command looks hosted and never runs. A command that shadows an ordinary binary (`cat`, `git`) is allowed and does shadow it, which is the point of being able to install one.
 - A summary over 60 words is a warning, not a failure: the session starts and says so on stderr. The command still works; only the index line is over its budget. A summary with no words at all also warns, since the index then lists the name with nothing about when to reach for it.
-- Commands run on the session's tokio runtime. A command can call `session.spawn_child(...)` but must not call `send` on its **own** session: that would deadlock, since the turn is waiting on the command. The handle returns `Error::Reentrant` if it tries.
+- Commands run on the session's tokio runtime. A command can call `session.spawn_child(...)` but must not call `send` on its **own** session: that would deadlock, since the turn is waiting on the command. Any handle naming that session returns `Error::Reentrant` if it tries.
 - Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span.
 - A shim holds its connection open until the answer arrives. If it disconnects first — killed, or the pipeline it was in ended — the invocation is aborted and its `command.finished` records exit code 1: the answer has nowhere to go, so the command must not keep running for a session that is not watching.
 - A resume closes an invocation a dead process left open: `command.finished` with exit code 1 is written before the `tool.finished` of the call that hosted it, so a repaired log never keeps an invocation open. Closing invocations does not depend on repairing the turn: a command started in the background outlives the call that started it, so a turn can be finished while its invocation is not.
@@ -225,12 +224,27 @@ pub trait SessionManager: Send + Sync {
     async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
 }
 
+#[async_trait]
+pub trait SessionHandle: Send + Sync {
+    fn id(&self) -> SessionId;
+    fn depth(&self) -> u8;                 // 0 is the session a person started
+    /// Start a child, run `spec`'s task as its first turn, and report the answer.
+    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
+    /// One more turn on a session that was already started.
+    async fn ask(&self, task: &str) -> Result<String>;
+}
+
+pub struct Spawned {
+    pub session: Arc<dyn SessionHandle>,   // for follow-up turns
+    pub reply: String,                     // the first turn's answer
+}
+
 pub struct ChildSpec {
-    pub task: UserInput,
+    pub task: String,                      // the child's first turn
     pub system_prompt: Option<String>,     // replaces core.base; index still appended
-    pub model: Option<String>,
+    pub model: Option<String>,             // resolved the way `run -m` resolves it
     pub commands: CommandFilter,           // All | Only(Vec) | Except(Vec)
-    pub cwd: Option<PathBuf>,
+    pub cwd: Option<PathBuf>,              // default: the parent's; relative is against it
     pub max_depth: u8,                     // default 2; nested spawn beyond fails
 }
 
@@ -241,9 +255,24 @@ pub struct ForkSpec {
 }
 ```
 
-- Children are persisted under `children/<ulid>/` and linked from the parent's log through `child.spawned{child_id, spec}`.
+- **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.
+- **`spawn` runs the task it was given.** A plugin asking a child for work almost always wants the answer to it, so `spawn` does not return until that first turn is over and hands back both the reply and a handle for later turns (`ask`). The turns of one child are serialized by the task that owns it, so two handles asking at once queue rather than interleave.
+- **The handle for the session a command runs inside cannot be asked.** A turn of that session is what is waiting for the command, so `ask` returns `Error::Reentrant` instead of deadlocking. The refusal follows the session rather than the handle: a plugin that kept the handle on a child it started, and whose command then runs inside that child, is asking the session it is already in, so that ask is refused the same way. The dispatcher puts the id of the session it hosts in scope for the command's task, which is what the handle compares against. `spawn` works either way, because a child is a different session.
+- **Depth is checked before the child is built**, against `max_depth` and the parent's own recorded depth, so a save/reload cannot start a child deeper than the limit allows. A refused spawn logs nothing and builds nothing. `depth` is one byte, so 255 is the deepest session there is and it starts no child whatever `max_depth` says.
+- **A child ends when the last handle on it drops, and before the frontend exits.** Either way `session_end` runs, so a plugin that wrote a file at `session_start` cleans it up. The frontend shuts its children down on the way out, between turns: a turn a child was asked for is answered before its session ends, and a handle a plugin still holds then names a session that is over.
+- **The index lists what the socket hosts**, so a child cannot run commands it cannot see, and is never told about one it cannot run. The lines are rendered from the child's effective set — its own filter intersected with its parent's — not from the filter alone, and the same set is what the dispatcher installs. `system_prompt` replaces only `core.base`: the index of what the child was actually given still renders.
+- **A resumed child comes back the way it was spawned.** Nothing is stored on the child; both the command set and the base prompt are read from the parent's `child.spawned{spec}`, which the parent commits before the child's opening turn, so a resume after the parent is gone still works: the parent's log outlives the run that wrote it. That commit comes after the child's own `session.created`, so a run that dies in between leaves a child that is listed but not resumable: its lineage never recorded what it was given, and a resume refuses rather than widening. `system_prompt` is logged with the rest of the spec for this reason, and a resume renders it in place of `core.base` as the spawn did. The set is read from `spec.granted`, the names the child actually came up with, because a spawn grants its filter intersected with what the session above hosts and what a session hosts depends on its own workspace config: rebuilding from the filter instead would give an `All` child back the commands its spawner's workspace did not load. The lineage is walked to its root and every spawn's answer is applied from the top down, because reading only the nearest one would restore what a session asked for rather than what it was given, and an `All` grandchild would regain what an `Only` parent withheld; a log written before grants were recorded is answered with its filter. Each ancestor's log is read without its lock, so a child resumes on its own while its parent is still running. The result is filtered against this run's config, so a command nobody loads any more is not resurrected. When the lineage cannot be read — an ancestor's log is gone, one of them never recorded the spawn, or a `spec` names neither a grant nor a filter the build understands — the resume refuses instead of widening: the child is offered no command rather than the ones its parent deliberately left out.
+- **A filter narrows; it never grants.** The child's commands are the ones its own config loads, intersected with the set the spawning session hosts, so a child given `Only(["delegate"])` cannot start an `All` grandchild that regains what it was not given. The request carries the parent's set for this reason: the child cannot ask its parent anything while the parent's turn is waiting on it.
+- **A child that names no model runs on its parent's.** The parent's resolved `provider/model` travels with the request and is read the way `-m` is, so a session started with `-m` can delegate without a configured default. `ChildSpec::model` outranks it, and an error about it names the parent rather than a flag the child never got.
+- **`ChildSpec::cwd` is resolved against the parent's directory before any config is read.** A child at `../../outside` is outside: the project layers are discovered from the resolved path, so a child that has left a repository does not load its `.servo.json`. Resolution is lexical except that a `..` after a symlink names the target's parent, which is the one case only the filesystem can answer. The directory is recorded in the child's session and read back as text, so one that is not valid UTF-8 is refused rather than replaced with a path that names nothing.
+- **A child's `session_end` reason is the last turn's.** A failed turn, or a cancelled one, ends the child with `EndReason::Error` or `EndReason::Interrupted`; only a child whose work finished is reported `Completed`, so a cleanup hook is not told failed work succeeded.
+- `SERVO_SESSION_ID`, `SERVO_SOCKET`, and `SERVO_TOKEN` describe the session whose turn is running the `bash` call — the child's, when a child is the one running commands. They never name a child that some other session started.
 - **Ephemeral forks** keep their events in memory only and are discarded on drop.
-- Every child gets its own dispatcher token and `bin/`. The command filter applies to both the index and the shims, so a child cannot run commands it cannot see.
+
+Known gaps in the child implementation, pending a decision:
+
+- A child's turn is cancelled by its own timeout or by the process stopping, but not by the cancel of the parent turn that is waiting on it: `run` has no way to reach a child's dispatcher, so interrupting `spawn` leaves the child's current turn running. `Children::shutdown` covers the ordinary exit, not the cancellation of one turn.
+- A killed `servo` leaves the child's process groups for a resume of the *child* to reconcile. The parent's recovery reconciles its own `run/` only, and the child's log has no `session.end`.
 
 ## Built-in plugins
 

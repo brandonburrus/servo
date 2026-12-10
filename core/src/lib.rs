@@ -10,6 +10,7 @@
 //! local executor and shell manager, the `chat-completions` encoder, and the retry
 //! wrapper so far.
 
+mod child;
 mod clock;
 mod config;
 mod dispatch;
@@ -29,11 +30,15 @@ mod session;
 mod shell;
 mod store;
 
+pub use child::{
+    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, commands_from,
+    granted_from,
+};
 pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
     DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, PromptSetup, ProviderConfig, ResolvedModel,
-    SandboxConfig, Sources, load, load_prompt_config,
+    SandboxConfig, Sources, load, load_prompt_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
@@ -45,7 +50,7 @@ pub use id::new_session_id;
 pub use plugins::{CorePlugin, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS};
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
-    SOFT_BUDGET_TOKENS, Size, estimate_tokens, render,
+    SOFT_BUDGET_TOKENS, Size, estimate_tokens, render, render_with,
 };
 pub use provider::ChatCompletions;
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};

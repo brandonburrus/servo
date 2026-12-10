@@ -1,0 +1,43 @@
+# A child resumed on its own keeps the filter it was spawned under. `delegate`
+# spawns its child with `only delegate`, and that is written into this session's
+# log; the resume reads it back instead of loading the workspace config, which
+# hosts `hello` too. The difference is in the prompt the resumed child is sent:
+# the index lists what the session hosts, so a command the parent never granted
+# is not advertised and has no shim to answer.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate read the tests"
+          description: "Ask a child session"
+  # The child's turn, in the child's own process: it answers its task.
+  - assert:
+      tools: true
+    text: "the child looked"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)the child looked"
+    text: "the child answered"
+  # The resumed child, whose prompt is the one its spawn built: `delegate` and
+  # only `delegate`, so `hello` is neither in the index nor on its `PATH`.
+  - assert:
+      body: "- delegate: "
+      body_not: "- hello: "
+    text: "still narrowed"
+actions:
+  - run: ["run", "--events", "jsonl", "delegate the work"]
+  - run: ["run", "--resume={child}", "--events", "jsonl", "carry on"]
+expect:
+  requests: 4
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"child.spawned"'
+        - "the child answered"
+    - exit: 0
+      stdout_contains:
+        - '"type":"session.resumed"'
+        - "still narrowed"

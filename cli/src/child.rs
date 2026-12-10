@@ -1,0 +1,779 @@
+//! Child sessions: what a plugin's `spawn` builds.
+//!
+//! A child is an ordinary session in the store, one directory beside its parent's
+//! and linked by `parent_id`, with its own log, its own command socket, its own
+//! prompt and its own model. The only thing that makes it a child is that a plugin
+//! asked for it and the parent's log says so.
+//!
+//! Nothing a child renders reaches this process's terminal: the plugin reads the
+//! child's last reply, and the full account of what it did is in its own log.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use servo_core::{
+    BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
+    Emitter, Hosting, NewSession, PluginSet, RetryPolicy, Session, SessionSettings, SessionStore,
+    commands_from, granted_from,
+};
+use servo_plugin_api::{
+    ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
+};
+use servo_protocol::{Event, EventPayload, SessionId, SessionMeta};
+
+use crate::app;
+use crate::args::Fail;
+use crate::run::{hook_timeouts, store_prompt};
+use crate::sessions;
+
+const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Builds the session a plugin asked for.
+///
+/// The parent's plugin set is not reused: the child resolves its own config for its
+/// own directory, which is what lets a child in another workspace run with that
+/// workspace's settings. Everything that differs between one child and the next
+/// comes in the request, so one factory serves every depth of them.
+pub(crate) struct ChildSessions {
+    store: SessionStore,
+    /// The children of this process, which outlive the handles on them so that
+    /// their `session.end` hooks run before `servo` exits.
+    children: Children,
+}
+
+impl ChildSessions {
+    /// The factory every session in this process builds its children with.
+    pub(crate) fn new(store: SessionStore, children: Children) -> Arc<Self> {
+        Arc::new(Self { store, children })
+    }
+}
+
+#[async_trait]
+impl ChildHost for ChildSessions {
+    async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> PluginResult<Session> {
+        // The same factory builds grandchildren: nothing in it is about one
+        // session, so there is nothing per-child to carry but the child itself.
+        let host = self.clone();
+        self.build_inner(request, host)
+            .map_err(|fail| Error::Other(fail.message()))
+    }
+}
+
+impl ChildSessions {
+    fn build_inner(
+        &self,
+        request: ChildRequest<'_>,
+        host: Arc<dyn ChildHost>,
+    ) -> Result<Session, Fail> {
+        let spec = request.spec;
+        // A relative `cwd` is relative to the parent's, which is the directory the
+        // plugin named it from — not to whatever this process happens to be in.
+        // `..` is resolved before the config is read, so `../../elsewhere` is the
+        // directory it names and not a path that happens to still start inside the
+        // parent's workspace.
+        let dir = resolved(&spec.cwd.clone().map_or_else(
+            || request.parent_cwd.to_path_buf(),
+            |cwd| request.parent_cwd.join(cwd),
+        ));
+        // The directory is written into the child's own session and read back as
+        // text by its shell, by its log and by any grandchild. A path that is not
+        // text is refused here rather than replaced with one that names nothing.
+        let cwd = dir
+            .to_str()
+            .ok_or_else(|| {
+                Fail::new(
+                    format!(
+                        "the directory for a child session is not UTF-8: {}",
+                        dir.display()
+                    ),
+                    "give `ChildSpec::cwd` a path that is valid UTF-8",
+                )
+            })?
+            .to_owned();
+        // The child's own config layers: its directory is its workspace, and a
+        // model override is resolved the way `run -m` resolves one. A child that
+        // names no model asks the one its parent asked.
+        let prepared = app::prepare(
+            spec.model.as_deref(),
+            Some(request.parent_model),
+            Some(&dir),
+        )?;
+        for warning in prepared.plugins.warnings() {
+            eprintln!("warning: {warning}");
+        }
+
+        let open = Arc::new(
+            self.store
+                .create_child(
+                    &request.parent,
+                    request.depth,
+                    NewSession {
+                        cwd: cwd.clone(),
+                        model: prepared.config.model.id.clone(),
+                        provider: prepared.config.model.provider.clone(),
+                        api: prepared.config.endpoint.api.clone(),
+                        servo_version: SERVO_VERSION.to_owned(),
+                    },
+                )
+                .map_err(sessions::fail)?,
+        );
+        let id = open.meta().id;
+        // What the child is given comes before what it is told it has: its index is
+        // rendered from the commands its socket will actually host.
+        let commands = allowed_commands(&prepared.plugins, spec, request.parent_commands);
+        let hosted: Vec<String> = commands
+            .iter()
+            .map(|registered| registered.spec().name.clone())
+            .collect();
+        let prompt = prepared.child_prompt(&cwd, &hosted, spec.system_prompt.as_deref());
+        // A child's events are written to its own log and nowhere else: what a
+        // plugin sees of a child is the reply it asked for.
+        let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
+
+        // Everything that can fail without a socket is done before one exists.
+        store_prompt(&open, prompt.text())?;
+        let provider = prepared.provider()?;
+        let blobs: Arc<dyn BlobStore> = open.clone();
+
+        // A child with no commands of its own gets no socket: there would be
+        // nothing to find and nothing to talk to.
+        let dispatcher = if commands.is_empty() {
+            None
+        } else {
+            // The child's own handle, so a command it runs can start a grandchild:
+            // at its depth, in its directory, and recorded in its log.
+            let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
+                Hosting::new(id.clone(), request.depth, &dir)
+                    .with_commands(hosted)
+                    .with_model(prepared.config.model_selector()),
+                host,
+                emitter.clone(),
+                self.children.clone(),
+            );
+            let dispatcher = Dispatcher::start(
+                Some(id.clone()),
+                Some(open.bin_dir()),
+                &commands,
+                emitter.clone(),
+                Some(handle),
+            )
+            .map_err(|error| Fail::new(error.problem(), error.hint()))?;
+            Some(Arc::new(dispatcher))
+        };
+        let extra_env = dispatcher
+            .as_ref()
+            .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
+        let shell = prepared.shell(&dir, Some(open.as_ref()), &extra_env)?;
+        let settings = SessionSettings {
+            session_id: id,
+            parent_id: Some(request.parent.clone()),
+            depth: request.depth,
+            cwd,
+            model: prepared.config.model.id.clone(),
+            provider: prepared.config.model.provider.clone(),
+            api: prepared.config.endpoint.api.clone(),
+            executor: prepared.config.sandbox.mode.clone(),
+            servo_version: SERVO_VERSION.to_owned(),
+            plugins: prepared.plugins.refs(),
+            params: serde_json::Map::new(),
+            retry: RetryPolicy::default(),
+            blobs: Some(blobs),
+            dispatcher,
+            hooks: prepared.plugins.hooks().to_vec(),
+            hook_timeouts: hook_timeouts(&prepared.config.plugin),
+        };
+        Ok(Session::start(
+            settings,
+            prompt,
+            Arc::new(provider),
+            shell,
+            emitter,
+        ))
+    }
+}
+
+/// The commands a child is given: what its own filter keeps, and only where the
+/// session that started it hosts that command too.
+///
+/// A filter narrows; it never grants. `Only(["delegate"])` on a child would
+/// otherwise hand it `delegate` and, through the grandchild it could start with an
+/// `All` filter, everything this process knows how to host.
+fn allowed_commands(
+    plugins: &PluginSet,
+    spec: &ChildSpec,
+    parent_commands: &[String],
+) -> Vec<RegisteredCommand> {
+    plugins
+        .commands()
+        .iter()
+        .filter(|registered| {
+            let name = &registered.spec().name;
+            spec.commands.allows(name) && parent_commands.iter().any(|hosted| hosted == name)
+        })
+        .cloned()
+        .collect()
+}
+
+/// What a resumed child reads back from the spec its parent recorded.
+#[derive(Debug)]
+pub(crate) struct Resumed {
+    /// The commands it keeps: the ones its spawn allowed, less the ones this run's
+    /// config no longer loads.
+    pub(crate) commands: Vec<RegisteredCommand>,
+    /// The base prompt its spawn put in place of `core.base`, when it put one.
+    pub(crate) base: Option<String>,
+}
+
+/// What a resumed session was spawned with, when a plugin spawned it.
+///
+/// A filter narrows, and it has to go on narrowing once the session that applied it
+/// has exited. A child's own log names the session that started it, and that
+/// session's log holds the spec it asked for, so a resume reads the lineage back
+/// instead of rebuilding the session from its own workspace config:
+/// `only delegate` would otherwise come back with every command the config hosts,
+/// which is the escalation the spawn path refuses, and a `system_prompt` would be
+/// replaced by `core.base`, which changes the child's role after recovery.
+///
+/// The whole chain is read, not the one filter, because a spawn hands a child its
+/// filter *intersected with what the parent hosts*: an `All` grandchild of an
+/// `Only(["delegate"])` child was given `delegate` alone, and a resume that applied
+/// its own filter to this run's config would hand it everything its grandparent
+/// withheld.
+///
+/// The grant the spawn recorded is preferred to the filter it was asked for, because
+/// what a spawner hosts depends on its own workspace config: an `All` child of a
+/// session in a workspace that hosts nothing was given nothing, and recomputing that
+/// from `All` in a resume that runs where the config hosts more would give it back.
+///
+/// `None` is a session nobody spawned: nothing was narrowed and nothing replaced,
+/// so the caller keeps what its config loads. The two answers that would widen are
+/// refusals instead: a parent log that cannot be read, or one that does not record
+/// this spawn, says nothing about what the child was given, and `all` is not an
+/// answer to that.
+pub(crate) fn resumed_child(
+    store: &SessionStore,
+    meta: &SessionMeta,
+    plugins: &PluginSet,
+) -> Result<Option<Resumed>, Fail> {
+    let mut claims: Vec<Claim> = Vec::new();
+    let mut base = None;
+    let mut child = meta.id.clone();
+    let mut parent = meta.parent_id.clone();
+    while let Some(parent_id) = parent {
+        // Read, never open: the parent may be running, and its lock is not this
+        // question's to wait on. `child.spawned` is committed before the child runs
+        // its opening turn, so a child with any work behind it is already on disk.
+        let events = store.committed(&parent_id).map_err(sessions::fail)?;
+        let spec = events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.payload {
+                EventPayload::ChildSpawned { child_id, spec, .. } if child_id == &child => {
+                    Some(spec)
+                }
+                _ => None,
+            })
+            .ok_or_else(|| {
+                Fail::new(
+                    format!("{parent_id} does not record starting {child}"),
+                    "start a new session, so the child is spawned again",
+                )
+            })?;
+        // The grant is what the spawn settled on, so it is preferred over the ask:
+        // an `all` filter in a workspace whose config hosts nothing granted nothing,
+        // and the workspace this resume runs in may host more.
+        let claim = match granted_from(spec) {
+            Some(granted) => Claim::Granted(granted),
+            None => Claim::Requested(commands_from(spec).ok_or_else(|| {
+                Fail::new(
+                    format!("{parent_id} does not record which commands {child} was given"),
+                    "start a new session, so the child is spawned again",
+                )
+            })?),
+        };
+        if child == meta.id {
+            base = spec
+                .get("system_prompt")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+        }
+        claims.push(claim);
+        child = parent_id.clone();
+        parent = spawned_by(&events);
+    }
+    if claims.is_empty() {
+        return Ok(None);
+    }
+    // From the top down: what the root config loads, narrowed by each spawn on the
+    // way here. A command the config no longer loads is gone; one an ancestor
+    // withheld stays withheld.
+    let commands = plugins
+        .commands()
+        .iter()
+        .filter(|registered| {
+            let name = &registered.spec().name;
+            claims.iter().rev().all(|claim| claim.allows(name))
+        })
+        .cloned()
+        .collect();
+    Ok(Some(Resumed { commands, base }))
+}
+
+/// One spawn's hold on what the session below it may run.
+#[derive(Debug)]
+enum Claim {
+    /// The set the child came up with, recorded by the spawn.
+    Granted(Vec<String>),
+    /// The filter it was asked for, from a log written before grants were recorded.
+    Requested(CommandFilter),
+}
+
+impl Claim {
+    fn allows(&self, name: &str) -> bool {
+        match self {
+            Self::Granted(granted) => granted.iter().any(|held| held == name),
+            Self::Requested(filter) => filter.allows(name),
+        }
+    }
+}
+
+/// The session that started `id`, from its own record.
+///
+/// The log is asked rather than the index: a child whose `meta.json` was lost
+/// still knows who started it, and a session started before child sessions
+/// existed holds no `parent_id` at all, which is the root of a lineage.
+fn spawned_by(events: &[Event]) -> Option<SessionId> {
+    events.iter().find_map(|event| match &event.payload {
+        EventPayload::SessionCreated { parent_id, .. } => parent_id.clone(),
+        _ => None,
+    })
+}
+
+/// `path` with `.` and `..` taken out.
+///
+/// A directory that does not exist stays absent rather than failing the spawn, so
+/// most of this is lexical. The exception is a `..` written after a symlink: that
+/// names the parent of the directory the link points at, not the one the link is
+/// written in, and only the filesystem can say which. Nothing else is canonicalized.
+fn resolved(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    // `link/..` is the target's parent. `pop` alone would leave the
+                    // child in the directory the link is written in.
+                    if is_symlink(&out) {
+                        out = out.canonicalize().unwrap_or(out);
+                    }
+                    out.pop();
+                }
+                // `/..` is `/`, and a `..` a relative path starts with names the
+                // directory above the one it is resolved against: neither moves.
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(component),
+            },
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Whether `path` is a symlink, which is the one thing `..` cannot be read past.
+fn is_symlink(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_core::{PluginSettings, SCHEMA_VERSION};
+    use servo_plugin_api::{
+        Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
+        Registry,
+    };
+    use servo_protocol::{BlobRef, SessionId, Sha256Hex};
+
+    use super::*;
+
+    /// A plugin that hosts two commands, so a filter has something to leave out.
+    #[derive(Debug)]
+    struct Hosts;
+
+    #[async_trait]
+    impl servo_plugin_api::Plugin for Hosts {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
+        }
+
+        fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+            config.expect_no_settings()?;
+            registry.command(Arc::new(Delegate));
+            registry.command(Arc::new(Hello));
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    struct Delegate;
+
+    #[async_trait]
+    impl Command for Delegate {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("delegate", "starts a child session", "delegate <task>")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> PluginResult<i32> {
+            Ok(0)
+        }
+    }
+
+    #[derive(Debug)]
+    struct Hello;
+
+    #[async_trait]
+    impl Command for Hello {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("hello", "greets", "hello")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> PluginResult<i32> {
+            Ok(0)
+        }
+    }
+
+    fn hosting() -> PluginSet {
+        PluginSet::load(&[Arc::new(Hosts)], &PluginSettings::default(), &[]).expect("registers")
+    }
+
+    fn names(commands: &[RegisteredCommand]) -> Vec<&str> {
+        commands
+            .iter()
+            .map(|registered| registered.spec().name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_child_is_given_no_command_its_parent_does_not_host() {
+        // `All` is a filter like any other: it cannot hand over `delegate` from a
+        // session that does not host it, which is what keeps a grandchild from
+        // regaining what its own parent was stripped of.
+        let plugins = hosting();
+        let parent: [String; 0] = [];
+        assert!(allowed_commands(&plugins, &ChildSpec::new("go"), &parent).is_empty());
+
+        let parent = ["delegate".to_owned()];
+        assert_eq!(
+            names(&allowed_commands(&plugins, &ChildSpec::new("go"), &parent)),
+            ["delegate"]
+        );
+    }
+
+    #[test]
+    fn a_childs_filter_can_only_narrow_what_its_parent_hosts() {
+        let plugins = hosting();
+        let parent = ["delegate".to_owned()];
+
+        let narrowed =
+            ChildSpec::new("go").with_commands(CommandFilter::Only(vec!["delegate".to_owned()]));
+        assert_eq!(
+            names(&allowed_commands(&plugins, &narrowed, &parent)),
+            ["delegate"]
+        );
+
+        let elsewhere =
+            ChildSpec::new("go").with_commands(CommandFilter::Only(vec!["hello".to_owned()]));
+        assert!(allowed_commands(&plugins, &elsewhere, &parent).is_empty());
+    }
+
+    #[test]
+    fn a_path_is_resolved_without_touching_the_filesystem() {
+        assert_eq!(
+            resolved(Path::new("/work/repo/sub/../..")),
+            Path::new("/work")
+        );
+        assert_eq!(resolved(Path::new("/../work")), Path::new("/work"));
+        assert_eq!(resolved(Path::new("./a/./b")), Path::new("a/b"));
+        // A `..` a relative path starts with names the directory above the one it
+        // is resolved against, so it has to survive.
+        assert_eq!(resolved(Path::new("../a")), Path::new("../a"));
+        // Nothing is canonicalized, so a symlink stays the name it was written as.
+        assert_eq!(resolved(Path::new("/link/../a")), Path::new("/a"));
+    }
+
+    /// A `session.created` record, so a log a test writes by hand is one the store
+    /// will open.
+    fn created(id: &SessionId, parent_id: Option<SessionId>, depth: u8) -> EventPayload {
+        EventPayload::SessionCreated {
+            schema_version: SCHEMA_VERSION,
+            session_id: id.clone(),
+            parent_id,
+            depth,
+            cwd: "/work".to_owned(),
+            model: "m".to_owned(),
+            provider: "p".to_owned(),
+            api: "a".to_owned(),
+            executor: "local".to_owned(),
+            servo_version: SERVO_VERSION.to_owned(),
+            plugins: Vec::new(),
+            system_prompt_sha256: Sha256Hex::new("00"),
+            system_prompt_blob: BlobRef::new("sha256:00"),
+        }
+    }
+
+    fn new_session(cwd: &str) -> NewSession {
+        NewSession {
+            cwd: cwd.to_owned(),
+            model: "m".to_owned(),
+            provider: "p".to_owned(),
+            api: "a".to_owned(),
+            servo_version: SERVO_VERSION.to_owned(),
+        }
+    }
+
+    /// A store holding a session, and a child of it spawned under `filter`.
+    ///
+    /// Both logs are written by hand the way the two paths write them, so a test
+    /// can leave out the record it wants to be missing: the parent's log gets the
+    /// `session.created` a resume of it needs, and the argument is the `spec` its
+    /// `child.spawned` carries (or `None` for a spawn it never recorded).
+    /// A store holding one root session and a chain of spawns under it.
+    ///
+    /// The root comes back still open, and it holds its lock for as long as the
+    /// value is alive: that is the state a running servo leaves behind, and what a
+    /// read that opened the root instead of reading its log would trip over. Each
+    /// spec is recorded by the session that spawned the one below it, `None`
+    /// recording no spawn at all.
+    fn lineage(
+        specs: Vec<Option<serde_json::Value>>,
+    ) -> (
+        tempfile::TempDir,
+        SessionStore,
+        SessionMeta,
+        Arc<servo_core::OpenSession>,
+    ) {
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::at(root.path());
+        let open = Arc::new(store.create(new_session("/work")).expect("parent"));
+        let mut parent = open.meta().id.clone();
+        let mut spawner = Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        spawner.commit(created(&parent, None, 0));
+        let mut meta = open.meta();
+        for (depth, spec) in specs.into_iter().enumerate() {
+            let depth = depth as u8 + 1;
+            let child = store
+                .create_child(&parent, depth, new_session(&format!("/work/{depth}")))
+                .expect("child");
+            let id = child.meta().id.clone();
+            meta = child.meta();
+            if let Some(spec) = spec {
+                spawner.commit(EventPayload::ChildSpawned {
+                    child_id: id.clone(),
+                    kind: servo_protocol::ChildKind::Child,
+                    spec,
+                });
+            }
+            spawner = Emitter::new(Arc::new(child).sink(Arc::new(DiscardEvents)));
+            spawner.commit(created(&id, Some(parent), depth));
+            parent = id;
+        }
+        (root, store, meta, open)
+    }
+
+    fn spawned(spec: Option<serde_json::Value>) -> (tempfile::TempDir, SessionStore, SessionMeta) {
+        let (root, store, meta, open) = lineage(vec![spec]);
+        drop(open);
+        (root, store, meta)
+    }
+
+    #[test]
+    fn a_resumed_child_keeps_the_filter_it_was_spawned_under() {
+        let (_root, store, child) = spawned(Some(
+            serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
+        ));
+        assert_eq!(
+            names(
+                &resumed_child(&store, &child, &hosting())
+                    .expect("the parent's log records the spawn")
+                    .expect("a spawned session was narrowed")
+                    .commands
+            ),
+            ["delegate"],
+            "the child comes back with what it was spawned with, not what the config hosts now"
+        );
+    }
+
+    #[test]
+    fn a_resumed_grandchild_keeps_what_its_ancestors_withheld() {
+        // `all` here is what the grandchild asked for. What it was *given* is that
+        // asked-for set narrowed by the `only delegate` its parent was spawned
+        // under, so restoring the one filter would hand it back `hello`.
+        let (_root, store, grandchild, _open) = lineage(vec![
+            Some(serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}})),
+            Some(serde_json::json!({"task": "go", "commands": "all"})),
+        ]);
+        assert_eq!(
+            names(
+                &resumed_child(&store, &grandchild, &hosting())
+                    .expect("the lineage records every spawn")
+                    .expect("a spawned session was narrowed")
+                    .commands
+            ),
+            ["delegate"],
+            "a resume reaches no further than the narrowest spawn above it"
+        );
+    }
+
+    #[test]
+    fn a_resumed_child_keeps_the_grant_its_spawn_settled_on() {
+        // The spawner ran where the config hosts nothing, so an `all` filter handed
+        // the child nothing and the spawn recorded that. This resume runs where the
+        // config hosts both, and reading the filter instead of the grant would give
+        // the child everything the workspace it was started in refused it.
+        let (_root, store, child) = spawned(Some(serde_json::json!({
+            "task": "go",
+            "commands": "all",
+            "granted": [],
+        })));
+        assert_eq!(
+            names(
+                &resumed_child(&store, &child, &hosting())
+                    .expect("the parent's log records the spawn")
+                    .expect("a spawned session was narrowed")
+                    .commands
+            ),
+            Vec::<&str>::new(),
+            "the grant, not the filter, is what the child was given"
+        );
+
+        let (_root, store, child) = spawned(Some(serde_json::json!({
+            "task": "go",
+            "commands": "all",
+            "granted": ["delegate"],
+        })));
+        assert_eq!(
+            names(
+                &resumed_child(&store, &child, &hosting())
+                    .expect("the parent's log records the spawn")
+                    .expect("a spawned session was narrowed")
+                    .commands
+            ),
+            ["delegate"],
+            "an `all` that a narrower config settled on comes back narrow"
+        );
+    }
+
+    #[test]
+    fn a_resumed_child_is_read_while_the_session_that_spawned_it_is_running() {
+        // The root is still open, so it holds the lock a running servo holds. Its
+        // log is the only thing the resume needs, and reading it must not go
+        // through that lock: a child resuming on its own, with its parent up, is
+        // the ordinary case, not a race to win.
+        let (_root, store, child, open) = lineage(vec![Some(
+            serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
+        )]);
+        assert!(
+            store.open(&open.meta().id).is_err(),
+            "the parent is held, so anything that opens it has to wait"
+        );
+        assert_eq!(
+            names(
+                &resumed_child(&store, &child, &hosting())
+                    .expect("the parent's log is readable without its lock")
+                    .expect("a spawned session was narrowed")
+                    .commands
+            ),
+            ["delegate"],
+        );
+    }
+
+    #[test]
+    fn a_resumed_child_keeps_the_base_prompt_it_was_spawned_with() {
+        let (_root, store, child) = spawned(Some(serde_json::json!({
+            "task": "go",
+            "commands": {"only": ["delegate"]},
+            "system_prompt": "be brief",
+        })));
+        let resumed = resumed_child(&store, &child, &hosting())
+            .expect("the parent's log records the spawn")
+            .expect("a spawned session keeps its base");
+        assert_eq!(
+            resumed.base.as_deref(),
+            Some("be brief"),
+            "the role the child was started with is not replaced by `core.base`"
+        );
+    }
+
+    #[test]
+    fn a_resumed_child_spawned_without_a_base_prompt_takes_the_registered_one() {
+        let (_root, store, child) = spawned(Some(
+            serde_json::json!({"task": "go", "commands": {"only": ["delegate"]}}),
+        ));
+        let resumed = resumed_child(&store, &child, &hosting())
+            .expect("the parent's log records the spawn")
+            .expect("a spawned session was narrowed");
+        assert_eq!(resumed.base, None, "nothing replaced `core.base`");
+    }
+
+    #[test]
+    fn a_resumed_session_nobody_spawned_keeps_every_command() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::at(root.path());
+        let open = Arc::new(store.create(new_session("/work")).expect("session"));
+        Emitter::new(open.sink(Arc::new(DiscardEvents))).commit(created(&open.meta().id, None, 0));
+        let meta = open.meta();
+        drop(open);
+        assert!(
+            resumed_child(&store, &meta, &hosting())
+                .expect("nothing to read")
+                .is_none(),
+            "a session nobody spawned was not narrowed"
+        );
+    }
+
+    #[test]
+    fn a_resumed_child_whose_spawn_is_not_recorded_refuses_to_widen() {
+        // A parent that died before it logged the spawn leaves a child it cannot
+        // vouch for. Reading that as `all` is the escalation this read prevents.
+        let (_root, store, child) = spawned(None);
+        let error =
+            resumed_child(&store, &child, &hosting()).expect_err("an unrecorded spawn refuses");
+        assert!(
+            error.message().contains("does not record starting"),
+            "{}",
+            error.message()
+        );
+    }
+
+    #[test]
+    fn a_resumed_child_whose_spec_names_no_filter_refuses() {
+        let (_root, store, child) = spawned(Some(
+            serde_json::json!({"task": "go", "commands": {"only": "delegate"}}),
+        ));
+        assert!(
+            resumed_child(&store, &child, &hosting()).is_err(),
+            "a filter this build does not read is not read as `all`"
+        );
+    }
+
+    #[test]
+    fn a_dot_dot_after_a_symlink_names_its_targets_parent() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let repo = root.path().join("repo");
+        let nested = root.path().join("outside/nested");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(&nested).expect("nested");
+        std::os::unix::fs::symlink(&nested, repo.join("link")).expect("symlink");
+
+        // `link/..` is where the link points, and up from there: `/outside`, not
+        // the directory the link is written in.
+        assert_eq!(
+            resolved(&repo.join("link/..")),
+            root.path().join("outside").canonicalize().expect("outside")
+        );
+        // A name that is not a symlink is still only text.
+        assert_eq!(resolved(&repo.join("sub/..")), repo);
+    }
+}

@@ -400,6 +400,7 @@ mod tests {
             schema_version: 1,
             session_id: SessionId::from("sess_1"),
             parent_id: None,
+            depth: 0,
             cwd: "/work".to_owned(),
             model: "m".to_owned(),
             provider: "p".to_owned(),

@@ -54,6 +54,14 @@ impl BlobStore for crate::OpenSession {
 #[derive(Clone, Debug)]
 pub struct SessionSettings {
     pub session_id: SessionId,
+    /// The session a plugin spawned this one under, when one did.
+    ///
+    /// It is written to `session.created`, because the child's own log is the
+    /// only place the link survives: rebuilding the index from the log must
+    /// not read a child as a session someone started.
+    pub parent_id: Option<SessionId>,
+    /// How many spawns separate this session from one a person started.
+    pub depth: u8,
     pub cwd: String,
     pub model: String,
     /// The configured endpoint name, e.g. `local`.
@@ -136,7 +144,8 @@ impl Session {
         emitter.commit(EventPayload::SessionCreated {
             schema_version: SCHEMA_VERSION,
             session_id: settings.session_id.clone(),
-            parent_id: None,
+            parent_id: settings.parent_id.clone(),
+            depth: settings.depth,
             cwd: settings.cwd.clone(),
             model: settings.model.clone(),
             provider: settings.provider.clone(),
@@ -290,6 +299,50 @@ impl Session {
             }
         }
         session
+    }
+
+    /// The id of the session, which is also the name of its store directory.
+    #[must_use]
+    pub fn id(&self) -> &SessionId {
+        &self.settings.session_id
+    }
+
+    /// The directory the session runs in.
+    ///
+    /// A plugin's child inherits it when its spec names none, and the session that
+    /// starts a child resolves that before the child exists.
+    #[must_use]
+    pub fn cwd(&self) -> &str {
+        &self.settings.cwd
+    }
+
+    /// The emitter this session's events go through.
+    ///
+    /// A plugin's child session needs its own, so that `child.spawned` for a
+    /// grandchild lands in the log of the session that started it.
+    #[must_use]
+    pub fn emitter(&self) -> &Emitter {
+        &self.emitter
+    }
+
+    /// The commands a command of this session can start, which are the ones its
+    /// dispatcher installed a shim for. A child's filter narrows this set.
+    #[must_use]
+    pub fn commands(&self) -> &[String] {
+        self.settings
+            .dispatcher
+            .as_ref()
+            .map_or(&[], |dispatcher| dispatcher.commands())
+    }
+
+    /// The model this session asks, as `provider/model`.
+    ///
+    /// A plugin's child inherits it when its spec names none: a delegated session
+    /// that asks a different model than the one that delegated is a surprise, and
+    /// a model named only on the command line would otherwise be lost.
+    #[must_use]
+    pub fn model_selector(&self) -> String {
+        format!("{}/{}", self.settings.provider, self.settings.model)
     }
 
     /// The transcript a provider would be sent next.
@@ -1400,6 +1453,8 @@ mod tests {
     fn settings(cwd: &Path) -> SessionSettings {
         SessionSettings {
             session_id: "sess_1".into(),
+            parent_id: None,
+            depth: 0,
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),
             provider: "test".to_owned(),

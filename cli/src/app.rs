@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, DEFAULT_SANDBOX_MODE,
-    LocalExecutor, PluginError, PluginSet, Prompt, Shell, ShellSettings, Sources, load,
-    load_prompt_config, render, today,
+    IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell, ShellSettings, Sources,
+    load_prompt_config, load_with, render, render_with, today,
 };
 use servo_protocol::PromptEnv;
 
@@ -35,9 +35,13 @@ pub(crate) struct Prepared {
 ///
 /// The prompt waits: a resumed session renders it for the directory it was
 /// stored in, which is not always the one this process was started in.
-pub(crate) fn prepare(model: Option<&str>, cwd: Option<&Path>) -> Result<Prepared, Fail> {
+pub(crate) fn prepare(
+    model: Option<&str>,
+    inherited: Option<&str>,
+    cwd: Option<&Path>,
+) -> Result<Prepared, Fail> {
     let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
-    prepare_from(sources, model)
+    prepare_from(sources, model, inherited)
 }
 
 /// Point the project layers at `cwd`, leaving the user layer and environment
@@ -49,8 +53,17 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
     sources
 }
 
-fn prepare_from(sources: Sources, model: Option<&str>) -> Result<Prepared, Fail> {
-    let config = load(&sources, model).map_err(fail_from)?;
+fn prepare_from(
+    sources: Sources,
+    model: Option<&str>,
+    inherited: Option<&str>,
+) -> Result<Prepared, Fail> {
+    // The spec's own model first, then the one the parent asked: a child that names
+    // none runs on the model the session that started it resolved to.
+    let selected = model
+        .map(|model| (model, "--model"))
+        .or(inherited.map(|inherited| (inherited, "the parent session's model")));
+    let config = load_with(&sources, selected).map_err(fail_from)?;
     let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
         .map_err(fail_plugin)?;
     Ok(Prepared {
@@ -102,13 +115,18 @@ pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
 /// `inspect` — which never builds a `Prepared` — renders the same prompt a
 /// session would, from the same contributions.
 fn render_for(cwd: &str, soft_budget_tokens: u64, plugins: &PluginSet) -> Prompt {
-    let env = PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today());
     render(
-        &env,
+        &env_for(cwd),
         plugins.contributions(),
         &plugins.index(),
         soft_budget_tokens,
     )
+}
+
+/// What a prompt is filled in with: the machine it renders on, and the directory
+/// the session it belongs to runs in.
+fn env_for(cwd: &str) -> PromptEnv {
+    PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today())
 }
 
 impl Prepared {
@@ -118,6 +136,31 @@ impl Prepared {
     /// gets back describes that directory and not wherever the resume was typed.
     pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
         render_for(cwd, self.config.prompt.soft_budget_tokens, &self.plugins)
+    }
+
+    /// The prompt a child runs on: `filter` decides which commands it is told
+    /// about, and `base` replaces the base block when the spec named a prompt.
+    ///
+    /// The index is filtered here rather than after rendering because the index is
+    /// also the list of shims the child's dispatcher installs: a command the child
+    /// cannot run is not one it should be told about.
+    pub(crate) fn child_prompt(&self, cwd: &str, hosted: &[String], base: Option<&str>) -> Prompt {
+        // What the index lists is what the child's socket hosts, not what it asked
+        // for: a command the index advertises but the dispatcher did not install is
+        // an invitation to a failure the child cannot see coming.
+        let index: Vec<IndexEntry> = self
+            .plugins
+            .index()
+            .into_iter()
+            .filter(|entry| hosted.contains(&entry.name))
+            .collect();
+        render_with(
+            &env_for(cwd),
+            self.plugins.contributions(),
+            &index,
+            self.config.prompt.soft_budget_tokens,
+            base,
+        )
     }
 
     /// The provider the resolved endpoint names.
@@ -234,6 +277,15 @@ mod tests {
         }
     }"#;
 
+    const NO_MODEL_CONFIG: &str = r#"{
+        "providers": {
+            "openai": {
+                "base_url": "https://api.openai.com/v1",
+                "api_key_env": "K"
+            }
+        }
+    }"#;
+
     /// A temp directory with the given files, each written at its own path.
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -257,7 +309,7 @@ mod tests {
     fn the_builds_plugins_are_recorded_in_order() {
         let dir = tree(&[("home/config.json", USER_CONFIG)]);
         let prepared =
-            prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5")).expect("loads");
+            prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None).expect("loads");
         let refs = prepared.plugins.refs();
         let ids: Vec<&str> = refs.iter().map(|plugin| plugin.id.as_str()).collect();
         // A `fixtures` build appends the test plugin after these two, which is
@@ -271,7 +323,7 @@ mod tests {
             ("home/config.json", USER_CONFIG),
             (".servo.json", r#"{"plugin": {"jobs": {"tail": 50}}}"#),
         ]);
-        let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"))
+        let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
             .expect_err("a block naming no plugin is an error");
         assert!(
             fail.to_string()
@@ -297,13 +349,36 @@ mod tests {
                 "plugin": {"headless": {"disabled": true}}
             }"#,
         )]);
-        let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"))
+        let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
             .expect_err("the headless surface cannot be turned off");
         assert!(
             fail.to_string()
                 .contains("`headless` plugin cannot be disabled"),
             "{fail}"
         );
+    }
+
+    #[test]
+    fn a_child_with_no_model_of_its_own_runs_on_the_parents() {
+        // `model` is absent, which is the case that matters: a parent started with
+        // `-m` is then the only place a child's model can come from, and a child
+        // must not fail asking a config that was never going to answer.
+        let dir = tree(&[("home/config.json", NO_MODEL_CONFIG)]);
+        let prepared =
+            prepare_from(sources_in(dir.path(), "."), None, Some("openai/gpt-5")).expect("loads");
+        assert_eq!(prepared.config.model_selector(), "openai/gpt-5");
+    }
+
+    #[test]
+    fn a_model_the_spec_names_outranks_the_parents() {
+        let dir = tree(&[("home/config.json", NO_MODEL_CONFIG)]);
+        let prepared = prepare_from(
+            sources_in(dir.path(), "."),
+            Some("openai/gpt-5-mini"),
+            Some("openai/gpt-5"),
+        )
+        .expect("loads");
+        assert_eq!(prepared.config.model_selector(), "openai/gpt-5-mini");
     }
 
     #[test]
@@ -318,13 +393,13 @@ mod tests {
 
         // Resuming A's session from B: the workspace is A, so A's layer wins.
         let sources = with_cwd(sources_in(dir.path(), "b"), Some(&a));
-        let prepared = prepare_from(sources, Some("openai/gpt-5")).expect("loads");
+        let prepared = prepare_from(sources, Some("openai/gpt-5"), None).expect("loads");
         assert_eq!(prepared.config.bash.default_timeout_s, 7);
         assert_eq!(prepared.cwd, a);
 
         // And a fresh run from B keeps B's layer.
         let sources = with_cwd(sources_in(dir.path(), "b"), None);
-        let prepared = prepare_from(sources, Some("openai/gpt-5")).expect("loads");
+        let prepared = prepare_from(sources, Some("openai/gpt-5"), None).expect("loads");
         assert_eq!(prepared.config.bash.default_timeout_s, 11);
         assert_eq!(prepared.cwd, b);
     }
