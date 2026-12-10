@@ -777,15 +777,19 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
 /// `Unverified` record can come back on a later resume and belong to a turn of its
 /// own. The record carries no call id and no turn id to tell which turn it came
 /// from, so when more than one survives the verdicts cannot be attributed and the
-/// weakest one is the honest answer: a set that contains an unverified record
-/// never claims the command was stopped. A single survivor, the common case since
-/// every record this process settles is deleted, reads the same either way.
+/// weakest one is the honest answer. The order is `LeftAlone` first, then `Ended`,
+/// then `Stopped`: uncertainty about whether the command is still running
+/// dominates a claim that it was gone, and a confirmed stop is only claimed when
+/// nothing beside it leaves the outcome open. A set that contains an unverified
+/// record therefore never claims the command was stopped or gone. A single
+/// survivor, the common case since every record this process settles is deleted,
+/// reads the same either way.
 fn leftover_of(reaped: &[Reaped]) -> Option<crate::recover::Leftover> {
     use crate::recover::Leftover;
     let rank = |leftover: &Leftover| match leftover {
+        Leftover::LeftAlone => 0,
+        Leftover::Ended => 1,
         Leftover::Stopped => 2,
-        Leftover::LeftAlone => 1,
-        Leftover::Ended => 0,
     };
     reaped
         .iter()
@@ -1201,8 +1205,8 @@ mod tests {
 
     /// Two records can survive at once, and neither says which turn it came from.
     /// Naming a single verdict would attribute another turn's record to this one,
-    /// so the weakest one is read: an unverified record still leaves open that
-    /// its process is running, and a stopped one is never claimed beside it.
+    /// so the weakest one is read: an unverified record still leaves open that its
+    /// process is running, and that outranks both a gone record and a stopped one.
     #[test]
     fn an_ambiguous_set_reads_as_its_weakest_verdict() {
         let unverified = |pid| Reaped::Unverified {
@@ -1215,13 +1219,27 @@ mod tests {
         );
         assert_eq!(
             leftover_of(&[Reaped::Gone, unverified(12)]),
-            Some(Leftover::Ended)
+            Some(Leftover::LeftAlone),
+            "a gone record beside an unverified one does not establish that anything ended"
+        );
+        assert_eq!(
+            leftover_of(&[unverified(13), Reaped::Gone, Reaped::Stopped { pid: 14 }]),
+            Some(Leftover::LeftAlone)
         );
     }
 
     #[test]
     fn nothing_left_running_says_nothing_worth_saying() {
         assert_eq!(leftover_of(&[]), None);
-        assert_eq!(leftover_of(&[Reaped::Gone]), Some(Leftover::Ended));
+        assert_eq!(
+            leftover_of(&[Reaped::Gone]),
+            Some(Leftover::Ended),
+            "a lone gone record is a claim the command ended"
+        );
+        assert_eq!(
+            leftover_of(&[Reaped::Gone, Reaped::Stopped { pid: 15 }]),
+            Some(Leftover::Ended),
+            "a stop is never claimed when another record says the group was gone"
+        );
     }
 }

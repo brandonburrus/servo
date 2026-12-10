@@ -158,16 +158,21 @@ impl StreamSink {
     }
 }
 
-/// What to say about a command a killed servo left running: the workspace may
+/// What to say about a command a killed servo left behind: the workspace may
 /// have changed under the resumed turn, and nothing else in the log says so.
+///
+/// `Unverified` is not a claim that a process is running: the executor may have
+/// failed to read the process table, found the recorded leader gone, or been
+/// unable to confirm an exit after a signal. The line says only what the record
+/// supports, and the reason names the check that failed.
 fn reaped(pid: u32, outcome: ReapOutcome, reason: Option<&str>) -> Option<String> {
     match outcome {
         ReapOutcome::Stopped => Some(format!(
             "a command from the interrupted turn was still running (pid {pid}) and was stopped"
         )),
         ReapOutcome::Unverified => Some(format!(
-            "a process is running as pid {pid} that may be the interrupted turn's command, \
-             so it was left alone: {}",
+            "a command from the interrupted turn (pid {pid}) could not be confirmed stopped \
+             and may still be running: {}",
             reason.unwrap_or("no reason given")
         )),
     }
@@ -207,7 +212,8 @@ fn failure_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{failure_line, write_line};
+    use super::{failure_line, reaped, write_line};
+    use servo_protocol::ReapOutcome;
 
     fn rendered(prefix: &str, lines: &str) -> String {
         let mut out = Vec::new();
@@ -255,5 +261,34 @@ mod tests {
     #[test]
     fn carriage_returns_do_not_reach_the_terminal() {
         assert_eq!(rendered("> ", "one\r\ntwo\r\n"), "> one\n> two\n");
+    }
+
+    /// An `Unverified` record covers a failed process-table read and an exit that
+    /// could not be confirmed, so the line may not claim a process is running or
+    /// that it was deliberately left alone. It keeps the reason, which names the
+    /// check that failed.
+    #[test]
+    fn an_unverified_record_only_says_the_stop_could_not_be_confirmed() {
+        let line = reaped(
+            7,
+            ReapOutcome::Unverified,
+            Some("`ps` could not list the process table"),
+        )
+        .expect("unverified is worth a line");
+        assert!(line.contains("could not be confirmed stopped"), "{line}");
+        assert!(line.contains("may still be running"), "{line}");
+        assert!(!line.contains("is running as pid"), "{line}");
+        assert!(!line.contains("left alone"), "{line}");
+        assert!(
+            line.contains("`ps` could not list the process table"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_stopped_record_says_the_command_was_running_and_was_stopped() {
+        let line = reaped(7, ReapOutcome::Stopped, None).expect("stopped is worth a line");
+        assert!(line.contains("was still running"), "{line}");
+        assert!(line.contains("was stopped"), "{line}");
     }
 }

@@ -95,8 +95,9 @@ pub enum TurnReason {
 pub enum ReapOutcome {
     /// The group was proven to be the one the record named, and was killed.
     Stopped,
-    /// A process was running under the recorded number but could not be proven
-    /// to be that group, so nothing was signalled.
+    /// The recorded group could not be confirmed stopped, so it may still be
+    /// running. Nothing was signalled, and the record is kept for a later
+    /// attempt. This does not establish that a process is running.
     Unverified,
 }
 

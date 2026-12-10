@@ -44,8 +44,10 @@ impl StoredLog {
 pub enum Leftover {
     /// It was still running, and was stopped at the resume.
     Stopped,
-    /// A process that may have been it was left running, because the record
-    /// could not be proven to name it.
+    /// It could not be confirmed stopped, so it may still be running: the process
+    /// table could not be read, the recorded leader was gone, or a signalled group
+    /// did not visibly exit. A record read this way was not signalled, and is kept
+    /// for the next resume.
     LeftAlone,
     /// Its group was already gone: it ended while nothing was watching.
     Ended,
@@ -59,9 +61,8 @@ impl Leftover {
                  resume and was stopped, so whatever it did up to that point happened."
             }
             Self::LeftAlone => {
-                "servo was killed while this command ran. A process that may have been \
-                 it was still running at the resume and was left alone, so what it did \
-                 is unknown."
+                "servo was killed while this command ran. It could not be confirmed \
+                 stopped at the resume and may still be running, so what it did is unknown."
             }
             Self::Ended => {
                 "servo was killed while this command ran. Its process was gone at the \
@@ -467,6 +468,26 @@ mod tests {
         assert!(note.contains("was stopped"), "{note}");
         assert_eq!(bytes, note.len() as u64);
         assert_eq!(lines, 1);
+    }
+
+    /// A verdict that could not be settled covers a failed process-table read and
+    /// an exit that was never confirmed, so the note may not claim the command was
+    /// running or that it was deliberately left alone. It says only that the stop
+    /// could not be confirmed.
+    #[test]
+    fn a_command_that_could_not_be_confirmed_stopped_claims_no_more_than_that() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+        ];
+        let repair = recovery_with(&events, Some(Leftover::LeftAlone)).repair;
+
+        let (note, _, _) = result_of(&repair, "call_a");
+        assert!(note.contains("could not be confirmed stopped"), "{note}");
+        assert!(note.contains("may still be running"), "{note}");
+        assert!(!note.contains("A process that may have been"), "{note}");
+        assert!(!note.contains("left alone"), "{note}");
     }
 
     /// A call the turn never started produced nothing, so there is nothing to

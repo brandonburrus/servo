@@ -120,10 +120,15 @@ pub enum Reaped {
     },
     /// Nothing was running: the command finished, or its group is gone.
     Gone,
-    /// A process is running under the recorded number, but this executor cannot
-    /// prove it is the one it started, so it was left alone. The record is kept so
-    /// a later attempt can decide again, unless the executor has a policy for when
-    /// to give up on it.
+    /// The recorded group could not be confirmed stopped, so its process may still
+    /// be running. Nothing was signalled, and the record is kept so a later
+    /// attempt can decide again, unless the executor has a policy for when to give
+    /// up on it.
+    ///
+    /// This is not a claim that a process is running: the process table may not
+    /// have been readable, the recorded leader may have exited while the rest of
+    /// its group stayed, or a signalled group may have survived or had an exit this
+    /// executor could not confirm. `reason` names the check that failed.
     Unverified {
         /// The number the record names.
         pid: u32,
