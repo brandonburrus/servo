@@ -79,13 +79,20 @@ impl From<io::Error> for SinkError {
 
 /// Stamps events and hands them to a sink.
 ///
-/// The counter is atomic, so a shared `&Emitter` is enough: the loop's retry
-/// callback and its request path can both emit while one borrows the other, and
-/// the turn's future stays `Send` for a caller that spawns it.
+/// Commits are serialized and the counter is atomic, so a shared `&Emitter` is
+/// enough: the loop's retry callback and its request path can both emit while
+/// one borrows the other, and the turn's future stays `Send` for a caller that
+/// spawns it.
 pub struct Emitter {
     sink: Arc<dyn EventSink>,
     next_seq: AtomicU64,
     clock: Arc<dyn Fn() -> String + Send + Sync>,
+    /// Held for the whole of a [`Emitter::commit`]: the failure check, the
+    /// numbering, the sink write and the latch.
+    ///
+    /// It is deliberately not the `failed` lock, which the sink is allowed to
+    /// take (via [`Emitter::failure`]) while it is being written to.
+    commit_gate: Mutex<()>,
     failed: Mutex<Option<SinkError>>,
 }
 
@@ -113,6 +120,7 @@ impl Emitter {
             sink,
             next_seq: AtomicU64::new(1),
             clock: Arc::new(clock),
+            commit_gate: Mutex::new(()),
             failed: Mutex::new(None),
         }
     }
@@ -141,9 +149,27 @@ impl Emitter {
     /// after a lost `tool.finished` would make the log look complete, and
     /// recovery would never synthesize the result it is missing.
     pub fn commit(&self, payload: EventPayload) {
+        // The check, the number, the write and the latch are one critical
+        // section: two threads sharing an emitter cannot number in one order and
+        // append in another, nor append past a failure the other just latched.
+        //
+        // The gate is a plain `Mutex<()>` rather than the `failed` lock because
+        // the sink runs while it is held. A sink that reads `failure()` from its
+        // own `write` (a reasonable thing to ask) re-enters this thread, so the
+        // read must sit behind a lock that is never held here. No sink can reach
+        // the emitter otherwise — the emitter owns the sink, so a sink can only
+        // hold it through a cycle it was handed after construction — and a
+        // re-entrant `commit` from a sink would be a sink writing into itself.
+        let _gate = self
+            .commit_gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if self.failure().is_some() {
             return;
         }
+        // Only the gate holder numbers, so the mutex's release/acquire edge is
+        // what orders commits; the counter is atomic only so `next_seq` and
+        // `adopt_seq` can stay lock-free.
         let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
         if let Err(error) = self
             .sink
@@ -189,6 +215,7 @@ impl Emitter {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+    use std::thread;
 
     use servo_protocol::TurnReason;
 
@@ -225,6 +252,65 @@ mod tests {
         fn write(&self, _event: Event) -> io::Result<()> {
             *self.0.lock().expect("no test poisons the lock") += 1;
             Err(io::Error::new(io::ErrorKind::StorageFull, "no space left"))
+        }
+    }
+
+    /// A sink that takes `accept` events and then fails every write, recording
+    /// every attempt so a test can see whether anything followed the failure.
+    struct DiesAfter {
+        accept: usize,
+        attempts: Mutex<Vec<Event>>,
+    }
+
+    impl DiesAfter {
+        fn new(accept: usize) -> Arc<Self> {
+            Arc::new(Self {
+                accept,
+                attempts: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn attempts(&self) -> Vec<Event> {
+            self.attempts
+                .lock()
+                .expect("no test poisons the lock")
+                .clone()
+        }
+    }
+
+    impl EventSink for DiesAfter {
+        fn write(&self, event: Event) -> io::Result<()> {
+            let mut attempts = self.attempts.lock().expect("no test poisons the lock");
+            attempts.push(event);
+            if attempts.len() > self.accept {
+                return Err(io::Error::new(io::ErrorKind::StorageFull, "no space left"));
+            }
+            Ok(())
+        }
+    }
+
+    /// A sink that reads the emitter's failure from inside `write`, which is the
+    /// re-entrant read a single shared lock would deadlock on.
+    #[derive(Default)]
+    struct ReadsFailureInsideWrite {
+        emitter: Mutex<Option<Arc<Emitter>>>,
+        seen: Mutex<Vec<bool>>,
+    }
+
+    impl EventSink for ReadsFailureInsideWrite {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            let emitter = self
+                .emitter
+                .lock()
+                .expect("no test poisons the lock")
+                .clone()
+                .expect("the emitter is installed before the first commit");
+            let failed = emitter.failure().is_some();
+            self.seen
+                .lock()
+                .expect("no test poisons the lock")
+                .push(failed);
+            Ok(())
         }
     }
 
@@ -304,6 +390,108 @@ mod tests {
         let emitter = Emitter::new(full);
         emitter.transient(payload());
         assert!(emitter.failure().is_none());
+    }
+
+    /// The loop emits from more than one thread. Numbering and appending are the
+    /// same critical section, so the sink sees one gap-free stream in order.
+    #[test]
+    fn concurrent_commits_are_numbered_without_gaps_in_sink_order() {
+        const THREADS: u64 = 4;
+        const EACH: u64 = 100;
+
+        let recorder = recorder();
+        let emitter = Emitter::with_clock(recorder.clone(), || "1970-01-01T00:00:00.000Z".into());
+        thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    for _ in 0..EACH {
+                        emitter.commit(payload());
+                    }
+                });
+            }
+        });
+
+        let seqs: Vec<u64> = recorder
+            .events()
+            .iter()
+            .map(|event| event.seq.expect("a committed event is numbered"))
+            .collect();
+        assert_eq!(seqs, (1..=THREADS * EACH).collect::<Vec<_>>());
+        assert_eq!(emitter.next_seq(), THREADS * EACH + 1);
+    }
+
+    /// A failure is latched once and is the last attempt: later commits are
+    /// no-ops, so the record cannot be extended past its hole.
+    #[test]
+    fn a_failure_is_latched_once_and_stops_the_record() {
+        let sink = DiesAfter::new(2);
+        let emitter = Emitter::new(sink.clone());
+        for _ in 0..5 {
+            emitter.commit(payload());
+        }
+
+        let failure = emitter.failure().expect("the sink failed");
+        assert_eq!(failure.kind(), io::ErrorKind::StorageFull);
+        let attempts = sink.attempts();
+        assert_eq!(
+            attempts
+                .iter()
+                .filter_map(|event| event.seq)
+                .collect::<Vec<_>>(),
+            [1, 2, 3],
+            "the third write failed and nothing followed it"
+        );
+        assert_eq!(emitter.next_seq(), 4);
+    }
+
+    /// The same guarantee under contention: whichever thread hits the failure,
+    /// it latches there and no other thread appends or numbers after it.
+    #[test]
+    fn a_failure_under_contention_is_the_last_write() {
+        const THREADS: usize = 4;
+        const EACH: usize = 100;
+
+        let sink = DiesAfter::new(5);
+        let emitter = Emitter::with_clock(sink.clone(), || "1970-01-01T00:00:00.000Z".into());
+        thread::scope(|scope| {
+            for _ in 0..THREADS {
+                scope.spawn(|| {
+                    for _ in 0..EACH {
+                        emitter.commit(payload());
+                    }
+                });
+            }
+        });
+
+        let attempts = sink.attempts();
+        assert_eq!(
+            attempts
+                .iter()
+                .filter_map(|event| event.seq)
+                .collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5, 6],
+            "five accepted writes, then the failure, then nothing"
+        );
+        assert!(emitter.failure().is_some());
+        assert_eq!(emitter.next_seq(), 7);
+    }
+
+    /// Reading the failure from inside a sink's `write` must not deadlock: that
+    /// is why the write runs under its own gate, not the `failed` lock.
+    #[test]
+    fn a_sink_can_read_the_failure_while_it_is_being_written_to() {
+        let sink = Arc::new(ReadsFailureInsideWrite::default());
+        let emitter = Arc::new(Emitter::with_clock(sink.clone(), || "unused".into()));
+        *sink.emitter.lock().expect("no test poisons the lock") = Some(emitter.clone());
+
+        emitter.commit(payload());
+        emitter.commit(payload());
+
+        assert_eq!(
+            *sink.seen.lock().expect("no test poisons the lock"),
+            [false, false]
+        );
+        assert_eq!(emitter.next_seq(), 3);
     }
 
     #[test]

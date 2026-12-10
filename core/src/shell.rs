@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -545,7 +546,7 @@ impl Shell {
     /// play no part and a failure in any of them cannot come first. A live session
     /// has no records to reconcile: its calls delete theirs when they finish.
     pub fn reconcile(&self) -> Reconciled {
-        self.reconcile_with(|_, _| {})
+        self.reconcile_with(|_, _| ControlFlow::Continue(()))
     }
 
     /// [`Shell::reconcile`], handing each verdict and the record it settled to
@@ -561,7 +562,19 @@ impl Shell {
     /// The record's path is handed over with the verdict because the deletion
     /// leaves nothing else to match it against later: `Gone` names no process,
     /// so the name of the file that produced it is the verdict's only identity.
-    pub fn reconcile_with(&self, mut keep: impl FnMut(&Path, &Reaped)) -> Reconciled {
+    ///
+    /// `ControlFlow::Break` stops the pass, and a caller that cannot keep one
+    /// verdict should use it: once a verdict has nowhere durable to go, carrying
+    /// on would settle records whose verdicts it could not record either. The
+    /// records the pass never reached are left untouched on disk — settling a
+    /// record deletes it, so a record that is never reached is never lost — and a
+    /// later resume can still settle them. The verdicts already reached are
+    /// returned as usual, so the caller can say both what it settled and what it
+    /// left for the next attempt.
+    pub fn reconcile_with(
+        &self,
+        mut keep: impl FnMut(&Path, &Reaped) -> ControlFlow<()>,
+    ) -> Reconciled {
         let Some(dir) = self.settings.guard_dir.as_ref() else {
             return Reconciled::default();
         };
@@ -593,8 +606,11 @@ impl Shell {
             }
             match self.executor.reap(&path) {
                 Ok(reaped) => {
-                    keep(&path, &reaped);
+                    let stop = keep(&path, &reaped);
                     found.reaped.push(reaped);
+                    if stop.is_break() {
+                        break;
+                    }
                 }
                 Err(error) => found.failed.push(format!("{}: {error}", path.display())),
             }
@@ -1121,6 +1137,7 @@ mod tests {
                     .expect("the record directory")
                     .count(),
             );
+            ControlFlow::Continue(())
         });
 
         assert_eq!(found.reaped, [Reaped::Gone, Reaped::Gone]);
@@ -1128,6 +1145,58 @@ mod tests {
             left,
             [1, 0],
             "a verdict arrives while the other record is still there"
+        );
+    }
+
+    /// A caller that cannot make one verdict durable stops the pass: settling
+    /// the rest would delete their records with nowhere to put the outcomes. The
+    /// record the pass never reached is still on disk, so the next resume can
+    /// settle it.
+    #[test]
+    fn a_verdict_that_is_not_kept_stops_the_pass() {
+        let root = std::env::temp_dir();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let mut settings = ShellSettings::new(&root);
+        settings.guard_dir = Some(records.path().to_path_buf());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        for name in ["one.guard", "two.guard"] {
+            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
+                .expect("write");
+        }
+
+        let mut settled = Vec::new();
+        let found = shell.reconcile_with(|record, reaped| {
+            settled.push((
+                record
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .map(str::to_owned),
+                reaped.clone(),
+            ));
+            ControlFlow::Break(())
+        });
+
+        assert_eq!(found.reaped.len(), 1, "the pass stops at the first verdict");
+        assert_eq!(settled.len(), 1, "only the verdict it reached was kept");
+        let left: Vec<String> = std::fs::read_dir(records.path())
+            .expect("the record directory")
+            .map(|entry| {
+                entry
+                    .expect("an entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            left.len(),
+            1,
+            "the record the pass never reached is still there: {left:?}"
+        );
+        assert_ne!(
+            Some(&left[0]),
+            settled[0].0.as_ref(),
+            "the record left behind is the one that was not settled: {left:?}"
         );
     }
 
@@ -1154,6 +1223,7 @@ mod tests {
                     .map(str::to_owned),
                 reaped.clone(),
             ));
+            ControlFlow::Continue(())
         });
         settled.sort_by(|one, two| one.0.cmp(&two.0));
 

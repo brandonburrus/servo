@@ -48,6 +48,6 @@ pub use shell::{
     Truncation, command_env, result_header,
 };
 pub use store::{
-    BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, META_FILE, NewSession, OUTPUTS_DIR,
-    OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
+    BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE, NewSession,
+    OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
 };
