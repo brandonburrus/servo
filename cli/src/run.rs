@@ -1,12 +1,13 @@
 //! `servo run`: one task, no frontend, exit codes as the spec defines them.
 
 use std::io::Read;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::Arc;
 
 use servo_core::{
-    BlobStore, Emitter, NewSession, OpenSession, Session, SessionSettings, SinkError, StoreError,
-    Turn,
+    BlobStore, Emitter, LockedDir, NewSession, OpenSession, Session, SessionSettings, SinkError,
+    StoreError, Turn,
 };
 use servo_plugin_api::Error;
 use servo_plugin_api::Reaped;
@@ -38,25 +39,26 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 
     let (store, cwd) = sessions::store()?;
 
-    // The store comes first on a resume: its lock decides whether this run may
-    // write at all, and the index it opens with names the directory this run
-    // prepares. The log that repairs that index is read below, once the command a
-    // killed servo left running has been settled.
+    // The store and the lock come first on a resume: the lock decides whether this
+    // run may write at all, and it is held from here until the index is read, so
+    // nothing else can open the session in between. The index and the log are read
+    // below, once the command a killed servo left running has been settled.
     let resuming = resume.is_some();
-    let stored = match &resume {
+    let locked = match &resume {
         Some(request) => Some(sessions::resume(&store, request, &cwd)?),
         None => None,
     };
 
     // A command keeps its own process group, so one started by a servo that was
     // killed is still running and can still be writing to this workspace. It is
-    // settled here, before the log is read and before the config, the prompt or
-    // the model: a log this process cannot read fails the resume, and that must
-    // not leave the killed servo's command racing the next session for the same
-    // files. Nothing on this path needs a config that loaded or a log that read,
-    // which is why it can come first.
-    let (left_behind, rewrite, unsettled) = match stored.as_ref() {
-        Some(open) => reconcile(open),
+    // settled here, before the index, the log, the config, the prompt or the
+    // model: this run holds the session's lock from `resume` to `into_session`,
+    // and neither an `meta.json` nor a log that cannot be read is allowed to fail
+    // the resume first, because that would leave the killed servo's command
+    // racing the next session for the same files. Only the lock and `run/` are
+    // needed, which is why it can come first.
+    let (left_behind, rewrite, unsettled) = match locked.as_ref() {
+        Some(locked) => reconcile(locked),
         None => (Vec::new(), true, false),
     };
 
@@ -68,13 +70,19 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // itself ends the run.
     let task = read_task(task)?;
 
-    // The log is read and repaired here, and the index it rebuilds is what decides
-    // the endpoint below: where the log recorded a model change that the index
-    // write dropped, a resume must not prepare the endpoint the log says was left
-    // behind. A half-written final record cannot be appended to, so it is dropped
-    // as part of the read.
-    let stored = match stored {
-        Some(open) => Some(open.scan().map_err(sessions::fail)?),
+    // The index is read and the log repaired here, on the same lock the
+    // reconciliation above held. This is where an unreadable log or a directory
+    // that cannot be identified fails the resume, and it now fails it after the
+    // command a killed servo left running has been settled. The index the log
+    // rebuilds is what decides the endpoint below: where the log recorded a model
+    // change that the index write dropped, a resume must not prepare the endpoint
+    // the log says was left behind. A half-written final record cannot be appended
+    // to, so it is dropped as part of the read.
+    let stored = match locked {
+        Some(locked) => {
+            let open = locked.into_session().map_err(sessions::fail)?;
+            Some(open.scan().map_err(sessions::fail)?)
+        }
         None => None,
     };
 
@@ -107,7 +115,17 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 
     // A resumed session keeps the directory it was started in, so its prompt
     // describes that workspace and not wherever the resume was typed.
-    let session_cwd = stored_cwd.unwrap_or_else(|| prepared.cwd.to_string_lossy().into_owned());
+    //
+    // A resume's string is the one the index was written with, and that was the
+    // string `sessions::store` accepted; a fresh run's directory is the process
+    // directory that store has just accepted. Neither is a lossy rendering, so
+    // the only fallback is the store's own string for the same directory.
+    let session_cwd = stored_cwd.unwrap_or_else(|| {
+        prepared
+            .cwd
+            .to_str()
+            .map_or_else(|| cwd.clone(), str::to_owned)
+    });
     let prompt = prepared.prompt_for(&session_cwd);
     if let Some(warning) = app::budget_warning(&prompt) {
         eprintln!("warning: {warning}");
@@ -218,11 +236,16 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 /// reconcile that could not read its own records would leave the group alone
 /// without saying so.
 ///
+/// It takes the locked directory rather than a session because it runs before
+/// either the index or the log is read: `run/` is all it needs, and a session
+/// whose index or log cannot be read is exactly the one whose leftover command
+/// must not be left running.
+///
 /// Returns the verdicts `Session::resume` has to report, whether this run may
 /// rewrite the file an earlier one wrote them to, and whether this pass left a
 /// record it could not settle.
-fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool, bool) {
-    let (mut left_behind, rewrite) = pending_outcomes(open.pending_reaped());
+fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
+    let (mut left_behind, rewrite) = pending_outcomes(locked.pending_reaped());
     // Each verdict is stored as the executor reaches it, before the next record is
     // touched. The executor deletes the record it settled, so the file is the only
     // account of that command until `Session::resume` commits it, and a crash
@@ -230,20 +253,25 @@ fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool, bool) {
     // One window remains, and only storage inside the executor could close it: a
     // crash between the executor's own deletion and this call loses that verdict.
     let mut unstoreable = false;
-    let found = app::reconcile_shell(open).reconcile_with(|record, outcome| {
+    let found = app::reconcile_shell(&locked.run_dir()).reconcile_with(|record, outcome| {
         // The file name is the record's identity, and the only one a `Gone` has:
         // it is kept beside the verdict so the next resume settles this record
         // rather than counting a second opinion on it. A name that is not UTF-8 is
         // no identity at all, which leaves the pid rule in charge.
         let record = record.file_name().and_then(std::ffi::OsStr::to_str);
         merge_verdict(&mut left_behind, record, outcome);
-        if rewrite
-            && !unstoreable
-            && let Err(error) = open.remember_reaped(&left_behind)
-        {
+        if rewrite && let Err(error) = locked.remember_reaped(&left_behind) {
+            // A store that cannot take one verdict cannot take the rest either.
+            // The pass stops here so the records it has not reached are left on
+            // disk for the next resume, instead of being settled into nothing.
             unstoreable = true;
-            eprintln!("warning: what the resume found running could not be stored: {error}");
+            eprintln!(
+                "warning: what the resume found running could not be stored: {error}; \
+                 the records not yet reached were left for the next resume"
+            );
+            return ControlFlow::Break(());
         }
+        ControlFlow::Continue(())
     });
     // A record that could not be reconciled names a command that may still be
     // running. The resume goes on, but the person is told rather than left with a
@@ -251,14 +279,15 @@ fn reconcile(open: &OpenSession) -> (Vec<Reaped>, bool, bool) {
     for line in &found.failed {
         eprintln!("warning: {line}");
     }
-    // A record this pass could not settle, and a pass that could not read what an
-    // earlier one found, both leave a command that may still be running. Nothing
-    // here can say which turn either belonged to, so the resume must not claim the
+    // A record this pass could not settle, a pass that could not read what an
+    // earlier one found, and a pass that stopped because it could not store a
+    // verdict all leave a command that may still be running. Nothing here can say
+    // which turn any of them belonged to, so the resume must not claim the
     // interrupted command was stopped or gone on the strength of another record.
     // A sidecar that could not be read is treated the same way because the outcome
     // it held — an unverified one included — is exactly the sort that says a group
     // may still be running.
-    let unsettled = !found.failed.is_empty() || !rewrite;
+    let unsettled = !found.failed.is_empty() || !rewrite || unstoreable;
     // `Session::resume` reports the verdicts; the records they settled have done
     // their work by now, and the log's `command.reaped` names a process, not a
     // file.
@@ -429,15 +458,32 @@ fn read_task(task: Task) -> Result<String, Fail> {
 /// The final assistant text, on stdout, where a script can read it.
 fn print_answer(session: &Session) {
     let messages = session.messages();
-    let Some(answer) = messages.iter().rev().find_map(|message| match message {
-        Message::Assistant { content, .. } => Some(content.clone()),
-        _ => None,
-    }) else {
-        return;
-    };
-    if !answer.is_empty() {
+    if let Some(answer) = turn_answer(&messages).filter(|answer| !answer.is_empty()) {
         println!("{answer}");
     }
+}
+
+/// The newest assistant text in the turn the transcript ends in.
+///
+/// The scan starts after the last user message, not at the start of the
+/// transcript: a resume restores the answers of every earlier turn, so searching
+/// the whole thing would print the previous turn's answer when this turn's
+/// request was cancelled before it replied. A turn can have several assistant
+/// messages — one per tool round — and the newest is the one the model settled
+/// on. A turn with no user message at all is scanned whole, which is only what
+/// `start` produces before the task is sent.
+fn turn_answer(messages: &[Message]) -> Option<String> {
+    let turn = messages
+        .iter()
+        .rposition(|message| matches!(message, Message::User { .. }))
+        .map_or(0, |last_user| last_user + 1);
+    messages[turn..]
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            Message::Assistant { content, .. } => Some(content.clone()),
+            _ => None,
+        })
 }
 
 fn exit_code(turn: Turn) -> u8 {
@@ -494,8 +540,9 @@ mod tests {
 
     use super::{
         Pending, StoreError, failure_lines, merge_verdict, pending_outcomes, store_prompt,
-        torn_log_warning,
+        torn_log_warning, turn_answer,
     };
+    use servo_protocol::Message;
 
     /// The sink already showed the model error; the storage failure still has to
     /// be named, because it is the one that changes what the log holds.
@@ -523,6 +570,37 @@ mod tests {
     #[test]
     fn a_whole_log_says_nothing() {
         assert_eq!(torn_log_warning(0), None);
+    }
+
+    /// Resuming restores earlier turns, so a request cancelled before it replied
+    /// leaves the previous answer in the transcript. Printing it would report the
+    /// old turn as this task's output.
+    #[test]
+    fn a_turn_with_no_reply_prints_nothing_of_the_previous_one() {
+        let transcript = [
+            Message::user("the earlier question"),
+            Message::assistant("the earlier answer"),
+            Message::user("the question that was cancelled"),
+        ];
+        assert_eq!(turn_answer(&transcript), None);
+    }
+
+    /// A turn can reply between tool rounds; the last assistant message is the one
+    /// the model settled on.
+    #[test]
+    fn the_newest_answer_of_the_current_turn_is_the_one_printed() {
+        let transcript = [
+            Message::user("the earlier question"),
+            Message::assistant("the earlier answer"),
+            Message::user("the current question"),
+            Message::assistant("a reply before a tool"),
+            Message::assistant("the final reply"),
+        ];
+        assert_eq!(
+            turn_answer(&transcript).as_deref(),
+            Some("the final reply"),
+            "the newest answer within the turn, not the previous turn's"
+        );
     }
 
     #[test]
@@ -810,5 +888,32 @@ mod tests {
         // `run/` is reachable, which is all reconciliation needs.
         assert!(locked.run_dir().starts_with(&session_dir));
         assert!(locked.scan().is_err(), "the log is still unreadable");
+    }
+
+    /// An index that is missing as well as a corrupt log is the case the lock
+    /// alone exists for: reading either would fail the resume before `run/` was
+    /// settled, and the group a killed servo left running would go on writing to
+    /// the workspace the resume is about to use.
+    #[test]
+    fn a_session_whose_index_and_log_are_both_unreadable_is_still_locked() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, session_dir) = indexed_session(&store);
+        fs::write(
+            session_dir.join(servo_core::EVENTS_FILE),
+            b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
+        )
+        .expect("corrupt the log");
+        fs::remove_file(session_dir.join(servo_core::META_FILE)).expect("drop the index");
+
+        let locked = store.lock_only(&id).expect("the lock alone");
+        assert_eq!(locked.dir(), session_dir.as_path());
+        assert_eq!(locked.run_dir(), session_dir.join(servo_core::RUN_DIR));
+        // The reconciliation pass runs here, and only then does the read it
+        // could not have done first report what is wrong.
+        assert!(
+            locked.into_session().is_err(),
+            "the log is still unreadable, and the resume still says so"
+        );
     }
 }

@@ -1,0 +1,47 @@
+# A resume reconciles before it reads. This session's log is corrupt, so the
+# resume cannot continue the conversation at all — and the command a killed servo
+# left running must still be stopped first, because it is writing to the
+# workspace the next run is about to use. A resume that read the log first would
+# fail and leave that command running, possibly for the life of the machine.
+#
+# The command writes to `ticks` for as long as it lives, so `quiet` is the
+# assertion: after every servo process has exited, the file must stop growing.
+# The failing resume is the only process that can have stopped it.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "while :; do echo t >> ticks; sleep 0.05; done"
+          description: "Write as long as this runs"
+actions:
+  - run: ["run", "--events", "jsonl", "write for a while"]
+    wait_ms: 15000
+    signals:
+      - after: request
+        after_ms: 300
+        signal: kill
+  # One complete record that no longer parses: corruption, not a torn tail, so
+  # the read reports it and drops nothing. The command the kill left behind is
+  # still writing when this starts.
+  - run: ["run", "--resume={session}", "--events", "jsonl", "carry on"]
+    wait_ms: 15000
+    replace:
+      .servo/sessions/{session}/events.jsonl:
+        from: '"tool.started"'
+        to: '"tool.started'
+expect:
+  requests: 1
+  quiet: ticks
+  processes:
+    - exit: 137
+      stdout_contains:
+        - tool.started
+    # The resume that could not read the log: it settled the leftover command and
+    # then reported the corruption, rather than failing over a command it left
+    # running.
+    - exit: 2
+      stderr_contains:
+        - events.jsonl
+  events:
+    - type: session.created
+    - type: tool.started

@@ -68,7 +68,7 @@ fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
     write_files(action, cwd);
 
     let mut child = command(cwd, &mock.base_url())
-        .args(&action.run)
+        .args(action.run.iter().map(|arg| expand(arg, cwd)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -235,10 +235,12 @@ fn write_files(action: &Action, cwd: &Path) {
 /// Where `SERVO_HOME` lands: the harness gives every process `HOME=cwd`.
 const SESSIONS: &str = ".servo/sessions";
 
-/// A scenario's file name, with `{session}` replaced by the one session.
+/// A scenario's file name or argument, with `{session}` replaced by the one
+/// session.
 ///
 /// The id is the binary's to choose, so a scenario that needs to reach inside a
-/// session names it this way. One, not the newest: a name that promised a
+/// session names it this way, and one that has to resume a session by id passes
+/// it as `--resume={session}`. One, not the newest: a name that promised a
 /// session where none exists yet is a mistake to report, not a lookup to guess.
 fn expand(name: &str, cwd: &Path) -> String {
     if !name.contains("{session}") {
