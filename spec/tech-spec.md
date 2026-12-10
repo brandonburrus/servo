@@ -204,7 +204,7 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 | `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
 | Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
-| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. The counts in the marker are the command's own totals, not what survived the limit. |
+| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. The counts in the marker are the command's own totals, not what survived the limit. When the full output cannot be stored, the same marker carries the reason instead of a path (`[… N lines / M bytes omitted; full output could not be saved: <error>]`, or the same suffix on `[binary output, N bytes…]`): the command still ran and still exits as it did, and the model is told the full text is gone rather than being pointed at a file that is not there. |
 | Environment | The user's environment, minus every variable named by a provider `api_key_env` and minus `bash.env_strip`. Plus `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. |
 | Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
 | Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
@@ -304,14 +304,18 @@ pub trait Executor: Send + Sync {
     fn id(&self) -> &str;
     fn info(&self) -> ExecutorInfo;            // { sandboxed: bool, summary: String }
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
+    fn reap(&self, record: &Path) -> Result<Reaped>;            // default: Gone
 }
 pub trait ExecChild: Send {
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;   // merged
     fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn guard(&self, path: &Path) -> Result<()>;                  // default: writes nothing
     fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>>;
 }
 ```
+
+- `guard` and `reap` are the same fact from both ends: the record of a live command's process group, and what to do with one left behind. They live on the executor because the process group is the executor's, and an executor that cannot have children outlive it leaves both at their defaults, which cost nothing ([ADR-0008](adr/0008-reconcile-an-orphaned-command.md)).
 
 - `sandbox.mode` in config names the executor. Each mode is an executor with the same id:
   - `none` (M0, the default): no sandbox. `tokio::process::Command` with `process_group(0)` and `killpg` for signals.
@@ -403,7 +407,10 @@ How later features map onto the API (validation of "zero loop changes"):
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
     blobs/<sha256>                # raw responses, full request bodies (opt-in)
-    outputs/<call_id>.txt         # full bash outputs (model-readable)
+    outputs/<call_id>.txt         # full bash outputs (model-readable); -N suffixed on
+                                  # a name collision, never overwritten
+    run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later
+                                  # process can stop it (ADR-0008)
     jobs/<job_id>.log             # background job output (jobs plugin)
     children/<ulid>/...           # child sessions, same layout recursively
     bin/                          # command shims, rebuilt at each process start
@@ -411,7 +418,8 @@ How later features map onto the API (validation of "zero loop changes"):
 ```
 
 - `runtime_dir` is `$XDG_RUNTIME_DIR` when set, otherwise `$TMPDIR`. It falls back to `/tmp` if the socket path would exceed 100 bytes, which is the macOS `sun_path` limit.
-- `meta.json` is a cache rewritten atomically (write temp, rename) on title or status change. If it is missing or stale, it is rebuilt from `events.jsonl`.
+- `meta.json` is a cache rewritten atomically (write temp, rename) on `session.created`, title, status, or model change. It appears when the session gets its identity: a directory whose log holds no `session.created` is not a session, is left out of `session ls`, and is refused by a resume. `open` rebuilds the cache from `events.jsonl` whenever the two differ; a listing reads the cache and never writes it, because it holds no lock.
+- Session directories are `0700` and the files in them `0600`, so under a shared `SERVO_HOME` one user's prompts, commands and output are not readable by another.
 
 ### Event log
 
@@ -425,18 +433,19 @@ How later features map onto the API (validation of "zero loop changes"):
 ### Resume and recovery
 
 1. Take the lock.
-2. Scan `events.jsonl`. If the final line lacks a trailing newline or fails to parse, truncate the file to the last good offset and record the dropped byte count.
-3. Fold the events.
-4. If the last turn has no `turn.finished`:
+2. Reconcile `run/`: a command the previous process started may still be running, because a `kill -9` skips the group kill that every other exit path does on the way out. Each record names a process group; if that group still exists and is still the one the record wrote, it is stopped, and it is stopped before anything else happens, because the turn is over and the commands this run is about to issue would otherwise race it ([ADR-0008](adr/0008-reconcile-an-orphaned-command.md)). A record that does not match the live process is reported and left for a later attempt, and a record written by a different executor — a resume under another `sandbox.mode` — is discarded unread. The record is deleted by the call that wrote it, so an empty `run/` is the normal state.
+3. Scan `events.jsonl`. An incomplete final record (no trailing newline) is torn: truncate the file to the last good offset and record the dropped byte count. A complete record that fails to parse is corruption, not a torn tail: the open fails and the log is left untouched rather than truncated.
+4. Fold the events.
+5. If the last turn has no `turn.finished`:
    - append `tool.finished{interrupted}` for each started-but-unfinished call
    - append synthetic results for each unexecuted tool call
    - append `turn.finished{reason:"interrupted"}`
-5. Rebuild the system prompt (A5), write it as a blob, and append `session.resumed{recovered_events, dropped_bytes, system_prompt_sha256, system_prompt_blob}`, plus `model` and `provider` when this run serves the session with a different model than the log recorded (`run --resume -m …`). Without the flags, a resume keeps the model the last run used.
-6. Rebuild `bin/` and the socket.
+6. Rebuild the system prompt (A5), write it as a blob, and append `session.resumed{recovered_events, dropped_bytes, system_prompt_sha256, system_prompt_blob}`, plus `model` and `provider` when this run serves the session with a different model than the log recorded (`run --resume -m …`). Without the flags, a resume keeps the model the last run used.
+7. Rebuild `bin/` and the socket.
 
-The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. Prompt and model are read back from the log, not from configuration: a resumed session is the session that was stored, and only an explicit `-m` moves it.
+The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. A prompt that cannot be stored fails the run before the first event is committed: a record must never reference a blob that was not written. Prompt and model are read back from the log, not from configuration: a resumed session is the session that was stored, and only an explicit `-m` moves it.
 
-Tool-call/result pairing invariant: after step 4, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. A property test enforces this invariant.
+Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. A property test enforces this invariant.
 
 ### Configuration
 
@@ -445,7 +454,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
 | Order | Source | Notes |
 |---|---|---|
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
-| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. |
+| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
 | 4 (highest) | CLI flags: `-m/--model` | Same syntax as `model` |
 

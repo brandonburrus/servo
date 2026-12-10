@@ -11,3 +11,4 @@ Accepted ADRs are immutable. A changed decision gets a new ADR that supersedes t
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Proposed | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed | 2026-12-08 |
+| 0008 | [Reconcile a command that outlives a killed servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
