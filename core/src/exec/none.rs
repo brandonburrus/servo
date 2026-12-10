@@ -115,15 +115,19 @@ impl Executor for LocalExecutor {
     ///
     /// An unverifiable record is reported, not killed, and kept so a later resume
     /// can look again. Past [`UNVERIFIED_MAX_AGE_MS`] it is dropped instead, rather
-    /// than warned about on every resume for the rest of the session's life.
+    /// than warned about on every resume for the rest of the session's life. Even
+    /// then the verdict is [`Reaped::Unverified`] with the number the record named,
+    /// because a dropped record is not evidence that the group ended.
     ///
     /// A read failure is not evidence of absence either. A record that is missing
-    /// ([`std::io::ErrorKind::NotFound`]) or that does not parse names no group
-    /// this executor is responsible for, so it is dropped as [`Reaped::Gone`]. Any
-    /// other read error, a permission failure or an I/O fault, leaves the record
+    /// ([`std::io::ErrorKind::NotFound`]) names nothing this executor can act on,
+    /// so it is [`Reaped::Gone`]. A record that does not parse cannot be shown to
+    /// name a finished group either: nothing in it identifies a group to signal or
+    /// to look up, so it is dropped and the failure is returned, which turns into a
+    /// `warning:` line for the person resuming rather than a silent [`Reaped::Gone`].
+    /// Any other read error, a permission failure or an I/O fault, leaves the record
     /// meaningful: it still names a group that may be running. That record is kept
-    /// and the error is returned, which turns into a `warning:` line for the person
-    /// resuming rather than a deleted record and a silent [`Reaped::Gone`].
+    /// and the error is returned for the same reason.
     fn reap(&self, guard: &Path) -> Result<Reaped> {
         let record = match std::fs::read_to_string(guard) {
             Ok(record) => record,
@@ -142,8 +146,16 @@ impl Executor for LocalExecutor {
             }
         };
         let Some((owner, pid, started_ms)) = parse_guard(&record) else {
+            // Nothing in the record identifies a group, so it can be neither
+            // signalled nor shown to be gone. It is dropped -- a malformed record
+            // never becomes readable -- and the failure is reported as one
+            // `warning:` line for the person, with no verdict for the model.
             let _ = std::fs::remove_file(guard);
-            return Ok(Reaped::Gone);
+            return Err(Error::Process(
+                "the process record could not be parsed and was dropped, so any group \
+                 it named may still be running"
+                    .to_owned(),
+            ));
         };
         // Another executor's record, from a session resumed with a different
         // `sandbox.mode`. It is not this executor's business, and not this
@@ -268,8 +280,11 @@ impl ExecChild for LocalChild {
             pgid.as_raw(),
             self.started_ms
         );
-        write_private(path, record.as_bytes())
-            .map_err(|error| Error::Process(format!("could not record the process group: {error}")))
+        // Only the cause: the command is already running, and the shell that owns
+        // the call is the one that stops it and tells the model what happened.
+        write_private(path, record.as_bytes()).map_err(|error| {
+            Error::Process(format!("the process group could not be recorded: {error}"))
+        })
     }
 
     fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>> {
@@ -356,13 +371,20 @@ fn within_window(observed_ms: i64, recorded_ms: i64) -> bool {
 
 /// Report a record this executor cannot act on, keeping it for a later attempt.
 ///
-/// The record is dropped once it is older than [`UNVERIFIED_MAX_AGE_MS`]: the person
-/// has been told once, and a record that outlives its session would otherwise warn
-/// on every resume from now on.
+/// Past [`UNVERIFIED_MAX_AGE_MS`] the record is dropped instead of kept, so it does
+/// not warn on every resume for the rest of the session's life. The verdict still
+/// names the number the record held, because a dropped record says nothing about
+/// whether that group ended: the reason states that it was discarded unverified.
 fn unverified(guard: &Path, pid: u32, recorded_ms: i64, reason: String) -> Reaped {
     if now_ms().cast_signed() - recorded_ms > UNVERIFIED_MAX_AGE_MS {
         let _ = std::fs::remove_file(guard);
-        return Reaped::Gone;
+        return Reaped::Unverified {
+            pid,
+            reason: format!(
+                "{reason}; the record could not be verified within a day of being \
+                 written, so it was dropped and the group may still be running"
+            ),
+        };
     }
     Reaped::Unverified { pid, reason }
 }
@@ -812,7 +834,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unverifiable_record_is_given_up_on_once_it_is_old() {
+    async fn an_unverifiable_record_is_dropped_without_claiming_the_group_ended() {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let guard = dir.path().join("1-0.guard");
         let child = LocalExecutor::new()
@@ -827,13 +849,16 @@ mod tests {
         let stale = now_ms() - (UNVERIFIED_MAX_AGE_MS.cast_unsigned() + 60_000);
         std::fs::write(&guard, format!("none\t{pid}\t{stale}\n")).expect("a rewritten record");
 
-        assert_eq!(
-            LocalExecutor::new()
-                .reap(&guard)
-                .expect("the record is read"),
-            Reaped::Gone,
-            "a record past its window is not reported again"
-        );
+        let reaped = LocalExecutor::new()
+            .reap(&guard)
+            .expect("the record is read");
+        match reaped {
+            Reaped::Unverified { pid: found, reason } => {
+                assert_eq!(found, pid);
+                assert!(reason.contains("dropped"), "{reason}");
+            }
+            other => panic!("a dropped record is not a group that ended: {other:?}"),
+        }
         assert!(!guard.exists(), "a dropped record is not retried");
         assert!(group_is_running(pid), "nothing was signalled");
 
@@ -872,6 +897,25 @@ mod tests {
         assert!(
             guard.exists(),
             "an unreadable record is kept so a later resume can try again"
+        );
+    }
+
+    #[test]
+    fn a_record_that_does_not_parse_is_reported_and_dropped() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        // The shape a torn or hand-edited record takes: present, readable, and
+        // naming no group this executor could signal or look up.
+        std::fs::write(&guard, "not a record\n").expect("a malformed record");
+
+        let error = LocalExecutor::new()
+            .reap(&guard)
+            .expect_err("a record that cannot be parsed is not a group that is gone");
+        let message = error.to_string();
+        assert!(message.contains("could not be parsed"), "{message}");
+        assert!(
+            !guard.exists(),
+            "a record that will never parse is not kept for a later resume"
         );
     }
 
