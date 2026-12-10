@@ -4,6 +4,9 @@
 //! session someone is running right now is exactly the one a person wants to
 //! find.
 
+use std::io;
+use std::path::{Path, PathBuf};
+
 use servo_core::{OpenSession, SessionStore, Sources, StoreError};
 use servo_protocol::{SessionId, SessionMeta, SessionStatus};
 
@@ -29,8 +32,32 @@ pub(crate) fn store() -> Result<(SessionStore, String), Fail> {
             "set SERVO_HOME to a directory servo may write to",
         )
     })?;
+    let home = absolute_home(&home).map_err(|error| {
+        Fail::new(
+            format!("the home directory could not be resolved: {error}"),
+            "set SERVO_HOME to a directory servo may write to",
+        )
+    })?;
     let cwd = sources.cwd.to_string_lossy().into_owned();
     Ok((SessionStore::new(home), cwd))
+}
+
+/// The configured home, made absolute before anything is derived from it.
+///
+/// `SERVO_HOME=./state` is relative to whichever shell typed it, and the store
+/// derives every path it hands out from this root: the session directory, the
+/// `outputs/` a stored tool result points at, the `run/` a resume reads. A
+/// relative root would name a different directory on the next run from another
+/// directory, and a stored relative path would resolve against it. `absolute`
+/// anchors to the process directory without touching the filesystem, so a root
+/// that does not exist yet still resolves; `.` is dropped and `..` is left for
+/// the operating system, which reads it the same way from any directory once
+/// the path is absolute.
+///
+/// servo expands no `~` anywhere in its home lookup, so a `~` in `SERVO_HOME`
+/// is a literal directory name and is absolutised like any other.
+fn absolute_home(home: &Path) -> io::Result<PathBuf> {
+    std::path::absolute(home)
 }
 
 /// The session `--resume` names, open and locked.
@@ -64,10 +91,17 @@ pub(crate) fn fail(error: StoreError) -> Fail {
 }
 
 /// Print the stored sessions, newest first.
+///
+/// A session that cannot be read is one warning on stderr, not a failed
+/// listing: the rest of the store is still what the person asked to see.
 pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
     let (store, cwd) = store()?;
     let filter = (!all).then_some(cwd.as_str());
-    let metas = store.list(filter).map_err(fail)?;
+    let listed = store.list(filter).map_err(fail)?;
+    for skipped in &listed.skipped {
+        eprintln!("warning: skipped {skipped}");
+    }
+    let metas = listed.entries;
     if json {
         for meta in &metas {
             match serde_json::to_string(meta) {
@@ -177,6 +211,30 @@ mod tests {
             status: SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
+    }
+
+    #[test]
+    fn a_relative_home_resolves_against_the_current_directory() {
+        let cwd = std::env::current_dir().expect("cwd");
+        assert_eq!(
+            absolute_home(Path::new("state")).expect("resolve"),
+            cwd.join("state")
+        );
+        assert_eq!(
+            absolute_home(Path::new("./state")).expect("resolve"),
+            cwd.join("state")
+        );
+        assert_eq!(absolute_home(Path::new(".")).expect("resolve"), cwd);
+
+        // Nothing here expands `~`, so it stays a literal directory name
+        // instead of quietly becoming the home the person meant.
+        assert_eq!(
+            absolute_home(Path::new("~/state")).expect("resolve"),
+            cwd.join("~/state")
+        );
+
+        let elsewhere = cwd.join("elsewhere");
+        assert_eq!(absolute_home(&elsewhere).expect("resolve"), elsewhere);
     }
 
     #[test]
