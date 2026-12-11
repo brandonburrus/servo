@@ -12,6 +12,8 @@
 
 mod clock;
 mod config;
+mod dispatch;
+mod env;
 mod events;
 mod exec;
 mod fold;
@@ -32,6 +34,7 @@ pub use config::{
     DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, PromptSetup, ProviderConfig, ResolvedModel,
     SandboxConfig, Sources, load, load_prompt_config,
 };
+pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
 pub use exec::LocalExecutor;
 pub use fold::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
@@ -51,6 +54,6 @@ pub use shell::{
     Truncation, command_env, result_header,
 };
 pub use store::{
-    BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE, NewSession,
-    OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
+    BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,
+    NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
 };

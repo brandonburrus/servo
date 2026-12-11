@@ -1,0 +1,21 @@
+# `run --cmd` runs one plugin command without a session, and the command it can
+# run is decided by the plugins alone: `SERVO_MODEL` is unset, which is a machine
+# that was never pointed at an endpoint.
+#
+# The second process asks for a name nothing hosts. Its status is what a shell
+# reports for a command it could not find, whatever else this build installs.
+reply: []
+actions:
+  - run: ["run", "--cmd", "hello", "world"]
+    unset_env: ["SERVO_MODEL"]
+  - run: ["run", "--cmd", "definitely-not-a-command"]
+    unset_env: ["SERVO_MODEL"]
+expect:
+  requests: 0
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "hello, world"
+    - exit: 127
+      stderr_contains:
+        - "`definitely-not-a-command` is not a command"

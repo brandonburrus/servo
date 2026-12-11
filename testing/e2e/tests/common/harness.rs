@@ -67,7 +67,11 @@ pub struct Finished {
 fn spawn(action: &Action, cwd: &Path, mock: &Mock) -> Finished {
     write_files(action, cwd);
 
-    let mut child = command(cwd, &mock.base_url())
+    let mut command = command(cwd, &mock.base_url());
+    for name in &action.unset_env {
+        command.env_remove(name);
+    }
+    let mut child = command
         .args(action.run.iter().map(|arg| expand(arg, cwd)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

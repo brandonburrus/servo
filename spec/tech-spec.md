@@ -232,6 +232,7 @@ A command is the unit of model-facing capability. Plugins register `CommandSpec 
 Rules:
 - **Duplicate names** across plugins are a startup error that names both plugins.
 - A command name that shadows a program on the user's `PATH` logs a warning at startup. The plugin command wins inside sessions.
+- `servo` is the one name a command cannot take: the session's `PATH` puts every command ahead of the harness binary, so a plugin shim named `servo` would shadow the CLI rather than exist beside it. The load refuses it.
 - Names match `^[a-z][a-z0-9-]{1,31}$`.
 - Index order is plugin priority, then name. The index is rendered into the system prompt under a `Commands` heading as `- <name>: <summary>`.
 
@@ -271,7 +272,7 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 - The index section is omitted entirely when no plugin contributes a command, headings included. M0's default build has no commands: `bash` is the only model-facing capability.
 - `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.
 
-The plugin-system spec owns the ordering rule, the duplicate-name error, and the contribution trait.
+The plugin-system spec owns the ordering rule, the duplicate-name and reserved-name errors, the builtin-name warning, and the contribution trait.
 - Budget:
   - Base contribution: ≤400 tokens (checked by `servo session inspect --system-prompt --json` in `task verify`).
   - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
@@ -563,7 +564,7 @@ error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo session inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
-| `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging) |
+| `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging); needs no endpoint configured, and a name nothing hosts exits 127 |
 | `servo run --resume[=ID] <task\|->` | Continue a stored session headlessly, with `--resume` alone meaning the latest one in this directory |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
@@ -595,8 +596,8 @@ been pointed at an endpoint yet it still validates the rest of the configuration
 answers. `servo run` and every command that makes a session still require a model.
 
 A command whose surface is not in the build yet — `session resume` and `session inspect request`,
-the command runtime for `run --cmd`, the terminal for a bare `servo` — parses and then exits 2 with
-a hint naming what does work today. A missing feature and a typo must not look alike.
+the terminal for a bare `servo` — parses and then exits 2 with a hint naming what does work
+today. A missing feature and a typo must not look alike.
 
 ### Internal protocols
 
@@ -642,6 +643,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with a warning event | Fix the plugin. Other plugins are unaffected. |
 | Plugin startup failure | `register` returns Err | servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
+| Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
 | Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
 | OTLP endpoint down | Exporter error | One warning per process. Spans dropped. | — |
@@ -658,6 +660,9 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - Project `.servo.json` files cannot set user-only keys (see Configuration), so a cloned repository cannot redirect the API key or telemetry, weaken the sandbox, or disable plugins.
 - **Dispatcher socket:**
   - The socket directory is 0700 and the socket is 0600. The 256-bit token is per session, compared in constant time, and lives only in the session's process env.
+  - The directory has to be owned by the user and closed to group and other, which matters under the `/tmp` fallback: a directory anyone else can write to could have the socket swapped out from under a shim. A directory that fails the check refuses the start instead of using it.
+  - The socket does not outlive the attempt that bound it: a start that fails while installing shims unlinks it, so the next start does not find a socket nobody serves.
+  - A failed `accept` is retried, not fatal. One descriptor shortage must not leave every shim in the session connecting to a socket with no reader.
   - Any process the session spawns can call hosted commands. That is the design.
 - **Telemetry:** off by default. Message content is excluded unless `include_content = true`. Nothing leaves the machine unless an endpoint is configured.
 - **Plugins:**

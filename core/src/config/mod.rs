@@ -258,7 +258,7 @@ impl Sources {
 
     /// Read the real environment and working directory.
     pub fn from_process() -> Result<Self, ConfigError> {
-        let env: BTreeMap<String, String> = std::env::vars().collect();
+        let env: BTreeMap<String, String> = crate::env::vars().collect();
         let cwd = std::env::current_dir().map_err(|error| {
             ConfigError::global(
                 format!("could not read the working directory: {error}"),

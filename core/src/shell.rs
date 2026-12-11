@@ -287,7 +287,7 @@ impl fmt::Debug for Shell {
 impl Shell {
     /// A shell over `executor`, with the environment servo was started with.
     pub fn new(executor: Arc<dyn Executor>, settings: ShellSettings) -> Self {
-        Self::with_env(executor, settings, std::env::vars())
+        Self::with_env(executor, settings, crate::env::vars())
     }
 
     /// A shell over `executor` with an explicit base environment.
@@ -1056,7 +1056,7 @@ mod tests {
         let shell = Shell::with_env(
             Arc::new(LocalExecutor::new()),
             settings.clone(),
-            std::env::vars(),
+            crate::env::vars(),
         );
         shell
             .run(call("exit 0", 30), &CancellationToken::new())
@@ -1107,7 +1107,7 @@ mod tests {
         let shell = Shell::with_env(
             Arc::new(LocalExecutor::new()),
             settings.clone(),
-            std::env::vars(),
+            crate::env::vars(),
         );
         let reconciled = shell.reconcile();
         assert!(reconciled.reaped.is_empty());

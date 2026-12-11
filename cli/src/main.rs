@@ -13,6 +13,7 @@ mod inspect;
 mod plugins;
 mod run;
 mod sessions;
+mod shim;
 mod sink;
 
 use std::process::ExitCode;
@@ -20,6 +21,13 @@ use std::process::ExitCode;
 use args::{Command, Fail, InspectArgs, SessionArgs};
 
 fn main() -> ExitCode {
+    let mut args = std::env::args_os();
+    // Started under a command's name, this binary is that command's shim and the
+    // arguments are the command's, not servo's.
+    if let Some(name) = args.next().as_deref().and_then(shim::invoked_as) {
+        let argv: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
+        return as_command(&name, &argv);
+    }
     let command = match args::parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(fail) => return usage(fail),
@@ -55,10 +63,33 @@ fn main() -> ExitCode {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },
-        Command::Cmd(_) => missing(
-            "`run --cmd` needs the command runtime",
-            "no plugin installs commands yet",
-        ),
+        Command::Cmd(argv) => match runtime() {
+            Ok(runtime) => match runtime.block_on(run::command(argv)) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            },
+            Err(fail) => usage(fail),
+        },
+    }
+}
+
+/// One plugin command, run the way a shim would run it.
+fn as_command(name: &str, argv: &[String]) -> ExitCode {
+    let client = match shim::Client::from_env() {
+        Ok(client) => client,
+        Err(error) => {
+            error.print();
+            return ExitCode::from(error.code());
+        }
+    };
+    match client.call(name, argv) {
+        // A command's code reaches the shell the way any process's does: its low
+        // byte, so a plugin returning 300 is what a script would call 44.
+        Ok(code) => ExitCode::from(code.rem_euclid(256) as u8),
+        Err(error) => {
+            error.print();
+            ExitCode::from(error.code())
+        }
     }
 }
 

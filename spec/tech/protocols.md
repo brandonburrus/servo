@@ -11,6 +11,8 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 - **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per invocation. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated).
 - **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. A mismatch returns error `-32001` and closes the connection.
 - **Client constraints:** the shim uses blocking std I/O only, so startup does not pay for an async runtime.
+- **Shims:** a session installs one symlink per hosted command in `<session>/bin/`, each pointing at the `servo` binary, and prepends that directory to the shell's `PATH`. `argv[0]`'s basename is the only thing that says which command was asked for: `servo` under any other name is a shim. A name that another binary on the resolved `PATH` already answers to is printed as a startup warning, because inside the session the shim wins.
+- **`--help`:** `--help` and `-h` never reach the plugin. The server answers from the command's `CommandSpec::help` and exits 0, so a command cannot be broken by the one invocation every user tries first.
 
 ### `command.invoke` (client → server, request)
 
@@ -25,7 +27,7 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 }}
 ```
 
-- `stdin_b64` is non-null only when the shim's stdin is not a TTY and not `/dev/null`. The shim reads it to EOF, capped at 8 MiB; above the cap it exits 2 with an error.
+- `stdin_b64` is non-null only when the shim's stdin is not a TTY and not `/dev/null`. The shim reads it to EOF, capped at 8 MiB, which is also the server's cap; above it the shim refuses locally with exit 2 rather than growing the session's memory. A command that returns `Err` after reading stdin is answered `-32003`.
 - `env` contains the `SERVO_*` variables only. Commands needing more of the environment declare it in their spec (M1 `env_allowlist`).
 
 ### `command.output` (server → client, notification, 0..n)
@@ -36,6 +38,8 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 
 `stream` is `stdout` or `stderr`. The shim writes the data to its own fd 1 or 2 as it arrives.
 
+Output travels in frames of at most 64 KiB, one per write of that size, so a command that writes a large buffer does not need it all in one frame. No more than 4 MiB is queued for a shim that is not reading: past that the command's write waits, the way a process writing to a full pipe waits, so a command whose reader stopped cannot grow the session's memory without bound. A command waiting that way is failed with `BrokenPipe` when the connection closes, rather than waiting for room that will never be given back.
+
 ### Response (server → client)
 
 ```json
@@ -44,10 +48,13 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 
 | Error code | Meaning | Shim behavior |
 |---|---|---|
-| `-32001` | Bad token | stderr `servo: unauthorized`, exit 126 |
-| `-32002` | Unknown command | stderr `servo: unknown command <name>`, exit 127 |
-| `-32003` | Command failed (plugin `Err`) | stderr message, exit 1 |
-| `-32004` | Session busy or closed | stderr message, exit 75 |
+| `-32600` | Not a `command.invoke` this protocol defines | stderr message, exit 1 |
+| `-32001` | Bad token | stderr `servo: the session token does not match`, exit 126 |
+| `-32002` | Unknown command | stderr ``servo: `<name>` is not a command this session hosts``, exit 127 |
+| `-32003` | Command failed (plugin `Err`, or a panic) | stderr message, exit 1 |
+| `-32004` | Session closing | stderr message, exit 75 |
+
+The shim prints the server's message on one line, prefixed `servo: `, the way a command reports its own failure. Output already streamed stays streamed: a refusal is not a rollback.
 
 If the connection fails (socket missing), the shim prints `servo: session not reachable (SERVO_SOCKET=…)` and exits 69.
 
@@ -94,6 +101,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `model.response` | `{role:"assistant", content: text, tool_calls}`. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
+| `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 
 The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`.
 

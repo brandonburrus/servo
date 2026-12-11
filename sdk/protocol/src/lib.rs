@@ -1,6 +1,7 @@
 //! Wire types for every boundary servo speaks across: the canonical transcript,
-//! the session event log, the provider seam, and (later) the dispatcher JSON-RPC
-//! protocol and the `serve` protocol a desktop frontend drives.
+//! the session event log, the provider seam, the dispatcher JSON-RPC protocol
+//! plugin commands arrive on, and (later) the `serve` protocol a desktop frontend
+//! drives.
 //!
 //! This crate is MIT so plugin authors can vendor it without inheriting the
 //! harness license (see `spec/adr/0006-license-split.md`). Schemas live in
@@ -13,15 +14,21 @@
 //! - Struct fields serialize in declaration order, so reordering a field is a
 //!   wire change: stored `body_sha256` hashes stop verifying.
 
+mod dispatch;
 mod event;
 mod message;
 mod prompt;
 mod session;
 mod tool;
 
+pub use dispatch::{
+    InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT, Notification, OUTPUT_CHUNK,
+    OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError, STDIN_LIMIT, Stream,
+    VERSION,
+};
 pub use event::{
-    BlobRef, CallId, ErrorKind, Event, EventPayload, MsgId, PluginRef, ReapOutcome, ReqId,
-    SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId, TurnReason,
+    BlobRef, CallId, ErrorKind, Event, EventPayload, InvocationId, MsgId, PluginRef, ReapOutcome,
+    ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId, TurnReason,
 };
 pub use message::{
     ContentPart, FinishReason, Message, ModelDelta, ModelRequest, ToolCall, Usage, WireRequest,

@@ -8,9 +8,10 @@
 //!
 //! The repair is a pure function of the log, which is what makes it testable and
 //! what keeps it in agreement with [`crate::fold`]: the same events are appended
-//! that a live interrupt would have committed.
+//! that a live interrupt would have committed. A plugin command the dead process
+//! was hosting is closed the same way, before the call that hosted it.
 
-use servo_protocol::{CallId, Event, EventPayload, TurnId, TurnReason};
+use servo_protocol::{CallId, Event, EventPayload, InvocationId, TurnId, TurnReason};
 
 /// The log as a store found it on disk, which is what a resume is built from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -157,6 +158,34 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
         last_seq,
         last_counter,
     };
+    // A command the dead process was hosting was written down with no account of
+    // how it ended. Those close first: the call that hosted one gets its own
+    // result below, and a result must not sit above the command it is about.
+    //
+    // This runs whether or not the turn was finished. A command the session ran
+    // in the background outlives the call that started it, so a turn can be over
+    // while the command is not, and a resume has to close it either way.
+    let mut open: Vec<InvocationId> = Vec::new();
+    for event in &in_flight {
+        match &event.payload {
+            EventPayload::CommandInvoked { invocation_id, .. } => open.push(invocation_id.clone()),
+            EventPayload::CommandFinished { invocation_id, .. } => {
+                if let Some(index) = open.iter().position(|id| id == invocation_id) {
+                    open.remove(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    for invocation_id in open {
+        // The same exit code a live stop earns: it did not finish on its own.
+        recovery.repair.push(EventPayload::CommandFinished {
+            invocation_id,
+            exit_code: 1,
+            duration_ms: 0,
+        });
+    }
+
     if finished {
         return recovery;
     }
@@ -432,6 +461,121 @@ mod tests {
                 assert!(interrupted);
             }
         }
+    }
+
+    /// A plugin command the dead process was hosting has a `command.invoked` and
+    /// no `command.finished`. Left that way, the resumed log keeps an invocation
+    /// open forever, and the result of the call hosting it sits above a command
+    /// that never ended.
+    #[test]
+    fn an_invocation_the_dead_process_was_hosting_is_closed_before_its_call() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+            committed(
+                4,
+                EventPayload::CommandInvoked {
+                    call_id: Some(CallId::from("call_a")),
+                    invocation_id: InvocationId::from("inv_1"),
+                    name: "hello".to_owned(),
+                    argv: Vec::new(),
+                },
+            ),
+        ];
+        let repair = recovery(&events).repair;
+
+        assert_eq!(
+            repair.first(),
+            Some(&EventPayload::CommandFinished {
+                invocation_id: InvocationId::from("inv_1"),
+                exit_code: 1,
+                duration_ms: 0,
+            })
+        );
+        assert!(matches!(
+            repair.get(1),
+            Some(EventPayload::ToolFinished { call_id, .. }) if call_id.as_str() == "call_a"
+        ));
+        assert_eq!(
+            repair.last(),
+            Some(&finished("turn_1", TurnReason::Interrupted))
+        );
+    }
+
+    /// A command the session ran in the background outlives the call that started
+    /// it, so a turn can be over while its invocation is not. A resume after that
+    /// has to close the invocation even though the turn needs no repair at all.
+    #[test]
+    fn an_invocation_a_finished_turn_left_open_is_closed() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+            committed(4, tool_finished("call_a")),
+            committed(
+                5,
+                EventPayload::CommandInvoked {
+                    call_id: None,
+                    invocation_id: InvocationId::from("inv_1"),
+                    name: "hello".to_owned(),
+                    argv: Vec::new(),
+                },
+            ),
+            committed(6, finished("turn_1", TurnReason::Completed)),
+        ];
+        let repair = recovery(&events).repair;
+
+        // Nothing about the turn: it was finished, and a finished turn is not
+        // repaired. Only the command is closed.
+        assert_eq!(
+            repair,
+            vec![EventPayload::CommandFinished {
+                invocation_id: InvocationId::from("inv_1"),
+                exit_code: 1,
+                duration_ms: 0,
+            }]
+        );
+    }
+
+    /// An invocation that did close needs nothing, and closing one twice would
+    /// give the log two accounts of the same command.
+    #[test]
+    fn an_invocation_that_finished_is_not_closed_again() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(3, tool_started("call_a")),
+            committed(
+                4,
+                EventPayload::CommandInvoked {
+                    call_id: Some(CallId::from("call_a")),
+                    invocation_id: InvocationId::from("inv_1"),
+                    name: "hello".to_owned(),
+                    argv: Vec::new(),
+                },
+            ),
+            committed(
+                5,
+                EventPayload::CommandFinished {
+                    invocation_id: InvocationId::from("inv_1"),
+                    exit_code: 0,
+                    duration_ms: 3,
+                },
+            ),
+        ];
+        let repair = recovery(&events).repair;
+
+        assert!(
+            !repair
+                .iter()
+                .any(|payload| matches!(payload, EventPayload::CommandFinished { .. })),
+            "{repair:?}"
+        );
+        assert!(matches!(
+            repair.first(),
+            Some(EventPayload::ToolFinished { call_id, .. }) if call_id.as_str() == "call_a"
+        ));
     }
 
     fn result_of(repair: &[EventPayload], call_id: &str) -> (String, u64, u64) {

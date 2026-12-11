@@ -36,6 +36,7 @@ fn settings(cwd: &Path, model: &str) -> SessionSettings {
         params: serde_json::Map::new(),
         retry: RetryPolicy::immediate(),
         blobs: None,
+        dispatcher: None,
     }
 }
 

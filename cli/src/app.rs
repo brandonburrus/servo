@@ -85,6 +85,17 @@ pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
     Ok(Rendered { prompt, plugins })
 }
 
+/// The build's plugins, registered by the settings, without a model.
+///
+/// Running a single plugin command is the other question that has to answer on a
+/// machine with no endpoint configured: which commands this build hosts, and what
+/// each registers, does not depend on which model serves it.
+pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
+    let sources = Sources::from_process().map_err(fail_from)?;
+    let setup = load_prompt_config(&sources).map_err(fail_from)?;
+    PluginSet::load(&plugins::builtins(), &setup.plugin, plugins::REQUIRED).map_err(fail_plugin)
+}
+
 /// Render the prompt for a workspace from what the plugins contributed.
 ///
 /// The plugin set is an argument rather than something this reads itself, so
@@ -141,6 +152,7 @@ impl Prepared {
         &self,
         workspace: &Path,
         session: Option<&servo_core::OpenSession>,
+        extra_env: &[(String, String)],
     ) -> Result<Shell, Fail> {
         let mode = &self.config.sandbox.mode;
         if mode != DEFAULT_SANDBOX_MODE {
@@ -152,6 +164,9 @@ impl Prepared {
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.outputs_dir = session.map(servo_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_core::OpenSession::run_dir);
+        // What a plugin command needs to be reachable from inside a `bash` call:
+        // the shim directory's place on `PATH`, the socket, and its token.
+        settings.extra_env.extend(extra_env.iter().cloned());
         Ok(Shell::new(
             std::sync::Arc::new(LocalExecutor::new()),
             settings,

@@ -83,7 +83,16 @@ impl From<io::Error> for SinkError {
 /// enough: the loop's retry callback and its request path can both emit while
 /// one borrows the other, and the turn's future stays `Send` for a caller that
 /// spawns it.
+///
+/// `Clone` shares the state rather than copying it. The dispatcher emits from
+/// its own tasks, and two emitters numbering one log would write two events with
+/// the same `seq`.
+#[derive(Clone)]
 pub struct Emitter {
+    inner: Arc<EmitterInner>,
+}
+
+struct EmitterInner {
     sink: Arc<dyn EventSink>,
     next_seq: AtomicU64,
     clock: Arc<dyn Fn() -> String + Send + Sync>,
@@ -99,7 +108,7 @@ pub struct Emitter {
 impl fmt::Debug for Emitter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Emitter")
-            .field("next_seq", &self.next_seq.load(Ordering::Relaxed))
+            .field("next_seq", &self.inner.next_seq.load(Ordering::Relaxed))
             .finish_non_exhaustive()
     }
 }
@@ -117,11 +126,13 @@ impl Emitter {
         clock: impl Fn() -> String + Send + Sync + 'static,
     ) -> Self {
         Self {
-            sink,
-            next_seq: AtomicU64::new(1),
-            clock: Arc::new(clock),
-            commit_gate: Mutex::new(()),
-            failed: Mutex::new(None),
+            inner: Arc::new(EmitterInner {
+                sink,
+                next_seq: AtomicU64::new(1),
+                clock: Arc::new(clock),
+                commit_gate: Mutex::new(()),
+                failed: Mutex::new(None),
+            }),
         }
     }
 
@@ -137,7 +148,7 @@ impl Emitter {
     /// Idempotent and one-way: a log never shrinks under a live emitter, so an
     /// earlier number can only be a mistake.
     pub fn adopt_seq(&self, last: u64) {
-        self.next_seq.fetch_max(last + 1, Ordering::Relaxed);
+        self.inner.next_seq.fetch_max(last + 1, Ordering::Relaxed);
     }
 
     /// Stamp a payload committed to the log and pass it on.
@@ -161,6 +172,7 @@ impl Emitter {
         // hold it through a cycle it was handed after construction — and a
         // re-entrant `commit` from a sink would be a sink writing into itself.
         let _gate = self
+            .inner
             .commit_gate
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
@@ -170,10 +182,11 @@ impl Emitter {
         // Only the gate holder numbers, so the mutex's release/acquire edge is
         // what orders commits; the counter is atomic only so `next_seq` and
         // `adopt_seq` can stay lock-free.
-        let seq = self.next_seq.fetch_add(1, Ordering::Relaxed);
-        if let Err(error) = self
-            .sink
-            .write(Event::committed(seq, (self.clock)(), payload))
+        let seq = self.inner.next_seq.fetch_add(1, Ordering::Relaxed);
+        if let Err(error) =
+            self.inner
+                .sink
+                .write(Event::committed(seq, (self.inner.clock)(), payload))
         {
             self.latch(SinkError::from(error));
         }
@@ -185,7 +198,7 @@ impl Emitter {
     /// watching live, and it is not part of the record, so losing one is not a
     /// reason to stop the session.
     pub fn transient(&self, payload: EventPayload) {
-        let _ = self.sink.write(Event::transient(payload));
+        let _ = self.inner.sink.write(Event::transient(payload));
     }
 
     /// The sink's first failure, if it has had one.
@@ -194,21 +207,26 @@ impl Emitter {
     /// the session cannot honestly continue.
     #[must_use]
     pub fn failure(&self) -> Option<SinkError> {
-        self.failed
+        self.inner
+            .failed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
     fn latch(&self, error: SinkError) {
-        let mut failed = self.failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut failed = self
+            .inner
+            .failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         failed.get_or_insert(error);
     }
 
     /// The number the next committed event will carry.
     #[must_use]
     pub fn next_seq(&self) -> u64 {
-        self.next_seq.load(Ordering::Relaxed)
+        self.inner.next_seq.load(Ordering::Relaxed)
     }
 }
 
