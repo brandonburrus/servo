@@ -65,12 +65,15 @@ impl Surface {
         let (send, seen) = mpsc::channel();
         std::thread::spawn(move || {
             let mut buffer = [0u8; 4096];
+            let mut carry = Vec::new();
             while let Ok(read) = reader.read(&mut buffer) {
-                if read == 0
-                    || send
-                        .send(String::from_utf8_lossy(&buffer[..read]).into_owned())
-                        .is_err()
-                {
+                if read == 0 {
+                    break;
+                }
+                let Some(text) = decode(&mut carry, &buffer[..read]) else {
+                    continue;
+                };
+                if send.send(text).is_err() {
                     break;
                 }
             }
@@ -141,6 +144,27 @@ impl Drop for Surface {
 }
 
 /// The binary under test, found the way the scenario harness finds it.
+/// What a read decoded, holding back the bytes of a character it ended inside.
+///
+/// A pty hands over whatever has been written, not whole lines or whole
+/// characters, so both halves of a multi-byte character can land in different
+/// reads. Decoding each read on its own would replace both halves.
+fn decode(carry: &mut Vec<u8>, read: &[u8]) -> Option<String> {
+    carry.extend_from_slice(read);
+    let cut = match std::str::from_utf8(carry) {
+        Ok(_) => carry.len(),
+        Err(error) if error.error_len().is_none() => error.valid_up_to(),
+        // Bytes that will never be a character are shown for what they are.
+        Err(_) => carry.len(),
+    };
+    if cut == 0 {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&carry[..cut]).into_owned();
+    carry.drain(..cut);
+    Some(text)
+}
+
 fn binary() -> std::path::PathBuf {
     if let Some(path) = std::env::var_os("SERVO_BIN") {
         return std::path::PathBuf::from(path);
@@ -214,4 +238,16 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
+}
+
+#[test]
+fn a_character_split_across_two_reads_comes_back_whole() {
+    let written = "▌ 日 ok".as_bytes();
+    for at in 0..=written.len() {
+        let mut carry = Vec::new();
+        let mut text = decode(&mut carry, &written[..at]).unwrap_or_default();
+        text.push_str(&decode(&mut carry, &written[at..]).unwrap_or_default());
+        assert_eq!(text, "▌ 日 ok", "split at {at}");
+        assert!(carry.is_empty(), "split at {at} left {carry:?}");
+    }
 }
