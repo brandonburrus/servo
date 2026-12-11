@@ -217,7 +217,7 @@ impl Interactive {
         // app, because nothing was reading. Folded before the close reason is
         // chosen: `/quit` straight after such a turn must not close the turn
         // before it, and a turn that failed must not exit 0.
-        while let Some(item) = stream.next().now_or_never().flatten() {
+        for item in drain(&mut stream) {
             shared.app().apply(item);
         }
 
@@ -233,8 +233,20 @@ impl Interactive {
         // the events drawn so far, so a turn that ended a moment ago still reads as
         // running and a turn whose hooks are still running reads as idle. Either
         // way the exit status would be the wrong one, and `/quit` during a startup
-        // hook turn would close it as completed.
-        let busy = commands::running(&**session).await;
+        // hook turn would close it as completed. The answer is kept when it is
+        // ready: an idle session that says how its turn ended has said the same
+        // thing the stream would have, and it is the last word either way. A wait
+        // that fails has nothing to report rather than something bad to report —
+        // a session that has run no turn is the ordinary case — so the turn the
+        // surface saw folded stands.
+        let busy = match session.wait_idle().now_or_never() {
+            Some(Ok(outcome)) => {
+                shared.app().finished(&outcome);
+                false
+            }
+            Some(Err(_)) => false,
+            None => true,
+        };
         if !left && busy {
             let outcome = match monitor.watching.take() {
                 Some(watching) => watching.await,
