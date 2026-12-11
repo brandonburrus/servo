@@ -292,6 +292,10 @@ struct Events {
     /// names an index. A request for several answers streams them interleaved,
     /// and merging them into one reply would mix two answers together.
     choice: Option<u32>,
+    /// Set until the first bytes of the stream have been looked at for a
+    /// byte-order mark. A mark left in front of the first field name is a field
+    /// name, so the event it opens is dropped as unread.
+    pristine: bool,
 }
 
 /// What a streamed reply has said so far about how it ended.
@@ -314,6 +318,7 @@ impl Events {
             finished: false,
             failed: false,
             choice: None,
+            pristine: true,
         }
     }
 
@@ -342,6 +347,7 @@ impl Events {
                     // A server that closes without a blank line still sent an
                     // event; anything left is read before the stream is over.
                     self.done = true;
+                    self.strip_bom();
                     let leftover = std::mem::take(&mut self.buffer);
                     if !leftover.is_empty() {
                         self.event(&leftover);
@@ -379,6 +385,7 @@ impl Events {
     /// like, and refusing it would make the limit depend on how the transport
     /// happened to split the bytes.
     fn drain(&mut self) {
+        self.strip_bom();
         while let Some(end) = event_end(&self.buffer) {
             let event = self.buffer.drain(..end).collect::<Vec<_>>();
             if event.len() > MAX_EVENT_BYTES {
@@ -389,6 +396,9 @@ impl Events {
                 return;
             }
             self.event(&event);
+            // Whatever followed the mark is the stream proper: there is only ever
+            // one, in front of the first byte a server sent.
+            self.pristine = false;
             if self.done {
                 return;
             }
@@ -398,6 +408,31 @@ impl Events {
             self.fail(Error::Stream(format!(
                 "one event grew past {MAX_EVENT_BYTES} bytes without ending"
             )));
+        }
+    }
+
+    /// Drop a leading byte-order mark, whose three bytes can arrive split across
+    /// reads: a prefix of one is waited out rather than read as content.
+    fn strip_bom(&mut self) {
+        const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+        if !self.pristine {
+            return;
+        }
+        let matched = self
+            .buffer
+            .iter()
+            .zip(BOM)
+            .take_while(|(arrived, wanted)| *arrived == wanted)
+            .count();
+        match matched {
+            matched if matched == BOM.len() => {
+                self.pristine = false;
+                self.buffer.drain(..BOM.len());
+            }
+            // Part of a mark and nothing after it: the next read decides, since a
+            // stream cannot end inside one and still be followed by an event.
+            matched if matched == self.buffer.len() => {}
+            _ => self.pristine = false,
         }
     }
 
@@ -1519,6 +1554,68 @@ mod tests {
             "{:?}",
             deltas[1]
         );
+    }
+
+    #[tokio::test]
+    async fn a_byte_order_mark_ahead_of_the_first_event_is_not_part_of_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address: SocketAddr = listener.local_addr().expect("has an address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            // The request is read before the reply starts: closing a socket with
+            // request bytes still unread resets the connection under the reader.
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4_096];
+            while socket.read(&mut chunk).await.expect("reads") > 0 {
+                request.extend_from_slice(&chunk[..]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some(head) = text.find("\r\n\r\n") {
+                    let length = text[..head]
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= head + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len() + 3
+            );
+            socket.write_all(head.as_bytes()).await.expect("writes");
+            // A mark is three bytes, and a socket can hand over a prefix of them:
+            // the reader has to wait for the rest instead of reading the prefix as
+            // the first field name, which would drop the event it opens.
+            socket.write_all(&[0xEF, 0xBB]).await.expect("writes");
+            socket.flush().await.expect("flushes");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            socket.write_all(b"\xBF").await.expect("writes");
+            socket.write_all(body.as_bytes()).await.expect("writes");
+            socket.flush().await.expect("flushes");
+        });
+        let provider = served(&format!("http://{address}"));
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(
+            deltas[0],
+            ModelDelta::Text {
+                text: "first".into()
+            },
+            "the event behind the mark was read: {deltas:?}"
+        );
+        assert!(
+            matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. }
+                if finish_reason.as_str() == "stop"),
+            "{:?}",
+            deltas[1]
+        );
+        server.await.expect("the server finishes");
     }
 
     #[tokio::test]
