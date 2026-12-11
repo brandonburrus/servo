@@ -1566,8 +1566,10 @@ mod tests {
             // request bytes still unread resets the connection under the reader.
             let mut request = Vec::new();
             let mut chunk = [0_u8; 4_096];
-            while socket.read(&mut chunk).await.expect("reads") > 0 {
-                request.extend_from_slice(&chunk[..]);
+            while let read = socket.read(&mut chunk).await.expect("reads")
+                && read > 0
+            {
+                request.extend_from_slice(&chunk[..read]);
                 let text = String::from_utf8_lossy(&request);
                 if let Some(head) = text.find("\r\n\r\n") {
                     let length = text[..head]
