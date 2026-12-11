@@ -224,7 +224,7 @@ chain is a registry contribution.
   - [x] Model replies stream as rendered Markdown, including code blocks.
   - [x] Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
   - [x] A status line shows model, session id, and token usage from the last reply.
-  - [x] `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was.
+  - [x] `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
   - [x] Enter sends a turn and Shift-Enter starts a new line; Up and Down walk the input history at its first and last line.
   - [x] Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C while idle exits.
   - [x] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
