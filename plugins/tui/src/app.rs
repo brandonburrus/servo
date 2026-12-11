@@ -196,9 +196,13 @@ impl App {
                     tool_call_id,
                     content,
                 } => {
-                    if let Some((_, at)) = calls.iter().find(|(id, _)| id == tool_call_id)
-                        && let Some(Block::Tool(tool)) = self.blocks.get_mut(*at)
-                    {
+                    // One result per call occurrence: a provider may reuse an id,
+                    // and the second call's result belongs to the second block.
+                    let paired = calls
+                        .iter()
+                        .position(|(id, _)| id == tool_call_id)
+                        .map(|at| calls.remove(at).1);
+                    if let Some(Block::Tool(tool)) = paired.and_then(|at| self.blocks.get_mut(at)) {
                         tool.output = tail(content);
                     }
                 }
@@ -271,12 +275,13 @@ impl App {
                 self.usage = Some(usage);
                 // The reply is authoritative: a delta lost to a lag is made good by
                 // what the response says the message was.
-                let at = self.reply_slot();
-                if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at)
-                    && !text.is_empty()
-                {
-                    *said = text;
+                if !text.is_empty() {
+                    let at = self.reply_slot();
+                    if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at) {
+                        *said = text;
+                    }
                 }
+                self.finish_reply();
                 true
             }
             EventPayload::ModelError { message, .. } => {
@@ -304,7 +309,7 @@ impl App {
                     binary: false,
                     expanded: false,
                 }));
-                self.reply = None;
+                self.finish_reply();
                 self.scroll = 0;
                 true
             }
@@ -315,7 +320,7 @@ impl App {
                 tool.output.push_str(&data);
                 tool.output_bytes = Some(tool.output.len() as u64);
                 if tool.output.len() > TAIL {
-                    let cut = tool.output.len() - TAIL;
+                    let cut = boundary(&tool.output, tool.output.len() - TAIL);
                     let cut = tool.output[cut..]
                         .find(char::is_whitespace)
                         .map_or(cut, |at| cut + at);
@@ -335,6 +340,17 @@ impl App {
                 binary,
                 ..
             } => {
+                // A call that never started can still finish: malformed arguments
+                // take that path, and what the executor said about them is the only
+                // record of why the command did not run.
+                if self.tool(&call_id).is_none() {
+                    let said = output_inline.trim();
+                    if !said.is_empty() {
+                        self.blocks.push(Block::Note(said.to_owned()));
+                    }
+                    self.status = Status::Thinking;
+                    return true;
+                }
                 let Some(Block::Tool(tool)) = self.tool(&call_id) else {
                     return false;
                 };
@@ -344,13 +360,18 @@ impl App {
                 tool.output_bytes = Some(output_bytes);
                 tool.binary = binary;
                 tool.output = tail(&output_inline);
+                // An exit code has to say zero to be a success: a command killed by
+                // a signal and one the executor could not launch have none.
                 tool.state = if interrupted {
                     ToolState::Stopped
-                } else if timed_out || exit_code.is_some_and(|code| code != 0) {
+                } else if timed_out || exit_code != Some(0) {
                     ToolState::Failed
                 } else {
                     ToolState::Ok
                 };
+                // The command is done, so the session is waiting on the model again
+                // even if the next response is slow to arrive.
+                self.status = Status::Thinking;
                 true
             }
             EventPayload::ToolVetoed {
@@ -361,6 +382,7 @@ impl App {
                 self.blocks
                     .push(Block::Note(format!("{plugin} refused a command: {reason}")));
                 let _ = call_id;
+                self.finish_reply();
                 true
             }
             EventPayload::PluginError {
@@ -378,13 +400,10 @@ impl App {
             EventPayload::TurnFinished {
                 reason, stopped_by, ..
             } => {
-                if let Some(Block::Reply { running, .. }) =
-                    self.reply.and_then(|at| self.blocks.get_mut(at))
-                {
-                    *running = false;
-                }
+                // Queued turns are counted by their own `TurnStarted`, so finishing
+                // one must not decrement another turn's place in the queue.
+                self.finish_reply();
                 self.status = Status::Idle;
-                self.queued = self.queued.saturating_sub(1);
                 self.last = Some(reason);
                 if let Some(stopped) = stopped_by {
                     self.blocks
@@ -412,6 +431,16 @@ impl App {
         }
     }
 
+    /// The reply is over: it keeps its text, and the next one gets its own block.
+    fn finish_reply(&mut self) {
+        if let Some(Block::Reply { running, .. }) =
+            self.reply.and_then(|at| self.blocks.get_mut(at))
+        {
+            *running = false;
+        }
+        self.reply = None;
+    }
+
     /// Where the reply being written goes, appending one when it is not open.
     fn reply_slot(&mut self) -> usize {
         if let Some(at) = self.reply
@@ -427,19 +456,30 @@ impl App {
         self.blocks.len() - 1
     }
 
-    /// The block for `call_id`, when there is one.
+    /// The block `call_id` names, preferring the newest one still running.
+    ///
+    /// An id can be used more than once in a session, so a finish that arrives
+    /// after a second call took the same id belongs to the second block.
     fn tool(&mut self, call_id: &CallId) -> Option<&mut Block> {
-        self.blocks.iter_mut().find(|block| match block {
-            Block::Tool(tool) => &tool.call_id == call_id,
-            _ => false,
-        })
+        let running = self.blocks.iter().rposition(|block| {
+            matches!(block, Block::Tool(tool)
+                if &tool.call_id == call_id && tool.state == ToolState::Running)
+        });
+        let at = running.or_else(|| {
+            self.blocks
+                .iter()
+                .rposition(|block| matches!(block, Block::Tool(tool) if &tool.call_id == call_id))
+        })?;
+        self.blocks.get_mut(at)
     }
 
     /// Send what is in the line, if anything is.
+    ///
+    /// A line typed while a reply is still arriving joins the queue: the reply it
+    /// was typed over stays where it is, and the next turn's events establish the
+    /// state of the next one.
     pub(crate) fn sent(&mut self, line: String) {
         self.history.push(&line).ok();
-        self.reply = None;
-        self.status = Status::Thinking;
         self.queued += 1;
         self.scroll = 0;
     }
@@ -487,7 +527,7 @@ impl App {
                 self.input.insert(&ch.to_string());
                 Action::None
             }
-            KeyCode::Enter if alt => {
+            KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.input.insert("\n");
                 Action::None
             }
@@ -632,7 +672,27 @@ fn read_tail(path: &str, max: u64) -> Option<String> {
     let mut bytes = Vec::new();
     file.take(max).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    Some(if from == 0 { text } else { tail(&text) })
+    // A read that starts mid-file starts mid-line; the rest of the buffer is what
+    // expansion is for and must not be cut back to a preview.
+    Some(if from == 0 {
+        text
+    } else {
+        whole_lines(&text, max as usize)
+    })
+}
+
+/// `text` from its first whole line, keeping at most `max` bytes.
+///
+/// The read this finishes started mid-file, so its first line is a partial one:
+/// it is dropped, unless dropping it would leave nothing, which is what a read of
+/// one long line looks like.
+fn whole_lines(text: &str, max: usize) -> String {
+    let body = match text.split_once('\n') {
+        Some((_, rest)) if !rest.is_empty() => rest,
+        _ => text,
+    };
+    let cut = boundary(body, body.len().saturating_sub(max));
+    body[cut..].to_owned()
 }
 
 /// The last `TAIL` bytes of `text`, cut at a line break where there is one.
@@ -640,9 +700,21 @@ fn tail(text: &str) -> String {
     if text.len() <= TAIL {
         return text.to_owned();
     }
-    let cut = text.len() - TAIL;
+    let cut = boundary(text, text.len() - TAIL);
     let cut = text[cut..].find('\n').map_or(cut, |at| cut + at + 1);
     text[cut..].to_owned()
+}
+
+/// `at`, moved forward to a character boundary.
+///
+/// A cut counted in bytes can land inside a character: 1,500 of them are 4,500
+/// bytes, and there is no such thing as the 404th byte of one.
+fn boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while at < text.len() && !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
 }
 
 /// One field of a tool call's arguments, as a string.
@@ -664,6 +736,149 @@ fn field(arguments: &str, name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
+    use servo_protocol::{Message, ReqId, SessionId, SessionSnapshot, ToolCall, TurnId};
+
+    /// A handle nothing is asked of: the surface shapes events, and the frontend
+    /// is what talks to the session.
+    struct NoSession;
+
+    fn unasked() -> servo_plugin_api::Error {
+        servo_plugin_api::Error::Other("the surface does not talk to the session".to_owned())
+    }
+
+    #[async_trait::async_trait]
+    impl SessionHandle for NoSession {
+        fn id(&self) -> SessionId {
+            "11111111-1111-1111-1111-111111111111".into()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> ApiResult<Spawned> {
+            Err(unasked())
+        }
+
+        async fn ask(&self, _task: &str) -> ApiResult<String> {
+            Err(unasked())
+        }
+
+        async fn send(&self, _input: &str) -> ApiResult<servo_protocol::TurnId> {
+            Err(unasked())
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> ApiResult<EventStream> {
+            Err(unasked())
+        }
+
+        async fn snapshot(&self) -> ApiResult<SessionSnapshot> {
+            Err(unasked())
+        }
+
+        async fn interrupt(&self) -> ApiResult<()> {
+            Err(unasked())
+        }
+
+        async fn wait_idle(&self) -> ApiResult<TurnOutcome> {
+            Err(unasked())
+        }
+
+        async fn set_model(&self, _spec: &str) -> ApiResult<ModelInfo> {
+            Err(unasked())
+        }
+    }
+
+    fn app() -> App {
+        App::new(Arc::new(NoSession), "a/model".to_owned(), History::at(None))
+    }
+
+    fn event(payload: EventPayload) -> StreamItem {
+        StreamItem::Event(Box::new(Event::committed(
+            1,
+            "1970-01-01T00:00:00.000Z",
+            payload,
+        )))
+    }
+
+    fn call(id: &str) -> CallId {
+        CallId::from(id.to_owned())
+    }
+
+    fn started(id: &str) -> StreamItem {
+        event(EventPayload::ToolStarted {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            command: "ls".to_owned(),
+            timeout_s: 60,
+            shell: None,
+        })
+    }
+
+    fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
+        event(EventPayload::ToolFinished {
+            call_id: call(id),
+            exit_code,
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: output.to_owned(),
+            output_path: None,
+            output_bytes: output.len() as u64,
+            output_lines: 1,
+            binary: false,
+        })
+    }
+
+    fn delta(text: &str) -> StreamItem {
+        event(EventPayload::ModelDelta {
+            req_id: ReqId::from("r1".to_owned()),
+            text: Some(text.to_owned()),
+            tool_call_delta: None,
+        })
+    }
+
+    /// What the log keeps for a call: the user's message, the call, its result.
+    fn exchange(command: &str, output: &str) -> Vec<Message> {
+        vec![
+            Message::Assistant {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    call_id: call("c1"),
+                    name: "bash".to_owned(),
+                    arguments_raw: format!("{{\"command\":\"{command}\"}}"),
+                }],
+            },
+            Message::Tool {
+                tool_call_id: call("c1"),
+                content: output.to_owned(),
+            },
+        ]
+    }
+
+    fn replies(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Reply { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn tools(app: &App) -> Vec<&Tool> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Tool(tool) => Some(tool),
+                _ => None,
+            })
+            .collect()
+    }
 
     #[test]
     fn a_long_tail_is_cut_at_a_line_break() {
@@ -671,5 +886,152 @@ mod tests {
         let kept = tail(&text);
         assert!(kept.len() <= TAIL);
         assert!(kept.ends_with("last line\n"));
+    }
+
+    /// 1,500 of these are 4,500 bytes, so the tail cut lands inside one unless it
+    /// is moved to a character boundary.
+    #[test]
+    fn a_tail_is_cut_between_characters_rather_than_inside_one() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolOutput {
+            call_id: call("c1"),
+            data: "日".repeat(1_500),
+        }));
+        let output = tools(&app)[0].output.clone();
+        let kept = tools(&app)[0].output_bytes;
+        assert!(!output.is_empty(), "the tail is kept");
+        assert!(
+            "日".repeat(1_500).contains(&output),
+            "the tail is a run of whole characters: {} bytes kept, {kept:?} said",
+            output.len()
+        );
+    }
+
+    /// A provider may use one id twice; the second result belongs to the second
+    /// block, and the first keeps the one it was given.
+    #[test]
+    fn a_result_is_paired_once_so_a_reused_id_pairs_in_order() {
+        let mut app = app();
+        let messages: Vec<Message> = exchange("ls", "first")
+            .into_iter()
+            .chain(exchange("pwd", "second"))
+            .collect();
+        app.preload(&messages, &[]);
+        let output: Vec<&str> = tools(&app)
+            .iter()
+            .map(|tool| tool.output.as_str())
+            .collect();
+        assert_eq!(output, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn a_command_finalizes_the_reply_that_named_it() {
+        let mut app = app();
+        app.apply(delta("running it"));
+        app.apply(started("c1"));
+        app.apply(delta("the next one"));
+        let said = replies(&app);
+        assert_eq!(said.len(), 2, "each response gets its own block: {said:?}");
+        assert_eq!(said[0], "running it");
+        assert_eq!(said[1], "the next one");
+    }
+
+    #[test]
+    fn a_finish_that_never_started_says_what_the_executor_said() {
+        let mut app = app();
+        app.apply(finished("c1", None, "the arguments were not valid JSON"));
+        assert!(tools(&app).is_empty(), "there is no block to update");
+        assert!(
+            app.blocks.iter().any(|block| matches!(
+                block,
+                Block::Note(note) if note.contains("not valid JSON")
+            )),
+            "the executor's complaint is on screen"
+        );
+    }
+
+    #[test]
+    fn a_command_with_no_exit_code_is_not_a_success() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", None, ""));
+        assert!(tools(&app)[0].state == ToolState::Failed);
+    }
+
+    #[test]
+    fn the_status_waits_for_the_model_again_once_a_command_ends() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), ""));
+        assert_eq!(app.status.text(), "waiting for the model");
+    }
+
+    #[test]
+    fn finishing_a_turn_leaves_the_turns_still_queued() {
+        let mut app = app();
+        app.sent("second".to_owned());
+        app.sent("third".to_owned());
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        assert_eq!(app.queue_text().as_deref(), Some("1 queued"));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: TurnId::from("t1".to_owned()),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert_eq!(
+            app.queue_text().as_deref(),
+            Some("1 queued"),
+            "the turn that has not started is still queued"
+        );
+    }
+
+    #[test]
+    fn output_belongs_to_the_newest_running_call_with_that_id() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "first"));
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolOutput {
+            call_id: call("c1"),
+            data: "second".to_owned(),
+        }));
+        let tools = tools(&app);
+        assert_eq!(tools[0].output, "first", "the finished block is untouched");
+        assert_eq!(tools[1].output, "second");
+    }
+
+    #[test]
+    fn a_line_sent_mid_reply_does_not_split_it() {
+        let mut app = app();
+        app.apply(delta("half an answer"));
+        app.sent("queued".to_owned());
+        app.apply(delta(", and the rest"));
+        assert_eq!(replies(&app), vec!["half an answer, and the rest"]);
+    }
+
+    #[test]
+    fn shift_enter_inserts_a_newline_instead_of_sending() {
+        let mut app = app();
+        app.input.insert("first");
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert!(action == Action::None, "the line is not sent");
+        assert_eq!(app.input.text(), "first\n");
+    }
+
+    #[test]
+    fn expanding_keeps_the_whole_file_that_was_read() {
+        let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
+        let body = "x".repeat((EXPAND as usize) * 2);
+        std::fs::write(&path, format!("{body}\n")).expect("the output file is written");
+        let more = read_tail(path.to_str().unwrap(), EXPAND).expect("the file is read");
+        std::fs::remove_file(&path).ok();
+        assert_eq!(more.len(), EXPAND as usize, "nothing past the read is kept");
+        assert!(
+            more.len() > TAIL,
+            "the read is shown in full, not cut back to a preview"
+        );
     }
 }
