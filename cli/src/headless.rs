@@ -141,7 +141,13 @@ fn watch_interrupt(session: Arc<dyn SessionHandle>) -> JoinHandle<()> {
             }
             match on_ctrl_c(&mut seen) {
                 CtrlC::Interrupt => {
-                    let _ = session.interrupt().await;
+                    // Dispatched rather than awaited: the actor answers an
+                    // interrupt only while it is between turns, and the wait for
+                    // one to land must not stand in front of the second Ctrl-C.
+                    let session = Arc::clone(&session);
+                    tokio::spawn(async move {
+                        let _ = session.interrupt().await;
+                    });
                 }
                 CtrlC::Exit => std::process::exit(3),
             }
