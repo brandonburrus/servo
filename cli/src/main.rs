@@ -59,13 +59,13 @@ fn main() -> ExitCode {
             "`session inspect request` needs a stored session log",
             "session storage lands with the store; `servo run --events jsonl` writes one today",
         ),
-        Command::Tui => surface(
+        Command::Tui => show(
             "tui",
             FrontendStart::default(),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
-        Command::Session(SessionArgs::Resume { id }) => surface(
+        Command::Session(SessionArgs::Resume { id }) => show(
             "tui",
             FrontendStart {
                 resume: Some(ResumeTarget::from_arg(id.as_deref())),
@@ -160,30 +160,24 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 /// Which surface to start is a contribution like any other: the build decides it by
 /// which plugin registered a frontend under that id, so a build that links the
 /// terminal frontend starts it with no change here.
-fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
-    // Asked of the static list first: a build that does not link the surface and
-    // settings that turned it off are two different answers.
-    let surface = match plugins::surface(id) {
-        Ok(Some(surface)) => surface,
-        Ok(None) => return missing(problem, hint),
-        Err(error) => {
-            return missing(
-                &format!("the `{id}` frontend could not be registered: {error}"),
-                "this is a bug in servo",
-            );
-        }
-    };
-    let set = match app::load_plugins() {
-        Ok(set) => set,
+fn show(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
+    // The surface is chosen from the plugins the configuration left on, so a
+    // config that will not load is the config's problem, said as one.
+    let plugins_on = match app::load_plugins() {
+        Ok(plugins) => plugins,
         Err(fail) => return usage(fail),
     };
-    if !plugins::enabled(&set, surface.plugin) {
-        let plugin = surface.plugin;
-        return missing(
-            &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
-            &format!("remove `plugin.{plugin}.disabled` to start it"),
-        );
-    }
+    let Some(surface) = plugins::surface(id, &plugins_on) else {
+        // A surface the settings turned off and one this build never linked are
+        // both absent here, and only the first is the person's to turn back on.
+        return match plugins::owner(id).ok().flatten() {
+            Some(plugin) => missing(
+                &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
+                &format!("remove `plugin.{plugin}.disabled` to start it"),
+            ),
+            None => missing(problem, hint),
+        };
+    };
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
