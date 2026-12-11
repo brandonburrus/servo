@@ -20,6 +20,8 @@ pub struct Screen {
     cells: Vec<Vec<char>>,
     row: usize,
     col: usize,
+    /// The tail of a control sequence whose write ended before its last byte.
+    pending: String,
 }
 
 impl Screen {
@@ -32,25 +34,43 @@ impl Screen {
             cells: vec![vec![' '; cols]; rows],
             row: 0,
             col: 0,
+            pending: String::new(),
         }
     }
 
     /// Apply some of what the program wrote.
+    ///
+    /// The program writes to a terminal, not to this screen, so a write can end
+    /// anywhere — including the middle of a control sequence. What cannot be
+    /// read yet is held for the next write instead of being mistaken for text.
     pub fn feed(&mut self, written: &str) {
-        let mut rest = written.chars().peekable();
+        let mut input = std::mem::take(&mut self.pending);
+        input.push_str(written);
+        let mut rest = input.chars().peekable();
         while let Some(ch) = rest.next() {
             match ch {
                 // Only `CSI` sequences carry anything this screen cares about; the
                 // two-character escapes are all mode changes.
                 '\u{1b}' => {
-                    if let Some('[') = rest.next() {
+                    let Some(next) = rest.next() else {
+                        self.pending.push('\u{1b}');
+                        return;
+                    };
+                    if next == '[' {
                         let mut params = String::new();
+                        let mut done = false;
                         for ch in rest.by_ref() {
                             if ch.is_ascii_alphabetic() || ch == '@' || ch == '`' || ch == '~' {
                                 self.control(&params, ch);
+                                done = true;
                                 break;
                             }
                             params.push(ch);
+                        }
+                        if !done {
+                            self.pending.push_str("\u{1b}[");
+                            self.pending.push_str(&params);
+                            return;
                         }
                     }
                 }
@@ -165,6 +185,23 @@ mod tests {
         let mut screen = Screen::new(6, 1);
         screen.feed("日\u{1b}[1;5Hx");
         assert_eq!(screen.text(), "日   x");
+    }
+
+    /// A write is a read from a pipe, so it can end anywhere.
+    #[test]
+    fn a_sequence_split_across_writes_still_positions_the_cursor() {
+        let written = "\u{1b}[2J\u{1b}[1;1Hhello\u{1b}[2;1Hworld日";
+        let mut expected = Screen::new(20, 3);
+        expected.feed(written);
+        for at in 0..=written.len() {
+            if !written.is_char_boundary(at) {
+                continue;
+            }
+            let mut screen = Screen::new(20, 3);
+            screen.feed(&written[..at]);
+            screen.feed(&written[at..]);
+            assert_eq!(screen.text(), expected.text(), "split at {at}");
+        }
     }
 
     #[test]
