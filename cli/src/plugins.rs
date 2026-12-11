@@ -29,7 +29,11 @@ pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Headless)];
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
+        Arc::new(CorePlugin),
+        Arc::new(Headless),
+        servo_tui::plugin(),
+    ];
     plugins.extend(fixtures());
     plugins
 }
@@ -301,10 +305,10 @@ mod tests {
             .expect("the build loads")
             .expect("the headless frontend is what this build has");
         assert_eq!(headless.id(), "headless");
-        assert!(
-            frontend("tui").expect("the build loads").is_none(),
-            "this build links no terminal surface"
-        );
+        let tui = frontend("tui")
+            .expect("the build loads")
+            .expect("this build links the terminal surface");
+        assert_eq!(tui.id(), "tui");
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {

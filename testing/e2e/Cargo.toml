@@ -15,12 +15,14 @@ servo-testkit.workspace = true
 [dev-dependencies]
 axum.workspace = true
 insta.workspace = true
+portable-pty.workspace = true
 regex.workspace = true
 serde-saphyr.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "time", "sync"] }
+unicode-width.workspace = true
 
 [lints]
 workspace = true
