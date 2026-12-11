@@ -8,7 +8,13 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = []
+ignore = [
+  # `syntect` loads its compiled-in syntax and theme dumps with `bincode`, and
+  # `parsing` implies `dump-load`, so there is no feature set without it. The
+  # advisory is unmaintained-only (no vulnerability, no safe upgrade); the
+  # deserialized data is the crate's own assets, not untrusted input.
+  "RUSTSEC-2025-0141",
+]
 
 [bans]
 multiple-versions = "warn"

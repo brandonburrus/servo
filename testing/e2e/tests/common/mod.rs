@@ -13,5 +13,6 @@
 pub mod harness;
 pub mod mock;
 pub mod scenario;
+pub mod screen;
 
 pub use harness::run;

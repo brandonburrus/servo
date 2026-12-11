@@ -1,0 +1,496 @@
+//! Drawing the transcript, the prompt, and the status line.
+//!
+//! Layout is three rows of interest: the transcript takes what is left after the
+//! prompt and one status line, and the transcript is read from its newest line
+//! upwards so a reply that outgrows the screen shows its end rather than its start.
+
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use crate::app::{App, Block, Status, Tool, ToolState};
+use servo_protocol::Usage;
+
+use crate::markdown;
+
+/// How many rows the prompt may grow to before it is scrolled.
+const PROMPT_ROWS: usize = 4;
+
+/// What the view draws, borrowed so a test can build one without a session.
+pub(crate) struct View<'a> {
+    pub(crate) blocks: &'a [Block],
+    pub(crate) prompt: &'a str,
+    /// Where the cursor sits in the prompt, in bytes.
+    pub(crate) cursor: usize,
+    pub(crate) model: &'a str,
+    pub(crate) usage: Option<Usage>,
+    pub(crate) session: String,
+    pub(crate) status: &'a Status,
+    pub(crate) scroll: usize,
+    pub(crate) queue: Option<String>,
+}
+
+impl<'a> From<&'a App> for View<'a> {
+    fn from(app: &'a App) -> Self {
+        Self {
+            blocks: &app.blocks,
+            prompt: app.input.text(),
+            cursor: app.input.cursor(),
+            model: &app.model,
+            session: app.session.id().to_string(),
+            status: &app.status,
+            usage: app.usage,
+            scroll: app.scroll,
+            queue: app.queue_text(),
+        }
+    }
+}
+
+pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) {
+    let area = frame.area();
+    let prompt_rows = prompt_rows(view.prompt, area.width as usize);
+    let layout = Layout::vertical([
+        Constraint::Min(3),
+        Constraint::Length(prompt_rows as u16),
+        Constraint::Length(1),
+    ])
+    .split(area);
+
+    draw_transcript(frame, layout[0], view);
+    draw_prompt(frame, layout[1], view, prompt_rows);
+    draw_status(frame, layout[2], view);
+}
+
+fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let width = area.width.saturating_sub(2).max(1) as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for block in view.blocks {
+        block_lines(&mut lines, block, width);
+    }
+    let height = area.height as usize;
+    let scroll = view.scroll.min(lines.len().saturating_sub(height));
+    let end = lines.len().saturating_sub(scroll);
+    let start = end.saturating_sub(height);
+    let visible: Vec<Line<'static>> = lines[start..end].to_vec();
+    frame.render_widget(Paragraph::new(visible), area);
+}
+
+fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
+    let width = area.width.saturating_sub(2).max(1) as usize;
+    let lines = prompt_lines(view.prompt, width);
+    let (row, column) = prompt_cursor(view.prompt, view.cursor, width);
+    let first = row.saturating_sub(rows.saturating_sub(1));
+    let visible: Vec<Line<'static>> = lines
+        .into_iter()
+        .skip(first)
+        .take(rows)
+        .enumerate()
+        .map(|(index, text)| {
+            let marker = if first + index == 0 { "› " } else { "  " };
+            Line::from(vec![
+                Span::styled(marker, Style::new().fg(Color::Cyan)),
+                Span::raw(text),
+            ])
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(visible), area);
+    if !view.status.busy() {
+        let x = area.x + 2 + column as u16;
+        let y = area.y + (row.saturating_sub(first)) as u16;
+        frame.set_cursor_position((
+            x.min(area.right().saturating_sub(1)),
+            y.min(area.bottom().saturating_sub(1)),
+        ));
+    }
+}
+
+/// What the last reply cost, in the two numbers that move.
+fn tokens(usage: Usage) -> String {
+    format!(
+        "{} in · {} out",
+        count(usage.input_tokens),
+        count(usage.output_tokens)
+    )
+}
+
+/// A token count as it reads at a glance: `820`, `1.2k`, `34.5k`.
+fn count(tokens: u64) -> String {
+    if tokens < 1_000 {
+        return tokens.to_string();
+    }
+    let thousands = tokens as f64 / 1_000.0;
+    if thousands < 100.0 {
+        format!("{thousands:.1}k")
+    } else {
+        format!("{:.0}k", thousands)
+    }
+}
+
+/// How long a command ran, in the unit a person would say it in.
+fn elapsed(ms: u64) -> String {
+    if ms < 1_000 {
+        format!("{ms}ms")
+    } else if ms < 60_000 {
+        format!("{:.1}s", ms as f64 / 1_000.0)
+    } else {
+        format!("{}m {:02}s", ms / 60_000, ms % 60_000 / 1_000)
+    }
+}
+
+fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let mut parts = vec![
+        Span::styled(view.model.to_owned(), Style::new().fg(Color::Cyan)),
+        Span::styled(" · ", Style::new().add_modifier(Modifier::DIM)),
+        Span::styled(view.status.text(), Style::new()),
+    ];
+    if let Some(usage) = view.usage {
+        parts.push(Span::styled(
+            " · ",
+            Style::new().add_modifier(Modifier::DIM),
+        ));
+        parts.push(Span::styled(
+            tokens(usage),
+            Style::new().add_modifier(Modifier::DIM),
+        ));
+    }
+    if let Some(queue) = &view.queue {
+        parts.push(Span::styled(
+            " · ",
+            Style::new().add_modifier(Modifier::DIM),
+        ));
+        parts.push(Span::styled(
+            queue.clone(),
+            Style::new().add_modifier(Modifier::DIM),
+        ));
+    }
+    let id = view.session.as_str();
+    let hint = id.get(..8).unwrap_or(id);
+    parts.push(Span::styled(
+        " · ",
+        Style::new().add_modifier(Modifier::DIM),
+    ));
+    parts.push(Span::styled(
+        format!("session {hint}"),
+        Style::new().add_modifier(Modifier::DIM),
+    ));
+    frame.render_widget(
+        Paragraph::new(Line::from(parts)).style(Style::new().add_modifier(Modifier::DIM)),
+        area,
+    );
+}
+
+/// One block's lines, appended to `out`.
+fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize) {
+    match block {
+        Block::User(text) => {
+            out.push(Line::from(Span::styled(
+                "›".to_owned(),
+                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            )));
+            for line in text.lines() {
+                out.push(Line::from(vec![
+                    Span::raw("  "),
+                    Span::styled(line.to_owned(), Style::new().add_modifier(Modifier::BOLD)),
+                ]));
+            }
+            out.push(Line::default());
+        }
+        Block::Reply { text, running } => {
+            out.extend(markdown::render(text, width));
+            if *running {
+                out.push(Line::from(Span::styled(
+                    "▌".to_owned(),
+                    Style::new().fg(Color::Cyan),
+                )));
+            }
+            out.push(Line::default());
+        }
+        Block::Note(text) => {
+            for line in text.lines() {
+                out.push(Line::from(Span::styled(
+                    format!("· {line}"),
+                    Style::new().fg(Color::Yellow),
+                )));
+            }
+            out.push(Line::default());
+        }
+        Block::Tool(tool) => tool_lines(out, tool, width),
+    }
+}
+
+fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
+    let (mark, style) = match tool.state {
+        ToolState::Running => ("›", Style::new().fg(Color::Cyan)),
+        ToolState::Ok => ("✓", Style::new().fg(Color::Green)),
+        ToolState::Failed => ("✗", Style::new().fg(Color::Red)),
+        ToolState::Stopped => ("■", Style::new().fg(Color::Yellow)),
+    };
+    let mut head = vec![
+        Span::styled(format!("{mark} bash "), style),
+        Span::styled(
+            tool.description.clone(),
+            Style::new().add_modifier(Modifier::BOLD),
+        ),
+    ];
+    head.push(Span::styled(
+        format!("  {}", tool.summary()),
+        Style::new().add_modifier(Modifier::DIM),
+    ));
+    out.push(Line::from(head));
+    if tool.expanded {
+        for line in tool.command.lines() {
+            out.push(Line::from(Span::styled(
+                format!("  $ {line}"),
+                Style::new().add_modifier(Modifier::DIM),
+            )));
+        }
+    }
+    let output: Vec<&str> = tool.output.lines().collect();
+    let room = if tool.expanded { 24 } else { 4 };
+    let skipped = output.len().saturating_sub(room);
+    for line in output.iter().skip(skipped) {
+        out.push(Line::from(vec![
+            Span::raw("  "),
+            Span::raw(clamp(line, width.saturating_sub(2))),
+        ]));
+    }
+    if skipped > 0 {
+        let rest = match (tool.expanded, &tool.output_path) {
+            (true, Some(path)) => format!("  … {skipped} lines not shown, the rest is {path}"),
+            _ => format!("  … {skipped} lines not shown, ctrl-o"),
+        };
+        out.push(Line::from(Span::styled(
+            clamp(&rest, width),
+            Style::new().add_modifier(Modifier::DIM),
+        )));
+    }
+    out.push(Line::default());
+}
+
+/// The prompt as it is drawn, one entry per screen row.
+fn prompt_lines(prompt: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in prompt.split('\n') {
+        if line.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut current = String::new();
+        let mut used = 0usize;
+        for ch in line.chars() {
+            let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+            if used + wide > width && used > 0 {
+                out.push(std::mem::take(&mut current));
+                used = 0;
+            }
+            current.push(ch);
+            used += wide;
+        }
+        out.push(current);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// Which row and column the cursor is drawn at, in screen cells.
+fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
+    let before = &prompt[..cursor.min(prompt.len())];
+    let mut row = 0usize;
+    let mut column = 0usize;
+    for ch in before.chars() {
+        if ch == '\n' {
+            row += 1;
+            column = 0;
+            continue;
+        }
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if column + wide > width && column > 0 {
+            row += 1;
+            column = 0;
+        }
+        column += wide;
+    }
+    (row, column)
+}
+
+/// How many rows the prompt needs, capped at what the layout gives it.
+fn prompt_rows(prompt: &str, width: usize) -> usize {
+    let width = width.saturating_sub(2).max(1);
+    prompt_lines(prompt, width).len().clamp(1, PROMPT_ROWS)
+}
+
+fn clamp(line: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in line.chars() {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+        used += wide;
+    }
+    out
+}
+
+/// The summary a block shows beside its mark.
+impl Tool {
+    pub(crate) fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(exit) = self.exit {
+            parts.push(if exit == 0 {
+                "exit 0".to_owned()
+            } else {
+                format!("exit {exit}")
+            });
+        }
+        if let Some(duration) = self.duration_ms {
+            parts.push(elapsed(duration));
+        }
+        if let Some(bytes) = self.output_bytes {
+            parts.push(format!("{bytes}b"));
+        }
+        if let Some(path) = &self.output_path
+            && self
+                .output_bytes
+                .is_some_and(|bytes| bytes as usize > self.output.len())
+        {
+            parts.push(path.clone());
+        }
+        parts.join(" · ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use servo_protocol::{CallId, Usage};
+
+    use super::*;
+
+    /// What the surface draws, as lines, without a terminal.
+    fn drawn(view: &View<'_>, height: u16) -> String {
+        drawn_at(view, 64, height)
+    }
+
+    fn drawn_at(view: &View<'_>, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+        terminal
+            .draw(|frame| draw(frame, view))
+            .expect("the frame renders");
+        let buffer = terminal.backend().buffer();
+        let mut lines = Vec::new();
+        for y in 0..buffer.area.height {
+            let mut line = String::new();
+            for x in 0..buffer.area.width {
+                line.push_str(buffer[(x, y)].symbol());
+            }
+            lines.push(line.trim_end().to_owned());
+        }
+        while lines.last().is_some_and(String::is_empty) {
+            lines.pop();
+        }
+        lines.join("\n")
+    }
+
+    fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
+        View {
+            blocks,
+            prompt: "run the tests",
+            cursor: "run the tests".len(),
+            model: "claude-sonnet-5",
+            usage: Some(Usage {
+                input_tokens: 1_240,
+                output_tokens: 340,
+                cached_tokens: None,
+            }),
+            session: "0197c3a4-9f2b-7d3e-8a11-4c5e6f7a8b9c".to_owned(),
+            status,
+            scroll: 0,
+            queue: None,
+        }
+    }
+
+    fn finished(output: &str) -> Tool {
+        Tool {
+            call_id: CallId::new("call_1"),
+            description: "run the tests".to_owned(),
+            command: "cargo test".to_owned(),
+            output: output.to_owned(),
+            state: ToolState::Ok,
+            exit: Some(0),
+            duration_ms: Some(1_400),
+            output_bytes: Some(output.len() as u64),
+            output_path: Some("/tmp/servo/call_1.log".to_owned()),
+            binary: false,
+            expanded: false,
+        }
+    }
+
+    #[test]
+    fn a_reply_streams_as_markdown_beside_the_command_it_ran() {
+        let blocks = vec![
+            Block::User("run the tests".to_owned()),
+            Block::Reply {
+                text: "Running them now.\n\n```sh\ncargo test --quiet\n```\n".to_owned(),
+                running: false,
+            },
+            Block::Tool(finished("all tests passed\n")),
+        ];
+        insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 20));
+    }
+
+    #[test]
+    fn a_command_that_is_running_grows_output_and_has_no_exit_yet() {
+        let mut tool = finished("compiling servo-core\n");
+        tool.state = ToolState::Running;
+        tool.exit = None;
+        tool.duration_ms = None;
+        let blocks = vec![Block::Tool(tool)];
+        insta::assert_snapshot!(drawn(
+            &view(&blocks, &Status::Running("cargo".to_owned())),
+            12
+        ));
+    }
+
+    #[test]
+    fn an_expanded_command_shows_the_lines_the_preview_left_out() {
+        let output: String = (1..=12).map(|line| format!("line {line}\n")).collect();
+        let mut tool = finished(&output);
+        tool.expanded = true;
+        let blocks = vec![Block::Tool(tool)];
+        insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 24));
+    }
+
+    #[test]
+    fn a_long_transcript_keeps_the_newest_lines_and_the_prompt() {
+        let blocks: Vec<Block> = (1..=40)
+            .map(|n| Block::User(format!("question {n}")))
+            .collect();
+        let mut view = view(&blocks, &Status::Idle);
+        view.prompt = "";
+        view.cursor = 0;
+        insta::assert_snapshot!(drawn(&view, 12));
+    }
+
+    #[test]
+    fn the_status_line_names_the_model_the_session_and_the_last_reply() {
+        let view = view(&[], &Status::Idle);
+        let line = drawn_at(&view, 80, 8);
+        assert!(line.contains("claude-sonnet-5 · ready · 1.2k in · 340 out · session 0197c3a4"));
+    }
+
+    #[test]
+    fn a_token_count_reads_at_a_glance() {
+        assert_eq!(count(999), "999");
+        assert_eq!(count(1_000), "1.0k");
+        assert_eq!(count(34_567), "34.6k");
+        assert_eq!(count(345_678), "346k");
+    }
+}
