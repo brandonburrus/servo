@@ -315,6 +315,48 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     assert_eq!(surface.wait_for_exit(), 3, "an interrupted session exits 3");
 }
 
+/// A line that opens with `/` belongs to the surface: the command the build
+/// registered runs there, and the session never hears about it.
+#[test]
+fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("ready");
+
+    surface.type_at("/fixture-thing two words\r");
+    surface.wait_for("the fixture slash command ran: two words");
+    surface.wait_for("ready");
+    assert_eq!(
+        mock.received(),
+        0,
+        "a slash command is not sent to the model"
+    );
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// `/help` is answered from the registry, so what it lists is what can be typed —
+/// including the commands other plugins contributed.
+#[test]
+fn help_lists_the_commands_this_build_has() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for("ready");
+
+    surface.type_at("/help\r");
+    surface.wait_for("/model");
+    surface.wait_for("/fixture-thing");
+    surface.wait_for("not sent to the model");
+    assert_eq!(mock.received(), 0, "help is answered by the surface");
+
+    // `/exit` is the other name `/quit` answers to.
+    surface.type_at("/exit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 #[test]
 fn a_character_split_across_two_reads_comes_back_whole() {
     let written = "▌ 日 ok".as_bytes();

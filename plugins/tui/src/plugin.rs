@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use servo_plugin_api::{Manifest, Plugin, PluginConfig, Registry, Result};
 
+use crate::commands;
 use crate::frontend::Interactive;
 
 /// The terminal frontend as a plugin.
@@ -21,7 +22,10 @@ impl Plugin for Tui {
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        registry.frontend(Arc::new(Interactive));
+        registry.frontend(Arc::new(Interactive::default()));
+        for command in commands::builtins() {
+            registry.slash_command(command);
+        }
         Ok(())
     }
 }

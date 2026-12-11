@@ -40,6 +40,11 @@ pub(crate) enum Block {
     Reply { text: String, running: bool },
     /// A command, its tail, and how it ended.
     Tool(Tool),
+    /// Markdown a slash command printed.
+    ///
+    /// It is drawn the way a reply is and is not part of the conversation: a
+    /// command talks to the person, so nothing it says is logged or sent.
+    Output(String),
     /// Something the session could not do, or wants read.
     Note(String),
 }
@@ -101,6 +106,8 @@ pub(crate) enum Action {
     None,
     /// Send this line.
     Send(String),
+    /// Run this `/name` line here rather than sending it.
+    Slash(String),
     /// Stop the turn that is running.
     Interrupt,
     /// Leave.
@@ -596,6 +603,28 @@ impl App {
         self.follow = true;
     }
 
+    /// A block a command printed.
+    pub(crate) fn said(&mut self, markdown: &str) {
+        self.push_block(Block::Output(markdown.to_owned()));
+        self.follow = true;
+    }
+
+    /// A line the surface says to the person rather than the model.
+    pub(crate) fn note(&mut self, text: impl Into<String>) {
+        self.push_block(Block::Note(text.into()));
+        self.follow = true;
+    }
+
+    /// The line that ran a command, echoed where a typed line goes.
+    ///
+    /// It is remembered for recall and counted as nothing else: a command is not a
+    /// turn, so the queue the status line counts never sees it.
+    pub(crate) fn slashed(&mut self, line: &str) {
+        self.history.push(line).ok();
+        self.push_block(Block::User(line.to_owned()));
+        self.follow = true;
+    }
+
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.last = Some(outcome.reason);
@@ -698,7 +727,13 @@ impl App {
                 if self.input.is_empty() {
                     return Action::None;
                 }
-                Action::Send(self.input.take())
+                let line = self.input.take();
+                // A line that opens with a slash is the surface's, not the model's:
+                // it runs here, and the session never hears about it.
+                if line.starts_with('/') {
+                    return Action::Slash(line);
+                }
+                Action::Send(line)
             }
             KeyCode::Backspace => {
                 self.input.backspace();

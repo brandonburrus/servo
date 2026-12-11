@@ -8,11 +8,13 @@
 //! `servo-plugin-api` says a session is — nothing here reaches past the handle.
 
 mod app;
+mod commands;
 mod frontend;
 mod history;
 mod input;
 mod markdown;
 mod plugin;
+mod surface;
 mod terminal;
 mod view;
 

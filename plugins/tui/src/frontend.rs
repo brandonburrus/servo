@@ -5,47 +5,54 @@
 //! timer rather than on every delta is what keeps a fast reply from spending the
 //! turn redrawing: the deltas fold in as they arrive, and the screen catches up at
 //! the next tick or at the next keystroke.
+//!
+//! A line that opens with `/` does not reach the session. It names a slash command
+//! the build registered, which runs here and talks to the person instead: what it
+//! says is a block in the transcript, and none of it is logged.
 
+use std::fmt;
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use crossterm::event::{Event as Input, EventStream};
+use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
-    CreateOpts, EndReason, Error, EventStream as Items, Frontend, FrontendStart, Opened, Result,
-    ResumeOpts, ResumeTarget, SessionManager, TurnOutcome,
+    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
+    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
 };
-use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
+use servo_protocol::{SessionId, TurnReason};
 
 use crate::app::{Action, App};
 use crate::history::History;
+use crate::surface::{Shared, terminal_error};
 use crate::terminal::Screen;
-use crate::view::{self, View};
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
 const TICK: Duration = Duration::from_millis(60);
 
-/// How long the events of a finished turn are still collected before the outcome
-/// settles what the turn did. The stream can answer that nothing is ready while
-/// events are still queued, so a drain that stops at the first quiet read would
-/// leave the turn's last events behind the outcome.
-const SETTLE: Duration = Duration::from_secs(2);
-
-/// How long a read waits for the next event of a finished turn. The turn is over,
-/// so this is not a wait for work: it is how long the queue is given to be read.
-const QUIET: Duration = Duration::from_millis(250);
-
 /// The terminal frontend.
-#[derive(Debug)]
-pub(crate) struct Interactive;
+#[derive(Default)]
+pub(crate) struct Interactive {
+    /// The commands the build registered, set once before the surface runs.
+    commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
+}
+
+impl fmt::Debug for Interactive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Interactive")
+            .field("commands", &self.commands.get().map(Vec::len))
+            .finish()
+    }
+}
 
 #[async_trait]
 impl Frontend for Interactive {
@@ -53,192 +60,175 @@ impl Frontend for Interactive {
         "tui"
     }
 
+    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+        // Once, before `run`: a command set that arrived mid-session would be a
+        // second build of the registry, which is a bug in whoever installed it.
+        let _ = self.commands.set(commands);
+    }
+
     async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
         let here = here()?;
-        let opened = open(&*manager, &start, &here).await?;
+        let Opened {
+            session: opened,
+            warnings,
+        } = open(&*manager, &start, &here).await?;
         // A failure once the session is open still gives it back: the manager
         // holds the closer, so a session returned without one keeps its teardown,
         // and whatever runs at the end of a session, from happening.
-        let session = Arc::clone(&opened.session);
-        match attend(&*manager, &start, opened).await {
+        let kept = Arc::clone(&opened);
+        match self
+            .attend(Arc::clone(&manager), start, warnings, opened)
+            .await
+        {
             Ok(code) => Ok(code),
             Err(error) => {
-                let _ = manager.close(session, EndReason::Error).await;
+                let _ = manager.close(kept, EndReason::Error).await;
                 Err(error)
             }
         }
     }
 }
 
-/// Draw, fold, and answer keys until the surface quits.
-async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Opened) -> Result<u8> {
-    let Opened { session, warnings } = opened;
-    // The snapshot is the whole transcript, and the replay below holds the same
-    // events: it is dropped as soon as the model it carries is out of it, rather
-    // than staying alive beside the log and the blocks for the whole session.
-    let model = {
-        let snapshot = session.snapshot().await?;
-        snapshot
-            .session
-            .as_ref()
-            .map(|info| info.model.clone())
+impl Interactive {
+    /// Draw, fold, and answer keys until the surface quits.
+    async fn attend(
+        &self,
+        manager: Arc<dyn SessionManager>,
+        start: FrontendStart,
+        warnings: Vec<String>,
+        mut session: Arc<dyn SessionHandle>,
+    ) -> Result<u8> {
+        let model = model_of(&*session)
+            .await
             .or_else(|| start.model.clone())
-            .unwrap_or_default()
-    };
-    let mut app = App::new(Arc::clone(&session), model, History::load());
-    // The view is rebuilt from the committed events, because the transcript
-    // says what was said but not how each command ended or where its output
-    // went. The replay `subscribe(Some(0))` starts with is already in hand, so
-    // it is drained before the first frame; what follows arrives live.
-    let mut stream = session.subscribe(Some(0)).await?;
-    let mut replayed = Vec::new();
-    while let Some(item) = stream.next().now_or_never().flatten() {
-        replayed.push(item);
-    }
-    app.replay(replayed, &warnings);
+            .unwrap_or_default();
 
-    let _screen = Screen::enter().map_err(terminal_error)?;
-    let mut terminal =
-        Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
-    let mut keys = EventStream::new();
-    let mut tick = tokio::time::interval(TICK);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut dirty = true;
-    // Watching the session go idle is what lets the surface leave a turn whose
-    // finish event it will never see: a log write that fails once is latched, and
-    // the actor stays silent about the turn it could not record. The monitor is
-    // polled rather than awaited so that the fold keeps draining while a turn runs.
-    let mut monitor: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send + '_>>> = None;
+        // The view is rebuilt from the committed events, because the transcript
+        // says what was said but not how each command ended or where its output
+        // went. The replay `subscribe(Some(0))` starts with is already in hand, so
+        // it is drained before the first frame; what follows arrives live.
+        let mut stream = session.subscribe(Some(0)).await?;
+        let mut app = App::new(Arc::clone(&session), model, History::load());
+        app.replay(drain(&mut stream), &warnings);
 
-    loop {
-        if dirty {
-            let mut settled = view::Settled {
-                top: app.scroll,
-                follow: app.follow,
-            };
-            terminal
-                .draw(|frame| settled = view::draw(frame, &View::from(&app)))
-                .map_err(terminal_error)?;
-            // The draw is the only place that measures the transcript, so the
-            // row it settled on and whether it stayed at the bottom come back
-            // here rather than being guessed at from a keypress.
-            app.settle(settled);
-            dirty = false;
-        }
-        if app.quit {
-            break;
-        }
-        if app.status.busy() && monitor.is_none() {
-            monitor = Some(Box::pin(session.wait_idle()));
-        }
-        if monitor.is_some() {
-            // A monitor whose session is no longer busy has an outcome in hand:
-            // take it, and drop the probe so the next turn gets its own.
-            let settled = monitor
-                .as_mut()
-                .map(|future| future.as_mut().now_or_never());
-            match settled {
-                Some(Some(Ok(outcome))) => {
-                    absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
-                    app.finished(&outcome);
-                    monitor = None;
+        let _screen = Screen::enter().map_err(terminal_error)?;
+        let terminal =
+            Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+        let commands = self.commands.get().cloned().unwrap_or_default();
+        let shared = Shared::new(app, terminal, commands, Arc::clone(&manager));
+
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut dirty = true;
+        // Watching the session go idle is what lets the surface leave a turn whose
+        // finish event it will never see: a log write that fails once is latched,
+        // and the actor stays silent about the turn it could not record. The probe
+        // is polled rather than awaited so the fold keeps draining while a turn runs.
+        let mut monitor = Monitor::default();
+
+        loop {
+            if dirty {
+                shared.draw()?;
+                dirty = false;
+            }
+            if shared.app().quit {
+                break;
+            }
+            if shared.app().status.busy() && monitor.watching.is_none() {
+                monitor.watch(Arc::clone(&session));
+            }
+            if monitor.watching.is_some() {
+                let settled = monitor.settled();
+                if settled.is_some() {
+                    absorb(&mut stream, &shared);
+                }
+                match settled {
+                    Some(Ok(outcome)) => shared.app().finished(&outcome),
+                    Some(Err(_)) => shared.app().unreported(),
+                    None => {}
+                }
+                if !shared.app().status.busy() {
+                    // The turn is over, and so is any reason to make the surface
+                    // wait before it may store the prompt a locked send left owed.
+                    shared.app().history.flush();
                     dirty = true;
                 }
-                Some(Some(Err(_))) => {
-                    absorb(&mut stream, &mut app, None).await;
-                    app.unreported();
-                    monitor = None;
-                    dirty = true;
-                }
-                _ => {}
             }
-            if !app.status.busy() {
-                // The turn is over, and so is any reason to make the surface wait
-                // before it may store the prompt a locked send left owed.
-                app.history.flush();
-            }
-        }
-        tokio::select! {
-            // Folded without a draw: a burst of deltas is one redraw on the
-            // next tick, not one redraw each.
-            item = stream.next() => match item {
-                Some(item) => {
-                    app.apply(item);
-                }
-                None => break,
-            },
-            event = keys.next() => match event {
-                Some(Ok(Input::Key(key))) => match app.key(key) {
-                    Action::None => dirty = true,
-                    Action::Send(line) => {
-                        app.sent(line.clone());
-                        session.send(&line).await?;
-                        monitor = Some(Box::pin(session.wait_idle()));
-                        dirty = true;
+            tokio::select! {
+                // Folded without a draw: a burst of deltas is one redraw on the
+                // next tick, not one redraw each.
+                item = stream.next() => match item {
+                    Some(item) => {
+                        shared.app().apply(item);
                     }
-                    Action::Interrupt => {
-                        session.interrupt().await?;
-                        dirty = true;
-                    }
-                    Action::Quit => {
-                        app.quit = true;
-                    }
+                    None => break,
                 },
-                Some(Ok(Input::Paste(text))) => {
-                    app.input.insert(&text);
-                    dirty = true;
-                }
-                Some(Ok(Input::Resize(_, _))) => {
-                    terminal.clear().map_err(terminal_error)?;
-                    dirty = true;
-                }
-                Some(Ok(_)) | Some(Err(_)) => dirty = true,
-                None => break,
-            },
-            _ = tick.tick() => dirty = true,
+                event = shared.next_key() => match event {
+                    Some(Input::Key(key)) => match pressed(&shared, key) {
+                        Action::None => dirty = true,
+                        Action::Send(line) => {
+                            shared.app().sent(line.clone());
+                            session.send(&line).await?;
+                            monitor.watch(Arc::clone(&session));
+                            dirty = true;
+                        }
+                        Action::Slash(line) => {
+                            shared.app().slashed(&line);
+                            if let Some(next) = slash(&shared, &session, &line).await {
+                                stream = switch(&shared, &mut session, next, &*manager).await?;
+                                // The turn being watched belonged to the session
+                                // that was just put away.
+                                monitor = Monitor::default();
+                            }
+                            dirty = true;
+                        }
+                        Action::Interrupt => {
+                            session.interrupt().await?;
+                            dirty = true;
+                        }
+                        Action::Quit => {
+                            shared.app().quit = true;
+                        }
+                    },
+                    Some(Input::Paste(text)) => {
+                        shared.app().input.insert(&text);
+                        dirty = true;
+                    }
+                    // A different size is a different transcript: the terminal
+                    // keeps nothing and the next draw lays it out again.
+                    Some(Input::Resize(_, _)) => dirty = true,
+                    Some(_) | None => dirty = true,
+                },
+                _ = tick.tick() => dirty = true,
+            }
         }
-    }
 
-    // Only a turn still running has an outcome to wait for; waiting on an idle
-    // session would wait for a turn that nobody is going to start. A session that
-    // cannot be asked leaves the turn unreported rather than reading as one that
-    // went well: the surface is about to exit on that answer.
-    if app.status.busy() {
-        // The session answers with the moment it is asked, so the turn that ended
-        // while this was being decided is read first.
-        let outcome = match monitor {
-            Some(mut future) => match future.as_mut().now_or_never() {
-                Some(outcome) => outcome,
-                None => future.await,
-            },
-            None => session.wait_idle().await,
-        };
-        match outcome {
-            Ok(outcome) => {
-                absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
-                app.finished(&outcome);
-            }
-            Err(_) => {
-                // A turn the session cannot report an outcome for names no turn to
-                // stop at, so only what has already arrived is folded.
-                absorb(&mut stream, &mut app, None).await;
-                app.unreported();
+        // Only a turn still running has an outcome to wait for; waiting on an idle
+        // session would wait for a turn that nobody is going to start. A session that
+        // cannot be asked leaves the turn unreported rather than reading as one that
+        // went well: the surface is about to exit on that answer.
+        if shared.app().status.busy() {
+            let outcome = match monitor.watching {
+                Some(watching) => watching.await,
+                None => session.wait_idle().await,
+            };
+            absorb(&mut stream, &shared);
+            match outcome {
+                Ok(outcome) => shared.app().finished(&outcome),
+                Err(_) => shared.app().unreported(),
             }
         }
+        // The prompt a locked send left owed is stored now if it can be: this is
+        // the last moment the session exists to recall it.
+        shared.app().history.flush();
+        let reason = shared.app().last.unwrap_or(TurnReason::Completed);
+        let id = session.id();
+        let closed = manager.close(session, end_reason(reason)).await.err();
+        // The terminal is the user's again before anything is said, because what is
+        // said is printed under the surface rather than into it.
+        drop(_screen);
+        Ok(finish(&id, reason, closed.as_ref()))
     }
-    // The prompt a locked send left owed is stored now if it can be: this is the
-    // last moment the session exists to recall it.
-    app.history.flush();
-    let reason = app.last.unwrap_or(TurnReason::Completed);
-    let id = session.id();
-    let closed = manager
-        .close(Arc::clone(&session), end_reason(reason))
-        .await
-        .err();
-    // The terminal is the user's again before anything is said, because what is
-    // said is printed under the surface rather than into it.
-    drop(_screen);
-    Ok(finish(&id, reason, closed.as_ref()))
 }
 
 /// What a surface that has stopped drawing reports, and what the build exits with.
@@ -260,57 +250,134 @@ fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
     }
 }
 
-/// Fold the events of the turn that just ended, without drawing.
+/// The probe that says a turn is over when the transcript does not.
 ///
-/// The turn's own events are still on their way when the outcome arrives: a turn
-/// that finishes before they are folded leaves a `TurnStarted` behind the outcome,
-/// and applying the outcome first would have that event make the surface busy
-/// again for a turn that is over — the probe re-arms and the surface settles once
-/// per outcome instead of once per tick.
-///
-/// The drain ends at the event that closes the turn, which is written after
-/// everything the turn did: folding only what a stream happens to answer with
-/// would leave a `ToolFinished` behind, and the outcome settles that command as
-/// stopped though it succeeded. A turn whose closing event never arrives — a
-/// latched log write drops the rest of its events — is bounded by [`SETTLE`], so
-/// the surface still leaves.
-async fn absorb(stream: &mut Items, app: &mut App, turn: Option<&TurnId>) {
-    let deadline = tokio::time::Instant::now() + SETTLE;
-    while let Some(item) = next_before(stream, deadline).await {
-        let closes = closes_turn(&item, turn);
-        app.apply(item);
-        if closes {
-            break;
+/// A turn's finish event is the transcript's only evidence that it ended, so a log
+/// write that fails — which latches — leaves a surface waiting on a prompt that
+/// will never move. The session's own idle state is the second source, and it is
+/// polled here rather than awaited so the fold keeps draining while the turn runs.
+#[derive(Default)]
+struct Monitor {
+    watching: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send>>>,
+}
+
+impl Monitor {
+    /// Start watching `session` for the turn that is running now.
+    ///
+    /// The probe holds its own handle rather than borrowing the one the loop
+    /// switches from session to session, so what is being watched cannot be read
+    /// as a borrow of what the loop is about to replace.
+    fn watch(&mut self, session: Arc<dyn SessionHandle>) {
+        self.watching = Some(Box::pin(async move { session.wait_idle().await }));
+    }
+
+    /// The turn's outcome if it is in hand, and the probe let go of either way: a
+    /// turn that has ended has nothing left to watch.
+    fn settled(&mut self) -> Option<Result<TurnOutcome>> {
+        let outcome = self
+            .watching
+            .as_mut()?
+            .as_mut()
+            .now_or_never()
+            .map(|outcome| outcome.map(|outcome| outcome));
+        if outcome.is_some() {
+            self.watching = None;
         }
+        outcome
     }
 }
 
-/// The next event of a turn that is over, or nothing once they stop arriving.
+/// What a keypress asks for, with the app let go of before anything is awaited.
 ///
-/// One read is not enough to say the turn said everything it will: a stream
-/// answers that nothing is ready while its queue is not empty, so the wait is per
-/// read and the turn is only quiet when a read waited [`QUIET`] and got nothing,
-/// or [`SETTLE`] ran out.
-async fn next_before(
-    stream: &mut Items,
-    deadline: tokio::time::Instant,
-) -> Option<servo_plugin_api::StreamItem> {
-    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-    match tokio::time::timeout(left.min(QUIET), stream.next()).await {
-        Ok(Some(item)) => Some(item),
-        _ => None,
+/// The lock is taken and released inside this call: a guard that outlived it would
+/// be held across the `await` a send or an interrupt does, and the surface would
+/// deadlock itself on the next draw.
+fn pressed(shared: &Shared, key: KeyEvent) -> Action {
+    shared.app().key(key)
+}
+
+/// Run the command a `/name` line names, and give back the session it asked to be
+/// shown instead.
+async fn slash(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    line: &str,
+) -> Option<Arc<dyn SessionHandle>> {
+    let (name, args) = route(line);
+    let Some(command) = shared.find(&name).cloned() else {
+        shared.app().note(format!(
+            "there is no `/{name}`: /help lists what this build has"
+        ));
+        let _ = shared.draw();
+        return None;
+    };
+    if let Err(error) = command.run(args, shared, Arc::clone(session)).await {
+        shared.app().note(error.to_string());
+    }
+    let switched = shared.take_switch();
+    let _ = shared.draw();
+    switched
+}
+
+/// Put `next` up in place of the session the surface was showing, and give back
+/// the stream that continues where its log already got to.
+async fn switch(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    next: Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+) -> Result<EventStream> {
+    let model = model_of(&*next).await.unwrap_or_default();
+    let mut stream = next.subscribe(Some(0)).await?;
+    let mut app = App::new(Arc::clone(&next), model, History::load());
+    app.replay(drain(&mut stream), &[]);
+    let old = std::mem::replace(session, next);
+    shared.replace(app);
+    // The session being replaced is closed once the replacement is up, so nothing
+    // running is lost to a switch that served nothing.
+    let _ = manager.close(old, EndReason::Completed).await;
+    Ok(stream)
+}
+
+/// The name and the arguments of a `/name args` line.
+fn route(line: &str) -> (String, &str) {
+    let rest = line.trim_start().trim_start_matches('/');
+    match rest.split_once(char::is_whitespace) {
+        Some((name, args)) => (name.to_lowercase(), args.trim()),
+        None => (rest.to_lowercase(), ""),
     }
 }
 
-/// Whether `item` is the event that closes the turn being drained.
-fn closes_turn(item: &servo_plugin_api::StreamItem, turn: Option<&TurnId>) -> bool {
-    let servo_plugin_api::StreamItem::Event(event) = item else {
-        return false;
-    };
-    let EventPayload::TurnFinished { turn_id, .. } = &event.payload else {
-        return false;
-    };
-    turn.is_some_and(|turn| turn == turn_id)
+/// Fold what the stream already holds, without drawing.
+///
+/// The turn's own events can still be waiting to be read: a turn that finishes
+/// before they are folded leaves a `TurnStarted` behind the outcome, and
+/// applying the outcome first would have that event make the surface busy again
+/// for a turn that is over — the probe re-arms and the surface settles once per
+/// outcome instead of once per tick.
+fn absorb(stream: &mut EventStream, shared: &Shared) {
+    while let Some(item) = stream.next().now_or_never().flatten() {
+        shared.app().apply(item);
+    }
+}
+
+/// What a fresh subscription already has in hand.
+fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().now_or_never().flatten() {
+        items.push(item);
+    }
+    items
+}
+
+/// The model a session is on, when it says.
+async fn model_of(session: &dyn SessionHandle) -> Option<String> {
+    session
+        .snapshot()
+        .await
+        .ok()?
+        .session
+        .map(|info| info.model)
 }
 
 /// How a turn ended, as the session it ended is closed.
@@ -368,65 +435,37 @@ fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
     }
 }
 
-fn here() -> Result<PathBuf> {
+/// The directory a session is opened in, which is the one the process runs in.
+pub(crate) fn here() -> Result<PathBuf> {
     std::env::current_dir()
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
 
-/// A terminal that cannot be driven is a surface that cannot run.
-fn terminal_error(error: io::Error) -> Error {
-    Error::Other(format!("the terminal could not be driven: {error}"))
-}
-
 #[cfg(test)]
 mod tests {
-    use futures::StreamExt;
-    use servo_plugin_api::{EventStream as Items, StreamItem};
-    use servo_protocol::{Event, EventPayload, SessionId, TurnId, TurnReason};
+    use super::*;
+    use servo_protocol::{SessionId, TurnReason};
 
-    use super::{SETTLE, closes_turn, finish, next_before};
-
-    fn turn(id: &str) -> TurnId {
-        TurnId::from(id.to_owned())
-    }
-
-    fn closing(id: &str) -> StreamItem {
-        StreamItem::Event(Box::new(Event::committed(
-            1,
-            "1970-01-01T00:00:00.000Z",
-            EventPayload::TurnFinished {
-                turn_id: turn(id),
-                reason: TurnReason::Completed,
-                stopped_by: None,
-            },
-        )))
-    }
-
-    /// A stream answers that nothing is ready between its own events, so a drain
-    /// that reads once, or stops at the first read that had to wait, leaves the
-    /// rest of the turn behind — and the outcome settles what those events said.
-    #[tokio::test]
-    async fn a_turn_is_drained_past_the_reads_that_had_to_wait() {
-        let items = vec![closing("t1"), closing("t2")];
-        let mut stream: Items = Box::pin(futures::stream::iter(items).then(|item| async move {
-            tokio::task::yield_now().await;
-            item
-        }));
-        let deadline = tokio::time::Instant::now() + SETTLE;
-        let mut read = 0;
-        while next_before(&mut stream, deadline).await.is_some() {
-            read += 1;
-        }
-        assert_eq!(read, 2, "both events were read, each one wait later");
-    }
-
-    /// The end of a drain is the event that closes the turn being settled: another
-    /// turn's end, and anything else, is not the boundary.
+    /// The name is matched without the case it was typed in, so `/Help` finds
+    /// `/help`, and the rest of the line arrives as an argument with its own
+    /// whitespace already trimmed.
     #[test]
-    fn only_the_turn_that_ended_closes_the_drain() {
-        assert!(closes_turn(&closing("t1"), Some(&turn("t1"))));
-        assert!(!closes_turn(&closing("t2"), Some(&turn("t1"))));
-        assert!(!closes_turn(&closing("t1"), None), "no turn to stop at");
+    fn a_line_splits_into_a_name_and_its_arguments() {
+        assert_eq!(route("/help"), ("help".to_owned(), ""));
+        assert_eq!(route("  /Help  "), ("help".to_owned(), ""));
+        assert_eq!(route("/model gpt-5"), ("model".to_owned(), "gpt-5"));
+        assert_eq!(route("/resume   abc  "), ("resume".to_owned(), "abc"));
+        assert_eq!(route("/"), ("".to_owned(), ""));
+    }
+
+    /// The surface exits with what `servo run` exits with for the same turn, so a
+    /// script that checks the code does not have to know which surface ran.
+    #[test]
+    fn a_finished_turn_is_a_successful_exit() {
+        assert_eq!(exit_code(TurnReason::Completed), 0);
+        assert_eq!(exit_code(TurnReason::Stopped), 0);
+        assert_eq!(exit_code(TurnReason::Interrupted), 3);
+        assert_eq!(exit_code(TurnReason::Error), 1);
     }
 
     /// A close that failed is this run's failure, not the process's: the surface
@@ -447,14 +486,5 @@ mod tests {
             3,
             "the turn's own reason still decides the code when it says more"
         );
-    }
-
-    /// A turn whose last events never arrive is given up on, so the surface
-    /// leaves instead of waiting on a writer that cannot finish the turn.
-    #[tokio::test]
-    async fn a_turn_with_no_events_left_stops_the_drain() {
-        let mut stream: Items = Box::pin(futures::stream::pending());
-        let deadline = tokio::time::Instant::now() + SETTLE;
-        assert!(next_before(&mut stream, deadline).await.is_none());
     }
 }
