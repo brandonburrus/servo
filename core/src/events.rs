@@ -1157,7 +1157,7 @@ mod tests {
         let seqs: Vec<_> = seen
             .iter()
             .map(|item| match item {
-                StreamItem::Event(event) => event.seq.expect("a committed event"),
+                StreamItem::Event { event, .. } => event.seq.expect("a committed event"),
                 StreamItem::Lagged { dropped } => {
                     panic!("a gap at or before the cursor: {dropped}")
                 }

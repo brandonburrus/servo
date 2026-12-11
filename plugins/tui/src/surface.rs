@@ -124,6 +124,12 @@ impl Shared {
         self.app().apply(item);
     }
 
+    /// A batch of replayed items was folded at `at`, so the frame that draws
+    /// them is timed from the fold rather than from the loop reading them.
+    pub(crate) fn folded_at(&self, at: Instant) {
+        self.frames().delta(Some(at));
+    }
+
     /// What the surface's timings are measured against.
     fn frames(&self) -> MutexGuard<'_, Frames> {
         self.frames
@@ -349,6 +355,11 @@ impl Frames {
     /// harness notices by polling is later than the frame by however long it took
     /// to notice.
     pub(crate) fn drawn(&mut self, render: Duration) {
+        // A run that named no trace file has no subscriber listening, and a
+        // measurement nobody reads is not worth three clock reads per frame.
+        if !tracing::enabled!(target: "servo_tui", tracing::Level::DEBUG) {
+            return;
+        }
         let frame = self.frame(render);
         tracing::debug!(
             target: "servo_tui",

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
@@ -125,6 +125,7 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(Arc::clone(session), model, History::load());
+        let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
 
         trace::install();
@@ -133,6 +134,9 @@ impl Interactive {
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
         let commands = self.commands.get().cloned().unwrap_or_default();
         let shared = Shared::new(app, terminal, commands, Arc::clone(&manager));
+        // The replay was folded before the surface existed, so the first frame
+        // says how long that batch waited for a terminal to draw it in.
+        shared.folded_at(folded);
 
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -393,15 +397,14 @@ async fn switch(
 ) -> Result<EventStream> {
     let model = model_of(&*next).await.unwrap_or_default();
     let mut stream = next.subscribe(Some(0)).await?;
-    // Taken off the app being replaced rather than loaded: a prompt typed into
-    // this session and not yet written to the file is recall the person keeps,
-    // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
+    let folded = Instant::now();
     let mut app = App::new(Arc::clone(&next), model, history);
     app.replay(drain(&mut stream), &[]);
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
     shared.replace(app);
+    shared.folded_at(folded);
     // Drawn before the old session is closed: closing it runs its `session.end`
     // hooks and stops its children, and all of that happens while a person who
     // just asked for another session is looking at the screen. Failing to draw is
@@ -541,7 +544,6 @@ async fn ended_as(session: &dyn SessionHandle) -> EndReason {
             reason.map_or(EndReason::Completed, end_reason)
         }
     }
-    last.unwrap_or(TurnReason::Completed)
 }
 
 /// How a turn ended, as the session it ended is closed.
