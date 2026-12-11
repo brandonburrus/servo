@@ -13,8 +13,8 @@ use std::sync::Arc;
 use serde_json::Map;
 use servo_core::{CorePlugin, PluginSet};
 use servo_plugin_api::{
-    Frontend, Manifest, Plugin, PluginConfig, RegisteredFrontend, RegisteredSlashCommand, Registry,
-    Result, SlashCommand,
+    Frontend, Manifest, Plugin, PluginConfig, RegisteredSlashCommand, Registry, Result,
+    SlashCommand,
 };
 
 use crate::args::Fail;
@@ -80,62 +80,60 @@ impl Plugin for Headless {
 pub(crate) struct Surface {
     /// The frontend registered under the requested id.
     pub(crate) frontend: Arc<dyn Frontend>,
-    /// The plugin that registered it, which is what a setting names.
-    pub(crate) plugin: &'static str,
     /// Every slash command the build's plugins registered, in load order.
     pub(crate) commands: Vec<Arc<dyn SlashCommand>>,
 }
 
 /// The surface this build has under `id`, when it linked one.
 ///
-/// Read from the static list rather than from a loaded config, so a build that
-/// does not link the surface at all is told apart from settings that turned it
-/// off: the first is a missing surface and the second is one to turn back on.
+/// Read from the set the configuration produced, not from the static list: a plugin
+/// the config disables registers nothing, and a command only the disabled plugin
+/// contributes would otherwise stay executable through a surface that no longer
+/// has it. A config that will not load is reported as a config problem rather than
+/// as a missing frontend.
 ///
 /// The commands are gathered from every plugin rather than from the one that
 /// registered the frontend, because a command belongs to whichever plugin
 /// contributes it: `/jobs` reaching the terminal surface is the point of a
 /// registry that outlives the frontend that shows it.
-pub(crate) fn surface(id: &str) -> Result<Option<Surface>> {
-    let mut found: Option<(RegisteredFrontend, &'static str)> = None;
-    let mut commands = Vec::new();
+pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
+    let contributions = plugins.contributions();
+    let commands = contributions
+        .slash_commands()
+        .iter()
+        .cloned()
+        .map(RegisteredSlashCommand::into_command)
+        .collect();
+    contributions
+        .frontends()
+        .iter()
+        .find(|registered| registered.frontend().id() == id)
+        .cloned()
+        .map(|registered| Surface {
+            frontend: registered.into_frontend(),
+            commands,
+        })
+}
+
+/// The plugin that registers the frontend under `id`, read from the static list.
+///
+/// Asked only when the loaded set has no such surface, so a plugin the settings
+/// turned off is named rather than reported as a surface the build never linked.
+pub(crate) fn owner(id: &str) -> Result<Option<&'static str>> {
     for plugin in builtins() {
         let manifest = plugin.manifest();
         let mut registry = Registry::new(manifest.id);
         plugin.register(&mut registry, &PluginConfig::new(Map::new()))?;
         let contributions = registry.into_contributions();
-        commands.extend(
-            contributions
-                .slash_commands()
-                .iter()
-                .cloned()
-                .map(RegisteredSlashCommand::into_command),
-        );
-        if found.is_none()
-            && let Some(registered) = contributions
-                .frontends()
-                .iter()
-                .find(|registered| registered.frontend().id() == id)
+        if contributions
+            .frontends()
+            .iter()
+            .any(|registered| registered.frontend().id() == id)
         {
-            found = Some((registered.clone(), manifest.id));
+            return Ok(Some(manifest.id));
         }
     }
-    Ok(found.map(|(registered, plugin)| Surface {
-        frontend: registered.into_frontend(),
-        plugin,
-        commands,
-    }))
-}
-
-/// Whether the loaded set still holds the plugin that contributes a surface.
-///
-/// A linked surface is not the same as one that runs: `plugin.<id>.disabled`
-/// takes a plugin out of the set, and the surface built from the static list
-/// would start anyway.
-pub(crate) fn enabled(set: &PluginSet, plugin: &str) -> bool {
-    set.installed()
-        .iter()
-        .any(|installed| installed.manifest.id == plugin && installed.enabled)
+    Ok(None)
 }
 
 /// One plugin as a listing shows it.
@@ -340,36 +338,67 @@ mod tests {
     /// linked is reported missing rather than silently replaced.
     #[test]
     fn the_build_selects_the_surfaces_it_links() {
-        let headless = surface("headless")
-            .expect("the build loads")
-            .expect("the headless frontend is what this build has");
+        let set = loaded(&PluginSettings::default());
+        let headless =
+            surface("headless", &set).expect("the headless frontend is what this build has");
         assert_eq!(headless.frontend.id(), "headless");
-        assert_eq!(headless.plugin, "headless");
-        let tui = surface("tui")
-            .expect("the build loads")
-            .expect("this build links the terminal surface");
+        let tui = surface("tui", &set).expect("this build links the terminal surface");
         assert_eq!(tui.frontend.id(), "tui");
-        assert_eq!(tui.plugin, "tui");
     }
 
-    /// A surface whose plugin was turned off is not one to start, and the plugin
-    /// that was turned off is the answer to why.
+    /// A turned-off surface is absent from the loaded set, so the plugin behind it
+    /// is asked of the static list and named instead of the surface reading missing.
     #[test]
-    fn a_turned_off_plugin_is_not_one_to_start() {
+    fn the_plugin_behind_a_turned_off_surface_is_still_named() {
         let settings = PluginSettings::from([(
             "tui".to_owned(),
             serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
         )]);
         let set = PluginSet::load(&builtins(), &settings, REQUIRED).expect("the build loads");
-        assert!(!enabled(&set, "tui"), "the terminal surface is turned off");
-        let on = PluginSet::load(&builtins(), &PluginSettings::default(), REQUIRED)
-            .expect("the build loads");
-        assert!(enabled(&on, "tui"), "the terminal surface is on by default");
+        assert!(
+            surface("tui", &set).is_none(),
+            "a turned-off plugin registers no surface to start"
+        );
+        assert_eq!(
+            owner("tui").expect("the build loads"),
+            Some("tui"),
+            "the plugin that would register it is named"
+        );
+        assert_eq!(
+            owner("nothing"),
+            Ok(None),
+            "an id no plugin registers is a surface this build does not link"
+        );
+    }
+
+    /// A disabled plugin registers nothing, so nothing it contributed is reachable
+    /// through the surface either: a command that is off is off everywhere.
+    #[test]
+    fn a_disabled_plugin_contributes_no_commands_to_a_surface() {
+        let on = surface("tui", &loaded(&PluginSettings::default())).expect("the surface starts");
+        assert!(
+            on.commands.iter().any(|command| command.name() == "model"),
+            "the terminal surface brings `/model`"
+        );
+        let off = PluginSettings::from([(
+            "tui".to_owned(),
+            serde_json::json!({ "disabled": true })
+                .as_object()
+                .cloned()
+                .expect("a settings object"),
+        )]);
+        assert!(
+            surface("tui", &loaded(&off)).is_none(),
+            "a disabled surface registers nothing and cannot be started"
+        );
+    }
+
+    fn loaded(settings: &PluginSettings) -> PluginSet {
+        PluginSet::load(&builtins(), settings, REQUIRED).expect("the build loads")
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {
-        let set = PluginSet::load(&builtins(), settings, REQUIRED).expect("the build loads");
-        rows(&set)
+        rows(&loaded(settings))
     }
 
     fn row<'a>(rows: &'a [Row], id: &str) -> &'a Row {
