@@ -81,14 +81,19 @@ impl History {
     /// it. The lock is what makes the read and the write one step.
     fn save(&self, path: &Path) -> std::io::Result<Vec<String>> {
         let _locked = Lock::take(path)?;
-        // What only the file has keeps its place ahead of what this session holds,
-        // which is already ordered by what was typed last.
-        let held: HashSet<&str> = self.entries.iter().map(String::as_str).collect();
-        let mut entries: Vec<String> = read(path)
-            .into_iter()
+        // The file is the order the prompts were typed in, so it is kept whole and
+        // this session only adds what the file does not have. Putting this
+        // session's list last instead would move a prompt another session saved
+        // after this one loaded ahead of the ones typed since.
+        let mut entries = read(path);
+        let held: HashSet<&str> = entries.iter().map(String::as_str).collect();
+        let typed: Vec<String> = self
+            .entries
+            .iter()
             .filter(|kept| !held.contains(kept.as_str()))
+            .cloned()
             .collect();
-        entries.extend(self.entries.iter().cloned());
+        entries.extend(typed);
         if entries.len() > LIMIT {
             let excess = entries.len() - LIMIT;
             entries.drain(..excess);
@@ -335,6 +340,29 @@ mod tests {
             ["from the first", "from the second"]
         );
         assert_eq!(second.entries(), ["from the first", "from the second"]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A session merges what it typed into the file's own order, so a prompt
+    /// another session saved in the meantime stays where it was typed.
+    #[test]
+    fn a_merge_keeps_the_order_the_prompts_were_typed_in() {
+        let path = temporary().join("history");
+        let mut first = History::at(Some(path.clone()));
+        let mut second = History::at(Some(path.clone()));
+        first.push("a").unwrap();
+        second.push("b").unwrap();
+        first.push("c").unwrap();
+        assert_eq!(
+            History::at(Some(path.clone())).entries(),
+            ["a", "b", "c"],
+            "the prompt the other session saved is not moved ahead of what was typed after it"
+        );
+        assert_eq!(
+            first.entries(),
+            ["a", "b", "c"],
+            "the session that saved last reads the same order the file has"
+        );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
