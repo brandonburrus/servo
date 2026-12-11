@@ -12,9 +12,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use servo_plugin_api::{
     CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeTarget,
-    SessionManager,
+    SessionHandle, SessionManager,
 };
 use servo_protocol::TurnReason;
+use tokio::task::JoinHandle;
 
 /// The non-interactive frontend.
 #[derive(Clone, Copy, Debug, Default)]
@@ -44,7 +45,12 @@ impl Frontend for Headless {
             return Ok(0);
         };
         session.send(task).await?;
-        let outcome = match session.wait_idle().await {
+        // A turn nothing can stop runs until the process is killed, which is not
+        // what Ctrl-C means anywhere else in this build.
+        let watcher = watch_interrupt(Arc::clone(&session));
+        let outcome = session.wait_idle().await;
+        watcher.abort();
+        let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(error) => {
                 let _ = manager.close(Arc::clone(&session), EndReason::Error).await;
@@ -82,6 +88,60 @@ fn exit_code(reason: TurnReason) -> u8 {
         TurnReason::Interrupted => 3,
         TurnReason::Error => 1,
     }
+}
+
+/// What a Ctrl-C means to a turn that is already running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CtrlC {
+    /// Ask the turn to stop, so it can finish as interrupted and be closed that
+    /// way rather than left open mid-turn.
+    Interrupt,
+    /// The ask was not enough: leave without waiting for the turn to unwind.
+    Exit,
+}
+
+/// The first Ctrl-C is an ask, the second is a decision.
+fn on_ctrl_c(seen: &mut bool) -> CtrlC {
+    if *seen {
+        CtrlC::Exit
+    } else {
+        *seen = true;
+        CtrlC::Interrupt
+    }
+}
+
+/// Give Ctrl-C to the running turn, the way `servo run` does.
+///
+/// The signal may be the only thing that can stop a process with no frontend to
+/// close it, so it is handed to the session rather than left to the default
+/// handler.
+fn watch_interrupt(session: Arc<dyn SessionHandle>) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut seen = false;
+        #[cfg(unix)]
+        let mut signals = {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::interrupt()) {
+                Ok(signals) => signals,
+                Err(_) => return,
+            }
+        };
+        loop {
+            #[cfg(unix)]
+            let arrived = signals.recv().await.is_some();
+            #[cfg(not(unix))]
+            let arrived = tokio::signal::ctrl_c().await.is_ok();
+            if !arrived {
+                return;
+            }
+            match on_ctrl_c(&mut seen) {
+                CtrlC::Interrupt => {
+                    let _ = session.interrupt().await;
+                }
+                CtrlC::Exit => std::process::exit(3),
+            }
+        }
+    })
 }
 
 /// Open the session the start describes, resuming when it named one.
@@ -129,4 +189,22 @@ fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
 fn here() -> Result<PathBuf> {
     std::env::current_dir()
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_ctrl_c_interrupts_and_the_second_leaves() {
+        let mut seen = false;
+        assert_eq!(on_ctrl_c(&mut seen), CtrlC::Interrupt);
+        assert_eq!(on_ctrl_c(&mut seen), CtrlC::Exit);
+    }
+
+    #[test]
+    fn an_interrupted_turn_closes_interrupted_and_exits_three() {
+        assert_eq!(end_reason(TurnReason::Interrupted), EndReason::Interrupted);
+        assert_eq!(exit_code(TurnReason::Interrupted), 3);
+    }
 }
