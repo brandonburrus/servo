@@ -38,15 +38,29 @@ impl Frontend for Headless {
         let Some(task) = start.task.as_deref() else {
             // Nothing to run, but the session is open and its log is what a resume
             // would find, so it is named rather than left as a directory.
-            manager
+            // Reported the way a close after a turn is: the session is open, so a
+            // close that failed is this run's failure rather than the process's.
+            if let Err(error) = manager
                 .close(Arc::clone(&session), EndReason::Completed)
-                .await?;
+                .await
+            {
+                eprintln!("error: the session could not be closed: {error}");
+                eprintln!(
+                    "  hint: check that the session directory is writable, then run it again"
+                );
+                return Ok(1);
+            }
             eprintln!("resume with: servo session resume {id}");
             return Ok(0);
         };
         // What the log held before the turn: a resume can carry the failures of
         // the run that ended, and printing those again would blame this one.
         let before = failures(&session).await;
+        // Warnings too, and for a reason of their own: a turn that fails without a
+        // `model.error` — a reply whose raw bytes could not be written, say — has
+        // only a `warning` to say what went wrong, and a frontend that never reads
+        // one leaves a caller with an exit code and nothing else.
+        let warned = warnings(&session).await.len();
         session.send(task).await?;
         // A turn nothing can stop runs until the process is killed, which is not
         // what Ctrl-C means anywhere else in this build.
@@ -74,7 +88,6 @@ impl Frontend for Headless {
             .close(Arc::clone(&session), end_reason(outcome.reason))
             .await;
         watcher.abort();
-        closed?;
         // A provider failure ends the turn `Error` and says why only in the log, so
         // one-shot output that stopped at the exit code would leave a caller with
         // nothing to read. Printed before the resume line, which stays last.
@@ -82,6 +95,18 @@ impl Frontend for Headless {
             for error in messages(&session).await.into_iter().skip(before) {
                 eprintln!("error: {error}");
             }
+        }
+        for warning in warnings(&session).await.into_iter().skip(warned) {
+            eprintln!("warning: {warning}");
+        }
+        // A close that failed left the log without the `session.ended` a resume
+        // reads, so this run's record is short. It is a failure of this run, not of
+        // the process starting, so it is said and counted rather than raised: an
+        // error out of here reads as a run that never happened.
+        if let Err(error) = closed {
+            eprintln!("error: the session could not be closed: {error}");
+            eprintln!("  hint: check that the session directory is writable, then run it again");
+            return Ok(exit_code(outcome.reason).max(1));
         }
         eprintln!("resume with: servo session resume {id}");
         Ok(exit_code(outcome.reason))
@@ -94,6 +119,18 @@ async fn failures(session: &Arc<dyn SessionHandle>) -> usize {
         .snapshot()
         .await
         .map(|snapshot| snapshot.model_errors.len())
+        .unwrap_or_default()
+}
+
+/// The warnings the log has folded, in the order it recorded them.
+///
+/// A warning the turn added is the only account of a failure that never reached
+/// the model, so the ones a resume brought are read out and the new ones printed.
+async fn warnings(session: &Arc<dyn SessionHandle>) -> Vec<String> {
+    session
+        .snapshot()
+        .await
+        .map(|snapshot| snapshot.warnings)
         .unwrap_or_default()
 }
 
