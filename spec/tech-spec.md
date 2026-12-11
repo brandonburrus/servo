@@ -444,10 +444,14 @@ and eval exit codes.
   that ends in an error says why before the resume line, since the exit code alone leaves nothing
   to read.
 - **tui** (`servo-tui` plugin):
-  - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
-  - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.
-  - Enter sends the turn and Shift-Enter starts a new line; Up and Down walk `~/.servo/history` at the input's first and last line.
-  - Ctrl-C or Esc during a turn calls `interrupt()`. Ctrl-C at an idle prompt exits.
+  - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state, and redraws on a stream item, a keystroke, or a tick.
+  - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (a collapsed preview of the tail of the output, expandable with ctrl-o), status line, and a multi-line input with history at `~/.servo/history`.
+  - Expanding a block that elided lines reads the command's captured output file back, up to `EXPAND` bytes: the preview stays bounded and the whole output is one keystroke away without holding it all in memory.
+  - The status line names the model, the state (`ready`, `waiting for the model`, `running <command>`, `stopping`), the last reply's token usage, and the session id.
+  - Warnings the manager returned when it opened the session are printed in the transcript, because the manager never prints: a repaired log or a skipped record is only visible if the surface says so.
+  - Enter sends the turn and Shift-Enter (or ctrl-j) starts a new line; Up and Down walk `~/.servo/history` at the input's first and last line, and move within the line otherwise.
+  - Ctrl-C or Esc during a turn calls `interrupt()`. Ctrl-C with text on the line clears it; Ctrl-C at an idle empty prompt exits.
+  - On the way out it closes the session with the reason the last turn ended and prints `resume with: servo session resume <id>` after restoring the terminal, so the id does not scroll away with the screen.
 - **serve** (M2): `servo serve --stdio` speaks the protocol in [protocols.md](tech/protocols.md#serve-protocol-m2).
 
 ## Data
@@ -750,7 +754,8 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - Tests run the real `servo` binary with real bash.
 - **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, then runs `servo run --resume <follow-up>` headless and asserts the history and pairing. The same kill is used to check that the leftover command is stopped before anything that can fail: with the config broken, with the task empty, and with the log corrupted so the resume fails outright, the command is stopped first and the scenario watches a file the command writes to prove nothing is still writing after every servo process has exited.
 - **Protocol loopback:** every `servo-protocol` type round-trips through JSON. The in-process JSON-RPC transport drives a full scenario.
-- **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens. Interrupt is tested through the handle.
+- **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens, plus unit tests for the state machine's rules. Interrupt is tested through the handle.
+- **TUI under a pty:** the surface is the one thing that only works under a real terminal, so `testing/e2e/tests/tui.rs` runs the real binary behind a pty and asserts on what a person would read. Terminal output carries frame *differences*, not screens, so `common/screen.rs` replays the cursor moves and erases onto a grid and the assertions are made against that grid. Covered there: a typed line reaching the model and the reply rendering, ctrl-c stopping a turn within two seconds, and ctrl-c at an idle prompt leaving.
 - **Benches:** the Performance Targets above, run with `task bench`. A change that regresses a target by more than 20% is reverted or justified in the commit message.
 - **Evals (manual, not CI):**
   - `evals/benchmark` is a Harbor installed-agent adapter modeled on FreeHand's. It copies the Linux musl `servo` binary into the task container and runs `servo run --no-stream --events jsonl -`. It parses `usage` from events and prices tokens from a fixed table in the adapter config.

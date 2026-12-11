@@ -25,6 +25,7 @@ servo-core = { path = "core" }
 servo-plugin-api = { path = "sdk/plugin-api" }
 servo-protocol = { path = "sdk/protocol" }
 servo-testkit = { path = "testing/testkit" }
+servo-tui = { path = "plugins/tui" }
 servo-fixture-plugin = { path = "testing/fixture-plugin" }
 
 # Only the crates below are third-party so far. Everything else the harness
@@ -41,6 +42,10 @@ axum = "0.8"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
 base64 = "0.22"
+# The terminal frontend's own crates. `crossterm` is the terminal, `ratatui` is
+# the drawing, and the two are versioned together: `ratatui`'s backend and the
+# event reader must be the same `crossterm` or a resize arrives twice.
+crossterm = { version = "0.29", default-features = false, features = ["events", "event-stream"] }
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 # The dispatcher token is 256 bits from the operating system's generator. A token
@@ -56,6 +61,14 @@ jiff = "1"
 # and a framework's own layout fights that; `lexopt` is a tokenizer that leaves
 # both to us. Measured: one dependency, against clap's six at its trimmest.
 lexopt = "0.3"
+# Reply markdown is rendered from the model's own text, and the parser is the one
+# every Rust markdown renderer reads, so a reply is laid out the way the model
+# wrote it rather than by a second grammar.
+pulldown-cmark = { version = "0.13", default-features = false }
+# Drawing the surface: buffers, layout, and the crossterm backend. `crossterm`
+# is chosen over termion/terminw because it is the one that works on both the
+# targets the release builds, and it is pure Rust like the rest of the stack.
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 # `nix` is here for two things: `killpg` on a timed-out command's process group,
 # and the `flock` that gives a stored session a single writer. `unsafe_code` is
 # forbidden, so both libc calls need a wrapper.
@@ -78,11 +91,28 @@ serde_json = "1"
 # Compares the dispatcher token without an early return, so the comparison cannot
 # be timed to recover a prefix.
 subtle = { version = "2", default-features = false }
+# Fenced code in a reply is highlighted. `regex-fancy` is the pure-Rust engine:
+# `onig` would mean a C library in the build, which the musl target and
+# `unsafe_code` both refuse. `default-syntaxes` and `default-themes` bring the
+# compiled-in dumps; the yaml and plist loaders are for reading grammar files at
+# runtime, which this never does, and they are the crate's unmaintained corners.
+syntect = { version = "5", default-features = false, features = [
+  "default-syntaxes",
+  "default-themes",
+  "regex-fancy",
+] }
+# Wrapping a line needs display width, not char count: a CJK glyph takes two
+# cells, and a table drawn with `chars().count()` is a table drawn crooked.
+unicode-width = "0.2"
 # Scenario files are YAML, so a case can be read and edited without reading Rust,
 # and a test cannot quietly stop describing what its name says. This parser is
 # safe Rust: every other YAML crate for serde still carries `unsafe-libyaml`, the
 # archived machine translation of libyaml's C, which `cargo deny` refuses.
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
+# The terminal surface is the one thing that only works under a real terminal:
+# testing it means a pty, and a pty needs `openpty`, which needs `unsafe`. The
+# crate keeps that `unsafe`, so the workspace's ban still holds.
+portable-pty = "0.9"
 tempfile = "3"
 tokio = { version = "1", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
