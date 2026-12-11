@@ -4,6 +4,8 @@
 //! offset is always on a character boundary, so a cursor placed after a multi-byte
 //! character is a cursor that can be drawn and can delete.
 
+use unicode_width::UnicodeWidthChar;
+
 #[derive(Default)]
 pub(crate) struct Input {
     text: String,
@@ -125,17 +127,20 @@ impl Input {
         if start == 0 {
             return false;
         }
-        let column = self.cursor - start;
+        // The column is counted in what the terminal shows, not in bytes: the
+        // same offset into two lines does not put the cursor under itself when
+        // one of them is wider than the other.
+        let column = columns(&self.text[start..self.cursor]);
         let previous = &self.text[..start - 1];
         let previous_start = previous.rfind('\n').map_or(0, |at| at + 1);
-        let at = (previous_start + column).min(previous.len());
+        let at = previous_start + at_column(&previous[previous_start..], column);
         self.seek(at)
     }
 
     /// Move the cursor a line down, keeping its column where the line is long enough.
     pub(crate) fn down_line(&mut self) -> bool {
         let start = self.text[..self.cursor].rfind('\n').map_or(0, |at| at + 1);
-        let column = self.cursor - start;
+        let column = columns(&self.text[start..self.cursor]);
         let Some(end) = self.text[self.cursor..]
             .find('\n')
             .map(|at| self.cursor + at)
@@ -143,8 +148,8 @@ impl Input {
             return false;
         };
         let after = &self.text[end + 1..];
-        let next_end = after.find('\n').map_or(after.len(), |at| at);
-        let at = (end + 1 + column).min(end + 1 + next_end);
+        let below = after.split('\n').next().unwrap_or_default();
+        let at = end + 1 + at_column(below, column);
         self.seek(at)
     }
 
@@ -186,6 +191,28 @@ impl Input {
         self.cursor = at;
         true
     }
+}
+
+/// How many display cells `text` takes.
+fn columns(text: &str) -> usize {
+    text.chars()
+        .map(|ch| UnicodeWidthChar::width(ch).unwrap_or(0))
+        .sum()
+}
+
+/// The byte offset in `line` nearest display column `column`.
+fn at_column(line: &str, column: usize) -> usize {
+    let mut used = 0usize;
+    let mut at = 0usize;
+    for (index, ch) in line.char_indices() {
+        let wide = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > column {
+            return index;
+        }
+        used += wide;
+        at = index + ch.len_utf8();
+    }
+    at
 }
 
 #[cfg(test)]
@@ -234,5 +261,19 @@ mod tests {
         assert!(input.up_line());
         assert_eq!(input.cursor(), 2);
         assert!(input.on_first_line());
+    }
+
+    #[test]
+    fn a_line_up_keeps_the_column_the_terminal_shows() {
+        let mut input = Input::default();
+        input.insert("abcd\néa");
+        assert!(input.up_line());
+        assert_eq!(
+            input.cursor(),
+            2,
+            "the column is counted in cells, so the wide line puts the cursor under itself"
+        );
+        assert!(input.down_line());
+        assert_eq!(input.cursor(), "abcd\néa".len());
     }
 }
