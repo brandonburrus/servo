@@ -367,7 +367,8 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
 
 /// Which row and column the cursor is drawn at, in screen cells.
 fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
-    let before = &prompt[..cursor.min(prompt.len())];
+    let at = cursor.min(prompt.len());
+    let before = &prompt[..at];
     let mut row = 0usize;
     let mut column = 0usize;
     for ch in before.chars() {
@@ -382,6 +383,19 @@ fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
             column = 0;
         }
         column += wide;
+    }
+    // The caret sits where the next character is drawn, so a character that does
+    // not fit on this row moves the caret to the row it starts. Leaving it at the
+    // row's end would point at the character after it, and drawing it there would
+    // put it past the row's last cell.
+    if let Some(ch) = prompt[at..].chars().next()
+        && ch != '\n'
+    {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if column + wide > width && column > 0 {
+            row += 1;
+            column = 0;
+        }
     }
     (row, column)
 }
@@ -629,6 +643,17 @@ mod tests {
         assert_eq!(joined, prompt);
         assert_eq!(body.len(), 12);
         assert!(body.iter().all(|line| line.chars().count() <= 20));
+    }
+
+    #[test]
+    fn a_caret_at_the_end_of_a_full_row_points_at_the_row_below() {
+        // The ninth character does not fit eight cells, so it is drawn on the
+        // second row and the caret sits in front of it there.
+        assert_eq!(prompt_cursor("12345678X", 8, 8), (1, 0));
+        // At the end of the line there is nothing to move in front of.
+        assert_eq!(prompt_cursor("12345678", 8, 8), (0, 8));
+        // A newline after the caret is already the next row.
+        assert_eq!(prompt_cursor("12345678\n", 8, 8), (0, 8));
     }
 
     #[test]
