@@ -47,13 +47,16 @@ impl Frontend for Headless {
         session.send(task).await?;
         // A turn nothing can stop runs until the process is killed, which is not
         // what Ctrl-C means anywhere else in this build.
+        // Watched until the session is closed, not just until the turn ends:
+        // closing stops the children's turns too, and that is where a second
+        // Ctrl-C is most likely to be needed.
         let watcher = watch_interrupt(Arc::clone(&session));
         let outcome = session.wait_idle().await;
-        watcher.abort();
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(error) => {
                 let _ = manager.close(Arc::clone(&session), EndReason::Error).await;
+                watcher.abort();
                 return Err(error);
             }
         };
@@ -64,9 +67,11 @@ impl Frontend for Headless {
         // The turn decides how the session is closed and what the build exits
         // with: a session closed `Completed` over a failed turn tells its
         // `session.end` hooks and the next resume that nothing went wrong.
-        manager
+        let closed = manager
             .close(Arc::clone(&session), end_reason(outcome.reason))
-            .await?;
+            .await;
+        watcher.abort();
+        closed?;
         eprintln!("resume with: servo session resume {id}");
         Ok(exit_code(outcome.reason))
     }
