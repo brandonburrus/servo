@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Measure the TUI's first frame and its keypress-to-render from its own trace.
+
+The surface writes one line per frame to the file `SERVO_TUI_TRACE` names, so the
+latencies are the surface's own. Cold start is the one number the harness takes:
+the wall clock from spawning the binary to the first frame landing in the file,
+which also covers config load, the session open, and the log replay.
+
+    python3 scripts/tui-bench.py [--runs N] [--binary PATH]
+"""
+
+import argparse
+import os
+import pty
+import select
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+FIELD = re.compile(r"(\w+)=(\w*)")
+
+
+def fields(line):
+    return {name: value for name, value in FIELD.findall(line)}
+
+
+def lines(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read().splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def run(binary, trace):
+    """One cold start and one keystroke, both measured from their trace lines."""
+    env = dict(os.environ)
+    env["SERVO_TUI_TRACE"] = trace
+    env["TERM"] = "xterm-256color"
+    env["COLUMNS"] = "120"
+    env["LINES"] = "40"
+    started = time.monotonic()
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvpe(binary, [binary], env)
+    box = Box(pid, fd, trace)
+    try:
+        first = box.wait(1, started + 10)
+        if not first:
+            raise SystemExit(f"no first frame in 10s from {binary}")
+        cold = time.monotonic() - started
+        box.type(b"x")
+        after = box.wait(len(first) + 1, time.monotonic() + 5)
+        keys = None
+        for line in after or []:
+            if line not in first:
+                keys = fields(line).get("since_input_us")
+                break
+        # The first ctrl-c clears the line and the second leaves at an idle
+        # prompt; a surface that does not leave is killed, never waited on.
+        resident = box.resident()
+        box.type(b"\x03\x03")
+        box.leave()
+    finally:
+        box.close()
+    return cold, int(keys) if keys else None, resident
+
+
+class Box:
+    """A child on a pty whose screen is drained so it never blocks on output."""
+
+    def __init__(self, pid, fd, trace):
+        self.pid = pid
+        self.fd = fd
+        self.trace = trace
+        self.left = False
+
+    def pump(self, seconds):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            try:
+                ready, _, _ = select.select([self.fd], [], [], 0.01)
+                if ready:
+                    if not os.read(self.fd, 65536):
+                        return
+            except OSError:
+                return
+
+    def type(self, keys):
+        """Write `keys` once the child is willing to take them."""
+        deadline = time.monotonic() + 5
+        while keys and time.monotonic() < deadline:
+            try:
+                _, ready, _ = select.select([], [self.fd], [], 0.01)
+                if ready:
+                    keys = keys[os.write(self.fd, keys):]
+            except OSError:
+                return
+            self.pump(0.01)
+
+    def wait(self, want, deadline):
+        """The trace lines once there are `want` of them, draining as it goes."""
+        while time.monotonic() < deadline:
+            written = lines(self.trace)
+            if len(written) >= want:
+                return written
+            self.pump(0.02)
+        return None
+
+    def resident(self):
+        """The child's resident set in kibibytes while it sits at an idle prompt."""
+        try:
+            out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.pid)],
+                                 capture_output=True, text=True).stdout.strip()
+        except OSError:
+            return None
+        return int(out) if out else None
+
+    def leave(self):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self.reaped():
+                return
+            self.pump(0.02)
+
+    def reaped(self):
+        """Whether the child is gone, reaping it if it is."""
+        try:
+            if os.waitpid(self.pid, os.WNOHANG)[0]:
+                self.left = True
+        except ChildProcessError:
+            self.left = True
+        return self.left
+
+    def close(self):
+        if not self.reaped():
+            try:
+                os.kill(self.pid, 9)
+            except ProcessLookupError:
+                pass
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--binary", default="target/release/servo")
+    args = parser.parse_args()
+    if not os.path.exists(args.binary):
+        raise SystemExit(f"{args.binary} is not built: task build:release")
+
+    cold, keys, rss = [], [], []
+    for _ in range(args.runs):
+        handle, path = tempfile.mkstemp(prefix="servo-tui-", suffix=".trace")
+        os.close(handle)
+        try:
+            first, pressed, resident = run(args.binary, path)
+        finally:
+            os.unlink(path)
+        cold.append(first * 1000)
+        if pressed is not None:
+            keys.append(pressed / 1000)
+        if resident is not None:
+            rss.append(resident / 1024)
+
+    print(f"cold start to first frame: {statistics.median(cold):.0f}ms median, "
+          f"{max(cold):.0f}ms worst, {args.runs} runs (target 150ms p95)")
+    if keys:
+        print(f"keypress to render:        {statistics.median(keys):.1f}ms median, "
+              f"{max(keys):.1f}ms worst (target 16ms)")
+    if rss:
+        print(f"idle resident set:         {statistics.median(rss):.0f}MB median, "
+              f"{max(rss):.0f}MB worst (target 50MB)")
+
+
+if __name__ == "__main__":
+    main()
