@@ -81,7 +81,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("servo-tui-trace-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         install_at(&path);
-        let mut frames = crate::frontend::Frames::new();
+        let mut frames = crate::surface::Frames::new();
         frames.drawn(std::time::Duration::from_micros(7));
         frames.drawn(std::time::Duration::from_micros(9));
 
@@ -91,5 +91,6 @@ mod tests {
         assert!(written.contains("frame=2"), "{written}");
         assert!(written.contains("render_us=7"), "{written}");
         assert!(written.contains("since_start_us="), "{written}");
+        assert!(written.contains("at_unix_us="), "{written}");
     }
 }

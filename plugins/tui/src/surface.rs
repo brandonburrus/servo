@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{
@@ -19,6 +20,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
     Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager, SlashCommand,
+    StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -32,6 +34,9 @@ pub(crate) struct Shared {
     commands: Vec<Arc<dyn SlashCommand>>,
     manager: Arc<dyn SessionManager>,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Every frame the surface draws goes through here, so a command's frames
+    /// are measured as well as the loop's.
+    frames: Mutex<Frames>,
 }
 
 impl Shared {
@@ -49,6 +54,7 @@ impl Shared {
             commands,
             manager,
             switched: Mutex::new(None),
+            frames: Mutex::new(Frames::new()),
         }
     }
 
@@ -68,9 +74,11 @@ impl Shared {
             top: app.scroll,
             follow: app.follow,
         };
+        let began = Instant::now();
         terminal
             .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
             .map_err(terminal_error)?;
+        self.frames().drawn(began.elapsed());
         // The draw is the only place that measures the transcript, so the row it
         // settled on and whether it stayed at the bottom come back here rather
         // than being guessed at from a keypress.
@@ -86,9 +94,27 @@ impl Shared {
     pub(crate) async fn next_key(&self) -> Option<Input> {
         let mut keys = self.keys.lock().await;
         match keys.next().await {
-            Some(Ok(event)) => Some(event),
+            Some(Ok(event)) => {
+                // The key is in hand here whether the loop reads it or a command
+                // asking a question does, so this is where its wait begins.
+                self.frames().input();
+                Some(event)
+            }
             Some(Err(_)) | None => None,
         }
+    }
+
+    /// Put one item of the session's stream into the app.
+    pub(crate) fn fold(&self, item: StreamItem) {
+        self.frames().delta();
+        self.app().apply(item);
+    }
+
+    /// What the surface's timings are measured against.
+    fn frames(&self) -> MutexGuard<'_, Frames> {
+        self.frames
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// The session a command asked to be shown instead of this one.
@@ -259,6 +285,61 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)
 ///
 /// A list of twenty drawn under a screen of ten rows is answered by the number
 /// that was read off it, so anything past the end is no answer at all.
+/// What the surface's timings are measured against: when the run began, how many
+/// frames went up, and what has arrived without one.
+pub(crate) struct Frames {
+    started: Instant,
+    count: u64,
+    input_at: Option<Instant>,
+    delta_at: Option<Instant>,
+}
+
+impl Frames {
+    pub(crate) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            count: 0,
+            input_at: None,
+            delta_at: None,
+        }
+    }
+
+    /// A key or a paste is waiting for its frame.
+    fn input(&mut self) {
+        self.input_at = Some(Instant::now());
+    }
+
+    /// A session event is waiting for its frame.
+    fn delta(&mut self) {
+        self.delta_at = Some(Instant::now());
+    }
+
+    /// One frame went up: how long it took, how long the run has been going, and
+    /// how long the things it is drawing waited. Nothing subscribes unless the
+    /// run named a trace file.
+    ///
+    /// The frame also says when it landed on the wall clock, because that is the
+    /// clock a harness outside the process can compare with its own: what a
+    /// harness notices by polling is later than the frame by however long it took
+    /// to notice.
+    pub(crate) fn drawn(&mut self, render: Duration) {
+        self.count += 1;
+        let since = |at: Option<Instant>| at.map(|at| at.elapsed().as_micros() as u64);
+        tracing::debug!(
+            target: "servo_tui",
+            frame = self.count,
+            render_us = render.as_micros() as u64,
+            since_start_us = self.started.elapsed().as_micros() as u64,
+            at_unix_us = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros() as u64,
+            since_input_us = since(self.input_at.take()),
+            since_delta_us = since(self.delta_at.take()),
+        );
+    }
+}
+
 fn picked(answer: &str, len: usize) -> Option<usize> {
     let named = answer.trim().parse::<usize>().ok()?;
     named.checked_sub(1).filter(|at| *at < len)

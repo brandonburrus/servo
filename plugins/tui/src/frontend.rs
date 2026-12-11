@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
@@ -142,14 +142,11 @@ impl Interactive {
         // and the actor stays silent about the turn it could not record. The probe
         // is polled rather than awaited so the fold keeps draining while a turn runs.
         let mut monitor = Monitor::default();
-        let mut frames = Frames::new();
 
         loop {
             if dirty {
-                let began = Instant::now();
                 shared.draw()?;
                 dirty = false;
-                frames.drawn(began.elapsed());
             }
             if shared.app().quit {
                 break;
@@ -182,18 +179,10 @@ impl Interactive {
                 // Folded without a draw: a burst of deltas is one redraw on the
                 // next tick, not one redraw each.
                 item = stream.next() => match item {
-                    Some(item) => {
-                        frames.delta();
-                        shared.app().apply(item);
-                    }
+                    Some(item) => shared.fold(item),
                     None => break,
                 },
                 event = shared.next_key() => {
-                    // Every arm here ends in a draw, so the moment the key or the
-                    // paste arrived is what that draw's latency is measured from.
-                    if event.is_some() {
-                        frames.input();
-                    }
                     match event {
                     Some(Input::Key(key)) => match pressed(&shared, key) {
                         Action::None => dirty = true,
