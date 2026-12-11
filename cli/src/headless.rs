@@ -44,6 +44,9 @@ impl Frontend for Headless {
             eprintln!("resume with: servo session resume {id}");
             return Ok(0);
         };
+        // What the log held before the turn: a resume can carry the failures of
+        // the run that ended, and printing those again would blame this one.
+        let before = failures(&session).await;
         session.send(task).await?;
         // A turn nothing can stop runs until the process is killed, which is not
         // what Ctrl-C means anywhere else in this build.
@@ -72,9 +75,35 @@ impl Frontend for Headless {
             .await;
         watcher.abort();
         closed?;
+        // A provider failure ends the turn `Error` and says why only in the log, so
+        // one-shot output that stopped at the exit code would leave a caller with
+        // nothing to read. Printed before the resume line, which stays last.
+        if outcome.reason == TurnReason::Error {
+            for error in messages(&session).await.into_iter().skip(before) {
+                eprintln!("error: {error}");
+            }
+        }
         eprintln!("resume with: servo session resume {id}");
         Ok(exit_code(outcome.reason))
     }
+}
+
+/// The failures the log has folded, in the order the model reported them.
+async fn failures(session: &Arc<dyn SessionHandle>) -> usize {
+    session
+        .snapshot()
+        .await
+        .map(|snapshot| snapshot.model_errors.len())
+        .unwrap_or_default()
+}
+
+/// The failures the log has folded, in the order the model reported them.
+async fn messages(session: &Arc<dyn SessionHandle>) -> Vec<String> {
+    session
+        .snapshot()
+        .await
+        .map(|snapshot| snapshot.model_errors)
+        .unwrap_or_default()
 }
 
 /// How a turn ended, as the session it ended is closed.
