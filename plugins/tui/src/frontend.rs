@@ -181,19 +181,17 @@ fn exit_code(reason: TurnReason) -> u8 {
 async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) -> Result<Opened> {
     match &start.resume {
         Some(target) => {
-            let opened = manager
-                .resume(ResumeOpts::new(target.clone(), here))
-                .await
-                .map_err(|error| refused(target, here, error))?;
-            if let Some(model) = start.model.as_deref()
-                && let Err(error) = opened.session.set_model(model).await
-            {
-                let _ = manager
-                    .close(Arc::clone(&opened.session), EndReason::Error)
-                    .await;
-                return Err(error);
+            // The model goes in the resume rather than after it: it is applied
+            // before the stored provider is set up, so a session whose provider
+            // was removed still opens on the model that was named.
+            let mut opts = ResumeOpts::new(target.clone(), here);
+            if let Some(model) = start.model.clone() {
+                opts = opts.with_model(model);
             }
-            Ok(opened)
+            manager
+                .resume(opts)
+                .await
+                .map_err(|error| refused(target, here, error))
         }
         None => {
             let mut opts = CreateOpts::none().with_cwd(here);
