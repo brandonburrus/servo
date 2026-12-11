@@ -30,6 +30,13 @@ pub(crate) struct History {
     /// What was being typed when the walk started, so walking back to it
     /// restores it rather than leaving the oldest prompt in the line.
     draft: String,
+    /// The prompts this session typed that the file has not taken yet.
+    ///
+    /// Only these are merged on a write. A prompt this session loaded and the file
+    /// no longer holds was evicted by another session's send, not typed here, and
+    /// putting it back would land it after everything the other session has saved
+    /// since — with a full history, that is all of it.
+    unsaved: Vec<String>,
 }
 
 impl History {
@@ -50,6 +57,7 @@ impl History {
             entries,
             cursor: None,
             draft: String::new(),
+            unsaved: Vec::new(),
         }
     }
 
@@ -60,8 +68,11 @@ impl History {
             return Ok(());
         }
         remember(&mut self.entries, entry);
+        remember(&mut self.unsaved, entry);
         self.cursor = None;
         let Some(path) = self.path.as_deref() else {
+            // Nothing will ever be written, so nothing is owed to the file.
+            self.unsaved.clear();
             return Ok(());
         };
         let merged = self.save(path, entry).map_err(|error| {
@@ -71,6 +82,9 @@ impl History {
             ))
         })?;
         self.entries = merged;
+        // The file took everything this session had typed and has not been
+        // written over since, so a later write owes it nothing.
+        self.unsaved.clear();
         Ok(())
     }
 
@@ -93,7 +107,7 @@ impl History {
         entries.retain(|kept| kept != sent);
         let held: HashSet<&str> = entries.iter().map(String::as_str).collect();
         let typed: Vec<String> = self
-            .entries
+            .unsaved
             .iter()
             .filter(|kept| kept.as_str() != sent && !held.contains(kept.as_str()))
             .cloned()
@@ -383,6 +397,36 @@ mod tests {
             first.entries(),
             ["a", "b", "c"],
             "the session that saved last reads the same order the file has"
+        );
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A second session that loaded a full history and then watched all of it be
+    /// evicted must not put it back: those prompts would land after everything the
+    /// first session saved and push all of that off the end of the file.
+    #[test]
+    fn a_full_history_holds_what_the_last_session_saved_not_what_it_evicted() {
+        let path = temporary().join("history");
+        let evicted: Vec<String> = (0..LIMIT).map(|index| format!("old {index}")).collect();
+        write(&path, &evicted).unwrap();
+        let mut second = History::at(Some(path.clone()));
+        let saved: Vec<String> = (0..LIMIT).map(|index| format!("new {index}")).collect();
+        write(&path, &saved).unwrap();
+        second.push("from the second").unwrap();
+        let stored = History::at(Some(path.clone()));
+        assert_eq!(stored.entries().len(), LIMIT);
+        assert_eq!(
+            stored.entries()[0],
+            "new 1",
+            "the file keeps the first session's prompts, less the one the cap drops"
+        );
+        assert_eq!(stored.entries().last().unwrap(), "from the second");
+        assert!(
+            !stored
+                .entries()
+                .iter()
+                .any(|entry| entry.starts_with("old ")),
+            "a prompt evicted before this session sent anything is not one it typed"
         );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
