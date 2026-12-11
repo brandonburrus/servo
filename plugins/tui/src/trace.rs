@@ -10,11 +10,18 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 /// The variable that says where the timings go.
 pub(crate) const TRACE: &str = "SERVO_TUI_TRACE";
+
+/// The target this surface's frames are written under.
+const TARGET: &str = "servo_tui";
 
 /// Send this run's timings to the file the environment names, if it names one.
 ///
@@ -33,13 +40,23 @@ fn install_at(path: &Path) {
         return;
     };
     let writer = BoxMakeWriter::new(Shared(Arc::new(Mutex::new(file))));
-    let _ = tracing_subscriber::fmt()
+    let layer = tracing_subscriber::fmt::layer()
         .with_writer(writer)
         .with_ansi(false)
         .with_target(false)
         .without_time()
-        .with_max_level(tracing::Level::DEBUG)
-        .try_init();
+        .with_filter(frames());
+    let _ = tracing_subscriber::registry().with(layer).try_init();
+}
+
+/// Only this surface's frames, whatever else is logging at debug.
+///
+/// The level is set on the subscriber and not on the file, so every crate that
+/// logs at debug — hyper-util's poll timings, a client's retries — would land in
+/// the trace between the frames and be read as frames. The target is the filter
+/// for that, and `with_target(false)` only keeps the name off the line.
+fn frames() -> Targets {
+    Targets::new().with_target(TARGET, tracing::Level::DEBUG)
 }
 
 /// One file behind a lock, because a `MakeWriter` hands out a writer per event and
@@ -102,5 +119,16 @@ mod tests {
         assert!(written.contains("render_us=7"), "{written}");
         assert!(written.contains("since_start_us="), "{written}");
         assert!(written.contains("at_unix_us="), "{written}");
+    }
+
+    /// Another crate logging at debug is not a frame: the trace is a file the
+    /// benchmark counts lines in, and a retry logged between two frames would be
+    /// counted as one and timed as one.
+    #[test]
+    fn only_this_surface_writes_lines() {
+        let frames = frames();
+        assert!(frames.would_enable(TARGET, &tracing::Level::DEBUG));
+        assert!(!frames.would_enable("hyper_util", &tracing::Level::DEBUG));
+        assert!(!frames.would_enable("servo_core", &tracing::Level::DEBUG));
     }
 }
