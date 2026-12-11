@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
@@ -35,6 +35,7 @@ use crate::commands;
 use crate::history::History;
 use crate::surface::{Shared, terminal_error};
 use crate::terminal::Screen;
+use crate::trace;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
@@ -126,6 +127,7 @@ impl Interactive {
         let mut app = App::new(Arc::clone(session), model, History::load());
         app.replay(drain(&mut stream), &warnings);
 
+        trace::install();
         let _screen = Screen::enter().map_err(terminal_error)?;
         let terminal =
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
@@ -140,11 +142,14 @@ impl Interactive {
         // and the actor stays silent about the turn it could not record. The probe
         // is polled rather than awaited so the fold keeps draining while a turn runs.
         let mut monitor = Monitor::default();
+        let mut frames = Frames::new();
 
         loop {
             if dirty {
+                let began = Instant::now();
                 shared.draw()?;
                 dirty = false;
+                frames.drawn(began.elapsed());
             }
             if shared.app().quit {
                 break;
@@ -178,11 +183,18 @@ impl Interactive {
                 // next tick, not one redraw each.
                 item = stream.next() => match item {
                     Some(item) => {
+                        frames.delta();
                         shared.app().apply(item);
                     }
                     None => break,
                 },
-                event = shared.next_key() => match event {
+                event = shared.next_key() => {
+                    // Every arm here ends in a draw, so the moment the key or the
+                    // paste arrived is what that draw's latency is measured from.
+                    if event.is_some() {
+                        frames.input();
+                    }
+                    match event {
                     Some(Input::Key(key)) => match pressed(&shared, key) {
                         Action::None => dirty = true,
                         Action::Send(line) => {
@@ -221,7 +233,8 @@ impl Interactive {
                     // redraw on a stream that stays ready would spin.
                     None => break,
                     Some(_) => dirty = true,
-                },
+                    }
+                }
                 _ = tick.tick() => dirty = true,
             }
         }
