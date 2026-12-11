@@ -295,7 +295,10 @@ fn highlight(code: &str, language: &str, quote: usize) -> Vec<Vec<Span<'static>>
 
 fn syntaxes() -> &'static SyntaxSet {
     static SET: OnceLock<SyntaxSet> = OnceLock::new();
-    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+    // Highlighted a line at a time, so the set is the one without newlines: a set
+    // built for whole newline-terminated files lets a newline-delimited scope, a
+    // line comment most of all, carry into the lines after the one that opened it.
+    SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
 }
 
 fn theme() -> &'static Theme {
@@ -537,6 +540,26 @@ mod tests {
                     .to_owned()
             })
             .collect()
+    }
+
+    /// The highlighter is handed one line at a time, so it uses the set built for
+    /// that. The set built for whole newline-terminated files reads each missing
+    /// newline as a scope that has not ended, and a line comment left open colours
+    /// the code under it.
+    #[test]
+    fn a_line_comment_does_not_colour_the_line_after_it() {
+        let lines = highlight("// note\nlet x = 1;", "javascript", 0);
+        let colour = |line: &Vec<Span<'static>>, of: &str| {
+            line.iter()
+                .find(|span| span.content.contains(of))
+                .and_then(|span| span.style.fg)
+        };
+        let comment = colour(&lines[0], "//").expect("the comment is coloured");
+        let code = colour(&lines[1], "let").expect("the code under it is coloured");
+        assert_ne!(
+            comment, code,
+            "the code under a comment is not comment-coloured"
+        );
     }
 
     /// Ending an inner emphasis puts back the one it was nested in, so the rest

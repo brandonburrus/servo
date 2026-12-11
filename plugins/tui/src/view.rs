@@ -149,14 +149,14 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) 
         })
         .collect();
     frame.render_widget(Paragraph::new(visible), area);
-    if !view.status.busy() {
-        let x = area.x + 2 + column as u16;
-        let y = area.y + (row.saturating_sub(first)) as u16;
-        frame.set_cursor_position((
-            x.min(area.right().saturating_sub(1)),
-            y.min(area.bottom().saturating_sub(1)),
-        ));
-    }
+    // The prompt takes keys whatever the session is doing — a line typed over a
+    // running turn joins the queue — so the cursor sits in it the whole time.
+    let x = area.x + 2 + column as u16;
+    let y = area.y + (row.saturating_sub(first)) as u16;
+    frame.set_cursor_position((
+        x.min(area.right().saturating_sub(1)),
+        y.min(area.bottom().saturating_sub(1)),
+    ));
 }
 
 /// What the last reply cost, in the two numbers that move.
@@ -265,7 +265,11 @@ fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize) {
             out.push(Line::default());
         }
         Block::Note(text) => {
-            for line in text.lines() {
+            // A note cannot be expanded and the transcript does not scroll
+            // sideways, so each of its lines is wrapped to what the row has left
+            // after the marker. A provider's complaint is usually longer than the
+            // terminal is wide, and its end is the part that says what to do.
+            for line in prompt_lines(text, width.saturating_sub(2).max(1)) {
                 out.push(Line::from(Span::styled(
                     format!("· {line}"),
                     Style::new().fg(Color::Yellow),
@@ -533,6 +537,21 @@ mod tests {
             drawn.matches('z').count(),
             60,
             "every character of the line is on the screen"
+        );
+    }
+
+    /// A note cannot be expanded and the transcript does not scroll sideways, so
+    /// a note longer than the terminal is wrapped rather than clipped: the end of
+    /// a provider's complaint is the part that says what to do about it.
+    #[test]
+    fn a_note_longer_than_the_terminal_wraps() {
+        let note = format!("{}end", "z".repeat(50));
+        let blocks = vec![Block::Note(note.clone())];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 16);
+        let shown: String = drawn.chars().filter(|c| c.is_alphanumeric()).collect();
+        assert!(
+            shown.contains(&note),
+            "every character of the note is on the screen: {drawn:?}"
         );
     }
 
