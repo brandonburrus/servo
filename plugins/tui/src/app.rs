@@ -519,6 +519,17 @@ impl App {
         self.status = Status::Idle;
     }
 
+    /// The turn is over, and the session could not say how it went.
+    ///
+    /// Only the session reports an outcome, so a surface leaving while a turn is
+    /// still running has one answer when it cannot be asked: the turn is not known
+    /// to have gone well, and the exit code and the close reason say so.
+    pub(crate) fn unreported(&mut self) {
+        self.last = Some(TurnReason::Error);
+        self.turn = None;
+        self.status = Status::Idle;
+    }
+
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
         // Typing, moving the cursor, and paging change no block, so the transcript
@@ -1209,6 +1220,22 @@ mod tests {
         assert!(
             app.status.busy(),
             "a turn accepted but not started still stops ctrl-c from quitting"
+        );
+    }
+
+    #[test]
+    fn a_turn_the_session_could_not_report_on_does_not_exit_clean() {
+        let mut app = app();
+        app.sent("go".to_owned());
+        app.unreported();
+        assert!(
+            !app.status.busy(),
+            "the turn is over as far as the surface is"
+        );
+        assert_eq!(
+            app.last,
+            Some(TurnReason::Error),
+            "a turn nobody could ask about is not reported as one that went well"
         );
     }
 
