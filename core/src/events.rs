@@ -290,11 +290,12 @@ struct Record {
 impl Record {
     /// The committed events in the slots `(first, last]`, which are the ones a
     /// lag can supply from the log instead of losing.
-    fn committed_between(&self, first: u64, last: u64) -> u64 {
+    fn committed_between(&self, first: u64, last: u64) -> Vec<Event> {
         self.committed
             .iter()
             .filter(|recorded| recorded.at > first && recorded.at <= last)
-            .count() as u64
+            .map(|recorded| recorded.event.clone())
+            .collect()
     }
 }
 
@@ -362,7 +363,10 @@ impl Fanout {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let _ = self.ended.send(true);
+        // `send_replace` rather than `send`: with no watcher yet the value is
+        // still stored, so a handle that subscribes after the session ended sees
+        // that it did instead of waiting on a stream nobody will write to.
+        self.ended.send_replace(true);
     }
 
     /// Watch this session's events, from `since` or from now.
@@ -470,18 +474,58 @@ struct Watching {
     pending: VecDeque<StreamItem>,
 }
 
+impl Watching {
+    /// Give the reader what the session's ending still owes it, then say the
+    /// stream is over.
+    ///
+    /// A stream that ended on the release rather than on the queue drained would
+    /// lose the events already written to it, which is exactly the tail a
+    /// frontend needs: the last `turn.finished`, or the teardown error that
+    /// explains why the session is gone.
+    fn close_out(mut self) -> Option<(StreamItem, Watching)> {
+        loop {
+            match self.live.try_recv() {
+                Ok(Live { at, event }) => {
+                    self.seen = at;
+                    if let Some(seq) = event.seq {
+                        if self.watermark.is_some_and(|seen| seq <= seen) {
+                            continue;
+                        }
+                        self.watermark = Some(seq);
+                    }
+                    self.pending.push_back(StreamItem::Event(Box::new(event)));
+                }
+                // The buffer lost events this reader never saw. The log holds the
+                // committed ones and the replay below covers them; the rest are
+                // gone and the stream is ending anyway.
+                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+        let missed = self.fanout.committed_since(self.watermark);
+        for event in missed {
+            if let Some(seq) = event.seq {
+                self.watermark = Some(self.watermark.map_or(seq, |at| at.max(seq)));
+            }
+            self.pending.push_back(StreamItem::Event(Box::new(event)));
+        }
+        self.pending.pop_front().map(|item| (item, self))
+    }
+}
+
 async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> {
     loop {
         if let Some(item) = watching.pending.pop_front() {
             return Some((item, watching));
         }
         if *watching.ended.borrow() {
-            return None;
+            return watching.close_out();
         }
         let received = tokio::select! {
-            // Released, or dropped: either way the session is over and so is the
-            // stream. Without this, a watcher outlives the session it watches.
-            _ = watching.ended.changed() => return None,
+            // Released, or dropped: either way the session is over. The stream
+            // still owes what it was already given: ending is not a reason to
+            // swallow the turn's last events.
+            _ = watching.ended.changed() => return watching.close_out(),
             received = watching.live.recv() => received,
         };
         match received {
@@ -497,10 +541,11 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
             }
             Err(broadcast::error::RecvError::Lagged(dropped)) => {
                 // The slots that fell out of the buffer are the ones this reader
-                // was not given. The log can supply the committed ones, so what it
-                // is told it lost is the rest: a delta the buffer dropped is gone,
-                // and a subscriber that is told nothing was lost must not have
-                // lost anything.
+                // was not given. The log can supply the committed events that
+                // occupied exactly those slots, and nothing else: an event still
+                // in the buffer arrives in its own place, in the order it was
+                // written, so replaying it here would put it ahead of the deltas
+                // written before it. What is left over is what the reader lost.
                 let first = watching.seen;
                 let last = first.saturating_add(dropped);
                 watching.seen = last;
@@ -512,22 +557,22 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
                         .unwrap_or_else(PoisonError::into_inner);
                     record.committed_between(first, last)
                 };
-                let missed = watching.fanout.committed_since(watching.watermark);
-                if let Some(seq) = missed.last().and_then(|event| event.seq) {
-                    watching.watermark = Some(seq);
-                }
-                for event in missed {
+                let count = u64::try_from(replayed.len()).unwrap_or(u64::MAX);
+                for event in replayed {
+                    if let Some(seq) = event.seq {
+                        watching.watermark = Some(watching.watermark.map_or(seq, |at| at.max(seq)));
+                    }
                     watching
                         .pending
                         .push_back(StreamItem::Event(Box::new(event)));
                 }
-                if dropped > replayed {
+                if dropped > count {
                     watching.pending.push_back(StreamItem::Lagged {
-                        dropped: dropped - replayed,
+                        dropped: dropped - count,
                     });
                 }
             }
-            Err(broadcast::error::RecvError::Closed) => return None,
+            Err(broadcast::error::RecvError::Closed) => return watching.close_out(),
         }
     }
 }
@@ -875,18 +920,94 @@ mod tests {
                 .expect("the replay is already there");
             seen.push(item.expect("a stream with more to say"));
         }
-        assert!(
-            matches!(&seen[0], StreamItem::Event(event) if event.seq == Some(1)),
-            "the committed events come back before the gap is reported"
-        );
-        assert!(matches!(&seen[1], StreamItem::Event(event) if event.seq == Some(2)));
-        match &seen[2] {
+        match &seen[0] {
             StreamItem::Lagged { dropped } => assert_eq!(
                 *dropped, 2,
                 "the two deltas were lost and the two committed events were not"
             ),
-            StreamItem::Event(event) => panic!("a gap is reported: {event:?}"),
+            StreamItem::Event(event) => panic!("a gap is reported before the buffer: {event:?}"),
         }
+        assert!(
+            matches!(&seen[1], StreamItem::Event(event) if event.seq == Some(1)),
+            "what the buffer kept arrives in the order it was written"
+        );
+        assert!(matches!(&seen[2], StreamItem::Event(event) if event.seq == Some(2)));
+    }
+
+    /// A replay must not overtake what the buffer still holds: only the slots
+    /// that fell out are recovered from the log, so a delta written before a
+    /// committed event is still delivered before it.
+    #[tokio::test]
+    async fn a_lag_replays_only_the_slots_that_fell_out() {
+        let fanout = fanout(2);
+        let emitter = emitter_over(&fanout);
+        let mut events = fanout.subscribe(None);
+        emitter.commit(payload());
+        emitter.commit(payload());
+        emitter.transient(payload());
+        emitter.commit(payload());
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+                .await
+                .expect("the stream answers");
+            seen.push(item.expect("a stream with more to say"));
+        }
+        let seqs: Vec<Option<u64>> = seen
+            .iter()
+            .map(|item| match item {
+                StreamItem::Event(event) => event.seq,
+                StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
+            })
+            .collect();
+        assert_eq!(
+            seqs,
+            vec![Some(1), Some(2), None, Some(3)],
+            "the write order survives the recovery"
+        );
+    }
+
+    /// Ending the session is not a reason to drop what the stream already had:
+    /// the events written before the release are read, and then the stream ends.
+    #[tokio::test]
+    async fn releasing_still_delivers_the_events_already_written() {
+        let fanout = fanout(4);
+        let emitter = emitter_over(&fanout);
+        let mut events = fanout.subscribe(None);
+        emitter.commit(payload());
+        emitter.transient(payload());
+        fanout.release();
+        let mut seen = Vec::new();
+        while let Some(item) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+                .await
+                .expect("the stream ends rather than waiting")
+        {
+            seen.push(item);
+        }
+        assert!(
+            matches!(&seen[0], StreamItem::Event(event) if event.seq == Some(1)),
+            "the committed event written before the release is read"
+        );
+        assert!(
+            matches!(&seen[1], StreamItem::Event(event) if event.seq.is_none()),
+            "and the delta after it"
+        );
+        assert_eq!(seen.len(), 2, "then the stream ends");
+    }
+
+    /// A handle that subscribes after the session ended is told so immediately,
+    /// rather than waiting for events nobody will write.
+    #[tokio::test]
+    async fn a_subscription_after_the_session_ended_ends_at_once() {
+        let fanout = fanout(4);
+        fanout.release();
+        let mut events = fanout.subscribe(None);
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the stream ends rather than hanging")
+            .is_none();
+        assert!(ended, "an ended session owes nothing");
     }
 
     /// A session that has ended lets go of what it held, and its watchers end
