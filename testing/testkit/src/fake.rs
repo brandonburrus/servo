@@ -1,0 +1,1413 @@
+//! A session and a manager that answer from a script, for tests of the surfaces
+//! that drive them.
+//!
+//! A frontend test needs a session it can send to without a provider, a store, or
+//! a process. [`FakeSession`] records what it was sent and answers
+//! [`wait_idle`](servo_plugin_api::SessionHandle::wait_idle) from its script, so a
+//! test can drive a surface step by step without a thread or a socket. A turn
+//! the script did not plan fails the test rather than hanging it.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use async_trait::async_trait;
+use futures::stream::{self, BoxStream, StreamExt};
+use servo_plugin_api::{
+    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, ModelInfo, Opened, Result,
+    ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem, TurnOutcome,
+};
+use servo_protocol::{
+    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
+    SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
+};
+use tokio::sync::{Notify, broadcast};
+
+/// Names the next [`FakeSession`], so two opened in one test are two sessions.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// One turn a [`FakeSession`] was started with.
+#[derive(Clone, Debug)]
+pub struct FakeTurn {
+    /// What was sent.
+    pub input: String,
+    /// The text the turn answers with.
+    pub reply: String,
+    /// Why it ends.
+    pub reason: TurnReason,
+}
+
+impl FakeTurn {
+    /// A turn that answers `reply` and completes.
+    #[must_use]
+    pub fn new(input: impl Into<String>, reply: impl Into<String>) -> Self {
+        Self {
+            input: input.into(),
+            reply: reply.into(),
+            reason: TurnReason::Completed,
+        }
+    }
+
+    /// The same turn, ending because it was interrupted.
+    #[must_use]
+    pub fn interrupted(mut self) -> Self {
+        self.reason = TurnReason::Interrupted;
+        self
+    }
+}
+
+/// A turn a [`FakeSession`] was sent and has not finished yet.
+///
+/// The script is turned into these at send time, so a send the script cannot answer
+/// fails the surface that made it instead of the finish a test would never reach.
+/// They are a queue because a frontend may send twice before the first turn ends,
+/// and each reply belongs to the send that asked for it.
+#[derive(Debug)]
+struct InFlight {
+    id: TurnId,
+    reply: String,
+    reason: TurnReason,
+}
+
+/// A session that answers from a script and records what it was asked.
+#[derive(Debug)]
+pub struct FakeSession {
+    id: SessionId,
+    depth: u8,
+    /// The directory a manager opened it in, which its metadata reports.
+    cwd: PathBuf,
+    script: Mutex<VecDeque<FakeTurn>>,
+    sent: Mutex<Vec<String>>,
+    events: Arc<Mutex<Vec<Event>>>,
+    live: broadcast::Sender<StreamItem>,
+    turns: AtomicU64,
+    /// How many transient events were broadcast, which is the only count of the
+    /// ones no log can give back.
+    transients: Arc<AtomicU64>,
+    open: Mutex<VecDeque<InFlight>>,
+    seq: AtomicU64,
+    interrupts: AtomicU64,
+    idle: Notify,
+    last: Mutex<Option<TurnOutcome>>,
+    model: Mutex<ModelInfo>,
+    closed: Mutex<Option<EndReason>>,
+}
+
+impl FakeSession {
+    /// A session with no script: every turn it is sent fails the test that sent it.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_script([])
+    }
+
+    /// A session that answers the turns in `script`, in order.
+    pub fn with_script(script: impl IntoIterator<Item = FakeTurn>) -> Self {
+        let (live, _) = broadcast::channel(64);
+        Self {
+            id: SessionId::from(format!(
+                "01J{:022}",
+                NEXT_ID.fetch_add(1, Ordering::Relaxed)
+            )),
+            depth: 0,
+            cwd: PathBuf::from("/fake"),
+            script: Mutex::new(script.into_iter().collect()),
+            sent: Mutex::new(Vec::new()),
+            events: Arc::new(Mutex::new(Vec::new())),
+            live,
+            turns: AtomicU64::new(0),
+            transients: Arc::new(AtomicU64::new(0)),
+            open: Mutex::new(VecDeque::new()),
+            seq: AtomicU64::new(1),
+            interrupts: AtomicU64::new(0),
+            idle: Notify::new(),
+            last: Mutex::new(None),
+            model: Mutex::new(ModelInfo {
+                provider: "fake".to_owned(),
+                model: "fake".to_owned(),
+                api: "chat-completions".to_owned(),
+            }),
+            closed: Mutex::new(None),
+        }
+    }
+
+    /// The same session, sitting `depth` below the one that started it.
+    #[must_use]
+    pub fn at_depth(mut self, depth: u8) -> Self {
+        self.depth = depth;
+        self
+    }
+
+    /// The same session, opened in `cwd`.
+    #[must_use]
+    pub fn in_dir(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = cwd.into();
+        self
+    }
+
+    /// The directory a manager opened it in.
+    #[must_use]
+    pub fn cwd(&self) -> PathBuf {
+        self.cwd.clone()
+    }
+
+    /// Add turns to the end of its script, for a test that opens a session
+    /// before it knows what it will ask.
+    pub fn extend(&self, turns: impl IntoIterator<Item = FakeTurn>) {
+        Self::lock(&self.script).extend(turns);
+    }
+
+    /// The same session, starting on `model` as `provider/model`.
+    #[must_use]
+    pub fn on_model(self, model: impl Into<String>) -> Self {
+        let spec = model.into();
+        let (provider, model) = spec
+            .split_once('/')
+            .map_or(("fake", spec.as_str()), |(provider, model)| {
+                (provider, model)
+            });
+        *self.model.lock().unwrap_or_else(PoisonError::into_inner) = ModelInfo {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            api: "chat-completions".to_owned(),
+        };
+        // A session opened on a model is one whose log says so, which is the
+        // switch a snapshot and a listing read the model from.
+        self.commit_switch();
+        self
+    }
+
+    /// Everything sent to it, in order.
+    #[must_use]
+    pub fn sent(&self) -> Vec<String> {
+        Self::lock(&self.sent).clone()
+    }
+
+    /// How many turns were interrupted.
+    #[must_use]
+    pub fn interrupts(&self) -> u64 {
+        self.interrupts.load(Ordering::Relaxed)
+    }
+
+    /// The reason a manager closed it with, if one did.
+    #[must_use]
+    pub fn closed(&self) -> Option<EndReason> {
+        *Self::lock(&self.closed)
+    }
+
+    /// Whether a turn is in flight.
+    #[must_use]
+    pub fn is_busy(&self) -> bool {
+        !Self::lock(&self.open).is_empty()
+    }
+
+    /// What a listing says about it now, which is the state a surface reads a
+    /// session's row from.
+    fn status(&self) -> SessionStatus {
+        if self.is_busy() {
+            return SessionStatus::Active;
+        }
+        match Self::lock(&self.last).as_ref().map(|last| &last.reason) {
+            Some(TurnReason::Interrupted) => SessionStatus::Interrupted,
+            Some(TurnReason::Error) => SessionStatus::Error,
+            _ => SessionStatus::Idle,
+        }
+    }
+
+    /// Write a committed event to the log and to whoever is subscribed.
+    ///
+    /// A test uses this to stand in for the session producing something between
+    /// two turns.
+    pub fn commit(&self, payload: EventPayload) {
+        // The number, the log entry, and the broadcast are one step: two threads
+        // that took numbers in order but published out of order would have a
+        // subscriber treat the later number as its watermark and drop the earlier
+        // event for good, since no lag is involved.
+        let mut events = Self::lock(&self.events);
+        self.open_log(&mut events);
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+        let event = Event::committed(seq, "2026-01-01T00:00:00.000Z", payload);
+        events.push(event.clone());
+        // Nobody listening is the normal case between turns. It does not block, so
+        // the log lock is held across it to keep the order.
+        let _ = self.live.send(StreamItem::Event(Box::new(event)));
+    }
+
+    /// Write the `session.created` a real log opens with, if it has not been
+    /// written yet.
+    ///
+    /// A fold reads the session — and the model a later switch changes — out of
+    /// that event, so a log without one has no session at all: a snapshot would
+    /// report none, and a `model.changed` would be dropped. It is written when
+    /// the first event is, so the directory and model a builder set are the ones
+    /// it records.
+    fn open_log(&self, events: &mut Vec<Event>) {
+        if !events.is_empty() {
+            return;
+        }
+        let info = self.model_info();
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed);
+        events.push(Event::committed(
+            seq,
+            "2026-01-01T00:00:00.000Z",
+            EventPayload::SessionCreated {
+                schema_version: servo_core::SCHEMA_VERSION,
+                session_id: self.id.clone(),
+                parent_id: None,
+                depth: self.depth,
+                cwd: self.cwd.display().to_string(),
+                model: info.model,
+                provider: info.provider,
+                api: info.api,
+                executor: "local".to_owned(),
+                servo_version: "fake".to_owned(),
+                plugins: Vec::<PluginRef>::new(),
+                system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
+                system_prompt_blob: BlobRef::new(""),
+            },
+        ));
+    }
+
+    fn model_info(&self) -> ModelInfo {
+        Self::lock(&self.model).clone()
+    }
+
+    /// Record the model it holds now as a switch, if its log has opened.
+    fn commit_switch(&self) {
+        let info = self.model_info();
+        self.commit(EventPayload::ModelChanged {
+            provider: info.provider,
+            model: info.model,
+            api: info.api,
+        });
+    }
+
+    fn lock_closed(&self) -> MutexGuard<'_, Option<EndReason>> {
+        Self::lock(&self.closed)
+    }
+
+    fn next_turn(&self) -> TurnId {
+        TurnId::from(format!(
+            "turn-{}",
+            self.turns.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    /// Broadcast an event that is not in the log.
+    pub fn transient(&self, payload: EventPayload) {
+        // Counted after the send, so a subscriber that read the counter when it
+        // subscribed never counts one it can still receive.
+        if self
+            .live
+            .send(StreamItem::Event(Box::new(Event::transient(payload))))
+            .is_ok()
+        {
+            self.transients.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Finish the turn in flight with the reply its script planned.
+    ///
+    /// A test calls this instead of waiting: it is the moment the surface would see
+    /// the turn end. A send queued behind it keeps the session busy, and the next
+    /// call answers that one.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no turn is in flight: a script that does not plan a turn is a
+    /// test that would otherwise wait for an answer it never asked for.
+    pub fn finish_turn(&self) -> TurnOutcome {
+        self.end(false, None)
+            .expect("the session finished a turn it was never sent")
+    }
+
+    /// End a turn: the head one, or `only` when a caller knows which it is ending
+    /// because more than one is in flight. `None` when there is none to end.
+    ///
+    /// The check and the removal are one step under the queue lock, so a caller
+    /// that asked whether a turn was in flight cannot lose it to another that
+    /// ended it first.
+    fn end(&self, cancel: bool, only: Option<&TurnId>) -> Option<TurnOutcome> {
+        // The queue lock is held until the turn's events and outcome are recorded:
+        // a `wait_idle` that saw the queue empty in between would return the
+        // previous turn's outcome while this one was still ending.
+        let mut open = Self::lock(&self.open);
+        let found = match only {
+            Some(id) => open.iter().position(|turn| &turn.id == id),
+            None => (!open.is_empty()).then_some(0),
+        };
+        let index = found?;
+        let turn = open.remove(index).expect("the index was read a line above");
+        let (reason, text) = if cancel {
+            // The surface cancelled the turn, so the reply it would have finished
+            // with never arrives.
+            (TurnReason::Interrupted, String::new())
+        } else {
+            if !turn.reply.is_empty() {
+                self.commit(EventPayload::ModelResponse {
+                    req_id: ReqId::from(format!("req-{}", turn.id.as_str())),
+                    msg_id: MsgId::from(format!("msg-{}", turn.id.as_str())),
+                    text: turn.reply.clone(),
+                    tool_calls: Vec::new(),
+                    finish_reason: FinishReason::new(FinishReason::STOP),
+                    usage: Usage::default(),
+                    latency_ms: 0,
+                    raw_blob: BlobRef::new(""),
+                    interrupted: false,
+                });
+            }
+            (turn.reason, turn.reply)
+        };
+        self.commit(EventPayload::TurnFinished {
+            turn_id: turn.id.clone(),
+            reason,
+            stopped_by: None,
+        });
+        let outcome = TurnOutcome {
+            turn_id: turn.id,
+            reason,
+            text,
+        };
+        *Self::lock(&self.last) = Some(outcome.clone());
+        drop(open);
+        // A waiter may be waiting for this turn while a later one keeps the
+        // session busy, so the wake does not wait for the queue to drain.
+        self.idle.notify_waiters();
+        Some(outcome)
+    }
+
+    /// End every turn still in flight, for a session that is being closed.
+    ///
+    /// A turn left in the queue would keep a frontend waiting on a session that
+    /// takes no more of them, so each ends as interrupted: the reply it would
+    /// have answered with never arrives.
+    fn settle(&self) {
+        while self.end(true, None).is_some() {}
+    }
+
+    fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+        value.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Default for FakeSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[async_trait]
+impl SessionHandle for FakeSession {
+    fn id(&self) -> SessionId {
+        self.id.clone()
+    }
+
+    fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+        Err(Error::Invalid(
+            "a fake session starts no children".to_owned(),
+        ))
+    }
+
+    async fn ask(&self, task: &str) -> Result<String> {
+        // A fake turn is answered at once: this is the whole round trip, for a
+        // test that does not care when the turn ends. A test that does uses
+        // `send` and `finish_turn` instead.
+        let turn = self.send(task).await?;
+        let ended = self
+            .end(false, Some(&turn))
+            .expect("the turn this ask just sent is in flight");
+        Ok(ended.text)
+    }
+
+    async fn send(&self, input: &str) -> Result<TurnId> {
+        // A handle outlives the close a manager did with it, so a closed session
+        // is refused here rather than accepting a turn nothing would ever end.
+        if let Some(reason) = self.closed() {
+            return Err(Error::Invalid(format!(
+                "session {} is closed: {reason:?}",
+                self.id
+            )));
+        }
+        // The script is the answer to this send, so a turn it does not plan fails
+        // here, in the surface that sent it, rather than hanging a test waiting for
+        // a reply that was never planned.
+        let turn = {
+            let mut script = Self::lock(&self.script);
+            match script.front() {
+                Some(next) if next.input == input => {
+                    script.pop_front().expect("the front was read a line above")
+                }
+                Some(next) => {
+                    return Err(Error::Invalid(format!(
+                        "session {} was sent {input:?} but its script answers {:?}",
+                        self.id, next.input
+                    )));
+                }
+                None => {
+                    return Err(Error::Invalid(format!(
+                        "session {} was sent {input:?} with nothing left in its script",
+                        self.id
+                    )));
+                }
+            }
+        };
+        let turn_id = self.next_turn();
+        Self::lock(&self.sent).push(input.to_owned());
+        // The queue and the log are one step: a `finish_turn` that ran between
+        // the two would publish the reply before the prompt it answers, and a
+        // `wait_idle` that saw the queue emptied early would take it for done.
+        let mut open = Self::lock(&self.open);
+        open.push_back(InFlight {
+            id: turn_id.clone(),
+            reply: turn.reply,
+            reason: turn.reason,
+        });
+        // The input is in the log before the turn that answers it, as a real
+        // session records it, so a subscriber sees the prompt and a folded
+        // transcript holds both sides of the conversation.
+        self.commit(EventPayload::UserMessage {
+            msg_id: MsgId::from(format!("msg-user-{}", turn_id.as_str())),
+            content: vec![ContentPart::Text {
+                text: input.to_owned(),
+            }],
+        });
+        self.commit(EventPayload::TurnStarted {
+            turn_id: turn_id.clone(),
+        });
+        drop(open);
+        Ok(turn_id)
+    }
+
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
+        // How many transient events were broadcast when this reader joined: it
+        // loses exactly the ones sent since that it never read, which is what a
+        // lag notice has to count, because nothing can replay them.
+        let baseline = self.transients.load(Ordering::Relaxed);
+        let transients = Arc::clone(&self.transients);
+        // The live receiver is taken before the log is read: an event committed
+        // between the two is in the live stream, and the watermark below drops it
+        // from there if the replay already carried it.
+        let live = self.live.subscribe();
+        // A live-only stream starts at the log's boundary, not at zero: a reader
+        // that lags and recovers replays from the log, and starting at zero would
+        // hand it the history it was never meant to receive again.
+        let after = since.unwrap_or_else(|| {
+            Self::lock(&self.events)
+                .iter()
+                .rev()
+                .find_map(|event| event.seq)
+                .unwrap_or(0)
+        });
+        // No `since` is a frontend that wants the stream from now on; what came
+        // before it is `snapshot`'s to tell it.
+        let replay: Vec<StreamItem> = if since.is_some() {
+            Self::lock(&self.events)
+                .iter()
+                .filter(|event| event.seq.is_some_and(|seq| seq > after))
+                .cloned()
+                .map(|event| StreamItem::Event(Box::new(event)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let delivered = last_sequence(&replay).unwrap_or(after);
+        let events = Arc::clone(&self.events);
+        let rest: BoxStream<'static, StreamItem> = stream::unfold(
+            (live, delivered, VecDeque::new(), 0_u64),
+            move |(mut live, delivered, mut backlog, read): (
+                broadcast::Receiver<StreamItem>,
+                u64,
+                VecDeque<StreamItem>,
+                u64,
+            )| {
+                let events = Arc::clone(&events);
+                let transients = Arc::clone(&transients);
+                async move {
+                    let mut delivered = delivered;
+                    let mut read = read;
+                    loop {
+                        if let Some(item) = backlog.pop_front() {
+                            advance(&mut delivered, &item);
+                            if sequence(&item).is_none() {
+                                read += 1;
+                            }
+                            return Some((item, (live, delivered, backlog, read)));
+                        }
+                        match live.recv().await {
+                            Ok(item) => {
+                                // A replay and the live stream overlap, and both are
+                                // a way to the same events: the sequence number is
+                                // what says "this one was already delivered".
+                                if sequence(&item).is_some_and(|seq| seq <= delivered) {
+                                    continue;
+                                }
+                                advance(&mut delivered, &item);
+                                if sequence(&item).is_none() {
+                                    read += 1;
+                                }
+                                return Some((item, (live, delivered, backlog, read)));
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                // A reader that fell behind loses only what the log
+                                // does not hold. The committed events it missed are
+                                // taken back out of the log, in order.
+                                backlog.extend(
+                                    Self::lock(&events)
+                                        .iter()
+                                        .filter(|event| {
+                                            event.seq.is_some_and(|seq| seq > delivered)
+                                        })
+                                        .cloned()
+                                        .map(|event| StreamItem::Event(Box::new(event))),
+                                );
+                                // The channel's own count mixes committed events,
+                                // which are replayed, with the output that is gone
+                                // for good. A notice that named both would tell a
+                                // reader it lost a record it still has, so what was
+                                // lost is read off the counter the session keeps and
+                                // nothing is said when every piece came back.
+                                let sent = transients.load(Ordering::Relaxed);
+                                let lost = sent.saturating_sub(baseline + read);
+                                if lost > 0 {
+                                    backlog.push_back(StreamItem::Lagged { dropped: lost });
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => return None,
+                        }
+                    }
+                }
+            },
+        )
+        .boxed();
+        Ok(stream::iter(replay).chain(rest).boxed())
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        let mut events = Self::lock(&self.events);
+        // A session nothing has happened to yet still has a log with the event
+        // that says what it is.
+        self.open_log(&mut events);
+        Ok(servo_core::fold(events.clone()))
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        self.interrupts.fetch_add(1, Ordering::Relaxed);
+        // No "is it busy" first: a turn that ended in between would leave the
+        // check and the end disagreeing. Ending none is the same as none to end.
+        self.end(true, None);
+        Ok(())
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        loop {
+            let mut idle = std::pin::pin!(self.idle.notified());
+            // Registered before the state is read, so a turn that ends in between
+            // still wakes this wait instead of being missed.
+            idle.as_mut().enable();
+            if !self.is_busy()
+                && let Some(outcome) = Self::lock(&self.last).clone()
+            {
+                return Ok(outcome);
+            }
+            idle.await;
+        }
+    }
+
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
+        if let Some(reason) = self.closed() {
+            return Err(Error::Invalid(format!(
+                "session {} is closed: {reason:?}",
+                self.id
+            )));
+        }
+        let Some((provider, model)) = spec.split_once('/') else {
+            return Err(Error::Invalid(format!("{spec} is not provider/model")));
+        };
+        {
+            let mut current = Self::lock(&self.model);
+            current.provider = provider.to_owned();
+            current.model = model.to_owned();
+        }
+        // A frontend reads a switch from the stream, so a successful one is a
+        // committed event here too.
+        self.commit_switch();
+        Ok(self.model_info())
+    }
+}
+
+/// A manager that opens [`FakeSession`]s and remembers what it opened.
+#[derive(Debug, Default)]
+pub struct FakeManager {
+    sessions: Mutex<Vec<Arc<FakeSession>>>,
+    /// Scripts waiting for the sessions this manager will open, in order.
+    scripts: Mutex<VecDeque<Vec<FakeTurn>>>,
+    models: Vec<String>,
+    warnings: Vec<String>,
+}
+
+impl FakeManager {
+    /// A manager that offers no models.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same manager, offering `models` as `provider/model`.
+    #[must_use]
+    pub fn offering(mut self, models: impl IntoIterator<Item = &'static str>) -> Self {
+        self.models = models.into_iter().map(str::to_owned).collect();
+        self
+    }
+
+    /// The same manager, giving the sessions it opens these scripts in order, so
+    /// a test that drives the manager rather than a session can still script it.
+    #[must_use]
+    pub fn scripting<S>(mut self, scripts: impl IntoIterator<Item = S>) -> Self
+    where
+        S: IntoIterator<Item = FakeTurn>,
+    {
+        let mut queued = Mutex::new(VecDeque::new());
+        for script in scripts {
+            queued
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push_back(script.into_iter().collect());
+        }
+        self.scripts = queued;
+        self
+    }
+
+    /// The same manager, reporting `warnings` with every session it opens.
+    #[must_use]
+    pub fn warning(mut self, warning: impl Into<String>) -> Self {
+        self.warnings.push(warning.into());
+        self
+    }
+
+    /// Every session it opened, in order.
+    #[must_use]
+    pub fn opened(&self) -> Vec<Arc<FakeSession>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn remember(&self, session: Arc<FakeSession>) -> Arc<FakeSession> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Arc::clone(&session));
+        session
+    }
+}
+
+#[async_trait]
+impl SessionManager for FakeManager {
+    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        let script = self
+            .scripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front()
+            .unwrap_or_default();
+        let mut session = FakeSession::with_script(script);
+        if let Some(cwd) = opts.cwd {
+            session = session.in_dir(cwd);
+        }
+        if let Some(model) = opts.model {
+            session = session.on_model(model);
+        }
+        Ok(Opened {
+            session: self.remember(Arc::new(session)),
+            warnings: self.warnings.clone(),
+        })
+    }
+
+    async fn resume(&self, target: ResumeTarget, cwd: &std::path::Path) -> Result<Opened> {
+        let opened = self.opened();
+        let session = match target {
+            // `Latest` means the newest session *in the directory asked about*.
+            // A closed session is one a manager ended, so it is not a session
+            // to hand back: resuming it would return a handle that refuses
+            // every turn it is sent.
+            ResumeTarget::Latest => opened
+                .iter()
+                .rev()
+                .find(|session| session.cwd() == cwd && session.closed().is_none())
+                .cloned(),
+            ResumeTarget::Id(prefix) => {
+                let mut matching = opened.iter().filter(|session| {
+                    session.closed().is_none() && session.id().as_str().starts_with(&prefix)
+                });
+                let first = matching.next().cloned();
+                if matching.next().is_some() {
+                    // Two sessions answer to the prefix, so it names neither.
+                    return Err(Error::Invalid(format!(
+                        "{prefix} names more than one session"
+                    )));
+                }
+                first
+            }
+        };
+        session.map_or_else(
+            || Err(Error::Invalid("no session to resume".to_owned())),
+            |session| {
+                Ok(Opened {
+                    session,
+                    warnings: self.warnings.clone(),
+                })
+            },
+        )
+    }
+
+    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>> {
+        let limit = filter.limit.unwrap_or(usize::MAX);
+        Ok(self
+            .opened()
+            .iter()
+            .rev()
+            // The directory is filtered before the limit, so a limit of one asks
+            // for the newest session *in that directory*, not for one only if it
+            // happens to be the newest overall.
+            .filter(|session| {
+                filter
+                    .cwd
+                    .as_ref()
+                    .is_none_or(|cwd| session.cwd() == *cwd)
+            })
+            .take(limit)
+            .map(|session| {
+                let info = session.model_info();
+                SessionMeta {
+                    id: session.id(),
+                cwd: session.cwd().display().to_string(),
+                title: None,
+                created_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
+                    // The model it asks now, not the one it opened on: a switch
+                    // a surface made is what the next turn would use.
+                    model: info.model,
+                    provider: info.provider,
+                    api: info.api,
+                    parent_id: None,
+                    depth: session.depth(),
+                    status: session.status(),
+                    servo_version: "fake".to_owned(),
+                }
+            })
+            .collect())
+    }
+
+    fn models(&self) -> Vec<String> {
+        self.models.clone()
+    }
+
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        let id = session.id();
+        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(found) = sessions.iter().find(|open| open.id() == id) else {
+            return Err(Error::Invalid(format!("session {id} is not open")));
+        };
+        // The closure is recorded before the turns are settled, so a send racing
+        // the close is refused rather than enqueued behind work that is ending.
+        *found.lock_closed() = Some(reason);
+        // The handle outlives the close, so a turn still in flight would leave
+        // whoever sent it waiting on a session that takes no more of them.
+        found.settle();
+        Ok(())
+    }
+}
+
+/// The sequence number an item carries, if it is a committed event.
+fn sequence(item: &StreamItem) -> Option<u64> {
+    match item {
+        StreamItem::Event(event) => event.seq,
+        StreamItem::Lagged { .. } => None,
+    }
+}
+
+/// The last sequence number in a replay, which is where the live stream starts.
+fn last_sequence(items: &[StreamItem]) -> Option<u64> {
+    items.iter().rev().find_map(sequence)
+}
+
+fn advance(delivered: &mut u64, item: &StreamItem) {
+    if let Some(seq) = sequence(item) {
+        *delivered = (*delivered).max(seq);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_scripted_turn_answers_with_its_id() {
+        let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+        let sent = session.send("hi").await.unwrap();
+        let outcome = session.finish_turn();
+        assert_eq!(outcome.turn_id, sent);
+        assert_eq!(outcome.text, "hello");
+        assert_eq!(session.sent(), ["hi"]);
+        assert!(!session.is_busy());
+    }
+
+    #[tokio::test]
+    async fn a_turn_starts_when_it_is_sent_and_ends_when_it_is_finished() {
+        let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+        session.send("hi").await.unwrap();
+        session.finish_turn();
+        let events: Vec<Event> = FakeSession::lock(&session.events).clone();
+        assert_eq!(events.len(), 5);
+        assert!(
+            matches!(&events[0].payload, EventPayload::SessionCreated { .. }),
+            "the log opens with the session it describes"
+        );
+        let EventPayload::UserMessage { content, .. } = &events[1].payload else {
+            panic!("the input is committed before the turn that answers it");
+        };
+        assert!(matches!(&content[0], ContentPart::Text { text } if text == "hi"));
+        assert!(matches!(
+            &events[2].payload,
+            EventPayload::TurnStarted { .. }
+        ));
+        let EventPayload::ModelResponse { text, .. } = &events[3].payload else {
+            panic!("the reply is committed between the two turn events");
+        };
+        assert_eq!(text, "hello");
+        assert!(matches!(
+            &events[4].payload,
+            EventPayload::TurnFinished { .. }
+        ));
+        let folded = servo_core::fold(events);
+        assert_eq!(folded.messages.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_subscriber_sees_what_was_committed_before_it_subscribed() {
+        let session = FakeSession::new();
+        session.commit(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-9"),
+        });
+        let mut stream = session.subscribe(Some(0)).await.unwrap();
+        let StreamItem::Event(event) = stream.next().await.expect("replayed") else {
+            panic!("a replay is an event");
+        };
+        assert_eq!(event.seq, Some(1));
+    }
+
+    #[tokio::test]
+    async fn subscribing_without_a_sequence_starts_at_the_live_stream() {
+        let session = FakeSession::new();
+        session.commit(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-9"),
+        });
+        let mut stream = session.subscribe(None).await.unwrap();
+        session.commit(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-10"),
+        });
+        let StreamItem::Event(event) = stream.next().await.expect("one after subscribing") else {
+            panic!("a live event is an event");
+        };
+        assert!(
+            matches!(
+                &event.payload,
+                EventPayload::TurnStarted { turn_id } if turn_id.as_str() == "turn-10"
+            ),
+            "the earlier event is not replayed"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_event_committed_as_the_stream_is_opened_is_not_lost() {
+        let session = Arc::new(FakeSession::new());
+        let opening = {
+            let session = Arc::clone(&session);
+            tokio::spawn(async move { session.subscribe(Some(0)).await })
+        };
+        session.commit(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-9"),
+        });
+        let mut stream = opening.await.unwrap().unwrap();
+        session.commit(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-10"),
+        });
+        let mut seqs = Vec::new();
+        while seqs.len() < 2 {
+            match stream.next().await.expect("still subscribed") {
+                StreamItem::Event(event) => seqs.extend(event.seq),
+                StreamItem::Lagged { .. } => {}
+            }
+        }
+        assert_eq!(seqs, [1, 2]);
+    }
+
+    #[tokio::test]
+    async fn a_subscriber_that_falls_behind_loses_no_committed_event() {
+        let session = FakeSession::new();
+        let mut stream = session.subscribe(Some(0)).await.unwrap();
+        for turn in 0..100 {
+            session.commit(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("turn-{turn}")),
+            });
+        }
+        let mut seqs = Vec::new();
+        while seqs.len() < 100 {
+            match stream.next().await.expect("still subscribed") {
+                StreamItem::Event(event) => seqs.extend(event.seq),
+                StreamItem::Lagged { dropped } => assert!(dropped > 0, "a lag reports a gap"),
+            }
+        }
+        assert_eq!(seqs, (1..=100).collect::<Vec<u64>>(), "every seq, in order");
+    }
+
+    #[tokio::test]
+    async fn a_subscriber_can_resume_after_the_last_sequence_number_it_saw() {
+        let session = FakeSession::new();
+        for turn in ["turn-1", "turn-2"] {
+            session.commit(EventPayload::TurnStarted {
+                turn_id: TurnId::from(turn),
+            });
+        }
+        let mut stream = session.subscribe(Some(1)).await.unwrap();
+        let StreamItem::Event(event) = stream.next().await.expect("one after 1") else {
+            panic!("a replay is an event");
+        };
+        assert_eq!(event.seq, Some(2));
+    }
+
+    #[tokio::test]
+    async fn a_turn_the_script_does_not_answer_fails_the_send() {
+        let empty = FakeSession::new();
+        let error = empty.ask("hi").await.unwrap_err();
+        assert!(
+            error.to_string().contains("nothing left in its script"),
+            "{error}"
+        );
+
+        let planned = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+        let error = planned.ask("bye").await.unwrap_err();
+        assert!(error.to_string().contains("its script answers"), "{error}");
+        assert!(planned.sent().is_empty(), "a refused send is not a turn");
+        assert!(!planned.is_busy());
+    }
+
+    #[tokio::test]
+    async fn two_sends_are_answered_in_the_order_they_were_made() {
+        let session = FakeSession::with_script([
+            FakeTurn::new("one", "first"),
+            FakeTurn::new("two", "second"),
+        ]);
+        let first = session.send("one").await.unwrap();
+        let second = session.send("two").await.unwrap();
+        let ended = session.finish_turn();
+        assert_eq!(ended.turn_id, first);
+        assert_eq!(ended.text, "first");
+        assert!(session.is_busy(), "the second turn is still in flight");
+        let ended = session.finish_turn();
+        assert_eq!(ended.turn_id, second);
+        assert_eq!(ended.text, "second");
+        assert!(!session.is_busy());
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_folds_the_events_the_session_committed() {
+        let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+        session.send("hi").await.unwrap();
+        session.finish_turn();
+        let snapshot = session.snapshot().await.unwrap();
+        assert_eq!(snapshot.turns.len(), 1);
+        assert_eq!(snapshot.turns[0].turn_id.as_str(), "turn-0");
+    }
+
+    #[tokio::test]
+    async fn interrupting_a_busy_session_ends_its_turn() {
+        let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+        session.send("hi").await.unwrap();
+        session.interrupt().await.unwrap();
+        assert_eq!(session.interrupts(), 1);
+        assert!(!session.is_busy());
+        assert_eq!(
+            session.wait_idle().await.unwrap().reason,
+            TurnReason::Interrupted
+        );
+    }
+
+    #[tokio::test]
+    async fn a_manager_remembers_what_it_opened() {
+        let manager = FakeManager::new().warning("no history file");
+        let opened = manager
+            .create(CreateOpts::none().with_model("fake/fast"))
+            .await
+            .unwrap();
+        assert_eq!(opened.warnings, ["no history file"]);
+        let resumed = manager
+            .resume(ResumeTarget::Latest, std::path::Path::new("/fake"))
+            .await
+            .unwrap();
+        assert_eq!(resumed.session.id(), opened.session.id());
+        assert_eq!(manager.list(ListFilter::all()).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_ask_answers_its_own_turn_and_leaves_the_one_before_it_open() {
+        let session = FakeSession::with_script([
+            FakeTurn::new("one", "first"),
+            FakeTurn::new("two", "second"),
+        ]);
+        session.send("one").await.unwrap();
+        // The answer belongs to the turn this send started, not to the head of a
+        // queue that another frontend's turn is still sitting at.
+        assert_eq!(session.ask("two").await.unwrap(), "second");
+        assert!(session.is_busy(), "the first turn is still in flight");
+        assert_eq!(session.finish_turn().text, "first");
+        assert!(!session.is_busy());
+    }
+
+    #[tokio::test]
+    async fn a_waiter_woken_by_one_turn_reads_the_outcome_that_turn_recorded() {
+        let session = Arc::new(FakeSession::with_script([
+            FakeTurn::new("one", "first"),
+            FakeTurn::new("two", "second"),
+        ]));
+        session.send("one").await.unwrap();
+        session.send("two").await.unwrap();
+        let waiting = {
+            let session = Arc::clone(&session);
+            tokio::spawn(async move { session.wait_idle().await })
+        };
+        // The first turn ending must not hand the waiter the outcome left over
+        // from before it, and must wake it even though a turn follows.
+        while !waiting.is_finished() {
+            session.finish_turn();
+            tokio::task::yield_now().await;
+            if !session.is_busy() {
+                break;
+            }
+        }
+        assert_eq!(waiting.await.unwrap().unwrap().text, "second");
+    }
+
+    #[tokio::test]
+    async fn a_switch_is_committed_for_a_frontend_that_reads_the_stream() {
+        let session = FakeSession::new();
+        let info = session.set_model("fake/fast").await.unwrap();
+        assert_eq!(info.model, "fast");
+        let events: Vec<Event> = FakeSession::lock(&session.events).clone();
+        let Some(EventPayload::ModelChanged {
+            provider, model, ..
+        }) = events.iter().find_map(|event| match &event.payload {
+            EventPayload::ModelChanged { .. } => Some(&event.payload),
+            _ => None,
+        })
+        else {
+            panic!("a switch is an event");
+        };
+        assert_eq!((provider.as_str(), model.as_str()), ("fake", "fast"));
+    }
+
+    #[tokio::test]
+    async fn a_live_only_subscriber_that_lags_is_not_given_the_history() {
+        let session = FakeSession::new();
+        for turn in 0..3 {
+            session.commit(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("turn-{turn}")),
+            });
+        }
+        let mut stream = session.subscribe(None).await.unwrap();
+        for turn in 3..100 {
+            session.commit(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("turn-{turn}")),
+            });
+        }
+        while let Some(item) = stream.next().await {
+            if let StreamItem::Event(event) = &item {
+                assert!(event.seq.is_some_and(|seq| seq > 3), "{event:?}");
+                if event.seq == Some(99) {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_nothing_has_happened_to_still_has_a_log() {
+        let session = FakeSession::new()
+            .at_depth(1)
+            .in_dir("/work")
+            .on_model("fake/fast");
+        let snapshot = session.snapshot().await.unwrap();
+        let opened = snapshot.session.expect("the log says what the session is");
+        assert_eq!(opened.session_id, session.id());
+        assert_eq!(opened.cwd, "/work");
+        assert_eq!(opened.model, "fast");
+    }
+
+    #[tokio::test]
+    async fn a_switch_reaches_a_snapshot_through_the_opened_session() {
+        let session = FakeSession::new();
+        session.set_model("fake/fast").await.unwrap();
+        let snapshot = session.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.session.expect("a session is open").model,
+            "fast",
+            "a switch a frontend made is the model the snapshot reads"
+        );
+        assert_eq!(snapshot.messages.len(), 0);
+    }
+
+    #[test]
+    fn a_finish_cannot_publish_a_reply_before_the_prompt_it_answers() {
+        use std::sync::Barrier;
+        use std::sync::atomic::AtomicBool;
+
+        let session = Arc::new(FakeSession::with_script(
+            (0..200).map(|n| FakeTurn::new(format!("in-{n}"), format!("out-{n}"))),
+        ));
+        let barrier = Arc::new(Barrier::new(2));
+        let sent_all = Arc::new(AtomicBool::new(false));
+        let sender = {
+            let session = Arc::clone(&session);
+            let barrier = Arc::clone(&barrier);
+            let sent_all = Arc::clone(&sent_all);
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .expect("a runtime");
+                barrier.wait();
+                for n in 0..200 {
+                    runtime
+                        .block_on(session.send(&format!("in-{n}")))
+                        .expect("the script answers");
+                }
+                sent_all.store(true, Ordering::Release);
+            })
+        };
+        let finisher = {
+            let session = Arc::clone(&session);
+            let barrier = Arc::clone(&barrier);
+            let sent_all = Arc::clone(&sent_all);
+            std::thread::spawn(move || {
+                barrier.wait();
+                // It stops when the sender is done *and* nothing is left, since
+                // an empty queue in between is a turn not sent yet.
+                while session.end(false, None).is_some() || !sent_all.load(Ordering::Acquire) {
+                    std::hint::spin_loop();
+                }
+            })
+        };
+        sender.join().expect("the sender ran");
+        finisher.join().expect("the finisher ran");
+
+        let events = FakeSession::lock(&session.events).clone();
+        let text = |event: &Event| match &event.payload {
+            EventPayload::UserMessage { content, .. } => match &content[0] {
+                ContentPart::Text { text } => Some(text.clone()),
+                ContentPart::Image { .. } => None,
+            },
+            EventPayload::ModelResponse { text, .. } => Some(text.clone()),
+            _ => None,
+        };
+        for n in 0..200 {
+            let prompt = events
+                .iter()
+                .position(|event| text(event).as_deref() == Some(&format!("in-{n}")))
+                .unwrap_or_else(|| panic!("in-{n} is in the log"));
+            let reply = events
+                .iter()
+                .position(|event| text(event).as_deref() == Some(&format!("out-{n}")))
+                .unwrap_or_else(|| panic!("out-{n} is in the log"));
+            assert!(prompt < reply, "out-{n} follows in-{n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupting_an_idle_session_is_not_an_error() {
+        let session = FakeSession::new();
+        session.interrupt().await.unwrap();
+        assert_eq!(session.interrupts(), 1);
+        assert!(!session.is_busy());
+    }
+
+    #[test]
+    #[should_panic(expected = "finished a turn it was never sent")]
+    fn finishing_a_turn_nobody_sent_panics() {
+        FakeSession::new().finish_turn();
+    }
+
+    #[tokio::test]
+    async fn a_lag_over_committed_events_alone_is_not_reported_as_a_loss() {
+        let session = FakeSession::new();
+        let mut stream = session.subscribe(None).await.unwrap();
+        for turn in 0..100 {
+            session.commit(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("turn-{turn}")),
+            });
+        }
+        while let Some(item) = stream.next().await {
+            match item {
+                StreamItem::Lagged { dropped } => {
+                    panic!("the log gives every lost event back, so {dropped} were not lost");
+                }
+                StreamItem::Event(event) => {
+                    if matches!(
+                        &event.payload,
+                        EventPayload::TurnStarted { turn_id } if turn_id.as_str() == "turn-99"
+                    ) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lag_says_how_much_live_output_is_gone() {
+        let session = FakeSession::new();
+        let mut stream = session.subscribe(None).await.unwrap();
+        for turn in 0..60 {
+            session.transient(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("live-{turn}")),
+            });
+        }
+        for turn in 0..60 {
+            session.commit(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("turn-{turn}")),
+            });
+        }
+        let mut dropped = None;
+        while let Some(item) = stream.next().await {
+            match item {
+                StreamItem::Lagged { dropped: lost } => {
+                    dropped = Some(lost);
+                    break;
+                }
+                StreamItem::Event(_) => {}
+            }
+        }
+        assert_eq!(
+            dropped,
+            Some(60),
+            "only the output nothing can replay is counted"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_listing_reports_the_model_and_the_state_the_session_is_in() {
+        let manager = FakeManager::new().scripting([[FakeTurn::new("hi", "hello")]]);
+        manager
+            .create(CreateOpts::none().with_cwd("/one"))
+            .await
+            .unwrap();
+        let session = manager.opened().remove(0);
+        session.set_model("fake/fast").await.unwrap();
+        session.send("hi").await.unwrap();
+        let listed = manager.list(ListFilter::default()).await.unwrap();
+        assert_eq!(listed[0].model, "fast");
+        assert_eq!(listed[0].status, SessionStatus::Active);
+        session.finish_turn();
+        let listed = manager.list(ListFilter::default()).await.unwrap();
+        assert_eq!(listed[0].status, SessionStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn a_closed_session_takes_no_more_turns_and_is_not_resumed() {
+        let manager = FakeManager::new().scripting([[FakeTurn::new("hi", "hello")]]);
+        let opened = manager
+            .create(CreateOpts::none().with_cwd("/one"))
+            .await
+            .unwrap();
+        let session = manager.opened().remove(0);
+        session.send("hi").await.unwrap();
+        manager
+            .close(Arc::clone(&opened.session), EndReason::Completed)
+            .await
+            .unwrap();
+        let settled = session
+            .wait_idle()
+            .await
+            .expect("closing settles the turn the session had in flight");
+        assert_eq!(settled.reason, TurnReason::Interrupted);
+        assert!(session.send("again").await.is_err());
+        assert!(session.set_model("fake/fast").await.is_err());
+        assert!(
+            manager
+                .resume(ResumeTarget::Latest, std::path::Path::new("/one"))
+                .await
+                .is_err(),
+            "a closed session is not one to hand back"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_manager_opens_the_sessions_it_was_scripted_with() {
+        let manager = FakeManager::new().scripting([[FakeTurn::new("hi", "hello")]]);
+        let opened = manager.create(CreateOpts::none()).await.unwrap();
+        let answer = opened.session.ask("hi").await.unwrap();
+        assert_eq!(answer, "hello");
+    }
+
+    #[tokio::test]
+    async fn a_manager_lists_and_resumes_the_sessions_of_one_directory() {
+        let manager = FakeManager::new();
+        let first = manager
+            .create(CreateOpts::none().with_cwd("/one"))
+            .await
+            .unwrap();
+        let second = manager
+            .create(CreateOpts::none().with_cwd("/two"))
+            .await
+            .unwrap();
+        let listed = manager
+            .list(ListFilter::in_dir("/one").with_limit(1))
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 1, "the limit is per directory");
+        assert_eq!(listed[0].id, first.session.id());
+        assert_eq!(listed[0].cwd, "/one");
+        let resumed = manager
+            .resume(ResumeTarget::Latest, std::path::Path::new("/one"))
+            .await
+            .unwrap();
+        assert_eq!(resumed.session.id(), first.session.id());
+        let resumed = manager
+            .resume(ResumeTarget::Latest, std::path::Path::new("/two"))
+            .await
+            .unwrap();
+        assert_eq!(resumed.session.id(), second.session.id());
+    }
+
+    #[tokio::test]
+    async fn a_prefix_that_names_two_sessions_resumes_neither() {
+        let manager = FakeManager::new();
+        let first = manager.create(CreateOpts::none()).await.unwrap();
+        manager.create(CreateOpts::none()).await.unwrap();
+        let resumed = manager
+            .resume(
+                ResumeTarget::Id("01J".to_owned()),
+                std::path::Path::new("/fake"),
+            )
+            .await;
+        assert!(resumed.is_err(), "an ambiguous prefix is refused");
+        let resumed = manager
+            .resume(
+                ResumeTarget::Id(first.session.id().as_str().to_owned()),
+                std::path::Path::new("/fake"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resumed.session.id(), first.session.id());
+    }
+
+    #[tokio::test]
+    async fn a_session_that_was_already_opened_takes_a_script_later() {
+        let session = FakeSession::new();
+        session.extend([FakeTurn::new("hi", "hello")]);
+        assert_eq!(session.ask("hi").await.unwrap(), "hello");
+    }
+}

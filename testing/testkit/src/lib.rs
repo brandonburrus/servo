@@ -4,6 +4,10 @@
 //! Unit tests that only need a deterministic provider belong here rather than in
 //! `servo-e2e`, which pays for a real process and a real filesystem.
 
+mod fake;
+
+pub use fake::{FakeManager, FakeSession, FakeTurn};
+
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};

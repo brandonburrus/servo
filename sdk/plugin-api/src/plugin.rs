@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::command::{Command, CommandSpec};
+use crate::frontend::{Frontend, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
@@ -126,6 +127,12 @@ impl Registry {
         for prompt in &mut self.contributions.prompts {
             prompt.priority = priority;
         }
+        for frontend in &mut self.contributions.frontends {
+            frontend.priority = priority;
+        }
+        for command in &mut self.contributions.slash_commands {
+            command.priority = priority;
+        }
         self
     }
 
@@ -173,6 +180,35 @@ impl Registry {
         });
     }
 
+    /// Install a frontend: a surface a person runs the harness in.
+    ///
+    /// A build may register more than one (the terminal surface, a headless one),
+    /// and which runs is chosen when the process starts. Two plugins claiming one
+    /// id is a startup error, like two commands claiming one name.
+    pub fn frontend(&mut self, frontend: Arc<dyn Frontend>) {
+        self.contributions.frontends.push(RegisteredFrontend {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            frontend,
+        });
+    }
+
+    /// Install a slash command a frontend answers `/<name>` with.
+    ///
+    /// The names are validated when the set is frozen: a slash command's name and
+    /// aliases share one namespace across every plugin, because a person typing
+    /// `/resume` has to get the same command whichever plugin happened to register
+    /// it.
+    pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>) {
+        self.contributions
+            .slash_commands
+            .push(RegisteredSlashCommand {
+                plugin: self.plugin.clone(),
+                priority: self.priority,
+                command,
+            });
+    }
+
     /// What was registered, for the host to freeze.
     #[must_use]
     pub fn into_contributions(self) -> Contributions {
@@ -190,6 +226,8 @@ pub struct Contributions {
     commands: Vec<RegisteredCommand>,
     prompts: Vec<RegisteredPrompt>,
     hooks: Vec<RegisteredHook>,
+    frontends: Vec<RegisteredFrontend>,
+    slash_commands: Vec<RegisteredSlashCommand>,
 }
 
 impl Contributions {
@@ -199,10 +237,14 @@ impl Contributions {
             commands,
             prompts,
             hooks,
+            frontends,
+            slash_commands,
         } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
         self.hooks.extend(hooks);
+        self.frontends.extend(frontends);
+        self.slash_commands.extend(slash_commands);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -222,6 +264,19 @@ impl Contributions {
     #[must_use]
     pub fn hooks(&self) -> &[RegisteredHook] {
         &self.hooks
+    }
+
+    /// Every frontend, in the order the plugins registered them.
+    #[must_use]
+    pub fn frontends(&self) -> &[RegisteredFrontend] {
+        &self.frontends
+    }
+
+    /// Every slash command, in the order the plugins registered them. The frontend
+    /// routes by name, so this order is not the dispatch order.
+    #[must_use]
+    pub fn slash_commands(&self) -> &[RegisteredSlashCommand] {
+        &self.slash_commands
     }
 }
 
@@ -270,6 +325,82 @@ impl fmt::Debug for RegisteredCommand {
             .field("plugin", &self.plugin)
             .field("priority", &self.priority)
             .field("name", &self.spec.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A [`Frontend`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredFrontend {
+    plugin: String,
+    priority: i32,
+    frontend: Arc<dyn Frontend>,
+}
+
+impl RegisteredFrontend {
+    /// The id of the plugin that added this surface.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The surface itself.
+    #[must_use]
+    pub fn frontend(&self) -> &dyn Frontend {
+        self.frontend.as_ref()
+    }
+}
+
+impl fmt::Debug for RegisteredFrontend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredFrontend")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.frontend.id())
+            .finish()
+    }
+}
+
+/// A [`SlashCommand`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredSlashCommand {
+    plugin: String,
+    priority: i32,
+    command: Arc<dyn SlashCommand>,
+}
+
+impl RegisteredSlashCommand {
+    /// The id of the plugin that added this command.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The command itself.
+    #[must_use]
+    pub fn command(&self) -> &dyn SlashCommand {
+        self.command.as_ref()
+    }
+}
+
+impl fmt::Debug for RegisteredSlashCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredSlashCommand")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("name", &self.command.name())
             .finish_non_exhaustive()
     }
 }

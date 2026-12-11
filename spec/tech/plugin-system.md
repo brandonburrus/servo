@@ -74,7 +74,9 @@ impl Registry {
 }
 ```
 
-**Built now:** `command`, `hook`, and `prompt`, plus `with_priority`, `plugin_id`, and `into_contributions`. The rest are the contract for the contribution kind they install, and no plugin may call one until its slice lands: `external_command` (hosting a command that is a separate executable), `slash_command` (with the frontend work), `provider`, `executor`, `context_policy` (with context management, M1), and `frontend`.
+**Built now:** `command`, `hook`, `prompt`, `slash_command`, and `frontend`, plus `with_priority`, `plugin_id`, and `into_contributions`. The rest are the contract for the contribution kind they install, and no plugin may call one until its slice lands: `external_command` (hosting a command that is a separate executable), `provider`, `executor`, and `context_policy` (with context management, M1).
+
+**Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. A frontend id is unique the same way, since the id is what the config and `--frontend` choose a surface by. Both use the command-name shape — lower case letters, digits, and hyphens, 2-32 characters, starting with a letter — so a name that could be registered is a name that can be typed. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
 
 Each contribution is tagged with the registering plugin's id and with its `Manifest::priority`; `Registry::with_priority` is what the host sets the latter with, so a plugin never states its own. The prompt budget breakdown uses the id tag, and ordering uses both; `servo plugin ls` reads the same tags, so a contribution is listed under the plugin that registered it. That listing reads the installed list the registry was built from, not the registry, which is why a plugin the settings disabled is named there with nothing under it.
 
@@ -188,10 +190,11 @@ pub trait PromptContribution: Send + Sync {
 }
 
 #[async_trait]
-pub trait SlashCommand: Send + Sync {
+pub trait SlashCommand: Send + Sync + 'static {
     fn name(&self) -> &str;                // without the slash
+    fn aliases(&self) -> &[&str] { &[] }   // other spellings that route here
     fn summary(&self) -> &str;             // shown in /help
-    async fn run(&self, args: &str, fe: &dyn FrontendServices,
+    async fn run(&self, args: &str, services: &dyn FrontendServices,
                  session: Arc<dyn SessionHandle>) -> Result<()>;
 }
 
@@ -202,9 +205,17 @@ pub trait ContextPolicy: Send + Sync {
 }
 
 #[async_trait]
-pub trait Frontend: Send + Sync {
+pub trait Frontend: Send + Sync + 'static {
     fn id(&self) -> &str;
-    async fn run(&self, mgr: Arc<dyn SessionManager>, start: FrontendStart) -> Result<ExitCode>;
+    /// Owns the process for the length of the call: sets the surface up, drives the
+    /// session, and puts everything back before returning, including on a panic.
+    async fn run(&self, mgr: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
+}
+
+pub struct FrontendStart {
+    pub resume: Option<ResumeTarget>,      // None: start a new session
+    pub model: Option<String>,             // resolved the way `run -m` resolves it
+    pub task: Option<String>,              // sent as the session's first turn
 }
 ```
 
@@ -213,18 +224,29 @@ pub trait Frontend: Send + Sync {
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
 - **Separators are attributed to the block they introduce**, so the per-contribution byte counts add up to the prompt's size exactly.
 - **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed for the session's lifetime: the prompt is built once and hashed into `session.created`, so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
-- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, and `open_view(view)` (M2). Each frontend implements those its own way. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/quit`, with `/exit` an alias of `/quit`) are registered by the TUI plugin itself. `/system-prompt` arrives with F5.
+- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, `pick(title, items) -> Option<usize>`, `manager()`, `switch_to(session)`, `slash_commands()`, and `quit()`; `open_view(view)` arrives with M2. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/quit`, with `/exit` an alias of `/quit`) are registered by the TUI plugin itself. `/system-prompt` arrives with F5.
 - **Context policy:** exactly one is active. M0 has only `core.identity`. How a policy is selected is decided with the context management work (M1). Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
 
 ## Session API
 
 ```rust
 #[async_trait]
-pub trait SessionManager: Send + Sync {
-    async fn create(&self, opts: CreateOpts) -> Result<Arc<dyn SessionHandle>>;
-    async fn resume(&self, id: Option<SessionId>, cwd: &Path) -> Result<Arc<dyn SessionHandle>>;
+pub trait SessionManager: Send + Sync + 'static {
+    async fn create(&self, opts: CreateOpts) -> Result<Opened>;
+    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
+    fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
+
+pub struct Opened {
+    pub session: Arc<dyn SessionHandle>,
+    pub warnings: Vec<String>,             // startup warnings, for the surface to show
+}
+
+pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
+pub enum ResumeTarget { Latest, Id(String) }   // Id accepts a unique prefix
+pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
 
 #[async_trait]
 pub trait SessionHandle: Send + Sync {
@@ -234,7 +256,20 @@ pub trait SessionHandle: Send + Sync {
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     /// One more turn on a session that was already started.
     async fn ask(&self, task: &str) -> Result<String>;
+
+    // What a frontend drives a session with.
+    async fn send(&self, input: &str) -> Result<TurnId>;
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+    async fn snapshot(&self) -> Result<SessionSnapshot>;
+    async fn interrupt(&self) -> Result<()>;
+    async fn wait_idle(&self) -> Result<TurnOutcome>;
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
 }
+
+pub enum StreamItem { Event(Event), Lagged { dropped: u64 } }
+pub type EventStream = BoxStream<'static, StreamItem>;
+pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String }
+pub struct ModelInfo { pub provider: String, pub model: String, pub api: String }
 
 pub struct Spawned {
     pub session: Arc<dyn SessionHandle>,   // for follow-up turns
@@ -257,6 +292,10 @@ pub struct ForkSpec {
 }
 ```
 
+- **The manager is one per process.** A frontend opens, resumes, lists, and closes sessions through it, and it is what makes "two sessions at once" two sessions rather than two harnesses. A frontend that wants to replace the session it is showing calls `close` on the old one after the new one is open, so a switch never leaves the owner with nothing.
+- **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed.
+- **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
+- **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is servo's own.
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.
 - **`spawn` runs the task it was given.** A plugin asking a child for work almost always wants the answer to it, so `spawn` does not return until that first turn is over and hands back both the reply and a handle for later turns (`ask`). The turns of one child are serialized by the task that owns it, so two handles asking at once queue rather than interleave.
 - **The handle for the session a command runs inside cannot be asked.** A turn of that session is what is waiting for the command, so `ask` returns `Error::Reentrant` instead of deadlocking. The refusal follows the session rather than the handle: a plugin that kept the handle on a child it started, and whose command then runs inside that child, is asking the session it is already in, so that ask is refused the same way. The dispatcher puts the id of the session it hosts in scope for the command's task, which is what the handle compares against. `spawn` works either way, because a child is a different session.

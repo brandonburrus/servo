@@ -45,6 +45,12 @@ pub enum Error {
     /// waiting for it. The command gets its own answer instead: a child session is
     /// the way to ask for another turn.
     Reentrant(String),
+    /// A session is held by another process, which is the only one that may write it.
+    ///
+    /// The log of a session has one writer: two processes appending to it would
+    /// interleave turns that never answered each other. The message names the
+    /// session and how to get back to the process that holds it.
+    Locked(String),
     /// Anything that does not fit the variants above.
     Other(String),
 }
@@ -86,6 +92,7 @@ impl Error {
             | Self::Process(_)
             | Self::Invalid(_)
             | Self::Reentrant(_)
+            | Self::Locked(_)
             | Self::Other(_) => false,
         }
     }
@@ -104,6 +111,7 @@ impl fmt::Display for Error {
             Self::Process(what) => write!(f, "process: {what}"),
             Self::Invalid(what) => write!(f, "invalid: {what}"),
             Self::Reentrant(what) => write!(f, "reentrant: {what}"),
+            Self::Locked(what) => write!(f, "locked: {what}"),
             Self::Other(what) => write!(f, "{what}"),
         }
     }
@@ -163,6 +171,7 @@ mod tests {
         assert!(!Error::Process("spawn failed".into()).is_retryable());
         assert!(!Error::Other("unknown".into()).is_retryable());
         assert!(!Error::Reentrant("itself".into()).is_retryable());
+        assert!(!Error::Locked("held by 4242".into()).is_retryable());
     }
 
     #[test]

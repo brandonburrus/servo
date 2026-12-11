@@ -16,6 +16,7 @@ serde_json.workspace = true
 servo-core.workspace = true
 servo-plugin-api.workspace = true
 servo-protocol.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tokio-util.workspace = true
 
 [dev-dependencies]

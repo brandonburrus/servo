@@ -151,6 +151,8 @@ impl PluginSet {
         }
 
         check_command_names(&contributions)?;
+        check_frontends(&contributions)?;
+        check_slash_commands(&contributions)?;
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
 
@@ -293,6 +295,79 @@ fn check_command_names(contributions: &Contributions) -> std::result::Result<(),
             ));
         }
         seen.push((spec.name.clone(), registered.plugin()));
+    }
+    Ok(())
+}
+
+/// Two plugins cannot install one frontend id, and a frontend id has to be a shape
+/// a config key can name.
+///
+/// Which frontend runs is chosen by id, from the command line or the config, so two
+/// plugins claiming one id is a startup error rather than a race.
+fn check_frontends(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    for registered in contributions.frontends() {
+        let id = registered.frontend().id();
+        if !CommandSpec::is_valid_name(id) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs a frontend identified as `{id}`, which is not a \
+                     shape the config can name",
+                    registered.plugin()
+                ),
+                "a frontend id is lower case letters, digits, and hyphens, between 2 and 32 \
+                 characters, and starts with a letter",
+            ));
+        }
+        if let Some((_, first)) = seen.iter().find(|(seen, _)| seen == id) {
+            let (first, second) = (*first, registered.plugin());
+            return Err(PluginError::new(
+                format!("the `{first}` and `{second}` plugins both install a `{id}` frontend"),
+                "a frontend id is how the surface is chosen, so it has to be unique; rename one \
+                 of them",
+            ));
+        }
+        seen.push((id.to_owned(), registered.plugin()));
+    }
+    Ok(())
+}
+
+/// A slash command's name and aliases share one namespace, across every plugin.
+///
+/// A person types `/resume`; whichever plugin registered the spelling has to be the
+/// one that runs, so a name, an alias, and another command's name cannot collide.
+fn check_slash_commands(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    // Every spelling ever claimed, with the command it reaches.
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    for registered in contributions.slash_commands() {
+        let command = registered.command();
+        let canonical = command.name();
+        let mut spellings = vec![canonical];
+        spellings.extend(command.aliases().iter().copied());
+        for spelling in spellings {
+            if !CommandSpec::is_valid_name(spelling) {
+                return Err(PluginError::new(
+                    format!(
+                        "the `{}` plugin installs a slash command spelled `/{spelling}`, which \
+                         cannot be typed as one",
+                        registered.plugin()
+                    ),
+                    "a slash command name is lower case letters, digits, and hyphens, between 2 \
+                     and 32 characters, and starts with a letter",
+                ));
+            }
+            if let Some((_, first)) = seen.iter().find(|(seen, _)| seen == spelling) {
+                let (first, second) = (*first, registered.plugin());
+                return Err(PluginError::new(
+                    format!(
+                        "`/{spelling}` reaches a command from `{first}` and one from `{second}`"
+                    ),
+                    "a name and every alias is one namespace, because that is what a person \
+                     types; rename one of them",
+                ));
+            }
+            seen.push((spelling.to_owned(), registered.plugin()));
+        }
     }
     Ok(())
 }
@@ -581,7 +656,8 @@ impl Plugin for CorePlugin {
 mod tests {
     use async_trait::async_trait;
     use servo_plugin_api::{
-        Command, CommandIo, CommandSpec, Error, Invocation, PromptContribution,
+        Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
+        Invocation, PromptContribution, SessionHandle, SessionManager, SlashCommand,
     };
     use servo_protocol::PromptEnv;
 
@@ -595,6 +671,8 @@ mod tests {
         fail: bool,
         blocks: Vec<(&'static str, i32)>,
         commands: Vec<(&'static str, &'static str)>,
+        frontends: Vec<&'static str>,
+        slash: Vec<(&'static str, &'static [&'static str])>,
     }
 
     impl TestPlugin {
@@ -604,7 +682,19 @@ mod tests {
                 fail: false,
                 blocks: Vec::new(),
                 commands: Vec::new(),
+                frontends: Vec::new(),
+                slash: Vec::new(),
             }
+        }
+
+        fn with_frontend(mut self, id: &'static str) -> Self {
+            self.frontends.push(id);
+            self
+        }
+
+        fn with_slash(mut self, name: &'static str, aliases: &'static [&'static str]) -> Self {
+            self.slash.push((name, aliases));
+            self
         }
 
         fn with_block(mut self, text: &'static str, order: i32) -> Self {
@@ -646,6 +736,12 @@ mod tests {
             for (name, summary) in &self.commands {
                 registry.command(Arc::new(Echo { name, summary }));
             }
+            for id in &self.frontends {
+                registry.frontend(Arc::new(Surface { id }));
+            }
+            for (name, aliases) in &self.slash {
+                registry.slash_command(Arc::new(Typed { name, aliases }));
+            }
             Ok(())
         }
     }
@@ -664,6 +760,56 @@ mod tests {
 
         async fn invoke(&self, _: Invocation, _: CommandIo) -> Result<i32> {
             Ok(0)
+        }
+    }
+
+    /// A frontend that never runs: a test only ever looks at its id.
+    struct Surface {
+        id: &'static str,
+    }
+
+    #[async_trait]
+    impl Frontend for Surface {
+        fn id(&self) -> &str {
+            self.id
+        }
+
+        async fn run(
+            &self,
+            _manager: Arc<dyn SessionManager>,
+            _start: FrontendStart,
+        ) -> Result<u8> {
+            Ok(0)
+        }
+    }
+
+    /// A slash command that does nothing, so a test can look at its names alone.
+    struct Typed {
+        name: &'static str,
+        aliases: &'static [&'static str],
+    }
+
+    #[async_trait]
+    impl SlashCommand for Typed {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn aliases(&self) -> &[&str] {
+            self.aliases
+        }
+
+        fn summary(&self) -> &str {
+            "a test command"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
         }
     }
 
@@ -1138,6 +1284,73 @@ mod tests {
             "{error}"
         );
         PluginSet::load(&plugins, &settings("{}"), &[]).expect("no settings is the normal case");
+    }
+
+    #[test]
+    fn two_plugins_cannot_install_one_frontend_id() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_frontend("tui"),
+            TestPlugin::new("jobs").with_frontend("tui"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("both install a `tui` frontend"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_frontend_id_has_to_be_one_the_config_can_name() {
+        let plugins = arced(vec![TestPlugin::new("core").with_frontend("Tui")]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("not a shape the config can name"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_slash_command_and_an_alias_are_one_namespace() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_slash("resume", &[]),
+            TestPlugin::new("jobs").with_slash("continue", &["resume"]),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("`/resume` reaches a command"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_slash_command_can_carry_aliases_of_its_own() {
+        let plugins = arced(vec![TestPlugin::new("core").with_slash("model", &["mode"])]);
+        PluginSet::load(&plugins, &settings("{}"), &[]).expect("`/mode` collides with nothing");
+    }
+
+    #[test]
+    fn a_name_is_held_to_the_length_a_command_name_can_have() {
+        let short = arced(vec![TestPlugin::new("core").with_slash("model", &["m"])]);
+        let error = PluginSet::load(&short, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("cannot be typed as one"),
+            "{error}"
+        );
+
+        let long = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
+        assert_eq!(long.chars().count(), 32);
+        let fits = arced(vec![TestPlugin::new("core").with_slash(long, &[])]);
+        PluginSet::load(&fits, &settings("{}"), &[]).expect("32 characters is a name");
+    }
+
+    #[test]
+    fn a_slash_command_name_has_to_be_typeable() {
+        let plugins = arced(vec![TestPlugin::new("core").with_slash("Resume", &[])]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("cannot be typed as one"),
+            "{error}"
+        );
     }
 
     #[test]
