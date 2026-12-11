@@ -379,19 +379,41 @@ async fn drive(
                 // frontend that ended the session while this turn finished is
                 // not asking to start another, and reading the queue first would
                 // start one anyway.
-                while let Ok(call) = calls.try_recv() {
-                    if let Served::End(closing) = serve(call, &mut session, &ids, &mut queue).await
-                    {
-                        return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+                loop {
+                    match calls.try_recv() {
+                        Ok(call) => {
+                            if let Served::End(closing) =
+                                serve(call, &mut session, &ids, &mut queue).await
+                            {
+                                return end(
+                                    &fanout, session, closing, &children, &mut queue, &idle,
+                                )
+                                .await;
+                            }
+                        }
+                        // Every handle went as this turn finished, so the turn a
+                        // frontend queued behind it is one nobody will read: it is
+                        // dropped with the session rather than started for no one.
+                        Err(mpsc::error::TryRecvError::Disconnected) => {
+                            let closing = Closing {
+                                reason: end_reason(last),
+                                ack: None,
+                            };
+                            return end(&fanout, session, closing, &children, &mut queue, &idle)
+                                .await;
+                        }
+                        Err(mpsc::error::TryRecvError::Empty) => break,
                     }
                 }
             }
             Ran::End(closing) => {
                 return end(&fanout, session, closing, &children, &mut queue, &idle).await;
             }
-            Ran::Gone => {
+            Ran::Gone(reason) => {
                 // Every handle went while the turn ran, so there is no one to
-                // report the ending to and nothing to run next.
+                // report the ending to and nothing to run next. The reason is the
+                // cancelled turn's own: `last` still holds the one before it.
+                last = reason;
                 let closing = Closing {
                     reason: end_reason(last),
                     ack: None,
@@ -410,8 +432,9 @@ enum Ran {
     /// turn that follows.
     End(Closing),
     /// Every handle was dropped while it ran: there is no one left to take the
-    /// turn that follows, and no one to ask for the ending either.
-    Gone,
+    /// turn that follows, and no one to ask for the ending either. It carries the
+    /// reason it ended on, which is the interrupted turn's and not the last one's.
+    Gone(TurnReason),
 }
 
 /// Run one turn, serving the frontend's calls for as long as it takes.
@@ -461,7 +484,19 @@ async fn run(
     };
     let reason = match &outcome {
         Ok(ran) => ran.reason,
-        Err(_) => TurnReason::Error,
+        Err(error) => {
+            // A model failure is committed as `model.error` before it gets here,
+            // but a turn can fail without one -- a reply whose raw bytes could not
+            // be written, say -- and then nothing but an exit code would say what
+            // went wrong. The warning goes to the log and to whoever is reading.
+            session
+                .emitter()
+                .commit(servo_protocol::EventPayload::Warning {
+                    code: "turn.failed".to_owned(),
+                    message: error.to_string(),
+                });
+            TurnReason::Error
+        }
     };
     idle.finish(Some(TurnOutcome {
         turn_id: turn,
@@ -469,7 +504,7 @@ async fn run(
         text: answer_since(&session.messages(), before).unwrap_or_default(),
     }));
     if left {
-        return Ran::Gone;
+        return Ran::Gone(reason);
     }
     // The calls that had to wait are answered in the order they arrived.
     while let Some(call) = deferred.pop_front() {
