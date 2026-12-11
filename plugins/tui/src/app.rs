@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use servo_plugin_api::{SessionHandle, StreamItem, TurnOutcome};
-use servo_protocol::{CallId, ContentPart, Event, EventPayload, TurnReason, Usage};
+use servo_protocol::{CallId, ContentPart, Event, EventPayload, TurnId, TurnReason, Usage};
 
 use crate::history::History;
 use crate::input::Input;
@@ -119,6 +119,8 @@ pub(crate) struct App {
     pub(crate) scroll: usize,
     /// Turns sent that have not started yet.
     pub(crate) queued: usize,
+    /// The turn whose events are the ones arriving.
+    turn: Option<TurnId>,
     pub(crate) quit: bool,
     /// How the last turn ended, which is what the process exits with.
     pub(crate) last: Option<TurnReason>,
@@ -147,6 +149,7 @@ impl App {
             status: Status::Idle,
             scroll: 0,
             queued: 0,
+            turn: None,
             quit: false,
             last: None,
             revision: 0,
@@ -230,8 +233,9 @@ impl App {
                 self.reply = None;
                 true
             }
-            EventPayload::TurnStarted { .. } => {
+            EventPayload::TurnStarted { turn_id } => {
                 self.status = Status::Thinking;
+                self.turn = Some(turn_id);
                 self.queued = self.queued.saturating_sub(1);
                 true
             }
@@ -251,12 +255,11 @@ impl App {
             EventPayload::ModelResponse { text, usage, .. } => {
                 self.usage = Some(usage);
                 // The reply is authoritative: a delta lost to a lag is made good by
-                // what the response says the message was.
-                if !text.is_empty() {
-                    let at = self.reply_slot();
-                    if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at) {
-                        *said = text;
-                    }
+                // what the response says the message was, and a retry that ends
+                // with no text at all replaces what the attempt before it streamed.
+                let at = self.reply_slot();
+                if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at) {
+                    *said = text;
                 }
                 self.finish_reply();
                 true
@@ -296,12 +299,10 @@ impl App {
                 };
                 tool.output.push_str(&data);
                 tool.output_bytes = Some(tool.output.len() as u64);
+                // Cut the way a finished result is cut, so a line that ends on
+                // the window's edge is not what is left of the output.
                 if tool.output.len() > TAIL {
-                    let cut = boundary(&tool.output, tool.output.len() - TAIL);
-                    let cut = tool.output[cut..]
-                        .find(char::is_whitespace)
-                        .map_or(cut, |at| cut + at);
-                    tool.output.replace_range(..cut, "");
+                    tool.output = tail(&tool.output);
                 }
                 true
             }
@@ -341,10 +342,20 @@ impl App {
                 // arrived here is the only copy there is, so it is kept entire and
                 // the collapsed preview is what limits the drawing.
                 let captured = tool.output_path.is_some();
-                tool.output = if captured {
-                    tail(&output_inline)
+                // A block expanded while its command ran reads the capture as soon
+                // as there is one: the preview it started with is the collapsed
+                // view, and it is not what the user asked to see.
+                let expanded = if tool.expanded {
+                    tool.output_path
+                        .as_deref()
+                        .and_then(|path| read_tail(path, EXPAND))
                 } else {
-                    output_inline.clone()
+                    None
+                };
+                tool.output = match expanded {
+                    Some(read) => read,
+                    None if captured => tail(&output_inline),
+                    None => output_inline.clone(),
                 };
                 // An exit code has to say zero to be a success: a command killed by
                 // a signal and one the executor could not launch have none.
@@ -384,13 +395,26 @@ impl App {
                 true
             }
             EventPayload::TurnFinished {
-                reason, stopped_by, ..
+                turn_id,
+                reason,
+                stopped_by,
             } => {
                 // Queued turns are counted by their own `TurnStarted`, so finishing
-                // one must not decrement another turn's place in the queue.
-                self.finish_reply();
-                self.status = Status::Idle;
+                // one must not decrement another turn's place in the queue. A turn
+                // that started before this one finished is already streaming, and
+                // closing its reply would split it in two.
                 self.last = Some(reason);
+                if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
+                    self.turn = None;
+                    self.finish_reply();
+                    // A turn accepted behind this one is still owed, so the
+                    // surface stays busy until that one starts.
+                    self.status = if self.queued > 0 {
+                        Status::Thinking
+                    } else {
+                        Status::Idle
+                    };
+                }
                 if let Some(stopped) = stopped_by {
                     self.blocks
                         .push(Block::Note(format!("the turn was stopped by {stopped:?}")));
@@ -467,20 +491,27 @@ impl App {
     pub(crate) fn sent(&mut self, line: String) {
         self.history.push(&line).ok();
         self.queued += 1;
+        // The session owes a turn from the moment it is accepted. Nothing else
+        // says so until its `TurnStarted` arrives, and until then ctrl-c would
+        // quit the surface instead of stopping the turn.
+        if !self.status.busy() {
+            self.status = Status::Thinking;
+        }
         self.scroll = 0;
     }
 
     /// The turn that is over, once it is.
     pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
         self.last = Some(outcome.reason);
+        self.turn = None;
         self.status = Status::Idle;
     }
 
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
-        let action = self.handle(key);
-        self.touch();
-        action
+        // Typing, moving the cursor, and paging change no block, so the transcript
+        // the view keeps stays good: only the handlers that change one say so.
+        self.handle(key)
     }
 
     fn handle(&mut self, key: KeyEvent) -> Action {
@@ -721,7 +752,9 @@ fn boundary(text: &str, at: usize) -> usize {
 mod tests {
     use super::*;
     use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
-    use servo_protocol::{Event, ReqId, SessionId, SessionSnapshot, TurnId};
+    use servo_protocol::{
+        BlobRef, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot, TurnId,
+    };
 
     /// A handle nothing is asked of: the surface shapes events, and the frontend
     /// is what talks to the session.
@@ -997,6 +1030,137 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
         assert!(action == Action::None, "the line is not sent");
         assert_eq!(app.input.text(), "first\n");
+    }
+
+    fn reply_payload(text: &str) -> EventPayload {
+        EventPayload::ModelResponse {
+            req_id: ReqId::from("r1".to_owned()),
+            msg_id: MsgId::from("m1".to_owned()),
+            text: text.to_owned(),
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            raw_blob: BlobRef::new(""),
+            interrupted: false,
+        }
+    }
+
+    #[test]
+    fn a_retry_with_no_text_clears_what_the_attempt_before_it_streamed() {
+        let mut app = app();
+        app.apply(delta("partial answer"));
+        app.apply(event(reply_payload("")));
+        assert_eq!(
+            replies(&app),
+            [""],
+            "the empty reply is what the model said, not what the failed attempt did"
+        );
+    }
+
+    #[test]
+    fn a_running_command_keeps_its_last_line_when_the_output_is_cut() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolOutput {
+            call_id: call("c1"),
+            data: format!("{}\n", "x".repeat(TAIL)),
+        }));
+        let output = tools(&app)[0].output.clone();
+        assert!(
+            output.len() > 1,
+            "a line that fills the window is not cut back to its newline"
+        );
+        assert!(output.len() <= TAIL);
+    }
+
+    #[test]
+    fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
+        let path = std::env::temp_dir().join(format!("servo-tui-capture-{}", std::process::id()));
+        let body = format!("{}\n", "y".repeat(TAIL * 2));
+        std::fs::write(&path, &body).expect("the capture is written");
+        let mut app = app();
+        app.apply(started("c1"));
+        app.expand();
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: "preview".to_owned(),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 2,
+            binary: false,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert!(tool.expanded);
+        assert!(
+            tool.output.len() > TAIL,
+            "the expanded block shows the capture, not the collapsed preview"
+        );
+    }
+
+    #[test]
+    fn an_accepted_turn_is_busy_before_it_starts() {
+        let mut app = app();
+        app.sent("go".to_owned());
+        assert!(
+            app.status.busy(),
+            "a turn accepted but not started still stops ctrl-c from quitting"
+        );
+    }
+
+    #[test]
+    fn a_turn_finishing_keeps_the_surface_busy_for_the_one_behind_it() {
+        let mut app = app();
+        app.sent("first".to_owned());
+        app.sent("second".to_owned());
+        let turn = TurnId::from("t1".to_owned());
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        }));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert!(
+            app.status.busy(),
+            "the turn that has not started is still owed"
+        );
+    }
+
+    #[test]
+    fn a_finish_for_a_turn_already_overtaken_leaves_the_new_one_alone() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t2".to_owned()),
+        }));
+        app.apply(delta("the newer reply"));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: TurnId::from("t1".to_owned()),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert_eq!(replies(&app), ["the newer reply"]);
+        assert!(app.status.busy(), "the newer turn is still running");
+    }
+
+    #[test]
+    fn a_keypress_leaves_the_transcript_alone() {
+        let mut app = app();
+        let before = app.revision;
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.revision, before, "typing changes no block");
     }
 
     #[test]
