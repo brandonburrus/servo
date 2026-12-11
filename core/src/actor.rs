@@ -372,8 +372,30 @@ async fn drive(
         // and finishing it releases it.
         let pending = queue.pop_front().expect("the queue is not empty");
         match run(&mut session, pending, &ids, &mut calls, &mut queue, &idle).await {
-            Ran::Turn(reason) => last = reason,
+            Ran::Turn(reason) => {
+                last = reason;
+                // What is already waiting is answered before the turn that
+                // queued behind this one, because a close does not queue: a
+                // frontend that ended the session while this turn finished is
+                // not asking to start another, and reading the queue first would
+                // start one anyway.
+                while let Ok(call) = calls.try_recv() {
+                    if let Served::End(closing) = serve(call, &mut session, &ids, &mut queue).await
+                    {
+                        return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+                    }
+                }
+            }
             Ran::End(closing) => {
+                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+            }
+            Ran::Gone => {
+                // Every handle went while the turn ran, so there is no one to
+                // report the ending to and nothing to run next.
+                let closing = Closing {
+                    reason: end_reason(last),
+                    ack: None,
+                };
                 return end(&fanout, session, closing, &children, &mut queue, &idle).await;
             }
         }
@@ -387,6 +409,9 @@ enum Ran {
     /// A close arrived while it ran, so the session ends instead of running the
     /// turn that follows.
     End(Closing),
+    /// Every handle was dropped while it ran: there is no one left to take the
+    /// turn that follows, and no one to ask for the ending either.
+    Gone,
 }
 
 /// Run one turn, serving the frontend's calls for as long as it takes.
@@ -403,12 +428,12 @@ async fn run(
     let before = session.messages().len();
 
     let mut deferred: VecDeque<Call> = VecDeque::new();
-    let mut open = true;
+    let mut left = false;
     let outcome = {
         let sending = session.send_as(turn.clone(), &input, &cancel);
         futures::pin_mut!(sending);
         loop {
-            if !open {
+            if left {
                 break sending.await;
             }
             tokio::select! {
@@ -423,7 +448,13 @@ async fn run(
                             deferred.push_back(waiting);
                         }
                     }
-                    None => open = false,
+                    // The last handle is gone, so nobody will read the answer
+                    // or end the session: the turn is stopped rather than run to
+                    // completion for no one.
+                    None => {
+                        left = true;
+                        cancel.cancel();
+                    }
                 },
             }
         }
@@ -437,6 +468,9 @@ async fn run(
         reason,
         text: answer_since(&session.messages(), before).unwrap_or_default(),
     }));
+    if left {
+        return Ran::Gone;
+    }
     // The calls that had to wait are answered in the order they arrived.
     while let Some(call) = deferred.pop_front() {
         if let Served::End(closing) = serve(call, session, ids, queue).await {
