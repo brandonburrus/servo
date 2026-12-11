@@ -1,0 +1,1451 @@
+//! Handles on a session: the one a command runs inside, and the ones it starts.
+//!
+//! A command is invoked from inside a turn, so the session that hosts it cannot
+//! answer another turn while it waits for that command: the handle it is given says
+//! so instead of deadlocking. A child is a session of its own, so its handle can be
+//! asked for a turn, and every turn it runs is serialized by the task that owns it.
+//! Dropping the handle ends the child, which is what fires its `session.end` hooks;
+//! so does the process ending, which is why `Children` outlives every handle.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use serde_json::{Map, Value};
+use servo_plugin_api::{
+    ChildSpec, CommandFilter, EndReason, Error, Result, SessionHandle, Spawned,
+};
+use servo_protocol::{ChildKind, EventPayload, Message, SessionId, TurnReason};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+use crate::events::{Emitter, SinkError};
+use crate::session::Session;
+
+/// What a host needs to know to build a session for a plugin.
+#[derive(Debug)]
+pub struct ChildRequest<'a> {
+    /// The session that started it.
+    pub parent: SessionId,
+    /// The directory `parent` runs in, which is what a child defaults to and what
+    /// a relative `spec.cwd` is relative to.
+    pub parent_cwd: &'a Path,
+    /// The depth the child sits at: one below the session that started it.
+    pub depth: u8,
+    /// The commands `parent` hosts. A child's filter narrows this set; it can never
+    /// hand the child a command the session that started it does not have.
+    pub parent_commands: &'a [String],
+    /// The model `parent` resolved to, as `provider/model`. A child that names no
+    /// model of its own asks the same endpoint its parent asked.
+    pub parent_model: &'a str,
+    /// What the plugin asked for.
+    pub spec: &'a ChildSpec,
+}
+
+/// Builds the session a plugin asked for.
+///
+/// The host does the parts a session needs and the registry cannot do: its own
+/// store directory, its prompt with the index `spec.commands` allows, its command
+/// socket, and a provider. It is a trait because those are composition-root
+/// decisions, and `servo-core` has none.
+#[async_trait]
+pub trait ChildHost: Send + Sync {
+    /// Build the session `request` describes, ready for its first turn.
+    ///
+    /// The child's id is the one the store minted for it. Failing here is the
+    /// plugin's error to see; nothing was logged. The receiver is an `Arc<Self>`
+    /// so that a host which hosts commands can hand the child's commands a host
+    /// of their own, which is how a grandchild is built.
+    async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> Result<Session>;
+}
+
+/// The child sessions this process started, so they can be ended before it exits.
+///
+/// A child's driver task ends the session when the last handle on it drops, which
+/// fires its `session.end` hooks. A process that exits first never gets there, so
+/// the frontend holds one of these and shuts the children down on its way out.
+/// Cloned into every handle that can start a child, at any depth.
+#[derive(Clone)]
+pub struct Children {
+    started: Arc<Mutex<Vec<JoinHandle<Option<SinkError>>>>>,
+    /// Tells a driver to stop between turns, whatever handles it still has.
+    stopping: watch::Sender<bool>,
+    /// How many children are being built right now. A build registers a driver
+    /// when it is done, and a shutdown that returned before that would leave the
+    /// driver running with nobody waiting for its teardown.
+    building: Arc<AtomicUsize>,
+    /// Told when a build finishes, so a shutdown waiting on one stops waiting.
+    built: Arc<Notify>,
+}
+
+impl fmt::Debug for Children {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Children").finish_non_exhaustive()
+    }
+}
+
+impl Default for Children {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Children {
+    /// A registry with no children in it yet.
+    #[must_use]
+    pub fn new() -> Self {
+        let (stopping, _) = watch::channel(false);
+        Self {
+            started: Arc::new(Mutex::new(Vec::new())),
+            stopping,
+            building: Arc::new(AtomicUsize::new(0)),
+            built: Arc::new(Notify::new()),
+        }
+    }
+
+    /// End every child this process started, and wait for each to finish.
+    ///
+    /// Between turns, so a turn in flight is not cut in half: what the child was
+    /// asked is answered before its session ends. A handle a plugin still holds is
+    /// left holding a child that is over, which is what exiting means.
+    /// A child whose own teardown could not be recorded says so here: its log is
+    /// short and only the frontend can report it, because the plugin that started
+    /// it already had its answer.
+    pub async fn shutdown(&self) -> Option<SinkError> {
+        self.stopping.send_replace(true);
+        let mut failure = None;
+        loop {
+            // Read before the list, not after. A build registers its driver and
+            // then decrements, so a build counted here is one whose driver the take
+            // below is about to see; a count of zero means no build is between the
+            // two, and the one that would have raced is refused by `begin_build`
+            // before it registers anything. The other order read a list that could
+            // miss a driver pushed between the take and the count.
+            let building = self.building.load(Ordering::SeqCst);
+            let drivers: Vec<JoinHandle<Option<SinkError>>> = {
+                let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
+                std::mem::take(&mut *started)
+            };
+            if drivers.is_empty() {
+                if building == 0 {
+                    break;
+                }
+                // A child still being built registers its driver after this loop
+                // saw an empty list, so it is waited for rather than left running.
+                self.built.notified().await;
+                continue;
+            }
+            for driver in drivers {
+                if let Some(error) = driver.await.unwrap_or_default() {
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        failure
+    }
+
+    /// Watch a driver until it ends, so a child a driver started while shutting
+    /// down is waited for too.
+    fn started(&self, driver: JoinHandle<Option<SinkError>>) {
+        self.started
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(driver);
+    }
+
+    /// Begin building a child. A shutdown that started first is a refusal, and one
+    /// that starts after this returns waits for the driver it registers.
+    fn begin_build(&self) -> Result<Building> {
+        self.building.fetch_add(1, Ordering::SeqCst);
+        let building = Building {
+            children: self.clone(),
+        };
+        if *self.stopping.borrow() {
+            return Err(Error::Other(
+                "the process is shutting down, so it cannot start a child".to_owned(),
+            ));
+        }
+        Ok(building)
+    }
+
+    fn is_stopping(&self) -> bool {
+        *self.stopping.borrow()
+    }
+}
+
+/// A child being built, which a shutdown waits for.
+struct Building {
+    children: Children,
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        self.children.building.fetch_sub(1, Ordering::SeqCst);
+        // `notify_one` leaves a permit behind, so a shutdown that looks after this
+        // drops does not wait for the next build to finish.
+        self.children.built.notify_one();
+    }
+}
+
+/// What a session is, where it runs, and what it can hand on to a child.
+#[derive(Clone, Debug)]
+pub struct Hosting {
+    id: SessionId,
+    depth: u8,
+    /// The directory this session runs in, which its children default to.
+    cwd: PathBuf,
+    /// The commands it hosts, which a child's filter narrows rather than replaces.
+    commands: Vec<String>,
+    /// The model it resolved to, as `provider/model`.
+    model: String,
+}
+
+/// Where a handle sits: what it is, the host that builds its children, and the log
+/// it commits to.
+struct Lineage {
+    hosting: Hosting,
+    host: Arc<dyn ChildHost>,
+    emitter: Emitter,
+    /// The children of the whole process, which this session's are part of.
+    children: Children,
+}
+
+/// The session a command is running inside.
+///
+/// It can start children, because that is a new session rather than a turn of this
+/// one, and it cannot be asked for a turn, because a turn of this session is what
+/// is waiting for the answer.
+pub struct CurrentSession {
+    lineage: Lineage,
+}
+
+impl CurrentSession {
+    /// The handle to hand a command that runs inside `hosting`'s session.
+    ///
+    /// `emitter` must be the one that writes the session's log: `child.spawned`
+    /// belongs in it. `children` is the process's registry, so the children
+    /// started from here are ended when the frontend shuts it down. The handle is boxed as the trait object callers take,
+    /// because nothing outside this module needs the concrete type.
+    #[must_use]
+    pub fn handle(
+        hosting: Hosting,
+        host: Arc<dyn ChildHost>,
+        emitter: Emitter,
+        children: Children,
+    ) -> Arc<dyn SessionHandle> {
+        Arc::new(Self {
+            lineage: Lineage {
+                hosting,
+                host,
+                emitter,
+                children,
+            },
+        })
+    }
+}
+
+impl Hosting {
+    /// A session that hosts nothing and asks the default model, which a `Hosting`
+    /// built from a live session never is.
+    #[must_use]
+    pub fn new(id: SessionId, depth: u8, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            id,
+            depth,
+            cwd: cwd.into(),
+            commands: Vec::new(),
+            model: String::new(),
+        }
+    }
+
+    /// The same session, hosting `commands`.
+    #[must_use]
+    pub fn with_commands(mut self, commands: Vec<String>) -> Self {
+        self.commands = commands;
+        self
+    }
+
+    /// The same session, asking `model`.
+    #[must_use]
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = model.into();
+        self
+    }
+}
+
+tokio::task_local! {
+    /// The session whose command is running in this task.
+    ///
+    /// A handle names a session, not a way of reaching it, so a plugin that kept
+    /// the handle it was given can ask the session its command is running inside
+    /// through a different trait object than the one it was handed. Asking it
+    /// queues a turn behind the command that is waiting for the answer, so the
+    /// ask has to be refused wherever it comes from.
+    pub(crate) static EXECUTING: SessionId;
+}
+
+impl fmt::Debug for CurrentSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CurrentSession")
+            .field("id", &self.lineage.hosting.id)
+            .field("depth", &self.lineage.hosting.depth)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl SessionHandle for CurrentSession {
+    fn id(&self) -> SessionId {
+        self.lineage.hosting.id.clone()
+    }
+
+    fn depth(&self) -> u8 {
+        self.lineage.hosting.depth
+    }
+
+    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
+        spawn_child(&self.lineage, spec).await
+    }
+
+    async fn ask(&self, _task: &str) -> Result<String> {
+        Err(Error::Reentrant(format!(
+            "session {} is running the command that asked",
+            self.lineage.hosting.id
+        )))
+    }
+}
+
+/// What a plugin asks a child it started for.
+type Ask = (String, oneshot::Sender<Result<String>>);
+
+/// A session a plugin started, driven one turn at a time by the task that owns it.
+pub struct ChildSession {
+    lineage: Lineage,
+    asks: mpsc::UnboundedSender<Ask>,
+}
+
+impl fmt::Debug for ChildSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChildSession")
+            .field("id", &self.lineage.hosting.id)
+            .field("depth", &self.lineage.hosting.depth)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl SessionHandle for ChildSession {
+    fn id(&self) -> SessionId {
+        self.lineage.hosting.id.clone()
+    }
+
+    fn depth(&self) -> u8 {
+        self.lineage.hosting.depth
+    }
+
+    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
+        spawn_child(&self.lineage, spec).await
+    }
+
+    async fn ask(&self, task: &str) -> Result<String> {
+        // A handle on the session the command is running inside is the same session
+        // as the one waiting for it, whichever handle it is: the ask would queue a
+        // turn behind a command that cannot finish until the ask returns.
+        let asked_itself =
+            EXECUTING.try_with(|executing| *executing == self.lineage.hosting.id) == Ok(true);
+        if asked_itself {
+            return Err(Error::Reentrant(format!(
+                "session {} is running the command that asked",
+                self.lineage.hosting.id
+            )));
+        }
+        let (reply, answer) = oneshot::channel();
+        self.asks
+            .send((task.to_owned(), reply))
+            .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?;
+        answer
+            .await
+            .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?
+    }
+}
+
+/// Build the child, log that it exists, and run the task it was started with.
+async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
+    // A process on its way out does not start children: `Children::shutdown` ends
+    // them, and this one would be driven after it had returned.
+    let building = lineage.children.begin_build()?;
+    // `depth` is one byte, so the deepest session is at 255 and it may not start
+    // another: a saturating count would let the limit be passed in silence.
+    let Some(depth) = lineage.hosting.depth.checked_add(1) else {
+        return Err(Error::Invalid(format!(
+            "session {} is {} deep, the deepest a session can be; it cannot start another",
+            lineage.hosting.id, lineage.hosting.depth
+        )));
+    };
+    if depth > spec.max_depth {
+        return Err(Error::Invalid(format!(
+            "session {} is already {} deep; this child would be {depth}, past max_depth {}",
+            lineage.hosting.id, lineage.hosting.depth, spec.max_depth
+        )));
+    }
+
+    // Cloned so the host keeps its own reference: the child's handle needs one too.
+    let host = lineage.host.clone();
+    let hosting = &lineage.hosting;
+    let mut session = Arc::clone(&host)
+        .build(ChildRequest {
+            parent: hosting.id.clone(),
+            parent_cwd: &hosting.cwd,
+            depth,
+            parent_commands: &hosting.commands,
+            parent_model: &hosting.model,
+            spec: &spec,
+        })
+        .await?;
+    let id = session.id().clone();
+    // The child resolves its own directory, so its own children default to that
+    // one rather than to this session's. Its commands and model are its own too:
+    // a grandchild inherits what this child ended up with, not what it asked for.
+    let cwd = PathBuf::from(session.cwd());
+    let commands = session.commands().to_vec();
+    let model = session.model_selector();
+    // The child's handle commits to the child's log, so a grandchild is recorded
+    // by the session that started it and not by this one.
+    let emitter = session.emitter().clone();
+
+    // The parent's log is the only place the link to this child exists. A child
+    // whose link could not be written is one no frontend can find, so it does not
+    // run: the store error is the answer instead.
+    lineage.emitter.commit(EventPayload::ChildSpawned {
+        child_id: id.clone(),
+        kind: ChildKind::Child,
+        spec: spec_json(&spec, &commands),
+    });
+    if let Some(error) = lineage.emitter.failure() {
+        session.end(EndReason::Interrupted).await;
+        return Err(Error::Other(format!(
+            "session {id} was built but not started: the session log could not be written: {error}"
+        )));
+    }
+    // A shutdown that began while this child was being built ends it here, before
+    // its driver is registered and the shutdown has stopped looking.
+    if lineage.children.is_stopping() {
+        session.end(EndReason::Interrupted).await;
+        return Err(Error::Other(format!(
+            "session {id} was not started: the process is shutting down"
+        )));
+    }
+
+    // The opening turn runs inside the driver task, so that every turn of the
+    // child is serialized by the task that owns it. Its outcome comes back
+    // through its own channel: `spawn` reports it, no `ask` does.
+    let (asks, rx) = mpsc::unbounded_channel();
+    let (opening, started) = oneshot::channel();
+    let driver = tokio::spawn(drive(
+        session,
+        spec.task.clone(),
+        opening,
+        rx,
+        lineage.children.clone(),
+    ));
+    lineage.children.started(driver);
+    drop(building);
+    let reply = started
+        .await
+        .map_err(|_| Error::Other(format!("session {id} did not finish its first turn")))??;
+
+    Ok(Spawned {
+        session: Arc::new(ChildSession {
+            lineage: Lineage {
+                hosting: Hosting {
+                    id,
+                    depth,
+                    cwd,
+                    // What the child resolved for itself: its own model, and the
+                    // commands its own filter left it, which its children inherit.
+                    commands,
+                    model,
+                },
+                host,
+                emitter,
+                children: lineage.children.clone(),
+            },
+            asks,
+        }),
+        reply,
+    })
+}
+
+/// Run the child's turns one at a time until every handle on it is gone.
+///
+/// The task it was started with is the first turn, and its outcome goes to the
+/// caller waiting in `spawn`. Dropping the last handle ends the session, which is
+/// where its `session.end` hooks run.
+async fn drive(
+    mut session: Session,
+    opening: String,
+    started: oneshot::Sender<Result<String>>,
+    mut asks: mpsc::UnboundedReceiver<Ask>,
+    children: Children,
+) -> Option<SinkError> {
+    let mut last;
+    {
+        let cancel = CancellationToken::new();
+        let (outcome, reason) = turn(&mut session, &opening, &cancel).await;
+        last = reason;
+        let _ = started.send(outcome);
+    }
+    let mut stopping = children.stopping.subscribe();
+    loop {
+        // A shutdown that arrived during the opening turn is already the answer:
+        // waiting on `changed` would wait for a second notification that never
+        // comes, and `Children::shutdown` waits on this driver.
+        if *stopping.borrow_and_update() {
+            break;
+        }
+        let (task, reply) = tokio::select! {
+            // Between turns, so the last thing a child was asked is answered.
+            _ = stopping.changed() => break,
+            ask = asks.recv() => match ask {
+                Some(ask) => ask,
+                None => break,
+            },
+        };
+        let cancel = CancellationToken::new();
+        let (outcome, reason) = turn(&mut session, &task, &cancel).await;
+        last = reason;
+        // The caller may have given up; the turn still ran and is in the log.
+        let _ = reply.send(outcome);
+    }
+    // A child whose last turn failed ended on an error, and its `session.end` hooks
+    // are the one place that can see it: the plugin that asked already got the error.
+    session.end(end_reason(last)).await;
+    // A hook at that end that could not be written leaves the child's log short,
+    // and only the frontend can report it: the answer to the plugin is already sent.
+    session.log_failure()
+}
+
+/// How a child that ended on `last` ended, for the hooks at its end.
+fn end_reason(last: TurnReason) -> EndReason {
+    match last {
+        TurnReason::Error => EndReason::Error,
+        TurnReason::Interrupted => EndReason::Interrupted,
+        TurnReason::Completed | TurnReason::Stopped => EndReason::Completed,
+    }
+}
+
+/// One turn of a child, and the reason it ended.
+///
+/// The reason is passed on rather than dropped, because the turn that ends a child
+/// decides how its `session.end` hooks are told it ended.
+async fn turn(
+    session: &mut Session,
+    task: &str,
+    cancel: &CancellationToken,
+) -> (Result<String>, TurnReason) {
+    let id = session.id().clone();
+    let before = session.messages().len();
+    match session.send(task, cancel).await {
+        Ok(ran) => {
+            let answer = answer_since(&session.messages(), before);
+            (answered(&id, answer, ran.reason), ran.reason)
+        }
+        Err(error) => (Err(error), TurnReason::Error),
+    }
+}
+
+fn answered(id: &SessionId, answer: Option<String>, reason: TurnReason) -> Result<String> {
+    answer.ok_or_else(|| {
+        Error::Other(format!(
+            "session {id} finished the turn ({reason:?}) without a reply"
+        ))
+    })
+}
+
+/// The last thing the model said in the turn that started at `before`, which is
+/// what a caller waiting on a session wants.
+///
+/// Sliced at the length the transcript had before the turn was sent, and then at
+/// the message the turn asked: a turn a hook stopped asked nothing, so it has no
+/// answer -- and one it does not have must not be taken from an earlier turn.
+fn answer_since(messages: &[Message], before: usize) -> Option<String> {
+    let asked = messages
+        .get(before..)?
+        .iter()
+        .rposition(|message| matches!(message, Message::User { .. }))?;
+    messages[before + asked + 1..]
+        .iter()
+        .rev()
+        .find_map(|message| match message {
+            Message::Assistant { content, .. } => Some(content.clone()),
+            _ => None,
+        })
+}
+
+/// What the child was started with, in the shape a reader of the log can use.
+///
+/// `granted` is the set the child actually came up with, not the filter it asked
+/// for: a spawn hands over its filter intersected with what the spawner hosts, and
+/// what a spawner hosts depends on its own workspace config. A resume that read
+/// only the filter would apply it to a config that may load more, so the grant is
+/// written down where the child can read it back.
+fn spec_json(spec: &ChildSpec, granted: &[String]) -> Value {
+    let mut map = Map::new();
+    map.insert("task".to_owned(), Value::String(spec.task.clone()));
+    map.insert("commands".to_owned(), commands_json(&spec.commands));
+    map.insert(
+        "granted".to_owned(),
+        Value::Array(
+            granted
+                .iter()
+                .cloned()
+                .map(Value::String)
+                .collect::<Vec<_>>(),
+        ),
+    );
+    if let Some(cwd) = &spec.cwd {
+        map.insert("cwd".to_owned(), Value::String(cwd.display().to_string()));
+    }
+    if let Some(model) = &spec.model {
+        map.insert("model".to_owned(), Value::String(model.clone()));
+    }
+    if let Some(system_prompt) = &spec.system_prompt {
+        map.insert(
+            "system_prompt".to_owned(),
+            Value::String(system_prompt.clone()),
+        );
+    }
+    map.insert("max_depth".to_owned(), Value::from(spec.max_depth));
+    Value::Object(map)
+}
+
+/// A filter as one value: a bare string, or the object naming the names it keeps
+/// or holds back, so a reader can tell `only` from `except` without a schema.
+fn commands_json(commands: &CommandFilter) -> Value {
+    let names = |names: &[String]| Value::Array(names.iter().cloned().map(Value::String).collect());
+    match commands {
+        CommandFilter::All => Value::String("all".to_owned()),
+        CommandFilter::Only(only) => {
+            let mut map = Map::new();
+            map.insert("only".to_owned(), names(only));
+            Value::Object(map)
+        }
+        CommandFilter::Except(except) => {
+            let mut map = Map::new();
+            map.insert("except".to_owned(), names(except));
+            Value::Object(map)
+        }
+    }
+}
+
+/// The commands a spawn actually gave the child, if the log records them.
+///
+/// This is the settled answer where [`commands_from`] is only the request: the
+/// names here are the ones the child came up with, so a resume that reads them
+/// cannot widen the child by applying its filter to a config that loads more than
+/// the spawner's did.
+///
+/// `None` is a log written before the grant was recorded, which the caller answers
+/// with the filter instead.
+#[must_use]
+pub fn granted_from(spec: &Value) -> Option<Vec<String>> {
+    spec.get("granted")?
+        .as_array()?
+        .iter()
+        .map(|name| Some(name.as_str()?.to_owned()))
+        .collect()
+}
+
+/// The filter a recorded spec was started with, if it says one this build knows.
+///
+/// The reverse of [`commands_json`], and the read a session resumed on its own
+/// makes: a child's own log names the session that started it, and that session's
+/// log holds the spec it was asked for. Without reading it back, a child spawned
+/// `only delegate` comes back from a resume holding every command its workspace
+/// config loads -- and can hand them to children of its own.
+///
+/// `None` is a spec that names no filter: none recorded, a bare word that is not
+/// `all`, or a shape this build does not read. The caller decides what that means,
+/// because the answer that cannot grant more than the parent did is the caller's
+/// to choose.
+#[must_use]
+pub fn commands_from(spec: &Value) -> Option<CommandFilter> {
+    let names = |value: &Value| -> Option<Vec<String>> {
+        value
+            .as_array()?
+            .iter()
+            .map(|name| Some(name.as_str()?.to_owned()))
+            .collect()
+    };
+    match spec.get("commands")? {
+        Value::String(all) if all == "all" => Some(CommandFilter::All),
+        Value::Object(map) => match (map.get("only"), map.get("except")) {
+            (Some(only), None) => Some(CommandFilter::Only(names(only)?)),
+            (None, Some(except)) => Some(CommandFilter::Except(names(except)?)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use futures::StreamExt;
+    use futures::stream::BoxStream;
+    use servo_plugin_api::{Contributions, Provider};
+    use servo_protocol::{
+        ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    use super::{
+        ChildHost, ChildRequest, Children, CurrentSession, EXECUTING, Hosting, SessionHandle,
+        answer_since, commands_from, commands_json, granted_from, spec_json,
+    };
+    use crate::{
+        DiscardEvents, Emitter, EventSink, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
+        Shell, ShellSettings,
+    };
+
+    /// Answers every turn with the text of the last thing it was asked, so a test
+    /// can tell one turn's reply from another's.
+    struct Echo;
+
+    #[async_trait]
+    impl Provider for Echo {
+        fn id(&self) -> &str {
+            "echo"
+        }
+
+        fn encode(
+            &self,
+            req: &ModelRequest,
+        ) -> servo_plugin_api::Result<servo_protocol::WireRequest> {
+            let asked: String = req
+                .messages
+                .iter()
+                .rev()
+                .find_map(|message| match message {
+                    Message::User { content } => Some(
+                        content
+                            .iter()
+                            .filter_map(|part| match part {
+                                ContentPart::Text { text } => Some(text.as_str()),
+                                _ => None,
+                            })
+                            .collect::<String>(),
+                    ),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            Ok(servo_protocol::WireRequest {
+                body: asked.into_bytes(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            wire: servo_protocol::WireRequest,
+            _cancel: CancellationToken,
+        ) -> servo_plugin_api::Result<BoxStream<'static, servo_plugin_api::Result<ModelDelta>>>
+        {
+            let asked = String::from_utf8(wire.body).unwrap_or_default();
+            Ok(futures::stream::iter(vec![
+                Ok(ModelDelta::Text {
+                    text: format!("echo: {asked}"),
+                }),
+                Ok(ModelDelta::Finish {
+                    finish_reason: FinishReason::new(FinishReason::STOP),
+                    usage: servo_protocol::Usage {
+                        input_tokens: 0,
+                        output_tokens: 0,
+                        cached_tokens: None,
+                    },
+                }),
+            ])
+            .boxed())
+        }
+    }
+
+    /// Records the id of the session it ends, so a test can see a child was over.
+    struct Ended(std::sync::Arc<Mutex<Vec<String>>>);
+
+    #[async_trait]
+    impl servo_plugin_api::Hook for Ended {
+        fn point(&self) -> servo_protocol::HookPoint {
+            servo_protocol::HookPoint::SessionEnd
+        }
+
+        async fn call(
+            &self,
+            event: &mut servo_plugin_api::HookEvent<'_>,
+            _ctx: &servo_plugin_api::SessionCtx,
+        ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+            if let servo_plugin_api::HookEvent::SessionEnd { session, .. } = event
+                && let Ok(mut ended) = self.0.lock()
+            {
+                ended.push(session.session_id.to_string());
+            }
+            Ok(servo_plugin_api::HookOutcome::Continue)
+        }
+    }
+
+    /// Remembers the events committed to it.
+    #[derive(Default)]
+    struct Record(Mutex<Vec<servo_protocol::EventPayload>>);
+
+    impl EventSink for Record {
+        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+            if let Ok(mut record) = self.0.lock() {
+                record.push(event.payload);
+            }
+            Ok(())
+        }
+    }
+
+    impl Record {
+        fn payloads(&self) -> Vec<EventPayload> {
+            self.0
+                .lock()
+                .map(|record| record.clone())
+                .unwrap_or_default()
+        }
+    }
+
+    /// What a build was asked for, which is all a child session carries that a
+    /// test wants to see.
+    #[derive(Debug)]
+    struct Ask {
+        parent: servo_protocol::SessionId,
+        parent_cwd: std::path::PathBuf,
+        depth: u8,
+    }
+
+    /// Builds children the way a composition root would, and records what it was
+    /// asked for.
+    struct Host {
+        cwd: std::path::PathBuf,
+        asked: Mutex<Vec<Ask>>,
+        /// The ids of the children that ran their `session.end` hooks.
+        ended: std::sync::Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl ChildHost for Host {
+        async fn build(
+            self: std::sync::Arc<Self>,
+            request: ChildRequest<'_>,
+        ) -> servo_plugin_api::Result<Session> {
+            if let Ok(mut asked) = self.asked.lock() {
+                asked.push(Ask {
+                    parent: request.parent.clone(),
+                    parent_cwd: request.parent_cwd.to_path_buf(),
+                    depth: request.depth,
+                });
+            }
+            // Each child gets a directory of its own, so a test can tell whose
+            // directory a grandchild defaulted to.
+            Ok(session_with(
+                &self.cwd.join(request.depth.to_string()),
+                vec![servo_plugin_api::RegisteredHook::new(
+                    "recorder",
+                    std::sync::Arc::new(Ended(std::sync::Arc::clone(&self.ended))),
+                )],
+                std::sync::Arc::new(DiscardEvents),
+            ))
+        }
+    }
+
+    fn session_with(
+        cwd: &Path,
+        hooks: Vec<servo_plugin_api::RegisteredHook>,
+        sink: std::sync::Arc<dyn crate::EventSink>,
+    ) -> Session {
+        Session::start(
+            crate::SessionSettings {
+                session_id: "sess_child".into(),
+                parent_id: None,
+                depth: 0,
+                cwd: cwd.display().to_string(),
+                model: "echo".to_owned(),
+                provider: "echo".to_owned(),
+                api: "test".to_owned(),
+                executor: "none".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+                plugins: Vec::new(),
+                params: serde_json::Map::new(),
+                retry: RetryPolicy::immediate(),
+                blobs: None,
+                dispatcher: None,
+                hooks,
+                hook_timeouts: std::collections::BTreeMap::new(),
+            },
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            std::sync::Arc::new(Echo),
+            Shell::new(
+                std::sync::Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd),
+            ),
+            Emitter::new(sink),
+        )
+    }
+
+    fn handle(cwd: &Path, depth: u8) -> (std::sync::Arc<dyn SessionHandle>, std::sync::Arc<Host>) {
+        let (handle, host, _children) = handle_with(cwd, depth, Children::new());
+        (handle, host)
+    }
+
+    fn handle_with(
+        cwd: &Path,
+        depth: u8,
+        children: Children,
+    ) -> (
+        std::sync::Arc<dyn SessionHandle>,
+        std::sync::Arc<Host>,
+        Children,
+    ) {
+        let host = std::sync::Arc::new(Host {
+            cwd: cwd.to_path_buf(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+        });
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), depth, cwd),
+            host.clone(),
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            children.clone(),
+        );
+        (handle, host, children)
+    }
+
+    fn tempdir(name: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let path =
+            std::env::temp_dir().join(format!("servo-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("the temp directory can be made");
+        path
+    }
+
+    /// A child is a turn of another session waiting on this one, so asking it would
+    /// deadlock. The handle says so instead.
+    #[tokio::test]
+    async fn the_session_hosting_the_command_refuses_to_be_asked() {
+        let dir = tempdir("child-reentrant");
+        let (handle, _host) = handle(&dir, 0);
+        let err = handle.ask("what now").await.unwrap_err();
+        assert!(
+            matches!(err, servo_plugin_api::Error::Reentrant(_)),
+            "{err:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A handle names a session, not a way of reaching it, so the handle a plugin
+    /// kept on a child it started is the same session the child's own command runs
+    /// inside once the child is asked to run one. That ask is refused too, rather
+    /// than queued behind the command that is waiting for it.
+    #[tokio::test]
+    async fn an_alias_of_the_session_running_the_command_refuses_to_be_asked() {
+        let dir = tempdir("child-alias-reentrant");
+        let (handle, _host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("read the tests"))
+            .await
+            .expect("the child starts");
+        let child = spawned.session;
+
+        // The child is still driven, so outside one of its commands it answers.
+        let answered = child.ask("and then").await;
+        assert!(answered.is_ok(), "{answered:?}");
+
+        let refused = EXECUTING
+            .scope(child.id(), async { child.ask("the same session").await })
+            .await;
+        assert!(
+            matches!(refused, Err(servo_plugin_api::Error::Reentrant(_))),
+            "{refused:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The opening turn is the task the plugin asked for, and its answer comes back
+    /// to the plugin rather than through a second round trip.
+    #[tokio::test]
+    async fn spawning_runs_the_task_and_reports_what_the_child_answered() {
+        let dir = tempdir("child-spawn");
+        let (handle, host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("read the tests"))
+            .await
+            .expect("the child starts");
+        assert_eq!(spawned.reply, "echo: read the tests");
+        assert_eq!(spawned.session.depth(), 1);
+        let asked = host.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].parent.as_str(), "sess_parent");
+        assert_eq!(asked[0].parent_cwd, dir);
+        assert_eq!(asked[0].depth, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A handle stays good for more turns, and each one is answered by that turn.
+    #[tokio::test]
+    async fn a_child_answers_the_turns_it_is_asked() {
+        let dir = tempdir("child-ask");
+        let (handle, _host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        let reply = spawned
+            .session
+            .ask("second")
+            .await
+            .expect("the child answers");
+        assert_eq!(reply, "echo: second");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `child.spawned` belongs in the log of the session that started the child.
+    #[tokio::test]
+    async fn starting_a_child_is_committed_to_the_parent() {
+        let dir = tempdir("child-event");
+        let host = std::sync::Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+        });
+        let record = std::sync::Arc::new(Record::default());
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir),
+            host,
+            Emitter::new(record.clone()),
+            Children::new(),
+        );
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+        let payloads = record.payloads();
+        assert_eq!(payloads.len(), 1, "{payloads:?}");
+        match &payloads[0] {
+            EventPayload::ChildSpawned {
+                child_id,
+                kind,
+                spec,
+            } => {
+                assert_eq!(child_id.as_str(), spawned.session.id().as_str());
+                assert_eq!(*kind, servo_protocol::ChildKind::Child);
+                assert_eq!(spec["task"], "go");
+            }
+            other => panic!("expected child.spawned, got {other:?}"),
+        }
+        drop(spawned);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A session at the limit cannot start one more: the check happens before
+    /// anything is built, so a refused spawn leaves no half-made session behind.
+    #[tokio::test]
+    async fn a_child_past_the_depth_limit_is_refused_before_it_is_built() {
+        let dir = tempdir("child-depth");
+        let (handle, host) = handle(&dir, 2);
+        let spec = servo_plugin_api::ChildSpec::new("too deep");
+        let err = handle.spawn(spec).await.unwrap_err();
+        match err {
+            servo_plugin_api::Error::Invalid(message) => {
+                assert!(message.contains("max_depth 2"), "{message}");
+            }
+            other => panic!("expected an Invalid error, got {other:?}"),
+        }
+        assert!(host.asked.lock().unwrap().is_empty(), "nothing was built");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `depth` is one byte, so 255 is the last session there can be. A saturating
+    /// count would report the same depth for its child and let the limit be passed.
+    #[tokio::test]
+    async fn the_deepest_session_a_byte_can_hold_cannot_start_another() {
+        let dir = tempdir("child-deepest");
+        let (handle, host) = handle(&dir, 255);
+        let spec = servo_plugin_api::ChildSpec::new("deeper").with_max_depth(255);
+        let err = handle.spawn(spec).await.unwrap_err();
+        match err {
+            servo_plugin_api::Error::Invalid(message) => {
+                assert!(message.contains("deepest"), "{message}");
+            }
+            other => panic!("expected an Invalid error, got {other:?}"),
+        }
+        assert!(host.asked.lock().unwrap().is_empty(), "nothing was built");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The handle is what ends a child, but a process that exits while a plugin
+    /// still holds one would never run that child's `session.end` hooks. Shutting
+    /// the process's children down does, without waiting for the handle to go.
+    #[tokio::test]
+    async fn shutting_down_ends_a_child_a_plugin_still_holds() {
+        let dir = tempdir("child-shutdown");
+        let (handle, host, children) = handle_with(&dir, 0, Children::new());
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        assert!(host.ended.lock().unwrap().is_empty(), "still running");
+
+        let failure = children.shutdown().await;
+        assert!(failure.is_none(), "a clean shutdown has nothing to report");
+        assert_eq!(
+            host.ended.lock().unwrap().len(),
+            1,
+            "the child's session.end hooks ran"
+        );
+        // The handle survives the shutdown, and the child it names is over.
+        assert_eq!(
+            spawned.session.ask("again").await.unwrap_err().to_string(),
+            format!("session {} is gone", spawned.session.id())
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A sink that takes nothing, so the log it is handed loses every event.
+    struct Refuses;
+
+    impl EventSink for Refuses {
+        fn write(&self, _event: servo_protocol::Event) -> std::io::Result<()> {
+            Err(std::io::Error::other("the parent's log was closed"))
+        }
+    }
+
+    /// Panics at the end, which the chain turns into a `plugin.error`.
+    struct FaultsAtEnd;
+
+    #[async_trait]
+    impl servo_plugin_api::Hook for FaultsAtEnd {
+        fn point(&self) -> servo_protocol::HookPoint {
+            servo_protocol::HookPoint::SessionEnd
+        }
+
+        async fn call(
+            &self,
+            _event: &mut servo_plugin_api::HookEvent<'_>,
+            _ctx: &servo_plugin_api::SessionCtx,
+        ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+            panic!("the teardown hook panicked")
+        }
+    }
+
+    /// Refuses the one event a faulty teardown produces, so the child's log is
+    /// missing what went wrong at its end.
+    struct RefusesErrors;
+
+    impl EventSink for RefusesErrors {
+        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+            if matches!(event.payload, EventPayload::PluginError { .. }) {
+                return Err(std::io::Error::other("the child's log was closed"));
+            }
+            Ok(())
+        }
+    }
+
+    /// Builds a child whose own teardown cannot be recorded.
+    struct LostEnd(std::path::PathBuf);
+
+    #[async_trait]
+    impl ChildHost for LostEnd {
+        async fn build(
+            self: std::sync::Arc<Self>,
+            request: ChildRequest<'_>,
+        ) -> servo_plugin_api::Result<Session> {
+            Ok(session_with(
+                &self.0.join(request.depth.to_string()),
+                vec![servo_plugin_api::RegisteredHook::new(
+                    "faulty",
+                    std::sync::Arc::new(FaultsAtEnd),
+                )],
+                std::sync::Arc::new(RefusesErrors),
+            ))
+        }
+    }
+
+    /// A build that began before the shutdown still registers its driver, and the
+    /// shutdown waits for it rather than returning on an empty list.
+    #[tokio::test]
+    async fn a_shutdown_waits_for_the_child_being_built() {
+        let children = Children::new();
+        let ended = Arc::new(AtomicBool::new(false));
+        // Stands in for a spawn between `begin_build` and the registration that
+        // follows it: the shutdown sees a build in flight and waits.
+        let building = children
+            .begin_build()
+            .expect("nothing is shutting down yet");
+        let shutdown = tokio::spawn({
+            let children = children.clone();
+            async move { children.shutdown().await }
+        });
+        tokio::task::yield_now().await;
+
+        let flag = Arc::clone(&ended);
+        children.started(tokio::spawn(async move {
+            flag.store(true, Ordering::SeqCst);
+            None
+        }));
+        drop(building);
+
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
+            .await
+            .expect("the shutdown returns once the build is done")
+            .expect("the shutdown task finishes");
+        assert!(failure.is_none(), "a clean shutdown has nothing to report");
+        assert!(
+            ended.load(Ordering::SeqCst),
+            "the driver the build registered was awaited"
+        );
+    }
+
+    /// A child a shutdown has already ended must not be started after it: the driver
+    /// would run on past the return, and nothing would wait for its teardown.
+    #[tokio::test]
+    async fn a_child_cannot_be_started_once_the_process_is_shutting_down() {
+        let dir = tempdir("child-late");
+        let (handle, host, children) = handle_with(&dir, 0, Children::new());
+        children.shutdown().await;
+
+        let err = handle
+            .spawn(servo_plugin_api::ChildSpec::new("too late"))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("shutting down"), "{err}");
+        assert!(host.asked.lock().unwrap().is_empty(), "nothing was built");
+    }
+
+    /// `child.spawned` is the only record of the link between a child and the session
+    /// that started it. A child whose link could not be written is one no frontend can
+    /// find, so it does not run its task at all.
+    #[tokio::test]
+    async fn a_child_whose_link_could_not_be_written_does_not_run() {
+        let dir = tempdir("child-unrecorded");
+        let host = std::sync::Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+        });
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir),
+            std::sync::Arc::clone(&host) as std::sync::Arc<dyn ChildHost>,
+            Emitter::new(std::sync::Arc::new(Refuses)),
+            Children::new(),
+        );
+
+        let err = handle
+            .spawn(servo_plugin_api::ChildSpec::new("go"))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("could not be written"), "{err}");
+        assert_eq!(host.asked.lock().unwrap().len(), 1, "the child was built");
+        // A session announces itself on its first turn, so a child that ran none has
+        // nothing to tear down: no `session.end` hook is the sign the turn never ran.
+        assert!(
+            host.ended.lock().unwrap().is_empty(),
+            "the child ran no turn"
+        );
+    }
+
+    /// A child's `session.end` runs where no caller is left to tell: the plugin that
+    /// started it already has its answer. A teardown that could not be recorded leaves
+    /// the run's record short, so the shutdown carries it out to the frontend instead
+    /// of dropping it with the driver.
+    #[tokio::test]
+    async fn a_child_whose_teardown_could_not_be_recorded_is_reported() {
+        let dir = tempdir("child-lost-end");
+        let children = Children::new();
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir),
+            std::sync::Arc::new(LostEnd(dir.clone())),
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            children.clone(),
+        );
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+
+        let failure = children
+            .shutdown()
+            .await
+            .expect("the child's end was not recorded");
+        assert!(failure.to_string().contains("closed"), "{failure}");
+        drop(spawned);
+    }
+
+    /// Digging one level deeper is what the limit is for.
+    #[tokio::test]
+    async fn a_child_may_start_a_child_while_it_is_allowed() {
+        let dir = tempdir("child-grandchild");
+        let (handle, host) = handle(&dir, 0);
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("first"))
+            .await
+            .expect("the child starts");
+        let grandchild = spawned
+            .session
+            .spawn(servo_plugin_api::ChildSpec::new("second"))
+            .await
+            .expect("the grandchild starts");
+        assert_eq!(grandchild.session.depth(), 2);
+        let asked = host.asked.lock().unwrap();
+        let second = asked.last().expect("the grandchild was built");
+        assert_eq!(
+            second.parent.as_str(),
+            spawned.session.id().as_str(),
+            "the child is the grandchild's parent"
+        );
+        assert_eq!(
+            second.parent_cwd,
+            dir.join("1"),
+            "the child's directory, not the grandparent's"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_reply_is_read_from_the_current_turn_only() {
+        let messages = vec![
+            Message::user("first"),
+            Message::Assistant {
+                content: "old".to_owned(),
+                tool_calls: Vec::new(),
+            },
+            Message::user("second"),
+            Message::Assistant {
+                content: "new".to_owned(),
+                tool_calls: Vec::new(),
+            },
+        ];
+        assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));
+        assert_eq!(answer_since(&messages, 2).as_deref(), Some("new"));
+        assert_eq!(
+            answer_since(&messages, 4),
+            None,
+            "a turn that committed nothing has no answer, not the one before it"
+        );
+        assert_eq!(
+            answer_since(&messages, 2),
+            Some("new".to_owned()),
+            "a turn asked later must not answer with an earlier one"
+        );
+        assert_eq!(
+            answer_since(&[messages[0].clone()], 0),
+            None,
+            "a turn a hook stopped asked nothing, so it has no answer"
+        );
+    }
+
+    #[test]
+    fn a_child_spec_is_logged_in_the_shape_a_reader_can_use() {
+        let spec = servo_plugin_api::ChildSpec::new("look")
+            .with_system_prompt("be brief")
+            .with_commands(servo_plugin_api::CommandFilter::Only(vec![
+                "hello".to_owned(),
+            ]))
+            .with_cwd("./sub")
+            .with_max_depth(3);
+        let logged = spec_json(&spec, &["hello".to_owned()]);
+        assert_eq!(
+            logged,
+            serde_json::json!({
+                "task": "look",
+                "commands": {"only": ["hello"]},
+                "granted": ["hello"],
+                "cwd": "./sub",
+                "system_prompt": "be brief",
+                "max_depth": 3,
+            })
+        );
+    }
+
+    #[test]
+    fn a_filter_is_logged_as_a_bare_name_or_the_names_it_names() {
+        assert_eq!(
+            commands_json(&servo_plugin_api::CommandFilter::All),
+            serde_json::json!("all")
+        );
+        let only = servo_plugin_api::CommandFilter::Only(vec!["hello".to_owned()]);
+        assert_eq!(commands_json(&only), serde_json::json!({"only": ["hello"]}));
+        let except = servo_plugin_api::CommandFilter::Except(vec!["job".to_owned()]);
+        assert_eq!(
+            commands_json(&except),
+            serde_json::json!({"except": ["job"]})
+        );
+    }
+
+    #[test]
+    fn a_logged_filter_reads_back_as_the_one_that_was_logged() {
+        for filter in [
+            servo_plugin_api::CommandFilter::All,
+            servo_plugin_api::CommandFilter::Only(vec!["hello".to_owned()]),
+            servo_plugin_api::CommandFilter::Except(vec!["job".to_owned()]),
+            servo_plugin_api::CommandFilter::Only(Vec::new()),
+        ] {
+            let spec = servo_plugin_api::ChildSpec::new("go").with_commands(filter.clone());
+            assert_eq!(commands_from(&spec_json(&spec, &[])), Some(filter));
+        }
+
+        // A spec that says nothing this build reads is not read as `all`: the
+        // caller would be granting what it could not see.
+        assert_eq!(commands_from(&serde_json::json!({})), None);
+        assert_eq!(
+            commands_from(&serde_json::json!({"commands": "some"})),
+            None
+        );
+        assert_eq!(
+            commands_from(&serde_json::json!({"commands": {"only": "x"}})),
+            None
+        );
+        assert_eq!(
+            commands_from(&serde_json::json!({"commands": {"only": ["x"], "except": ["y"]}})),
+            None
+        );
+    }
+
+    #[test]
+    fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
+        let spec = servo_plugin_api::ChildSpec::new("go");
+        let logged = spec_json(&spec, &["hello".to_owned(), "delegate".to_owned()]);
+        assert_eq!(
+            granted_from(&logged),
+            Some(vec!["hello".to_owned(), "delegate".to_owned()]),
+            "an `all` filter can still have granted a narrower set"
+        );
+        assert_eq!(
+            granted_from(&serde_json::json!({"commands": "all"})),
+            None,
+            "a log written before the grant was recorded falls back to the filter"
+        );
+        assert_eq!(
+            granted_from(&serde_json::json!({"granted": ["hello", 1]})),
+            None,
+            "a grant this build cannot read is not read as an empty one"
+        );
+    }
+}

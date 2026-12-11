@@ -213,6 +213,15 @@ pub struct Config {
 }
 
 impl Config {
+    /// The model this config resolved to, as `provider/model`.
+    ///
+    /// The selector form round-trips through [`load`], which is what a child session
+    /// needs: what its parent asked, named the way `-m` names it.
+    #[must_use]
+    pub fn model_selector(&self) -> String {
+        format!("{}/{}", self.model.provider, self.model.id)
+    }
+
     /// Every environment variable a provider named as its key, sorted and deduped.
     ///
     /// The shell manager withholds these from every command: a key servo was given
@@ -296,13 +305,27 @@ impl Sources {
 
 /// Load and validate the configuration for `sources`, with the `-m` value if given.
 pub fn load(sources: &Sources, model_flag: Option<&str>) -> Result<Config, ConfigError> {
+    load_with(sources, model_flag.map(|model| (model, "--model")))
+}
+
+/// [`load`], with the model's own label chosen by the caller.
+///
+/// A child session that names no model of its own uses its parent's, and an error
+/// about it has to say where that came from rather than point at a `-m` the child
+/// never got.
+pub fn load_with(
+    sources: &Sources,
+    model_flag: Option<(&str, &str)>,
+) -> Result<Config, ConfigError> {
     let (merged, mut model) = read_layers(sources)?;
 
     if let Some(value) = sources.env.get("SERVO_MODEL") {
         model = Some((value.clone(), "$SERVO_MODEL".to_owned()));
     }
-    if let Some(value) = model_flag {
-        model = Some((value.to_owned(), "--model".to_owned()));
+    // Last wins: the flag outranks the environment, and what a child inherits from
+    // its parent is passed in here rather than read from anywhere.
+    if let Some((value, source)) = model_flag {
+        model = Some((value.to_owned(), source.to_owned()));
     }
 
     let (model_spec, model_source) = model.ok_or_else(|| {

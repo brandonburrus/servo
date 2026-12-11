@@ -158,6 +158,7 @@ on user input:
       emit tool.finished(out)     -> becomes the tool result message
     goto turn
 on session end (the frontend's call, once, only if the session started):
+  children.shutdown()   (each child's session_end hooks, between turns)
   hooks.session_end(reason)
 on interrupt (Ctrl-C / SessionHandle::interrupt):
   cancel token fires: HTTP stream aborted, running command's process group signalled
@@ -429,7 +430,7 @@ How later features map onto the API (validation of "zero loop changes"):
   logs/servo.log                  # tracing log, daily rotation, 7 kept
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
-                                  # parent_id, status, servo_version
+                                  # parent_id, depth, status, servo_version
     events.jsonl                  # append-only event log (authoritative)
     lock                          # flock held by the owning process
     dropped                       # the offset and length of the torn tail the count
@@ -443,11 +444,16 @@ How later features map onto the API (validation of "zero loop changes"):
     run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later
                                   # process can stop it (ADR-0008)
     jobs/<job_id>.log             # background job output (jobs plugin)
-    children/<ulid>/...           # child sessions, same layout recursively
     bin/                          # command shims, rebuilt at each process start
 <runtime_dir>/servo-<uid>/<ulid>.sock   # dispatcher socket, dir 0700, socket 0600
 ```
 
+- A child session is a sibling of the session that started it, with the same
+  layout: `parent_id` and `depth` in its `meta.json` are what make it a child, and
+  a session started by a person has no `parent_id` and a `depth` of `0`. Its own
+  `session.created` carries both, so the cache rebuilt from the log keeps the
+  link: a child whose `meta.json` a crash lost is not read back as a session
+  someone started, and it cannot spawn deeper than it was allowed to.
 - `runtime_dir` is `$XDG_RUNTIME_DIR` when set, otherwise `$TMPDIR`. It falls back to `/tmp` if the socket path would exceed 100 bytes, which is the macOS `sun_path` limit.
 - `meta.json` is a cache rewritten atomically (write temp, rename) on `session.created`, title, status, or model change. It appears when the session gets its identity: a directory whose log holds no `session.created` is not a session, is left out of `session ls`, and is refused by a resume. `open` rebuilds the cache from `events.jsonl` whenever the two differ; a listing reads the cache and never writes it, because it holds no lock. A rebuilt cache reads a last turn that started and never finished as `Active`, so the cache a crash lost says what the cache the log would have produced says. A directory whose log cannot be read at all is left out of the listing with one diagnostic naming it instead of failing the walk, and `servo session ls` prints that diagnostic as a warning on stderr and still exits 0: one corrupt session does not cost the person the others. A log whose size cannot even be read joins that list rather than failing the walk, because a listing that stops at one unreadable directory is a listing the person cannot use to find the others.
 - **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session in the directory by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
@@ -706,7 +712,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - The scripted provider and fake executor drive real sessions with real bash in a temp workspace.
   - Coverage: every non-human F1–F7 acceptance criterion whose behavior is not process-level.
 - **End-to-end, against the `servo-e2e` mock server:**
-  - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
+  - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), a plugin command starting a child session and reading its answer, HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
   - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema, and a regex over the whole body, so the wire's `stream` field and similar are pinned) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
   - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
   - Tests run the real `servo` binary with real bash.

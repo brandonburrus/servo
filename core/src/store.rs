@@ -228,6 +228,29 @@ impl SessionStore {
     /// directory holding a lock, and a crash in that window leaves nothing a
     /// listing or a resume would pick up.
     pub fn create(&self, new: NewSession) -> Result<OpenSession, StoreError> {
+        self.create_under(new, None)
+    }
+
+    /// Make a session directory for a child of `parent` at `depth`.
+    ///
+    /// The child is an ordinary session in the store, one directory beside the
+    /// parent's, and `parent_id` in its index is what makes it a child. It is
+    /// listed, locked, resumed and recovered exactly like a session someone
+    /// started, because everything that reads a session reads it that way.
+    pub fn create_child(
+        &self,
+        parent: &SessionId,
+        depth: u8,
+        new: NewSession,
+    ) -> Result<OpenSession, StoreError> {
+        self.create_under(new, Some((parent.clone(), depth)))
+    }
+
+    fn create_under(
+        &self,
+        new: NewSession,
+        parent: Option<(SessionId, u8)>,
+    ) -> Result<OpenSession, StoreError> {
         let id = crate::id::new_session_id();
         let dir = self.dir(&id)?;
         self.make_dirs(&dir)?;
@@ -243,7 +266,8 @@ impl SessionStore {
             model: new.model,
             provider: new.provider,
             api: new.api,
-            parent_id: None,
+            parent_id: parent.as_ref().map(|(id, _)| id.clone()),
+            depth: parent.map_or(0, |(_, depth)| depth),
             status: SessionStatus::Idle,
             servo_version: new.servo_version,
         };
@@ -296,6 +320,22 @@ impl SessionStore {
     ///
     /// [`LockedDir::into_session`] is the read that follows, on this same lock,
     /// and it is the one that can fail on the index or the log.
+    /// A session's committed events, read without its lock.
+    ///
+    /// A reader that must not disturb what it is reading from — a resume of a
+    /// child asking its parent what it was spawned with, while the parent is
+    /// still running — cannot open it: the lock is exclusive, and what a running
+    /// servo holds would come back as `SessionLocked` for a question the child's
+    /// own record already answers. The log is append-only and one record is one
+    /// line, so what is on disk is what was committed; a torn tail is left alone
+    /// here, exactly as a listing leaves it, and nothing is repaired.
+    ///
+    /// A session with no log has no events, which is a question not yet
+    /// answered, not an error: the caller decides what an absent record means.
+    pub fn committed(&self, id: &SessionId) -> Result<Vec<Event>, StoreError> {
+        Ok(read_log(&self.dir(id)?)?.events)
+    }
+
     pub fn lock_only(&self, id: &SessionId) -> Result<LockedDir, StoreError> {
         let dir = self.dir(id)?;
         if !dir.is_dir() {
@@ -744,6 +784,7 @@ impl LogSink {
                 provider,
                 api,
                 parent_id,
+                depth,
                 servo_version,
                 ..
             } => self.publish(|meta| {
@@ -752,6 +793,7 @@ impl LogSink {
                 meta.provider = provider.clone();
                 meta.api = api.clone();
                 meta.parent_id = parent_id.clone();
+                meta.depth = *depth;
                 meta.servo_version = servo_version.clone();
                 meta.created_at = now.clone();
                 meta.updated_at = now.clone();
@@ -997,6 +1039,17 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
         Some(Some(TurnReason::Error)) => SessionStatus::Error,
     };
 
+    // A child's own `session.created` is the only record of the link: the parent
+    // has a `child.spawned`, but a rebuild reads one log.
+    let origin = events
+        .iter()
+        .find_map(|event| match &event.payload {
+            EventPayload::SessionCreated {
+                parent_id, depth, ..
+            } => Some((parent_id.clone(), *depth)),
+            _ => None,
+        })
+        .unwrap_or((None, 0));
     let info = snapshot.session;
     SessionMeta {
         id: id.clone(),
@@ -1019,7 +1072,8 @@ fn rebuild_meta(id: &SessionId, events: &[Event]) -> SessionMeta {
             .as_ref()
             .map(|info| info.api.clone())
             .unwrap_or_default(),
-        parent_id: None,
+        parent_id: origin.0,
+        depth: origin.1,
         status,
         servo_version: info
             .as_ref()
@@ -1458,13 +1512,18 @@ mod tests {
     }
 
     fn created(id: &SessionId, cwd: &str) -> Event {
+        spawned(id, cwd, None, 0)
+    }
+
+    fn spawned(id: &SessionId, cwd: &str, parent: Option<&SessionId>, depth: u8) -> Event {
         Event::committed(
             1,
             "2026-12-09T10:00:00.000Z",
             EventPayload::SessionCreated {
                 schema_version: 1,
                 session_id: id.clone(),
-                parent_id: None,
+                parent_id: parent.cloned(),
+                depth,
                 cwd: cwd.to_owned(),
                 model: "m".to_owned(),
                 provider: "p".to_owned(),
@@ -2428,6 +2487,39 @@ mod tests {
         let listed = store.list(None).expect("list");
         assert_eq!(listed.entries.len(), 1);
         assert_eq!(listed.entries[0].status, SessionStatus::Active);
+    }
+
+    #[test]
+    fn a_child_keeps_its_parent_in_the_index_after_a_rebuild() {
+        let (_home, store) = store();
+        let parent = Arc::new(store.create(new_session("/work")).expect("create"));
+        let parent_id = parent.meta().id.clone();
+        let open = Arc::new(
+            store
+                .create_child(&parent_id, 1, new_session("/work/child"))
+                .expect("create"),
+        );
+        let id = open.meta().id.clone();
+        assert_eq!(open.meta().parent_id, Some(parent_id.clone()));
+        assert_eq!(open.meta().depth, 1);
+
+        // `session.created` says the same thing, so the index and the log agree.
+        let events = open.sink(Arc::new(DiscardEvents));
+        events
+            .write(spawned(&id, "/work/child", Some(&parent_id), 1))
+            .expect("write");
+        drop(events);
+        drop(open);
+        let reopened = store.open(&id).expect("open");
+        assert_eq!(reopened.meta().parent_id, Some(parent_id.clone()));
+        assert_eq!(reopened.meta().depth, 1);
+        drop(reopened);
+
+        // A crashed index is rebuilt from the log alone, and the log has it.
+        fs::remove_file(store.dir(&id).expect("dir").join(META_FILE)).expect("drop the cache");
+        let rebuilt = store.open(&id).expect("open");
+        assert_eq!(rebuilt.meta().parent_id, Some(parent_id));
+        assert_eq!(rebuilt.meta().depth, 1);
     }
 
     #[test]

@@ -160,6 +160,8 @@ fn interrupting_hook(
 fn settings(cwd: &Path, hooks: Vec<RegisteredHook>) -> SessionSettings {
     SessionSettings {
         session_id: "sess_1".into(),
+        parent_id: None,
+        depth: 0,
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),

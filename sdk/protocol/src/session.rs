@@ -47,6 +47,13 @@ pub struct SessionMeta {
     /// Set for a session a plugin spawned under another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<SessionId>,
+    /// How many spawns separate a session a plugin started from one a person did:
+    /// `0` for a session someone started, `1` for its children, and so on. This is
+    /// what a spawn's `max_depth` is checked against, so a resumed child cannot
+    /// start deeper than the process it runs in would allow. Absent in a meta
+    /// written before child sessions existed, and read as `0`.
+    #[serde(default)]
+    pub depth: u8,
     pub status: SessionStatus,
     pub servo_version: String,
 }

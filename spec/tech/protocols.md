@@ -64,7 +64,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 
 | type | Committed | Fields |
 |---|---|---|
-| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
+| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
 | `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |

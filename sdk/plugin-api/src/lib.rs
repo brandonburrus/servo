@@ -21,6 +21,7 @@ mod manifest;
 mod plugin;
 mod prompt;
 mod provider;
+mod session;
 
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use error::{Error, Result};
@@ -37,3 +38,4 @@ pub use plugin::{
 };
 pub use prompt::PromptContribution;
 pub use provider::Provider;
+pub use session::{ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, SessionHandle, Spawned};

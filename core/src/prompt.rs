@@ -204,19 +204,59 @@ pub fn render(
     commands: &[IndexEntry],
     soft_budget_tokens: u64,
 ) -> Prompt {
+    render_with(env, contributions, commands, soft_budget_tokens, None)
+}
+
+/// Render the prompt with `base` in place of the `core.base` block.
+///
+/// This is how a child session runs on a system prompt its parent chose: the base
+/// is the only block replaced, so every plugin still contributes at its own order
+/// and the index and the closing line are still appended. `None` renders the base
+/// the plugins registered, which is what [`render`] does.
+pub fn render_with(
+    env: &PromptEnv,
+    contributions: &Contributions,
+    commands: &[IndexEntry],
+    soft_budget_tokens: u64,
+    base: Option<&str>,
+) -> Prompt {
+    let mut replaced = false;
     let mut blocks: Vec<Block> = contributions
         .prompts()
         .iter()
         .filter_map(|registered| {
-            let text = registered.contribution().render(env)?;
+            let id = format!("{}.{}", registered.plugin(), registered.contribution().id());
+            // The replacement takes the place the original block would have had,
+            // order and priority included: a base a caller chose renders exactly
+            // where the registered one would, and the rest of the prompt is
+            // arranged around it as before.
+            let text = match base {
+                Some(base) if id == CORE_BASE => {
+                    replaced = true;
+                    base.to_owned()
+                }
+                _ => registered.contribution().render(env)?,
+            };
             Some(Block {
                 order: registered.contribution().order(),
                 priority: registered.priority(),
-                id: format!("{}.{}", registered.plugin(), registered.contribution().id()),
+                id,
                 text,
             })
         })
         .collect();
+    // A plugin set without `core.base` still has to be told the base: it is the
+    // one block a prompt cannot do without.
+    if let Some(base) = base
+        && !replaced
+    {
+        blocks.push(Block {
+            order: 0,
+            priority: i32::MIN,
+            id: CORE_BASE.to_owned(),
+            text: base.to_owned(),
+        });
+    }
     let index = index_block(commands);
     if !index.is_empty() {
         // `i32::MAX` puts the index after every block that chose its order, which is
@@ -507,6 +547,42 @@ mod tests {
             ids,
             vec![CORE_BASE, "early.early", "late.late"],
             "the lower priority renders first, whatever order they registered in"
+        );
+    }
+
+    #[test]
+    fn a_base_handed_in_replaces_the_registered_one_where_it_sat() {
+        let contributions = with_base(registry("other", vec![Stub::text("block", 0)]));
+        let prompt = render_with(
+            &env(),
+            &contributions,
+            &commands(),
+            SOFT_BUDGET_TOKENS,
+            Some("You are a child agent."),
+        );
+        assert!(prompt.text().starts_with("You are a child agent."));
+        assert!(!prompt.text().contains(INTRODUCTION));
+        assert!(
+            prompt.text().ends_with(CLOSING),
+            "the closing line is not the caller's to replace"
+        );
+        let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
+        assert_eq!(ids, vec![CORE_BASE, "other.block", CORE_INDEX]);
+    }
+
+    #[test]
+    fn a_base_handed_in_reaches_a_set_with_no_base_block() {
+        let prompt = render_with(
+            &env(),
+            &Contributions::default(),
+            &[],
+            SOFT_BUDGET_TOKENS,
+            Some("You are a child agent."),
+        );
+        assert_eq!(
+            prompt.text(),
+            format!("You are a child agent.\n\n{CLOSING}"),
+            "the base is the one block a prompt cannot do without"
         );
     }
 

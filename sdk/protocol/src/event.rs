@@ -94,6 +94,16 @@ pub enum TurnReason {
     Stopped,
 }
 
+/// How a child session came to exist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChildKind {
+    /// A plugin started it with a task of its own.
+    Child,
+    /// It was seeded from this transcript. Reserved: no fork can be started yet.
+    Fork,
+}
+
 /// What opening a session did with a process group a dead process left behind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -197,6 +207,9 @@ pub enum EventPayload {
         session_id: SessionId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parent_id: Option<SessionId>,
+        /// How many spawns separate this session from one a person started.
+        #[serde(default)]
+        depth: u8,
         cwd: String,
         model: String,
         /// The configured endpoint name, not the encoder.
@@ -344,6 +357,15 @@ pub enum EventPayload {
         plugin: String,
         point: HookPoint,
         message: String,
+    },
+    /// A plugin started a child session. Not a transcript event: the child has its
+    /// own log, and the parent records only that it exists.
+    #[serde(rename = "child.spawned")]
+    ChildSpawned {
+        child_id: SessionId,
+        kind: ChildKind,
+        /// The spec it was started with, as the plugin wrote it.
+        spec: Value,
     },
     #[serde(rename = "turn.finished")]
     TurnFinished {

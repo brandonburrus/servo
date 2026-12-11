@@ -241,27 +241,97 @@ impl Assert {
                 })
                 .and_then(|message| message["content"].as_str())
                 .unwrap_or("");
-            if !pattern_matches(pattern, newest) {
-                problems.push(format!(
+            match pattern_matches(pattern, newest) {
+                Ok(true) => {}
+                Ok(false) => problems.push(format!(
                     "newest tool result {newest:?} does not match {pattern:?}"
-                ));
+                )),
+                Err(error) => problems.push(invalid(pattern, &error)),
             }
         }
         if let Some(pattern) = &self.tool_schema {
             let schema = request["tools"].to_string();
-            if !pattern_matches(pattern, &schema) {
-                problems.push(format!("tool schema does not match {pattern:?}"));
+            match pattern_matches(pattern, &schema) {
+                Ok(true) => {}
+                Ok(false) => problems.push(format!("tool schema does not match {pattern:?}")),
+                Err(error) => problems.push(invalid(pattern, &error)),
             }
         }
-        if let Some(pattern) = &self.body
-            && !pattern_matches(pattern, &request.to_string())
-        {
-            problems.push(format!("request body does not match {pattern:?}"));
+        if let Some(pattern) = &self.body {
+            match pattern_matches(pattern, &request.to_string()) {
+                Ok(true) => {}
+                Ok(false) => problems.push(format!("request body does not match {pattern:?}")),
+                Err(error) => problems.push(invalid(pattern, &error)),
+            }
+        }
+        if let Some(pattern) = &self.body_not {
+            match pattern_matches(pattern, &request.to_string()) {
+                Ok(true) => problems.push(format!(
+                    "request body matches {pattern:?}, which it must not"
+                )),
+                Ok(false) => {}
+                Err(error) => problems.push(invalid(pattern, &error)),
+            }
         }
         problems
     }
 }
 
-fn pattern_matches(pattern: &str, text: &str) -> bool {
-    regex::Regex::new(pattern).is_ok_and(|regex| regex.is_match(text))
+/// Whether `text` matches `pattern`, or why the pattern cannot be asked.
+///
+/// The error is returned rather than folded into `false`, because `false` is a
+/// different answer for each kind of assertion: it fails a match and it satisfies
+/// an absence. A pattern that does not compile would pass every `body_not`.
+fn pattern_matches(pattern: &str, text: &str) -> Result<bool, regex::Error> {
+    Ok(regex::Regex::new(pattern)?.is_match(text))
+}
+
+fn invalid(pattern: &str, error: &regex::Error) -> String {
+    format!("{pattern:?} is not a valid regex, so it asserts nothing: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Assert;
+
+    #[test]
+    fn a_pattern_that_does_not_compile_is_reported_whichever_way_it_asserts() {
+        // `body_not` is satisfied by "no match", so a pattern that cannot compile
+        // would verify nothing at all: it has to be reported like any other
+        // assertion the request breaks.
+        let absent = Assert {
+            body_not: Some("[".to_owned()),
+            ..Assert::default()
+        };
+        let problems = absent.check(&serde_json::json!({"messages": []}));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("not a valid regex"), "{problems:?}");
+
+        let present = Assert {
+            body: Some("[".to_owned()),
+            ..Assert::default()
+        };
+        let problems = present.check(&serde_json::json!({"messages": []}));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("not a valid regex"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_body_not_pattern_that_compiles_still_asserts_absence() {
+        let absent = Assert {
+            body_not: Some("delegate".to_owned()),
+            ..Assert::default()
+        };
+        assert!(
+            absent
+                .check(&serde_json::json!({"messages": []}))
+                .is_empty()
+        );
+        assert_eq!(
+            absent
+                .check(&serde_json::json!({"messages": [{"content": "delegate"}]}))
+                .len(),
+            1
+        );
+    }
 }

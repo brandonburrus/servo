@@ -8,6 +8,7 @@
 
 mod app;
 mod args;
+mod child;
 mod hint;
 mod inspect;
 mod plugins;

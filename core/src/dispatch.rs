@@ -25,7 +25,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use servo_plugin_api::{Command, CommandIo, CommandSpec, Invocation, RegisteredCommand};
+use servo_plugin_api::{
+    Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionHandle,
+};
 use servo_protocol::{
     CallId, EventPayload, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT,
     Notification, OUTPUT_CHUNK, OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError,
@@ -127,6 +129,8 @@ pub struct Dispatcher {
     active: Arc<Mutex<Option<CallId>>>,
     closed: Arc<AtomicBool>,
     warnings: Vec<String>,
+    /// The commands this session hosts, as the shims name them.
+    commands: Vec<String>,
     listener: tokio::task::JoinHandle<()>,
 }
 
@@ -153,8 +157,9 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
     ) -> Result<Self, DispatchError> {
-        Self::start_at(socket_path(), session_id, bin, commands, emitter)
+        Self::start_at(socket_path(), session_id, bin, commands, emitter, session)
     }
 
     /// [`Dispatcher::start`], with the socket's path chosen by the caller.
@@ -167,8 +172,12 @@ impl Dispatcher {
         bin: Option<PathBuf>,
         commands: &[RegisteredCommand],
         emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
     ) -> Result<Self, DispatchError> {
         let table = command_table(commands);
+        // Read off the table rather than kept from the caller's list: what a session
+        // can start is what it installed a shim for, and the two cannot disagree.
+        let commands = table_names(&table);
         let token = mint_token()?;
 
         let dir = socket.parent().map_or_else(PathBuf::new, Path::to_path_buf);
@@ -209,7 +218,7 @@ impl Dispatcher {
         let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
 
         let warnings = match &bin {
-            Some(bin) => match install_shims(bin, &table_names(&table)) {
+            Some(bin) => match install_shims(bin, &commands) {
                 Ok(warnings) => warnings,
                 Err(error) => {
                     // This dispatcher is never constructed, so its `Drop` will not
@@ -233,6 +242,7 @@ impl Dispatcher {
             active: Arc::new(Mutex::new(None)),
             closed: Arc::new(AtomicBool::new(false)),
             emitter,
+            session,
         });
         let listener = tokio::spawn(accept(listener, state.clone()));
 
@@ -241,6 +251,7 @@ impl Dispatcher {
             token,
             bin,
             session_id,
+            commands,
             active: state.active.clone(),
             closed: state.closed.clone(),
             warnings,
@@ -273,6 +284,14 @@ impl Dispatcher {
     #[must_use]
     pub fn warnings(&self) -> &[String] {
         &self.warnings
+    }
+
+    /// The commands this session hosts, sorted. What a child of this session can be
+    /// given is a subset of these: a plugin cannot hand a child a command the
+    /// session that started it does not have.
+    #[must_use]
+    pub fn commands(&self) -> &[String] {
+        &self.commands
     }
 
     /// The environment the session's shell runs with, so a command is reachable
@@ -339,6 +358,7 @@ struct Server {
     active: Arc<Mutex<Option<CallId>>>,
     closed: Arc<AtomicBool>,
     emitter: Emitter,
+    session: Option<Arc<dyn SessionHandle>>,
 }
 
 /// One frame the connection writes, in the order it was queued.
@@ -666,7 +686,7 @@ impl Server {
             emit(frames, Stream::Stdout, help_text(&spec.help));
             0
         } else {
-            let invocation = match invocation_for(params, stdin) {
+            let invocation = match invocation_for(params, stdin, self.session.clone()) {
                 Ok(invocation) => invocation,
                 Err(error) => {
                     self.finish(&invocation_id, 1, started);
@@ -688,7 +708,24 @@ impl Server {
             );
             // The future is spawned rather than awaited so a plugin that panics
             // fails its own invocation instead of the connection or the session.
-            let mut ran = tokio::spawn(async move { command.invoke(invocation, io).await });
+            //
+            // The session the command runs inside is in scope for its task, so a
+            // handle on that same session refuses to be asked from in here rather
+            // than queueing a turn behind the command that is waiting for it.
+            // The future is spawned rather than awaited so a plugin that panics
+            // fails its own invocation instead of the connection or the session.
+            //
+            // The session the command runs inside is in scope for its task, so a
+            // handle on that same session refuses to be asked from in here rather
+            // than queueing a turn behind the command that is waiting for it.
+            let running_in = self.session.as_ref().map(|session| session.id());
+            let mut ran = tokio::spawn(async move {
+                let invoke = command.invoke(invocation, io);
+                match running_in {
+                    Some(session) => crate::child::EXECUTING.scope(session, invoke).await,
+                    None => invoke.await,
+                }
+            });
             let joined = tokio::select! {
                 joined = &mut ran => Some(joined),
                 () = hung_up => None,
@@ -888,7 +925,11 @@ fn decode_stdin(params: &InvokeParams) -> Result<Option<Vec<u8>>, (Refusal, Stri
     Ok(Some(bytes))
 }
 
-fn invocation_for(params: &InvokeParams, stdin: Option<Vec<u8>>) -> Result<Invocation, String> {
+fn invocation_for(
+    params: &InvokeParams,
+    stdin: Option<Vec<u8>>,
+    session: Option<Arc<dyn SessionHandle>>,
+) -> Result<Invocation, String> {
     // An empty `cwd` means the caller did not say, and the session's own directory
     // is the honest answer; a caller that cannot be given one is refused rather
     // than run somewhere it did not ask for.
@@ -901,6 +942,9 @@ fn invocation_for(params: &InvokeParams, stdin: Option<Vec<u8>>) -> Result<Invoc
     let mut invocation = Invocation::new(params.argv.clone(), cwd).with_env(params.env.clone());
     if let Some(stdin) = stdin {
         invocation = invocation.with_stdin(stdin);
+    }
+    if let Some(session) = session {
+        invocation = invocation.with_session(session);
     }
     Ok(invocation)
 }
@@ -1054,7 +1098,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use servo_plugin_api::{Invocation, Registry, Result};
+    use servo_plugin_api::{Invocation, Registry, Result, Spawned};
     use servo_protocol::{Event, SessionId};
     use tokio::io::AsyncReadExt as _;
     use tokio::sync::Notify;
@@ -1119,6 +1163,56 @@ mod tests {
         }
     }
 
+    /// Asks the session it runs inside and writes whether that session was in
+    /// scope, which is how a command can tell the handle it was given names the
+    /// session that is running it.
+    struct Probe;
+
+    #[async_trait::async_trait]
+    impl Command for Probe {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("probe", "asks the session it runs in", "probe")
+        }
+
+        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+            let Some(session) = invocation.session.clone() else {
+                return Err(servo_plugin_api::Error::Other(
+                    "no session hosted".to_owned(),
+                ));
+            };
+            use tokio::io::AsyncWriteExt as _;
+            let answer = session.ask("anything").await?;
+            io.stdout().write_all(answer.as_bytes()).await.unwrap();
+            Ok(0)
+        }
+    }
+
+    /// Answers with the session the command it was asked from runs inside, or
+    /// `none` when no session was in scope.
+    struct Scoped(SessionId);
+
+    #[async_trait::async_trait]
+    impl SessionHandle for Scoped {
+        fn id(&self) -> SessionId {
+            self.0.clone()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: servo_plugin_api::ChildSpec) -> Result<Spawned> {
+            Err(servo_plugin_api::Error::Other(
+                "this test only asks".to_owned(),
+            ))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            let executing = crate::child::EXECUTING.try_with(Clone::clone).ok();
+            Ok(executing.map_or_else(|| "none".to_owned(), |id| id.to_string()))
+        }
+    }
+
     fn registered(commands: Vec<Arc<dyn Command>>) -> Vec<RegisteredCommand> {
         let mut registry = Registry::new("test-plugin");
         for command in commands {
@@ -1135,6 +1229,7 @@ mod tests {
             Some(bin),
             &registered(commands),
             Emitter::new(Arc::new(DiscardEvents)),
+            None,
         )
         .expect("a dispatcher starts");
         (home, dispatcher)
@@ -1150,6 +1245,7 @@ mod tests {
             None,
             &registered(vec![Arc::new(Echo)]),
             Emitter::new(Arc::new(DiscardEvents)),
+            None,
         )
         .expect("a dispatcher starts");
         assert!(dispatcher.bin().is_none());
@@ -1234,6 +1330,31 @@ mod tests {
             )
     }
 
+    /// A command runs in the task of the session that hosts it, with that session
+    /// in scope, so a handle naming it can refuse to be asked from inside its own
+    /// command. The session in scope is the handle's, not the id the dispatcher was
+    /// started with, which is only a name for the socket.
+    #[tokio::test]
+    async fn a_command_runs_with_its_own_session_in_scope() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let hosted = SessionId::from("01J0000000000000000000000B");
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            Some(home.path().join("bin")),
+            &registered(vec![Arc::new(Probe)]),
+            Emitter::new(Arc::new(DiscardEvents)),
+            Some(Arc::new(Scoped(hosted.clone()))),
+        )
+        .expect("a dispatcher starts");
+        let frames = call(&dispatcher, "probe", &[], dispatcher.token()).await;
+        assert_eq!(exit_of(&frames), 0, "{frames:?}");
+        assert_eq!(
+            outputs(&frames),
+            vec![("stdout".to_owned(), hosted.to_string())],
+            "{frames:?}"
+        );
+    }
+
     #[tokio::test]
     async fn an_invocation_gets_the_exit_code_and_both_streams() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
@@ -1260,6 +1381,7 @@ mod tests {
             None,
             &registered(vec![Arc::new(Echo)]),
             Emitter::new(Arc::new(Failing)),
+            None,
         )
         .expect("a dispatcher starts");
         let token = dispatcher.token().to_owned();
@@ -1437,6 +1559,7 @@ mod tests {
             Some(blocker.join("bin")),
             &registered(vec![Arc::new(Echo)]),
             Emitter::new(Arc::new(DiscardEvents)),
+            None,
         );
         assert!(
             started.is_err(),
@@ -1461,6 +1584,7 @@ mod tests {
             None,
             &registered(vec![Arc::new(Echo)]),
             Emitter::new(Arc::new(DiscardEvents)),
+            None,
         );
         let error = started.expect_err("a shared directory is refused");
         assert!(error.to_string().contains("not private"), "{error}");
@@ -1473,6 +1597,7 @@ mod tests {
             None,
             &registered(vec![Arc::new(Echo)]),
             Emitter::new(Arc::new(DiscardEvents)),
+            None,
         );
         assert!(ours.is_ok(), "the same directory, private, is used");
     }

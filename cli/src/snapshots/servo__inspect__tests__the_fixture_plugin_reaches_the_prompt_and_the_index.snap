@@ -11,11 +11,12 @@ Environment:
 - date: 2026-12-09
 - shell: bash
 
-The `hello` command greets someone. It exists to prove plugin commands work end to end.
+The `hello` command greets someone and `delegate` asks a child session a question. Both exist to prove plugin commands work end to end.
 
 The commands below are installed on PATH for this session. Run `<name> --help`
 before first use.
 
+- delegate: Ask a child session a question; use to verify child sessions.
 - hello: Greet someone; use to verify plugin commands work.
 
 When the task is complete, reply with an overview summary of what you did.

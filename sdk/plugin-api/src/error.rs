@@ -5,7 +5,7 @@ use std::fmt;
 /// A `Result` whose error is the harness-wide [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Everything a provider or executor can fail with.
+/// Everything a provider, executor, or session handle can fail with.
 ///
 /// The variants are coarse on purpose: the retry wrapper only needs to know
 /// whether trying again could help, and the transcript only records a kind.
@@ -38,6 +38,13 @@ pub enum Error {
     Process(String),
     /// The request was rejected before any work happened.
     Invalid(String),
+    /// A session was asked to answer a turn it is itself in the middle of.
+    ///
+    /// The handle a command is invoked with drives the session that is running
+    /// that command, so a turn asked of it would have to wait for the turn that is
+    /// waiting for it. The command gets its own answer instead: a child session is
+    /// the way to ask for another turn.
+    Reentrant(String),
     /// Anything that does not fit the variants above.
     Other(String),
 }
@@ -75,7 +82,11 @@ impl Error {
             Self::Status { status, .. } => {
                 matches!(status, 408 | 409 | 429) || (500..=599).contains(status)
             }
-            Self::Decode(_) | Self::Process(_) | Self::Invalid(_) | Self::Other(_) => false,
+            Self::Decode(_)
+            | Self::Process(_)
+            | Self::Invalid(_)
+            | Self::Reentrant(_)
+            | Self::Other(_) => false,
         }
     }
 }
@@ -92,6 +103,7 @@ impl fmt::Display for Error {
             Self::Decode(what) => write!(f, "decode: {what}"),
             Self::Process(what) => write!(f, "process: {what}"),
             Self::Invalid(what) => write!(f, "invalid: {what}"),
+            Self::Reentrant(what) => write!(f, "reentrant: {what}"),
             Self::Other(what) => write!(f, "{what}"),
         }
     }
@@ -150,6 +162,7 @@ mod tests {
         assert!(!Error::Invalid("no model".into()).is_retryable());
         assert!(!Error::Process("spawn failed".into()).is_retryable());
         assert!(!Error::Other("unknown".into()).is_retryable());
+        assert!(!Error::Reentrant("itself".into()).is_retryable());
     }
 
     #[test]

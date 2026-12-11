@@ -77,3 +77,13 @@ fn a_plugin_command_runs_through_its_shim_and_reports_both_ends() {
 fn a_single_command_needs_no_model_and_a_missing_one_is_not_found() {
     common::run("plugin-command-standalone");
 }
+
+#[test]
+fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
+    common::run("child-session");
+}
+
+#[test]
+fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
+    common::run("child-resume");
+}

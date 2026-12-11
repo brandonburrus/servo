@@ -247,25 +247,38 @@ const SESSIONS: &str = ".servo/sessions";
 /// it as `--resume={session}`. One, not the newest: a name that promised a
 /// session where none exists yet is a mistake to report, not a lookup to guess.
 fn expand(name: &str, cwd: &Path) -> String {
-    if !name.contains("{session}") {
+    if !name.contains("{session}") && !name.contains("{child}") {
         return name.to_owned();
     }
     let root = cwd.join(SESSIONS);
-    let mut found = std::fs::read_dir(&root)
+    let found: Vec<PathBuf> = std::fs::read_dir(&root)
         .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
         .map(|entry| entry.expect("a directory entry").path())
-        .filter(|path| path.is_dir());
-    let session = found
-        .next()
-        .unwrap_or_else(|| panic!("no session in {}", root.display()));
+        .filter(|path| path.is_dir())
+        .filter(|path| {
+            // A child scenario holds two sessions, so the two placeholders keep
+            // them apart: `{session}` is one nothing spawned, `{child}` is one a
+            // spawn did.
+            let child = std::fs::read_to_string(path.join("meta.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .is_some_and(|meta| !meta["parent_id"].is_null());
+            child == name.contains("{child}")
+        })
+        .collect();
     assert!(
-        found.next().is_none(),
-        "{} holds more than one session; `{{session}}` names one",
-        root.display()
+        found.len() == 1,
+        "{} holds {} sessions matching the placeholder in {name:?}, and it names one",
+        root.display(),
+        found.len()
     );
     name.replace(
-        "{session}",
-        &session
+        if name.contains("{child}") {
+            "{child}"
+        } else {
+            "{session}"
+        },
+        &found[0]
             .file_name()
             .expect("a directory has a name")
             .to_string_lossy(),

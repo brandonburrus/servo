@@ -78,6 +78,10 @@ pub struct Assert {
     pub tool_schema: Option<String>,
     /// A pattern the whole serialized request body must match.
     pub body: Option<String>,
+    /// A pattern the whole serialized request body must not match. The half a
+    /// presence-only assertion cannot state: that a prompt stopped listing a
+    /// command, or stopped carrying a block.
+    pub body_not: Option<String>,
 }
 
 /// One call the assistant asks for.

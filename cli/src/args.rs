@@ -105,6 +105,12 @@ impl Fail {
         }
     }
 
+    /// Both lines, for a caller that has to hand the failure to someone else — a
+    /// plugin asking for a child session, say — instead of printing it.
+    pub(crate) fn message(&self) -> String {
+        format!("{} ({})", self.problem, self.hint)
+    }
+
     pub(crate) fn print(&self) {
         eprintln!("error: {}", self.problem);
         eprintln!("  hint: {}", self.hint);

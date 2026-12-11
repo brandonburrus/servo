@@ -29,8 +29,8 @@ pub use dispatch::{
     VERSION,
 };
 pub use event::{
-    BlobRef, CallId, ErrorKind, Event, EventPayload, InvocationId, MsgId, PluginRef, ReapOutcome,
-    ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId, TurnReason,
+    BlobRef, CallId, ChildKind, ErrorKind, Event, EventPayload, InvocationId, MsgId, PluginRef,
+    ReapOutcome, ReqId, SessionId, Sha256Hex, StoppedBy, ToolCallDelta, TurnId, TurnReason,
 };
 pub use hook::HookPoint;
 pub use message::{

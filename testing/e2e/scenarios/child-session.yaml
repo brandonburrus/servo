@@ -1,0 +1,49 @@
+# A plugin command started a session of its own: the parent asked `delegate`, the
+# child ran a turn against the same endpoint with a conversation of its own, and
+# the answer came back as the command's output. The parent's stream records the
+# child it spawned; the child's turn is in the child's own log, not this one.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate read the tests"
+          description: "Ask a child session"
+  # The child's first turn. Its conversation holds the task and nothing else.
+  - assert:
+      tools: true
+    text: "the child looked"
+  - assert:
+      messages: 4
+      last_tool_result: "(?s)the child looked"
+    text: "the child answered"
+actions:
+  - run: ["run", "--events", "jsonl", "delegate the work"]
+  # The child is a session the store lists: a sibling of its parent's directory,
+  # one spawn below it, and pointing back at what started it.
+  - run: ["session", "ls", "--json"]
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains:
+        - '"type":"command.invoked"'
+        - '"name":"delegate"'
+        - '"type":"child.spawned"'
+        - '"kind":"child"'
+        - "the child answered"
+    - exit: 0
+      stdout_contains:
+        - '"depth":0'
+        - '"depth":1'
+        - '"parent_id":"'
+  events:
+    - type: turn.started
+    - type: tool.started
+    - type: command.invoked
+    - type: child.spawned
+    - type: command.finished
+    - type: turn.finished
+      reason: completed
