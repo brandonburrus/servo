@@ -166,7 +166,10 @@ impl Interactive {
                     // A different size is a different transcript: the terminal
                     // keeps nothing and the next draw lays it out again.
                     Some(Input::Resize(_, _)) => dirty = true,
-                    Some(_) | None => dirty = true,
+                    // The stream is over: there is no key left to route, and a
+                    // redraw on a stream that stays ready would spin.
+                    None => break,
+                    Some(_) => dirty = true,
                 },
                 _ = tick.tick() => dirty = true,
             }
