@@ -45,6 +45,9 @@ pub(crate) fn render(text: &str, width: usize) -> Vec<Line<'static>> {
 fn logical(text: &str) -> Vec<Logical> {
     let mut out = Lines::default();
     let mut inline = Style::new();
+    // The inline modifiers open right now, so ending one puts back the ones
+    // around it instead of clearing the whole style.
+    let mut emphases: Vec<Modifier> = Vec::new();
     let mut quote = 0usize;
     let mut list: Vec<Option<u64>> = Vec::new();
     let mut code: Option<String> = None;
@@ -61,7 +64,7 @@ fn logical(text: &str) -> Vec<Logical> {
                 Tag::Heading { level, .. } => {
                     out.blank();
                     heading = Some(level);
-                    inline = style_of(level);
+                    inline = innermost(Some(level), &emphases);
                 }
                 Tag::BlockQuote(_) => {
                     out.blank();
@@ -94,9 +97,18 @@ fn logical(text: &str) -> Vec<Logical> {
                     });
                     code_text.clear();
                 }
-                Tag::Emphasis => inline = inline.add_modifier(Modifier::ITALIC),
-                Tag::Strong => inline = inline.add_modifier(Modifier::BOLD),
-                Tag::Strikethrough => inline = inline.add_modifier(Modifier::CROSSED_OUT),
+                Tag::Emphasis => {
+                    emphases.push(Modifier::ITALIC);
+                    inline = innermost(heading, &emphases);
+                }
+                Tag::Strong => {
+                    emphases.push(Modifier::BOLD);
+                    inline = innermost(heading, &emphases);
+                }
+                Tag::Strikethrough => {
+                    emphases.push(Modifier::CROSSED_OUT);
+                    inline = innermost(heading, &emphases);
+                }
                 Tag::Table(_) => {
                     out.blank();
                     cells = 0;
@@ -126,7 +138,7 @@ fn logical(text: &str) -> Vec<Logical> {
                 }
                 TagEnd::Heading(_) => {
                     heading = None;
-                    inline = Style::new();
+                    inline = innermost(None, &emphases);
                     out.break_line();
                     out.blank();
                 }
@@ -164,12 +176,17 @@ fn logical(text: &str) -> Vec<Logical> {
                         );
                     }
                 }
-                TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough => {
-                    inline = inline
-                        .remove_modifier(Modifier::ITALIC | Modifier::BOLD | Modifier::CROSSED_OUT);
-                    if let Some(level) = heading {
-                        inline = style_of(level);
-                    }
+                TagEnd::Emphasis => {
+                    ended(&mut emphases, Modifier::ITALIC);
+                    inline = innermost(heading, &emphases);
+                }
+                TagEnd::Strong => {
+                    ended(&mut emphases, Modifier::BOLD);
+                    inline = innermost(heading, &emphases);
+                }
+                TagEnd::Strikethrough => {
+                    ended(&mut emphases, Modifier::CROSSED_OUT);
+                    inline = innermost(heading, &emphases);
                 }
                 _ => {}
             },
@@ -200,6 +217,26 @@ fn logical(text: &str) -> Vec<Logical> {
         }
     }
     out.finish()
+}
+
+/// The style inline text is drawn in: the heading's, plus every emphasis still
+/// open, outermost first.
+fn innermost(heading: Option<HeadingLevel>, emphases: &[Modifier]) -> Style {
+    let mut style = match heading {
+        Some(level) => style_of(level),
+        None => Style::new(),
+    };
+    for modifier in emphases {
+        style = style.add_modifier(*modifier);
+    }
+    style
+}
+
+/// Close one emphasis, leaving the ones around it open.
+fn ended(emphases: &mut Vec<Modifier>, modifier: Modifier) {
+    if let Some(at) = emphases.iter().rposition(|open| *open == modifier) {
+        emphases.remove(at);
+    }
 }
 
 /// The style a heading level is drawn in.
@@ -500,6 +537,29 @@ mod tests {
                     .to_owned()
             })
             .collect()
+    }
+
+    /// Ending an inner emphasis puts back the one it was nested in, so the rest
+    /// of a bold run stays bold.
+    #[test]
+    fn an_inner_emphasis_does_not_end_the_bold_around_it() {
+        let lines = render("**bold *italic* still bold**", 80);
+        let spans: Vec<&Span<'static>> = lines.iter().flat_map(|line| line.spans.iter()).collect();
+        let said: String = spans.iter().map(|span| span.content.as_ref()).collect();
+        assert_eq!(said, "bold italic still bold");
+        let last = spans.last().expect("the run ends in a span");
+        assert!(
+            last.style.add_modifier.contains(Modifier::BOLD),
+            "the run after the inner emphasis is still bold"
+        );
+        let italic = spans
+            .iter()
+            .find(|span| span.content.as_ref() == "italic")
+            .expect("the emphasis is a span of its own");
+        assert!(
+            italic.style.add_modifier.contains(Modifier::ITALIC),
+            "the emphasis is italic"
+        );
     }
 
     /// A table's cells need a boundary between them and its rows a line of their
