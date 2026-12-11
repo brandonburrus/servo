@@ -224,15 +224,32 @@ impl FrontendServices for Shared {
     }
 
     fn slash_commands(&self) -> Vec<(String, String)> {
-        self.commands
-            .iter()
-            .map(|command| (command.name().to_owned(), command.summary().to_owned()))
-            .collect()
+        listed(&self.commands)
     }
 
     fn quit(&self) {
         self.app().quit = true;
     }
+}
+
+/// The rows `/help` lists, from the commands the build registered.
+///
+/// An alias is a spelling of a command and not a second one, so it is listed
+/// under the name it reaches: `/exit` appears because it can be typed, and says
+/// which command it runs.
+pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    for command in commands {
+        let name = command.name();
+        rows.push((name.to_owned(), command.summary().to_owned()));
+        for alias in command.aliases() {
+            rows.push((
+                (*alias).to_owned(),
+                format!("{} (same as `/{name}`)", command.summary()),
+            ));
+        }
+    }
+    rows
 }
 
 /// Which item an answer names: counted from one, and only if there is one there.
