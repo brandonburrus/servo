@@ -11,7 +11,8 @@ use serde_json::{Map, Value};
 
 use servo_core::{
     BlobStore, ChildHost, Children, CurrentSession, DiscardEvents, Dispatcher, Emitter, Hosting,
-    LockedDir, NewSession, OpenSession, Session, SessionSettings, SinkError, StoreError, Turn,
+    LockedDir, ModelSelector, NewSession, OpenSession, Session, SessionSettings, SinkError,
+    StoreError, Turn,
 };
 use servo_plugin_api::Reaped;
 use servo_plugin_api::{EndReason, Error, RegisteredCommand, SessionHandle};
@@ -207,12 +208,15 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // with theirs: a child asks the same endpoint.
     let children: Arc<dyn ChildHost> =
         ChildSessions::new(store.clone(), started_children.clone(), params.clone());
+    // Shared with the session below, so a `/model` switch reaches the children
+    // started after it rather than being inherited from startup's answer.
+    let selector = ModelSelector::new(prepared.config.model_selector());
     let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
         Hosting::new(open.meta().id.clone(), open.meta().depth, &session_cwd)
             // What this session hosts and the model it asks: every child of it
             // inherits both, and the child's filter can only narrow the first.
             .with_commands(hosted)
-            .with_model(prepared.config.model_selector()),
+            .with_model(selector.clone()),
         children,
         emitter.clone(),
         started_children.clone(),
@@ -254,6 +258,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         servo_version: SERVO_VERSION.to_owned(),
         plugins: prepared.plugins.refs(),
         params,
+        providers: Some(Arc::new(prepared.providers())),
         retry: servo_core::RetryPolicy::default(),
         blobs: Some(blobs),
         dispatcher,
@@ -274,6 +279,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     } else {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
+    session.share_model(&selector);
     // `Session::resume` is where the interrupted results and `command.reaped`
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that

@@ -224,6 +224,7 @@ chain is a registry contribution.
   - [ ] Model replies stream as rendered Markdown, including code blocks.
   - [ ] Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
   - [ ] A status line shows model, session id, and token usage from the last reply.
+  - [ ] `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was.
   - [ ] Ctrl-C during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C twice at an idle prompt exits.
   - [ ] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
   - [ ] Disabling the UI plugin leaves `servo run` fully working.

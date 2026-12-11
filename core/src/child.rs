@@ -190,6 +190,39 @@ impl Drop for Building {
     }
 }
 
+/// The model a session asks, shared with the handles that start its children.
+///
+/// A switch happens on the session, which a handle cannot read, and a child
+/// started afterwards has to inherit the model the session asks now rather than
+/// the one it was opened with. Both sides hold this instead of a copy.
+#[derive(Clone, Debug)]
+pub struct ModelSelector(Arc<std::sync::Mutex<String>>);
+
+impl ModelSelector {
+    /// `model` is the selector a session asks, e.g. `local/qwen3`.
+    #[must_use]
+    pub fn new(model: impl Into<String>) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(model.into())))
+    }
+
+    /// The model a child started now inherits.
+    #[must_use]
+    pub fn get(&self) -> String {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Record the model a switch landed on.
+    pub fn set(&self, model: impl Into<String>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = model.into();
+    }
+}
+
 /// What a session is, where it runs, and what it can hand on to a child.
 #[derive(Clone, Debug)]
 pub struct Hosting {
@@ -199,8 +232,9 @@ pub struct Hosting {
     cwd: PathBuf,
     /// The commands it hosts, which a child's filter narrows rather than replaces.
     commands: Vec<String>,
-    /// The model it resolved to, as `provider/model`.
-    model: String,
+    /// The model it asks, as `provider/model`, with the session's own copy so a
+    /// child started after a switch inherits the new one.
+    model: ModelSelector,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -257,7 +291,7 @@ impl Hosting {
             depth,
             cwd: cwd.into(),
             commands: Vec::new(),
-            model: String::new(),
+            model: ModelSelector::new(""),
         }
     }
 
@@ -269,8 +303,11 @@ impl Hosting {
     }
 
     /// The same session, asking `model`.
+    ///
+    /// The session that owns the model installs the same selector with
+    /// `Session::share_model`, so a later switch is visible here too.
     #[must_use]
-    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+    pub fn with_model(mut self, model: impl Into<ModelSelector>) -> Self {
         self.model = model.into();
         self
     }
@@ -401,7 +438,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
             parent_cwd: &hosting.cwd,
             depth,
             parent_commands: &hosting.commands,
-            parent_model: &hosting.model,
+            parent_model: &hosting.model.get(),
             spec: &spec,
         })
         .await?;
@@ -411,7 +448,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // a grandchild inherits what this child ended up with, not what it asked for.
     let cwd = PathBuf::from(session.cwd());
     let commands = session.commands().to_vec();
-    let model = session.model_selector();
+    let model = session.shared_model();
     // The child's handle commits to the child's log, so a grandchild is recorded
     // by the session that started it and not by this one.
     let emitter = session.emitter().clone();
@@ -888,6 +925,7 @@ mod tests {
                 params: serde_json::Map::new(),
                 retry: RetryPolicy::immediate(),
                 blobs: None,
+                providers: None,
                 dispatcher: None,
                 hooks,
                 hook_timeouts: std::collections::BTreeMap::new(),

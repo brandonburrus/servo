@@ -23,6 +23,7 @@ use servo_protocol::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::child::ModelSelector;
 use crate::dispatch::{CallScope, Dispatcher};
 use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
@@ -48,6 +49,29 @@ impl BlobStore for crate::OpenSession {
         self.write_blob(bytes)
             .map_err(|error| Error::Other(error.to_string()))
     }
+}
+
+/// The three names a model is addressed by.
+///
+/// All three are recorded whenever the model changes, because a model id alone
+/// does not say which endpoint served it or which encoder wrote its bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelChoice {
+    /// The configured endpoint name, e.g. `local`.
+    pub provider: String,
+    pub model: String,
+    /// The encoder serving it, e.g. `chat-completions`.
+    pub api: String,
+}
+
+/// Where a session gets a provider it was not started with.
+///
+/// The session owns the model; the endpoint keys, base URLs and the build's
+/// encoder table belong to whoever assembled it, so resolving a model string is
+/// theirs and not the loop's.
+pub trait Providers: Send + Sync + fmt::Debug {
+    /// Resolve `spec` — `provider/model` or a bare id — and build what serves it.
+    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)>;
 }
 
 /// What a session is configured with once, when it is created.
@@ -82,6 +106,11 @@ pub struct SessionSettings {
     /// The session tells it which `bash` call is running, so a plugin invocation
     /// that arrives during one is recorded against it.
     pub dispatcher: Option<Arc<Dispatcher>>,
+    /// Where a new provider comes from when the model changes mid-session.
+    ///
+    /// A session without one cannot switch: it was started with a provider and
+    /// no way to build another, which is what a blind resume of a stored log is.
+    pub providers: Option<Arc<dyn Providers>>,
     /// The hooks the enabled plugins registered, in registration order.
     pub hooks: Vec<RegisteredHook>,
     /// Per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
@@ -118,6 +147,8 @@ pub struct Session {
     announced: bool,
     /// Whether `session.end` has been asked.
     ended: bool,
+    /// The selector a child session inherits, when a surface installed one.
+    selector: Option<ModelSelector>,
     next_id: AtomicU64,
 }
 
@@ -168,6 +199,7 @@ impl Session {
             logged: Vec::new(),
             announced: false,
             ended: false,
+            selector: None,
             next_id: AtomicU64::new(1),
         }
     }
@@ -282,6 +314,7 @@ impl Session {
             logged: Vec::new(),
             announced: false,
             ended: false,
+            selector: None,
             next_id: AtomicU64::new(recovery.last_counter + 1),
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
@@ -343,6 +376,75 @@ impl Session {
     #[must_use]
     pub fn model_selector(&self) -> String {
         format!("{}/{}", self.settings.provider, self.settings.model)
+    }
+
+    /// The model this session asks now.
+    #[must_use]
+    pub fn model_choice(&self) -> ModelChoice {
+        ModelChoice {
+            provider: self.settings.provider.clone(),
+            model: self.settings.model.clone(),
+            api: self.settings.api.clone(),
+        }
+    }
+
+    /// Switch the model, and the provider that serves it, for the next turn.
+    ///
+    /// The switch is a committed `model.changed`, so a reader of the log can tell
+    /// which model produced which turns, and a resume starts on the last one. A
+    /// turn in flight is not touched: the provider is replaced between turns, and
+    /// the reply already asked for is finished by the provider that was asked.
+    ///
+    /// The live model changes only once the record is committed. A log that
+    /// cannot be written leaves the session on the model it was using, because
+    /// otherwise a resume would come back on the old one and the switch would be
+    /// undone without saying so.
+    pub fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
+        let providers = self.settings.providers.as_ref().ok_or_else(|| {
+            Error::Other("this session cannot change model: it was started without one".to_owned())
+        })?;
+        let (provider, choice) = providers.resolve(spec)?;
+        if choice == self.model_choice() {
+            return Ok(choice);
+        }
+        self.emitter.commit(EventPayload::ModelChanged {
+            provider: choice.provider.clone(),
+            model: choice.model.clone(),
+            api: choice.api.clone(),
+        });
+        if let Some(error) = self.emitter.failure() {
+            return Err(store_error(error));
+        }
+        self.settings.model = choice.model.clone();
+        self.settings.provider = choice.provider.clone();
+        self.settings.api = choice.api.clone();
+        self.provider = provider;
+        if let Some(selector) = &self.selector {
+            selector.set(self.model_selector());
+        }
+        Ok(choice)
+    }
+
+    /// Hand the session the selector a child session inherits.
+    ///
+    /// A plugin that starts a child names it from the handle it holds, and the
+    /// handle cannot read the session, so the two agree through this. Installing
+    /// it also writes the model the session asks now, so a switch made before it
+    /// was installed is not lost.
+    pub fn share_model(&mut self, selector: &ModelSelector) {
+        selector.set(self.model_selector());
+        self.selector = Some(selector.clone());
+    }
+
+    /// The selector this session asks now, for another handle on the same model.
+    ///
+    /// A session with no shared selector hands back a snapshot, so a child of a
+    /// child still starts on the model its parent is using.
+    #[must_use]
+    pub fn shared_model(&self) -> ModelSelector {
+        self.selector
+            .clone()
+            .unwrap_or_else(|| ModelSelector::new(self.model_selector()))
     }
 
     /// The transcript a provider would be sent next.
@@ -1422,12 +1524,12 @@ impl Reply {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use async_trait::async_trait;
     use futures::stream::BoxStream;
     use servo_plugin_api::{Provider, Reaped};
-    use servo_protocol::{ModelDelta, ModelRequest, PromptEnv, WireRequest};
+    use servo_protocol::{FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage, WireRequest};
     use tokio_util::sync::CancellationToken;
 
     use super::leftover_of;
@@ -1522,6 +1624,7 @@ mod tests {
             params: serde_json::Map::new(),
             retry: RetryPolicy::immediate(),
             blobs: None,
+            providers: None,
             dispatcher: None,
             hooks: Vec::new(),
             hook_timeouts: super::BTreeMap::new(),
@@ -1576,6 +1679,386 @@ mod tests {
         let failure = session.log_failure().expect("the sink failed");
         assert_eq!(failure.kind(), std::io::ErrorKind::StorageFull);
         assert!(failure.to_string().contains("no space left on device"));
+    }
+
+    /// A model table that resolves any `provider/model` it is handed and refuses
+    /// the one name it is told to: a test needs the switch, not an endpoint.
+    #[derive(Debug)]
+    struct AnyModel {
+        refuse: &'static str,
+    }
+
+    impl super::Providers for AnyModel {
+        fn resolve(&self, spec: &str) -> super::Result<(Arc<dyn Provider>, super::ModelChoice)> {
+            if spec == self.refuse {
+                return Err(servo_plugin_api::Error::Invalid(format!(
+                    "no model named `{spec}`"
+                )));
+            }
+            let (provider, model) = spec
+                .split_once('/')
+                .expect("a test names a model as provider/model");
+            Ok((
+                Arc::new(UnusedProvider),
+                super::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat-completions".to_owned(),
+                },
+            ))
+        }
+    }
+
+    /// The switch is a committed event, so the log says which model produced which
+    /// turn, and the session asks the new one from the next turn on.
+    #[test]
+    fn a_model_switch_is_committed_and_used_from_the_next_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+
+        let choice = session
+            .set_model("beta/other")
+            .expect("the switch resolves");
+
+        assert_eq!(choice.model, "other");
+        assert_eq!(session.model_selector(), "beta/other");
+        let last = keeps.events().pop().expect("a switch is recorded");
+        assert!(
+            matches!(
+                &last.payload,
+                servo_protocol::EventPayload::ModelChanged { provider, model, .. }
+                    if provider == "beta" && model == "other"
+            ),
+            "{last:?}"
+        );
+    }
+
+    /// A provider that answers every request with one word and keeps what it was
+    /// asked: a switch has to reach the request, and the request is where the
+    /// transcript shows.
+    #[derive(Debug, Default)]
+    struct Answers {
+        asked: Mutex<Vec<ModelRequest>>,
+    }
+
+    impl Answers {
+        fn asked(&self) -> Vec<ModelRequest> {
+            self.asked
+                .lock()
+                .expect("the test does not poison its own lock")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl Provider for Answers {
+        fn id(&self) -> &str {
+            "chat-completions"
+        }
+
+        fn encode(&self, req: &ModelRequest) -> super::Result<WireRequest> {
+            self.asked
+                .lock()
+                .expect("the test does not poison its own lock")
+                .push(req.clone());
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(ModelDelta::Text {
+                    text: "ok".to_owned(),
+                }),
+                Ok(ModelDelta::Finish {
+                    finish_reason: FinishReason::new(FinishReason::STOP),
+                    usage: Usage::default(),
+                }),
+            ])))
+        }
+    }
+
+    /// Two endpoints, each with its own answerer.
+    #[derive(Debug)]
+    struct TwoModels {
+        alpha: Arc<Answers>,
+        beta: Arc<Answers>,
+    }
+
+    impl super::Providers for TwoModels {
+        fn resolve(&self, spec: &str) -> super::Result<(Arc<dyn Provider>, super::ModelChoice)> {
+            let (provider, model) = spec
+                .split_once('/')
+                .expect("a test names a model as provider/model");
+            let serving: Arc<Answers> = match provider {
+                "alpha" => self.alpha.clone(),
+                "beta" => self.beta.clone(),
+                other => {
+                    return Err(servo_plugin_api::Error::Invalid(format!(
+                        "no endpoint named `{other}`"
+                    )));
+                }
+            };
+            Ok((
+                serving,
+                super::ModelChoice {
+                    provider: provider.to_owned(),
+                    model: model.to_owned(),
+                    api: "chat-completions".to_owned(),
+                },
+            ))
+        }
+    }
+
+    /// The switch is not only recorded: the next turn is encoded and sent by the
+    /// endpoint that was switched to, and it is shown the transcript the other one
+    /// built.
+    #[tokio::test]
+    async fn the_next_turn_asks_the_model_the_session_switched_to() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let alpha = Arc::new(Answers::default());
+        let beta = Arc::new(Answers::default());
+        let mut set = settings(&cwd);
+        set.provider = "alpha".to_owned();
+        set.model = "one".to_owned();
+        set.providers = Some(Arc::new(TwoModels {
+            alpha: alpha.clone(),
+            beta: beta.clone(),
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::clone(&alpha) as Arc<dyn Provider>,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+
+        session
+            .send("first", &CancellationToken::new())
+            .await
+            .expect("the first turn runs");
+        session.set_model("beta/two").expect("the switch resolves");
+        session
+            .send("second", &CancellationToken::new())
+            .await
+            .expect("the second turn runs");
+
+        assert_eq!(alpha.asked().len(), 1, "the old model was asked again");
+        let asked = beta.asked();
+        assert_eq!(asked.len(), 1, "the new model was not asked exactly once");
+        let said: Vec<String> = asked[0]
+            .messages
+            .iter()
+            .map(|message| message.text().to_owned())
+            .collect();
+        for expected in ["first", "ok", "second"] {
+            assert!(
+                said.iter().any(|text| text == expected),
+                "{expected} is missing: {said:?}"
+            );
+        }
+
+        let asked_by: Vec<(String, String)> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_protocol::EventPayload::ModelRequest {
+                    provider, model, ..
+                } => Some((provider, model)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            asked_by,
+            vec![
+                ("alpha".to_owned(), "one".to_owned()),
+                ("beta".to_owned(), "two".to_owned())
+            ],
+            "the log does not say which model was asked for which turn"
+        );
+    }
+
+    /// Asking for the model already in use is not a change, so it costs no event
+    /// and no new provider.
+    #[test]
+    fn switching_to_the_model_in_use_commits_nothing() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        let before = keeps.events().len();
+
+        session
+            .set_model("test/test")
+            .expect("the model is the one in use");
+
+        assert_eq!(keeps.events().len(), before);
+    }
+
+    /// A name that does not resolve leaves the session where it was: the switch
+    /// fails, and the next turn still asks the model that answered the last one.
+    #[test]
+    fn a_model_that_does_not_resolve_leaves_the_session_alone() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        let before = keeps.events().len();
+
+        let error = session
+            .set_model("nobody/none")
+            .expect_err("the name does not resolve");
+
+        assert!(error.to_string().contains("no model named"), "{error}");
+        assert_eq!(session.model_selector(), "test/test");
+        assert_eq!(keeps.events().len(), before);
+    }
+
+    /// A session assembled without a model table cannot switch, and says so
+    /// rather than pretending it did.
+    #[test]
+    fn a_session_with_no_model_table_cannot_switch() {
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+
+        let error = session
+            .set_model("beta/other")
+            .expect_err("there is nothing to resolve against");
+
+        assert!(error.to_string().contains("cannot change model"), "{error}");
+        assert_eq!(session.model_selector(), "test/test");
+    }
+
+    /// A switch the log could not record is not a switch: a resume would come
+    /// back on the old model and say nothing about the one that was asked for.
+    #[test]
+    fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
+        let cwd = std::env::temp_dir();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(FailingSink)),
+        );
+
+        let error = session
+            .set_model("beta/other")
+            .expect_err("the switch cannot be recorded");
+
+        assert!(
+            error
+                .to_string()
+                .contains("the session log could not be written"),
+            "{error}"
+        );
+        assert_eq!(session.model_selector(), "test/test");
+    }
+
+    /// A child is named from the handle a plugin holds, and the handle cannot read
+    /// the session: the selector is what makes a switch reach the children started
+    /// after it.
+    #[test]
+    fn a_switch_reaches_the_selector_a_child_inherits() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        let selector = super::ModelSelector::new("stale/one");
+        session.share_model(&selector);
+
+        // Installing it writes what the session asks, so a switch made before it
+        // was installed is not what the child inherits.
+        assert_eq!(selector.get(), "test/test");
+
+        session
+            .set_model("beta/other")
+            .expect("the switch resolves");
+
+        assert_eq!(selector.get(), "beta/other");
+        assert_eq!(session.shared_model().get(), "beta/other");
     }
 
     /// A sink that keeps everything it is handed, so a test can tell what the log

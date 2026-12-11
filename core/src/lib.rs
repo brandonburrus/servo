@@ -31,8 +31,8 @@ mod shell;
 mod store;
 
 pub use child::{
-    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, commands_from,
-    granted_from,
+    ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
+    commands_from, granted_from,
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
@@ -54,11 +54,13 @@ pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
     SOFT_BUDGET_TOKENS, Size, estimate_tokens, render, render_with,
 };
-pub use provider::ChatCompletions;
+pub use provider::{ChatCompletions, ConfiguredProviders};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_protocol::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
-pub use session::{BlobStore, SCHEMA_VERSION, Session, SessionSettings, Turn};
+pub use session::{
+    BlobStore, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionSettings, Turn,
+};
 pub use shell::{
     DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, Shell, ShellCall, ShellError,
     ShellSettings, Stop, Truncation, command_env, result_header,

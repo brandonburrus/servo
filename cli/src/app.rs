@@ -3,12 +3,13 @@
 //! Both the headless run and `inspect` start here, so the prompt a person
 //! prints is the prompt a session sends.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use servo_core::{
-    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, DEFAULT_SANDBOX_MODE,
-    IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell, ShellSettings, Sources,
-    load_prompt_config, load_with, render, render_with, today,
+    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
+    DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
+    ShellSettings, Sources, load_prompt_config, load_with, render, render_with, today,
 };
 use servo_protocol::PromptEnv;
 
@@ -16,7 +17,6 @@ use crate::args::Fail;
 use crate::plugins;
 
 /// Everything a surface needs before it makes a session.
-#[derive(Debug)]
 pub(crate) struct Prepared {
     pub config: Config,
     /// The directory the project layers were discovered from: the workspace on a
@@ -24,6 +24,23 @@ pub(crate) struct Prepared {
     pub cwd: PathBuf,
     /// The build's plugins, already registered and frozen.
     pub plugins: PluginSet,
+    /// The environment the config was resolved against. A model named after the
+    /// session started is resolved against the same one, so the keys and the
+    /// endpoint overrides a switch sees are the ones startup saw.
+    pub env: BTreeMap<String, String>,
+}
+
+/// The environment holds the API keys every endpoint was resolved with, so it is
+/// named here by size: a `{:?}` of a `Prepared` must not be a copy of the keys.
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("config", &self.config)
+            .field("cwd", &self.cwd)
+            .field("plugins", &self.plugins)
+            .field("env", &format_args!("<{} variables>", self.env.len()))
+            .finish()
+    }
 }
 
 /// Read the config layers and resolve the model, for a workspace.
@@ -70,6 +87,7 @@ fn prepare_from(
         config,
         cwd: sources.cwd,
         plugins,
+        env: sources.env,
     })
 }
 
@@ -162,6 +180,11 @@ impl Prepared {
             self.config.prompt.soft_budget_tokens,
             base,
         )
+    }
+
+    /// The models a session may switch to, resolved against this config.
+    pub(crate) fn providers(&self) -> ConfiguredProviders {
+        ConfiguredProviders::new(self.config.clone(), self.env.clone())
     }
 
     /// The provider the resolved endpoint names.
@@ -316,6 +339,20 @@ mod tests {
         // A `fixtures` build appends the test plugin after these two, which is
         // what "in load order" means: the list decides, not `Manifest::priority`.
         assert_eq!(&ids[..2], ["core", "headless"]);
+    }
+
+    /// `Prepared` carries the environment the endpoint keys were read from, and it
+    /// is reachable from a `{:?}` on the config path: the keys must not be in it.
+    #[test]
+    fn a_prepared_config_prints_the_environment_it_holds_and_not_its_keys() {
+        let dir = tree(&[("home/config.json", USER_CONFIG)]);
+        let prepared =
+            prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None).expect("loads");
+
+        let printed = format!("{prepared:?}");
+
+        assert!(!printed.contains("sk-test"), "{printed}");
+        assert!(printed.contains("variables"), "{printed}");
     }
 
     #[test]
