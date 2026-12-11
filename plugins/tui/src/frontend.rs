@@ -1,0 +1,199 @@
+//! The interactive surface: a session, a transcript, and a prompt.
+//!
+//! The loop is one `select` over three things that can happen — the session wrote
+//! an event, a key was pressed, time passed — and one draw after each. Drawing on a
+//! timer rather than on every delta is what keeps a fast reply from spending the
+//! turn redrawing: the deltas fold in as they arrive, and the screen catches up at
+//! the next tick or at the next keystroke.
+
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use crossterm::event::{Event as Input, EventStream};
+use futures::StreamExt;
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use servo_plugin_api::{
+    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
+    ResumeTarget, SessionManager,
+};
+use servo_protocol::TurnReason;
+
+use crate::app::{Action, App};
+use crate::history::History;
+use crate::terminal::Screen;
+use crate::view::{self, View};
+
+/// How often the screen catches up with what arrived. A delta is not a reason to
+/// draw: a fast reply sends hundreds of them and the eye sees none of them.
+const TICK: Duration = Duration::from_millis(60);
+
+/// The terminal frontend.
+#[derive(Debug)]
+pub(crate) struct Interactive;
+
+#[async_trait]
+impl Frontend for Interactive {
+    fn id(&self) -> &str {
+        "tui"
+    }
+
+    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
+        let here = here()?;
+        let opened = open(&*manager, &start, &here).await?;
+        let Opened { session, warnings } = opened;
+        // The transcript first, then the live stream: a resumed session is idle, so
+        // nothing can happen between the two, and the alternative — subscribing
+        // first — would draw the last turn twice.
+        let snapshot = session.snapshot().await?;
+        let model = snapshot
+            .session
+            .as_ref()
+            .map(|info| info.model.clone())
+            .or_else(|| start.model.clone())
+            .unwrap_or_default();
+        let mut app = App::new(Arc::clone(&session), model, History::load());
+        app.preload(&snapshot.messages, &warnings);
+        let mut stream = session.subscribe(None).await?;
+
+        let _screen = Screen::enter().map_err(terminal_error)?;
+        let mut terminal =
+            Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+        let mut keys = EventStream::new();
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut dirty = true;
+
+        loop {
+            if dirty {
+                terminal
+                    .draw(|frame| view::draw(frame, &View::from(&app)))
+                    .map_err(terminal_error)?;
+                dirty = false;
+            }
+            if app.quit {
+                break;
+            }
+            tokio::select! {
+                item = stream.next() => match item {
+                    Some(item) => dirty = app.apply(item),
+                    None => break,
+                },
+                event = keys.next() => match event {
+                    Some(Ok(Input::Key(key))) => match app.key(key) {
+                        Action::None => dirty = true,
+                        Action::Send(line) => {
+                            app.sent(line.clone());
+                            session.send(&line).await?;
+                            dirty = true;
+                        }
+                        Action::Interrupt => {
+                            session.interrupt().await?;
+                            dirty = true;
+                        }
+                        Action::Quit => {
+                            app.quit = true;
+                        }
+                    },
+                    Some(Ok(Input::Paste(text))) => {
+                        app.input.insert(&text);
+                        dirty = true;
+                    }
+                    Some(Ok(Input::Resize(_, _))) => {
+                        terminal.clear().map_err(terminal_error)?;
+                        dirty = true;
+                    }
+                    Some(Ok(_)) | Some(Err(_)) => dirty = true,
+                    None => break,
+                },
+                _ = tick.tick() => dirty = true,
+            }
+        }
+
+        // Only a turn still running has an outcome to wait for; waiting on an idle
+        // session would wait for a turn that nobody is going to start.
+        if app.status.busy()
+            && let Ok(outcome) = session.wait_idle().await
+        {
+            app.finished(&outcome);
+        }
+        let reason = app.last.unwrap_or(TurnReason::Completed);
+        let id = session.id();
+        manager
+            .close(Arc::clone(&session), end_reason(reason))
+            .await?;
+        drop(_screen);
+        eprintln!("resume with: servo session resume {id}");
+        Ok(exit_code(reason))
+    }
+}
+
+/// How a turn ended, as the session it ended is closed.
+fn end_reason(reason: TurnReason) -> EndReason {
+    match reason {
+        TurnReason::Completed | TurnReason::Stopped => EndReason::Completed,
+        TurnReason::Interrupted => EndReason::Interrupted,
+        TurnReason::Error => EndReason::Error,
+    }
+}
+
+/// What the build exits with, which is `servo run`'s answer for the same reason.
+fn exit_code(reason: TurnReason) -> u8 {
+    match reason {
+        TurnReason::Completed | TurnReason::Stopped => 0,
+        TurnReason::Interrupted => 3,
+        TurnReason::Error => 1,
+    }
+}
+
+/// Open the session the start describes, resuming when it named one.
+async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) -> Result<Opened> {
+    match &start.resume {
+        Some(target) => {
+            let opened = manager
+                .resume(ResumeOpts::new(target.clone(), here))
+                .await
+                .map_err(|error| refused(target, here, error))?;
+            if let Some(model) = start.model.as_deref()
+                && let Err(error) = opened.session.set_model(model).await
+            {
+                let _ = manager
+                    .close(Arc::clone(&opened.session), EndReason::Error)
+                    .await;
+                return Err(error);
+            }
+            Ok(opened)
+        }
+        None => {
+            let mut opts = CreateOpts::none().with_cwd(here);
+            if let Some(model) = start.model.clone() {
+                opts = opts.with_model(model);
+            }
+            manager.create(opts).await
+        }
+    }
+}
+
+/// A resume that found nothing to resume, said the way the target reads.
+fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
+    match target {
+        ResumeTarget::Latest => Error::Invalid(format!(
+            "no session to resume in {}: {error}",
+            here.display()
+        )),
+        ResumeTarget::Id(_) => error,
+    }
+}
+
+fn here() -> Result<PathBuf> {
+    std::env::current_dir()
+        .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
+}
+
+/// A terminal that cannot be driven is a surface that cannot run.
+fn terminal_error(error: io::Error) -> Error {
+    Error::Other(format!("the terminal could not be driven: {error}"))
+}
