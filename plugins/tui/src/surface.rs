@@ -125,6 +125,13 @@ impl Shared {
     pub(crate) fn find(&self, name: &str) -> Option<&Arc<dyn SlashCommand>> {
         named(&self.commands, name)
     }
+
+    /// Leave an ask with no answer, and take back the half-typed one: the prompt is
+    /// the next turn's, so an abandoned answer left in it would go off on Enter.
+    fn unanswered(&self) -> String {
+        self.app().input.clear();
+        String::new()
+    }
 }
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -167,8 +174,8 @@ impl FrontendServices for Shared {
                     }
                     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                     match key.code {
-                        KeyCode::Esc => return Ok(String::new()),
-                        KeyCode::Char('c') if ctrl => return Ok(String::new()),
+                        KeyCode::Esc => return Ok(self.unanswered()),
+                        KeyCode::Char('c') if ctrl => return Ok(self.unanswered()),
                         KeyCode::Enter => return Ok(self.app().input.take()),
                         _ => {
                             // Every other key edits the line the way it would edit
