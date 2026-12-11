@@ -34,8 +34,9 @@ acceptable. Sandboxing is the executor's job and arrives as a different
 ## Status
 
 The loop, the `chat-completions` provider, one command tool, session persistence,
-resume, and the plugin system are built; the terminal frontend is next. The M0
-scope and done criteria are in [`spec/product-spec.md`](spec/product-spec.md).
+resume, the plugin system, and the terminal frontend are built. The M0 scope and
+done criteria are in [`spec/product-spec.md`](spec/product-spec.md). The surface's
+own numbers come from `python3 scripts/tui-bench.py` against a release build.
 
 ## Docs
 

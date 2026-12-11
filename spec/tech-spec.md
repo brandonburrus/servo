@@ -464,6 +464,7 @@ and eval exit codes.
   - Ctrl-C or Esc during a turn calls `interrupt()`. Ctrl-C with text on the line clears it; Ctrl-C at an idle empty prompt exits.
   - On the way out it closes the session with the reason the last turn ended — the outcome the session reports for it, which is the one to close on even when the finish never reached the log, with the folded log answering only for a resume that has ended no turn here — and prints `resume with: servo session resume <id>` after restoring the terminal, so the id does not scroll away with the screen. A turn still running when the surface leaves is waited for, and a session that cannot be asked how it ended leaves the turn unreported rather than clean: the close reason and the exit code then say error, because nothing observed that it went well. A turn that ended while a command was being awaited — or that the session answers with the moment it is asked, before the surface decides whether to wait — is read into the transcript before that reason is picked, so the close names the turn that ended last rather than the turn before it.
   - A line that opens with `/` is not a turn. The surface routes it to the command the build registered under that name or alias, installs that set once before the loop starts, and runs it against a `FrontendServices` that prints, asks, picks, and switches sessions inside the same loop — so a command's output is a transcript block that is drawn like any other and is never logged. A name nothing registered is answered with one line naming `/help`. `/resume` reports a locked session inline instead of failing the surface, and a switch closes the session it replaces once the replacement is up; what the command printed before the switch moved to the new transcript rather than going with the app it was printed in. A command is awaited, so the loop is not reading the session or the keys while it runs: one that cannot finish without an idle session says so and returns instead of blocking, which is why `/model` mid-turn reports that the model changes between turns and leaves Esc to interrupt. An answer to an ask is submitted on a plain Enter; a modified Enter — the shift-enter and alt-enter that start a new line in a turn's prompt — starts a new line in the answer too, since a command may ask for more than one. An ask that is abandoned — Esc or ctrl-c — takes the half-typed answer with it, because the prompt line is the next turn's. A picker lists every row it is given rather than the first screenful: `/resume` can offer more sessions than fit, and a row the surface stopped drawing is a session nobody can reach.
+  - Every frame is timed. When `SERVO_TUI_TRACE` names a file the surface appends one line per frame with the render time and how long it was since the last keystroke and the last stream item; when the variable is unset the same span is a no-op, so nothing is written behind the screen the app owns.
 - **serve** (M2): `servo serve --stdio` speaks the protocol in [protocols.md](tech/protocols.md#serve-protocol-m2).
 
 ## Data
@@ -679,15 +680,20 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 
 | Metric | Target | Measured by |
 |---|---|---|
-| TUI cold start to first frame | ≤150ms p95 | `hyperfine` over 50 runs, empty session |
+| TUI cold start to first frame | ≤150ms p95 | `scripts/tui-bench.py` over an idle session |
 | Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager |
 | Persistent-shell call overhead | ≤5ms p95 | criterion bench |
 | Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell |
-| Keypress to render | ≤16ms | TUI instrumentation span |
-| Delta arrival to render | ≤50ms p95 | TUI instrumentation span |
+| Keypress to render | ≤16ms | the frame line's `since_input_us` |
+| Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
-| Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling before a release |
+| Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
+
+Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 5`: cold
+start to first frame 26ms median and 29ms worst, keypress to render 0.1ms, idle resident set 6MB.
+Delta arrival to render is instrumented but needs a provider stream, so the harness does not
+cover it.
 
 The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo session inspect --system-prompt --json`, wired into `task verify`.
 
@@ -783,7 +789,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.
 - **Tracing:**
   - Spans: `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook`. The `gen_ai.chat` span carries the GenAI semantic conventions: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, and `gen_ai.response.finish_reasons`.
-  - Exported over OTLP when configured. Local `tracing` logs go to `~/.servo/logs`.
+  - Exported over OTLP when configured (M1). Until then the surface's frame span is the only one wired: it writes to the file `SERVO_TUI_TRACE` names, and to nothing when the variable is unset.
 - **Personal SLO:** none formal. The success metrics in the PRD are the health signals.
 
 ## Milestone Design Notes (M1–M3)
