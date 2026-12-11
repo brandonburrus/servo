@@ -164,8 +164,8 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
     // Asked of the static list first: a build that does not link the surface and
     // settings that turned it off are two different answers.
-    let linked = match plugins::frontend(id) {
-        Ok(Some(linked)) => linked,
+    let surface = match plugins::surface(id) {
+        Ok(Some(surface)) => surface,
         Ok(None) => return missing(problem, hint),
         Err(error) => {
             return missing(
@@ -187,22 +187,22 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
         Ok(set) => set,
         Err(fail) => return usage(fail),
     };
-    let frontend = match plugins::enabled_frontend(&set, id) {
-        Some(frontend) => frontend,
-        None => {
-            let plugin = linked.plugin();
-            return missing(
-                &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
-                &format!("remove `plugin.{plugin}.disabled` to start it"),
-            );
-        }
-    };
+    if !plugins::enabled(&set, surface.plugin) {
+        let plugin = surface.plugin;
+        return missing(
+            &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
+            &format!("remove `plugin.{plugin}.disabled` to start it"),
+        );
+    }
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
+    // The commands go in before the surface can accept a typed line, so a
+    // `/name` line always has somewhere to go.
+    surface.frontend.install(surface.commands);
     let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::new());
-    match runtime.block_on(frontend.into_frontend().run(manager, start)) {
+    match runtime.block_on(surface.frontend.run(manager, start)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }
