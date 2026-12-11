@@ -76,13 +76,17 @@ impl Frontend for Interactive {
         // A failure once the session is open still gives it back: the manager
         // holds the closer, so a session returned without one keeps its teardown,
         // and whatever runs at the end of a session, from happening.
-        let kept = Arc::clone(&opened);
+        let mut kept = opened;
         match self
-            .attend(Arc::clone(&manager), start, warnings, opened)
+            .attend(Arc::clone(&manager), start, warnings, &mut kept)
             .await
         {
             Ok(code) => Ok(code),
             Err(error) => {
+                // The session that failed is the one being shown, which a `/new` or
+                // `/resume` may have replaced since this began. Keeping the handle
+                // rather than the session it first named is what closes the right
+                // one, and the one a switch closed stays closed.
                 let _ = manager.close(kept, EndReason::Error).await;
                 Err(error)
             }
@@ -97,9 +101,9 @@ impl Interactive {
         manager: Arc<dyn SessionManager>,
         start: FrontendStart,
         warnings: Vec<String>,
-        mut session: Arc<dyn SessionHandle>,
+        session: &mut Arc<dyn SessionHandle>,
     ) -> Result<u8> {
-        let model = model_of(&*session)
+        let model = model_of(&**session)
             .await
             .or_else(|| start.model.clone())
             .unwrap_or_default();
@@ -109,7 +113,7 @@ impl Interactive {
         // went. The replay `subscribe(Some(0))` starts with is already in hand, so
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
-        let mut app = App::new(Arc::clone(&session), model, History::load());
+        let mut app = App::new(Arc::clone(session), model, History::load());
         app.replay(drain(&mut stream), &warnings);
 
         let _screen = Screen::enter().map_err(terminal_error)?;
@@ -175,9 +179,9 @@ impl Interactive {
                         }
                         Action::Slash(line) => {
                             shared.app().slashed(&line);
-                            if let Some((next, said)) = slash(&shared, &session, &line).await {
+                            if let Some((next, said)) = slash(&shared, session, &line).await {
                                 stream =
-                                    switch(&shared, &mut session, next, said, &*manager).await?;
+                                    switch(&shared, &mut *session, next, said, &*manager).await?;
                                 // The turn being watched belonged to the session
                                 // that was just put away.
                                 monitor = Monitor::default();
@@ -221,9 +225,9 @@ impl Interactive {
         // running and a turn whose hooks are still running reads as idle. Either
         // way the exit status would be the wrong one, and `/quit` during a startup
         // hook turn would close it as completed.
-        let busy = commands::running(&*session).await;
+        let busy = commands::running(&**session).await;
         if !left && busy {
-            let outcome = match monitor.watching {
+            let outcome = match monitor.watching.take() {
                 Some(watching) => watching.await,
                 None => session.wait_idle().await,
             };
@@ -238,7 +242,10 @@ impl Interactive {
         shared.app().history.flush();
         let reason = last_turn(left, busy, shared.app().last);
         let id = session.id();
-        let closed = manager.close(session, end_reason(reason)).await.err();
+        let closed = manager
+            .close(Arc::clone(&session), end_reason(reason))
+            .await
+            .err();
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it.
         drop(_screen);
@@ -359,7 +366,14 @@ async fn switch(
     // ended: a `/new` typed after a turn failed is not that session completing,
     // and its `session.end` hooks are told what happened.
     let reason = ended_as(&*old).await;
-    let _ = manager.close(old, reason).await;
+    // A switch that served something is not undone by failing to close what it
+    // left, but the replacement is where anyone would look for the failure: the
+    // old session's hooks or its log did not finish, and the new one is running.
+    if let Err(error) = manager.close(old, reason).await {
+        shared
+            .app()
+            .note(format!("the previous session could not be closed: {error}"));
+    }
     Ok(stream)
 }
 
