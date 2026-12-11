@@ -207,10 +207,12 @@ impl SessionHandle for Driven {
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {
+        reached_itself(&self.hosted.id())?;
         self.idle.wait(&self.hosted.id()).await
     }
 
     async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
+        reached_itself(&self.hosted.id())?;
         let (reply, answer) = oneshot::channel();
         if self
             .calls
@@ -224,6 +226,22 @@ impl SessionHandle for Driven {
         }
         answer.await.map_err(|_| gone(&"the session"))?
     }
+}
+
+/// Refuse a call that would wait for the turn the caller is running.
+///
+/// A command that reaches back through a handle for the session it runs inside
+/// waits for the turn that is waiting for it: the turn cannot end until the
+/// command returns, and the command does not return until the turn ends. The
+/// switch is deferred until the turn is over, so it is the same wait.
+fn reached_itself(hosted: &SessionId) -> Result<()> {
+    let executing = crate::child::EXECUTING.try_with(|executing| executing == hosted) == Ok(true);
+    if executing {
+        return Err(Error::Reentrant(format!(
+            "session {hosted} is running the command that asked"
+        )));
+    }
+    Ok(())
 }
 
 fn gone(what: &impl fmt::Display) -> Error {
@@ -559,4 +577,41 @@ fn unlogged(error: SinkError) -> Error {
     Error::Other(format!(
         "the session ended but its log could not be written: {error}"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reached_itself;
+    use servo_plugin_api::Error;
+    use servo_protocol::SessionId;
+
+    /// A command that waits on the session it runs inside waits forever, so the
+    /// call is refused rather than left to hang.
+    #[tokio::test]
+    async fn a_handle_for_the_session_running_the_command_refuses_to_wait() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let refused = crate::child::EXECUTING
+            .scope(hosted.clone(), async { reached_itself(&hosted) })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+    }
+
+    /// The guard is about this session alone: a command in one session may still
+    /// wait for another one that is running.
+    #[tokio::test]
+    async fn a_command_may_still_wait_for_another_session() {
+        let running = SessionId::from("01J0000000000000000000000A");
+        let elsewhere = SessionId::from("01J0000000000000000000000B");
+        let allowed = crate::child::EXECUTING
+            .scope(running, async { reached_itself(&elsewhere) })
+            .await;
+        assert!(allowed.is_ok(), "{allowed:?}");
+    }
+
+    /// Outside a turn nothing is executing, so every wait is allowed.
+    #[tokio::test]
+    async fn a_frontend_between_turns_is_allowed_to_wait() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        assert!(reached_itself(&hosted).is_ok());
+    }
 }
