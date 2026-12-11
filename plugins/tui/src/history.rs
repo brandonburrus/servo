@@ -81,6 +81,13 @@ impl History {
                 path.display()
             ))
         })?;
+        let Some(merged) = merged else {
+            // Another session is writing its own history right now. Waiting for
+            // it would stall the surface that is drawing this prompt, and the
+            // lock is held for the length of one write, so this one is left owed:
+            // `unsaved` is merged by the next send.
+            return Ok(());
+        };
         self.entries = merged;
         // The file took everything this session had typed and has not been
         // written over since, so a later write owes it nothing.
@@ -92,9 +99,13 @@ impl History {
     ///
     /// The read is the write's own: another session may have saved a prompt since
     /// this one loaded, and replacing the file with this session's list would drop
-    /// it. The lock is what makes the read and the write one step.
-    fn save(&self, path: &Path, sent: &str) -> std::io::Result<Vec<String>> {
-        let _locked = Lock::take(path)?;
+    /// it. The lock is what makes the read and the write one step, and it is taken
+    /// without waiting: another session's write is short, so `None` says to keep
+    /// this prompt owed rather than freeze the surface for it.
+    fn save(&self, path: &Path, sent: &str) -> std::io::Result<Option<Vec<String>>> {
+        let Some(_locked) = Lock::take(path)? else {
+            return Ok(None);
+        };
         // The file is the order the prompts were typed in, so it is kept whole and
         // this session only adds what the file does not have. Putting this
         // session's list last instead would move a prompt another session saved
@@ -119,7 +130,7 @@ impl History {
             entries.drain(..excess);
         }
         write(path, &entries)?;
-        Ok(entries)
+        Ok(Some(entries))
     }
 
     /// The prompt before the one being typed, or `None` at the oldest.
@@ -228,7 +239,11 @@ fn unescape(line: &str) -> String {
 struct Lock(#[allow(dead_code)] fs::File);
 
 impl Lock {
-    fn take(path: &Path) -> std::io::Result<Self> {
+    /// The exclusive lock, or `None` when another session holds it.
+    ///
+    /// Never waits: this runs on the thread that is drawing, so a wait here is a
+    /// frozen surface for as long as another servo takes to write its history.
+    fn take(path: &Path) -> std::io::Result<Option<Self>> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -237,8 +252,11 @@ impl Lock {
             .create(true)
             .truncate(false)
             .open(path.with_extension("lock"))?;
-        file.lock()?;
-        Ok(Self(file))
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
     }
 }
 
@@ -311,6 +329,36 @@ mod tests {
         history.push("test").unwrap();
         history.push("build").unwrap();
         assert_eq!(history.entries(), ["test", "build"]);
+    }
+
+    /// Another session's history write is a few lines on disk; waiting for it on
+    /// the drawing thread would freeze the surface for as long as it takes, so the
+    /// prompt is kept owed and merged by the next send instead.
+    #[test]
+    fn a_history_file_another_session_is_writing_is_left_for_the_next_send() {
+        let path = temporary().join("history");
+        let mut history = History::at(Some(path.clone()));
+        history.push("first").unwrap();
+        let elsewhere = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .expect("the lock file opens");
+        elsewhere.lock().expect("the other session takes the lock");
+        history
+            .push("second")
+            .expect("a held lock is not a failure");
+        assert_eq!(
+            read(&path),
+            ["first"],
+            "the held file is left as the other session has it"
+        );
+        elsewhere.unlock().expect("the other session lets go");
+        history
+            .push("third")
+            .expect("the owed prompt is written now");
+        assert_eq!(read(&path), ["first", "second", "third"]);
     }
 
     #[test]
