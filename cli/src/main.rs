@@ -60,13 +60,13 @@ fn main() -> ExitCode {
             "`session inspect request` needs a stored session log",
             "session storage lands with the store; `servo run --events jsonl` writes one today",
         ),
-        Command::Tui => surface(
+        Command::Tui => show(
             "tui",
             FrontendStart::default(),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
-        Command::Session(SessionArgs::Resume { id }) => surface(
+        Command::Session(SessionArgs::Resume { id }) => show(
             "tui",
             FrontendStart {
                 resume: Some(ResumeTarget::from_arg(id.as_deref())),
