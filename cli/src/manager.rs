@@ -186,6 +186,31 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
     path.map(workspace).transpose()
 }
 
+/// Settle the commands a killed servo left running, for a resume that may never
+/// get as far as opening the session it names.
+///
+/// [`Sessions::resume`] runs the same pass, and it is there the verdicts are
+/// committed. This one is for the failure in between: a config or a plugin set
+/// that will not load ends the command, and the processes a killed run left behind
+/// must not still be writing to the workspace when it does. Nothing is said about
+/// a failure of its own — a resume that cannot reach its session reports that
+/// itself, with more to say about it.
+pub(crate) fn settle_leftovers(target: &ResumeTarget) {
+    let Ok(cwd) = std::env::current_dir() else {
+        return;
+    };
+    let Ok(here) = workspace(&cwd) else {
+        return;
+    };
+    let request = match target {
+        ResumeTarget::Latest => Resume::Latest,
+        ResumeTarget::Id(id) => Resume::Id(id.clone()),
+    };
+    // The opening settles what is in the directory's `run/` and hands the lock
+    // back; it is dropped here, and the resume that follows takes it again.
+    let _ = assemble::opening(Some(&request), Some(&here));
+}
+
 fn workspace(path: &Path) -> Result<String> {
     let absolute = path.canonicalize().map_err(|error| {
         Error::Invalid(format!(
