@@ -164,6 +164,10 @@ impl SessionHandle for Driven {
     }
 
     async fn send(&self, input: &str) -> Result<TurnId> {
+        // Refused before the turn is counted: a command that reaches back for the
+        // session it runs inside would otherwise queue a second turn behind the
+        // one waiting for it, and leave the count saying a turn it never started.
+        reached_itself(&self.hosted.id())?;
         // Counted before the message is sent: a frontend that sends twice and then
         // waits for idle is waiting for both turns, not just the one that started.
         self.idle.begin();
@@ -650,9 +654,19 @@ fn unlogged(error: SinkError) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::reached_itself;
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
     use servo_plugin_api::Error;
-    use servo_protocol::SessionId;
+    use servo_protocol::{SessionId, SessionSnapshot, TurnId};
+
+    use servo_plugin_api::{
+        ChildSpec, EventStream, ModelInfo, Result, SessionHandle, Spawned, TurnOutcome,
+    };
+    use tokio::sync::mpsc;
+
+    use super::{Driven, Fanout, Idle, reached_itself};
+    use crate::events::DiscardEvents;
 
     /// A command that waits on the session it runs inside waits forever, so the
     /// call is refused rather than left to hang.
@@ -675,6 +689,73 @@ mod tests {
             .scope(running, async { reached_itself(&elsewhere) })
             .await;
         assert!(allowed.is_ok(), "{allowed:?}");
+    }
+
+    /// A command cannot queue another turn in the session it is running inside,
+    /// and the refusal happens before the turn is counted: a busy count left over
+    /// from a turn that never started would keep `wait_idle` waiting for it.
+    #[tokio::test]
+    async fn a_command_cannot_send_into_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            idle: Arc::clone(&idle),
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted.clone(), async { driven.send("again").await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+        assert_eq!(idle.busy(), 0, "the refused turn was not counted");
+    }
+
+    /// A session that only has to exist for a handle to be built on it.
+    struct Hosted(SessionId);
+
+    #[async_trait]
+    impl SessionHandle for Hosted {
+        fn id(&self) -> SessionId {
+            self.0.clone()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(Error::Other("nothing to spawn".to_owned()))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(Error::Other("nothing to ask".to_owned()))
+        }
+
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(Error::Other("nothing to send".to_owned()))
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(Error::Other("nothing to read".to_owned()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Err(Error::Other("nothing to read".to_owned()))
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(Error::Other("no turn to report".to_owned()))
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(Error::Other("nothing to switch".to_owned()))
+        }
     }
 
     /// Outside a turn nothing is executing, so every wait is allowed.
