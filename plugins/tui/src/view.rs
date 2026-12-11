@@ -189,10 +189,14 @@ fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize) {
                 "›".to_owned(),
                 Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
             )));
-            for line in text.lines() {
+            // A prompt is drawn as it was written, one display line per newline
+            // and one more for every row the terminal width takes from it. The
+            // transcript has no wrapping of its own, so a long prompt would
+            // otherwise be clipped with no way to scroll to its end.
+            for line in prompt_lines(text, width.saturating_sub(2).max(1)) {
                 out.push(Line::from(vec![
                     Span::raw("  "),
-                    Span::styled(line.to_owned(), Style::new().add_modifier(Modifier::BOLD)),
+                    Span::styled(line, Style::new().add_modifier(Modifier::BOLD)),
                 ]));
             }
             out.push(Line::default());
@@ -248,8 +252,13 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
         }
     }
     let output: Vec<&str> = tool.output.lines().collect();
-    let room = if tool.expanded { 24 } else { 4 };
-    let skipped = output.len().saturating_sub(room);
+    // An expanded command is meant to be read in full: the transcript's own
+    // viewport is what keeps it on screen, so nothing is dropped here.
+    let skipped = if tool.expanded {
+        0
+    } else {
+        output.len().saturating_sub(4)
+    };
     for line in output.iter().skip(skipped) {
         out.push(Line::from(vec![
             Span::raw("  "),
@@ -257,10 +266,7 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
         ]));
     }
     if skipped > 0 {
-        let rest = match (tool.expanded, &tool.output_path) {
-            (true, Some(path)) => format!("  … {skipped} lines not shown, the rest is {path}"),
-            _ => format!("  … {skipped} lines not shown, ctrl-o"),
-        };
+        let rest = format!("  … {skipped} lines not shown, ctrl-o");
         out.push(Line::from(Span::styled(
             clamp(&rest, width),
             Style::new().add_modifier(Modifier::DIM),
@@ -466,6 +472,37 @@ mod tests {
         tool.expanded = true;
         let blocks = vec![Block::Tool(tool)];
         insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 24));
+    }
+
+    /// The transcript does not wrap, so the prompt has to be wrapped for it.
+    #[test]
+    fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
+        let prompt = "word ".repeat(40);
+        let mut lines = Vec::new();
+        block_lines(&mut lines, &Block::User(prompt.clone()), 20);
+        let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        // The mark is its own line and the paragraph after it is spacing.
+        let body: Vec<&String> = drawn[1..drawn.len() - 1].iter().collect();
+        let joined: String = body
+            .iter()
+            .map(|line| &line[2..])
+            .collect::<Vec<_>>()
+            .concat();
+        assert_eq!(joined, prompt);
+        assert_eq!(body.len(), 12);
+        assert!(body.iter().all(|line| line.chars().count() <= 20));
+    }
+
+    #[test]
+    fn an_expanded_command_keeps_every_line_it_loaded() {
+        let output: String = (1..=30).map(|line| format!("line {line}\n")).collect();
+        let mut tool = finished(&output);
+        tool.expanded = true;
+        let blocks = [Block::Tool(tool)];
+        let text = drawn(&view(&blocks, &Status::Idle), 40);
+        assert!(text.contains("line 1\n"), "{text}");
+        assert!(text.contains("line 30"), "{text}");
+        assert!(!text.contains("lines not shown"), "{text}");
     }
 
     #[test]

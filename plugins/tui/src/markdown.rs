@@ -51,6 +51,8 @@ fn logical(text: &str) -> Vec<Logical> {
     let mut code_text = String::new();
     let mut heading: Option<HeadingLevel> = None;
     let mut link: Option<String> = None;
+    // How many cells of the current table row have been drawn.
+    let mut cells = 0usize;
 
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
@@ -91,6 +93,19 @@ fn logical(text: &str) -> Vec<Logical> {
                 Tag::Emphasis => inline = inline.add_modifier(Modifier::ITALIC),
                 Tag::Strong => inline = inline.add_modifier(Modifier::BOLD),
                 Tag::Strikethrough => inline = inline.add_modifier(Modifier::CROSSED_OUT),
+                Tag::Table(_) => {
+                    out.blank();
+                    cells = 0;
+                }
+                Tag::TableHead | Tag::TableRow => cells = 0,
+                Tag::TableCell => {
+                    // A cell boundary is the separator a table row needs: without
+                    // one the cells of a row would read as one run of text.
+                    if cells > 0 {
+                        out.push(" │ ", Style::new().add_modifier(Modifier::DIM));
+                    }
+                    cells += 1;
+                }
                 Tag::Link { dest_url, .. } => link = Some(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => {
                     out.push(
@@ -125,9 +140,14 @@ fn logical(text: &str) -> Vec<Logical> {
                 TagEnd::CodeBlock => {
                     let language = code.take().unwrap_or_default();
                     for line in highlight(&code_text, &language, quote) {
-                        out.spans(line);
-                        out.break_line();
+                        out.code_line(line);
                     }
+                    out.blank();
+                }
+                // A row is a line, so the cells of the next one start their own.
+                TagEnd::TableHead | TagEnd::TableRow => out.break_line(),
+                TagEnd::Table => {
+                    out.break_line();
                     out.blank();
                 }
                 TagEnd::Link => {
@@ -280,27 +300,43 @@ impl Lines {
         self.last_blank = false;
     }
 
-    fn spans(&mut self, spans: Vec<Span<'static>>) {
+    /// A line of highlighted code, kept even when it is blank.
+    ///
+    /// A blank line inside Markdown is spacing; a blank line inside code is one of
+    /// its lines, and dropping it changes what the code says.
+    fn code_line(&mut self, spans: Vec<Span<'static>>) {
         if !self.open {
             self.indent = 0;
             self.open = true;
         }
         self.spans.extend(spans);
-        self.last_blank = false;
+        self.finish_line();
     }
 
     fn break_line(&mut self) {
         if !self.open {
             return;
         }
-        let spans = std::mem::take(&mut self.spans);
-        if spans.iter().any(|span| !span.content.trim().is_empty()) {
-            self.out.push(Logical {
-                indent: self.indent.min(MAX_INDENT),
-                spans,
-            });
-            self.last_blank = false;
+        if self
+            .spans
+            .iter()
+            .any(|span| !span.content.trim().is_empty())
+        {
+            self.finish_line();
+            return;
         }
+        self.spans.clear();
+        self.indent = 0;
+        self.open = false;
+    }
+
+    /// Push the spans collected so far as one line, whatever they say.
+    fn finish_line(&mut self) {
+        self.out.push(Logical {
+            indent: self.indent.min(MAX_INDENT),
+            spans: std::mem::take(&mut self.spans),
+        });
+        self.last_blank = false;
         self.indent = 0;
         self.open = false;
     }
@@ -437,4 +473,38 @@ fn split(word: &str, room: usize) -> Vec<(String, usize)> {
 
 fn display_width(text: &str) -> usize {
     text.chars().map(|ch| ch.width().unwrap_or(0)).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(lines: &[Line<'static>]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+                    .trim_end()
+                    .to_owned()
+            })
+            .collect()
+    }
+
+    /// A table's cells need a boundary between them and its rows a line of their
+    /// own, or the cells of a row read as one run of text.
+    #[test]
+    fn a_table_keeps_its_rows_and_its_cells_apart() {
+        let lines = text(&render("| a | b |\n| - | - |\n| 1 | 2 |\n", 80));
+        assert_eq!(lines, ["a │ b", "1 │ 2"]);
+    }
+
+    /// A blank line inside a fenced block is one of its lines, not spacing.
+    #[test]
+    fn a_blank_line_in_code_is_kept() {
+        let lines = text(&render("```\na\n\nb\n```\n", 80));
+        assert_eq!(lines, ["  a", "", "  b"]);
+    }
 }
