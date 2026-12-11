@@ -1,0 +1,95 @@
+//! The surface's own timings, written where a benchmark can read them.
+//!
+//! The TUI owns the screen, so nothing may be printed while it is up: a log line
+//! on stderr would land in the middle of the transcript. The timings therefore go
+//! to a file named by `SERVO_TUI_TRACE`, and only when that names one — a run
+//! without it records nothing and pays for one no-op event per frame.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
+
+/// The variable that says where the timings go.
+pub(crate) const TRACE: &str = "SERVO_TUI_TRACE";
+
+/// Send this run's timings to the file the environment names, if it names one.
+///
+/// A subscriber that is already installed is left alone: a harness that installed
+/// one is reading these events too, and a second would silence the first.
+pub(crate) fn install() {
+    if let Some(path) = std::env::var_os(TRACE) {
+        install_at(Path::new(&path));
+    }
+}
+
+/// Send this run's timings to `path`.
+fn install_at(path: &Path) {
+    let Ok(file) = OpenOptions::new().create(true).append(true).open(path) else {
+        // A trace nobody can write is not a reason to refuse to open the surface.
+        return;
+    };
+    let writer = BoxMakeWriter::new(Shared(Arc::new(Mutex::new(file))));
+    let _ = tracing_subscriber::fmt()
+        .with_writer(writer)
+        .with_ansi(false)
+        .with_target(false)
+        .without_time()
+        .with_max_level(tracing::Level::DEBUG)
+        .try_init();
+}
+
+/// One file behind a lock, because a `MakeWriter` hands out a writer per event and
+/// every one of them has to land in the same file.
+struct Shared(Arc<Mutex<File>>);
+
+impl<'a> MakeWriter<'a> for Shared {
+    type Writer = Shared;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        Shared(Arc::clone(&self.0))
+    }
+}
+
+impl Write for Shared {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The benchmark reads a file of `key=value` pairs, so a frame that was drawn
+    /// has to be a line in it — and the first one has to carry cold start.
+    #[test]
+    fn a_named_file_gets_the_frames_the_surface_drew() {
+        let path = std::env::temp_dir().join(format!("servo-tui-trace-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        install_at(&path);
+        let mut frames = crate::frontend::Frames::new();
+        frames.drawn(std::time::Duration::from_micros(7));
+        frames.drawn(std::time::Duration::from_micros(9));
+
+        let written = std::fs::read_to_string(&path).expect("the trace file");
+        let _ = std::fs::remove_file(&path);
+        assert!(written.contains("frame=1"), "{written}");
+        assert!(written.contains("frame=2"), "{written}");
+        assert!(written.contains("render_us=7"), "{written}");
+        assert!(written.contains("since_start_us="), "{written}");
+    }
+}

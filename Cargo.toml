@@ -65,6 +65,11 @@ lexopt = "0.3"
 # every Rust markdown renderer reads, so a reply is laid out the way the model
 # wrote it rather than by a second grammar.
 pulldown-cmark = { version = "0.13", default-features = false }
+# The surface's own timings: the perf targets are measured from spans, and a span
+# that nothing subscribes to costs one branch. `tracing-subscriber` writes them to
+# the file the run names, because the terminal is the surface's to own.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 # Drawing the surface: buffers, layout, and the crossterm backend. `crossterm`
 # is chosen over termion/terminw because it is the one that works on both the
 # targets the release builds, and it is pure Rust like the rest of the stack.
