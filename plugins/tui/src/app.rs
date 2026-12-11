@@ -249,7 +249,9 @@ impl App {
                 };
                 self.reply_text().push_str(&text);
                 self.status = Status::Writing;
-                self.scroll = 0;
+                // The scroll is left alone: it is a distance from the newest
+                // line, so a reader who paged up mid-stream keeps reading there
+                // instead of being pulled back to the bottom by every delta.
                 true
             }
             EventPayload::ModelResponse { text, usage, .. } => {
@@ -290,7 +292,6 @@ impl App {
                     expanded: false,
                 }));
                 self.finish_reply();
-                self.scroll = 0;
                 true
             }
             EventPayload::ToolOutput { call_id, data } => {
@@ -298,7 +299,11 @@ impl App {
                     return false;
                 };
                 tool.output.push_str(&data);
-                tool.output_bytes = Some(tool.output.len() as u64);
+                // Counted as it arrives, not read back off the window: what the
+                // window holds is what is left after the cut, and the size of the
+                // output is the size it all came to.
+                let seen = tool.output_bytes.unwrap_or(0) + data.len() as u64;
+                tool.output_bytes = Some(seen);
                 // Cut the way a finished result is cut, so a line that ends on
                 // the window's edge is not what is left of the output.
                 if tool.output.len() > TAIL {
@@ -1055,6 +1060,43 @@ mod tests {
             replies(&app),
             [""],
             "the empty reply is what the model said, not what the failed attempt did"
+        );
+    }
+
+    /// A delta arrives mid-read: the reader stays where they paged to instead of
+    /// being pulled back down to the newest line by every chunk of the reply.
+    #[test]
+    fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
+        let mut app = app();
+        app.sent("a question".to_owned());
+        app.apply(delta("the reply begins"));
+        app.scroll = 30;
+        app.apply(delta(" and goes on"));
+        assert_eq!(app.scroll, 30, "the reader is left where they were reading");
+        app.scroll = 0;
+        app.apply(delta(" and on"));
+        assert_eq!(app.scroll, 0, "a reader at the bottom stays at the bottom");
+    }
+
+    /// What the block reports it wrote is the whole output, not the window that
+    /// was left of it after the cut.
+    #[test]
+    fn the_size_reported_survives_the_cut() {
+        let mut app = app();
+        app.apply(started("c1"));
+        let chunk = format!("{}\n", "x".repeat(TAIL / 2));
+        for _ in 0..4 {
+            app.apply(event(EventPayload::ToolOutput {
+                call_id: call("c1"),
+                data: chunk.clone(),
+            }));
+        }
+        let tool = tools(&app)[0];
+        assert!(tool.output.len() <= TAIL, "the window is cut");
+        assert_eq!(
+            tool.output_bytes,
+            Some((chunk.len() * 4) as u64),
+            "every byte that arrived is counted"
         );
     }
 
