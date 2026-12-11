@@ -107,6 +107,20 @@ impl Shared {
         *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) = app;
     }
 
+    /// The blocks the app gained since `before`, taken off it.
+    ///
+    /// A switch replaces the app, so what the command said while it was opening
+    /// the session — a torn log it repaired, a line it could not act on — would go
+    /// with the app it was said in. Taking them off here is what carries them
+    /// across.
+    pub(crate) fn take_since(&self, before: usize) -> Vec<Block> {
+        let mut app = self.app();
+        if before >= app.blocks.len() {
+            return Vec::new();
+        }
+        app.blocks.split_off(before)
+    }
+
     /// The command `name` routes to, by its own name or by an alias.
     pub(crate) fn find(&self, name: &str) -> Option<&Arc<dyn SlashCommand>> {
         named(&self.commands, name)

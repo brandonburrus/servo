@@ -174,8 +174,9 @@ impl Interactive {
                         }
                         Action::Slash(line) => {
                             shared.app().slashed(&line);
-                            if let Some(next) = slash(&shared, &session, &line).await {
-                                stream = switch(&shared, &mut session, next, &*manager).await?;
+                            if let Some((next, said)) = slash(&shared, &session, &line).await {
+                                stream =
+                                    switch(&shared, &mut session, next, said, &*manager).await?;
                                 // The turn being watched belonged to the session
                                 // that was just put away.
                                 monitor = Monitor::default();
@@ -305,12 +306,12 @@ fn pressed(shared: &Shared, key: KeyEvent) -> Action {
 }
 
 /// Run the command a `/name` line names, and give back the session it asked to be
-/// shown instead.
+/// shown instead, with what it said on the way.
 async fn slash(
     shared: &Shared,
     session: &Arc<dyn SessionHandle>,
     line: &str,
-) -> Option<Arc<dyn SessionHandle>> {
+) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
     let Some(command) = shared.find(&name).cloned() else {
         shared.app().note(format!(
@@ -319,12 +320,19 @@ async fn slash(
         let _ = shared.draw();
         return None;
     };
+    let before = shared.app().blocks.len();
     if let Err(error) = command.run(args, shared, Arc::clone(session)).await {
         shared.app().note(error.to_string());
     }
     let switched = shared.take_switch();
+    // The app is about to be replaced, so what the command said in it goes with
+    // it unless it is taken off here and put up again in the new one.
+    let said = match switched {
+        Some(next) => Some((next, shared.take_since(before))),
+        None => None,
+    };
     let _ = shared.draw();
-    switched
+    said
 }
 
 /// Put `next` up in place of the session the surface was showing, and give back
@@ -333,12 +341,14 @@ async fn switch(
     shared: &Shared,
     session: &mut Arc<dyn SessionHandle>,
     next: Arc<dyn SessionHandle>,
+    said: Vec<Block>,
     manager: &dyn SessionManager,
 ) -> Result<EventStream> {
     let model = model_of(&*next).await.unwrap_or_default();
     let mut stream = next.subscribe(Some(0)).await?;
     let mut app = App::new(Arc::clone(&next), model, History::load());
     app.replay(drain(&mut stream), &[]);
+    app.blocks.extend(said);
     let old = std::mem::replace(session, next);
     shared.replace(app);
     // The session being replaced is closed once the replacement is up, so nothing
