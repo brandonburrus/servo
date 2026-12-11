@@ -372,7 +372,11 @@ async fn switch(
 ) -> Result<EventStream> {
     let model = model_of(&*next).await.unwrap_or_default();
     let mut stream = next.subscribe(Some(0)).await?;
-    let mut app = App::new(Arc::clone(&next), model, History::load());
+    // Taken off the app being replaced rather than loaded: a prompt typed into
+    // this session and not yet written to the file is recall the person keeps,
+    // and a fresh `History::load()` would drop it.
+    let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
+    let mut app = App::new(Arc::clone(&next), model, history);
     app.replay(drain(&mut stream), &[]);
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
