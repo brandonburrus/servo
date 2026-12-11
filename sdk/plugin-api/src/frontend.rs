@@ -31,6 +31,17 @@ pub trait Frontend: Send + Sync + 'static {
     /// The id the build's plugin list, config, and `servo plugin ls` know it by.
     fn id(&self) -> &str;
 
+    /// Take the slash commands the build registered.
+    ///
+    /// Called once, before [`run`](Frontend::run), with every command the enabled
+    /// plugins contributed. Registration stays the one place a command is
+    /// declared, so uniqueness and `/help` read the same list whichever surface is
+    /// showing it. A surface that never runs `/name` lines can ignore this, which
+    /// is why it has a body here.
+    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+        let _ = commands;
+    }
+
     /// Run until the surface closes, and report the exit status.
     ///
     /// A frontend owns the process for the length of this call: it sets up its

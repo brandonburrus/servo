@@ -12,7 +12,10 @@ use std::sync::Arc;
 
 use serde_json::Map;
 use servo_core::{CorePlugin, PluginSet};
-use servo_plugin_api::{Manifest, Plugin, PluginConfig, RegisteredFrontend, Registry, Result};
+use servo_plugin_api::{
+    Frontend, Manifest, Plugin, PluginConfig, RegisteredFrontend, RegisteredSlashCommand, Registry,
+    Result, SlashCommand,
+};
 
 use crate::args::Fail;
 #[cfg(test)]
@@ -73,41 +76,66 @@ impl Plugin for Headless {
     }
 }
 
-/// The frontend this build has under `id`, when it linked one.
+/// A surface this build can start, and the slash commands it can offer.
+pub(crate) struct Surface {
+    /// The frontend registered under the requested id.
+    pub(crate) frontend: Arc<dyn Frontend>,
+    /// The plugin that registered it, which is what a setting names.
+    pub(crate) plugin: &'static str,
+    /// Every slash command the build's plugins registered, in load order.
+    pub(crate) commands: Vec<Arc<dyn SlashCommand>>,
+}
+
+/// The surface this build has under `id`, when it linked one.
 ///
 /// Read from the static list rather than from a loaded config, so a build that
 /// does not link the surface at all is told apart from settings that turned it
 /// off: the first is a missing surface and the second is one to turn back on.
-pub(crate) fn frontend(id: &str) -> Result<Option<RegisteredFrontend>> {
+///
+/// The commands are gathered from every plugin rather than from the one that
+/// registered the frontend, because a command belongs to whichever plugin
+/// contributes it: `/jobs` reaching the terminal surface is the point of a
+/// registry that outlives the frontend that shows it.
+pub(crate) fn surface(id: &str) -> Result<Option<Surface>> {
+    let mut found: Option<(RegisteredFrontend, &'static str)> = None;
+    let mut commands = Vec::new();
     for plugin in builtins() {
         let manifest = plugin.manifest();
         let mut registry = Registry::new(manifest.id);
         plugin.register(&mut registry, &PluginConfig::new(Map::new()))?;
         let contributions = registry.into_contributions();
-        let found = contributions
-            .frontends()
-            .iter()
-            .find(|registered| registered.frontend().id() == id)
-            .cloned();
-        if found.is_some() {
-            return Ok(found);
+        commands.extend(
+            contributions
+                .slash_commands()
+                .iter()
+                .cloned()
+                .map(RegisteredSlashCommand::into_command),
+        );
+        if found.is_none()
+            && let Some(registered) = contributions
+                .frontends()
+                .iter()
+                .find(|registered| registered.frontend().id() == id)
+        {
+            found = Some((registered.clone(), manifest.id));
         }
     }
-    Ok(None)
+    Ok(found.map(|(registered, plugin)| Surface {
+        frontend: registered.into_frontend(),
+        plugin,
+        commands,
+    }))
 }
 
-/// The frontend `id` names, when the settings leave the plugin that contributes
-/// it on.
+/// Whether the loaded set still holds the plugin that contributes a surface.
 ///
-/// A linked frontend is not the same as one that runs: `plugin.<id>.disabled`
-/// takes a surface out of the set, and the surface chosen from the static list
+/// A linked surface is not the same as one that runs: `plugin.<id>.disabled`
+/// takes a plugin out of the set, and the surface built from the static list
 /// would start anyway.
-pub(crate) fn enabled_frontend(set: &PluginSet, id: &str) -> Option<RegisteredFrontend> {
-    set.contributions()
-        .frontends()
+pub(crate) fn enabled(set: &PluginSet, plugin: &str) -> bool {
+    set.installed()
         .iter()
-        .find(|registered| registered.frontend().id() == id)
-        .cloned()
+        .any(|installed| installed.manifest.id == plugin && installed.enabled)
 }
 
 /// One plugin as a listing shows it.
@@ -312,33 +340,31 @@ mod tests {
     /// linked is reported missing rather than silently replaced.
     #[test]
     fn the_build_selects_the_surfaces_it_links() {
-        let headless = frontend("headless")
+        let headless = surface("headless")
             .expect("the build loads")
             .expect("the headless frontend is what this build has");
-        assert_eq!(headless.frontend().id(), "headless");
-        let tui = frontend("tui")
+        assert_eq!(headless.frontend.id(), "headless");
+        assert_eq!(headless.plugin, "headless");
+        let tui = surface("tui")
             .expect("the build loads")
             .expect("this build links the terminal surface");
-        assert_eq!(tui.frontend().id(), "tui");
+        assert_eq!(tui.frontend.id(), "tui");
+        assert_eq!(tui.plugin, "tui");
     }
 
     /// A surface whose plugin was turned off is not one to start, and the plugin
     /// that was turned off is the answer to why.
     #[test]
-    fn a_turned_off_plugin_offers_no_frontend() {
+    fn a_turned_off_plugin_is_not_one_to_start() {
         let settings = PluginSettings::from([(
             "tui".to_owned(),
             serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
         )]);
         let set = PluginSet::load(&builtins(), &settings, REQUIRED).expect("the build loads");
-        assert!(
-            enabled_frontend(&set, "tui").is_none(),
-            "the terminal surface is turned off"
-        );
+        assert!(!enabled(&set, "tui"), "the terminal surface is turned off");
         let on = PluginSet::load(&builtins(), &PluginSettings::default(), REQUIRED)
             .expect("the build loads");
-        let tui = enabled_frontend(&on, "tui").expect("the terminal surface is on by default");
-        assert_eq!(tui.plugin(), "tui");
+        assert!(enabled(&on, "tui"), "the terminal surface is on by default");
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {

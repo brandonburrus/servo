@@ -400,6 +400,12 @@ impl RegisteredSlashCommand {
     pub fn command(&self) -> &dyn SlashCommand {
         self.command.as_ref()
     }
+
+    /// The command, ready to be handed to a surface that keeps it.
+    #[must_use]
+    pub fn into_command(self) -> Arc<dyn SlashCommand> {
+        self.command
+    }
 }
 
 impl fmt::Debug for RegisteredSlashCommand {
