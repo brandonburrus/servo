@@ -64,7 +64,7 @@ impl History {
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
-        let merged = self.save(path).map_err(|error| {
+        let merged = self.save(path, entry).map_err(|error| {
             Error::Other(format!(
                 "the history in {} was not saved: {error}",
                 path.display()
@@ -79,21 +79,27 @@ impl History {
     /// The read is the write's own: another session may have saved a prompt since
     /// this one loaded, and replacing the file with this session's list would drop
     /// it. The lock is what makes the read and the write one step.
-    fn save(&self, path: &Path) -> std::io::Result<Vec<String>> {
+    fn save(&self, path: &Path, sent: &str) -> std::io::Result<Vec<String>> {
         let _locked = Lock::take(path)?;
         // The file is the order the prompts were typed in, so it is kept whole and
         // this session only adds what the file does not have. Putting this
         // session's list last instead would move a prompt another session saved
         // after this one loaded ahead of the ones typed since.
+        //
+        // The prompt just sent is the exception: it is the newest one now, so it
+        // leaves wherever the file held it and goes last, or a prompt typed twice
+        // would recall from the first time it was typed rather than the last.
         let mut entries = read(path);
+        entries.retain(|kept| kept != sent);
         let held: HashSet<&str> = entries.iter().map(String::as_str).collect();
         let typed: Vec<String> = self
             .entries
             .iter()
-            .filter(|kept| !held.contains(kept.as_str()))
+            .filter(|kept| kept.as_str() != sent && !held.contains(kept.as_str()))
             .cloned()
             .collect();
         entries.extend(typed);
+        entries.push(sent.to_owned());
         if entries.len() > LIMIT {
             let excess = entries.len() - LIMIT;
             entries.drain(..excess);
@@ -291,6 +297,21 @@ mod tests {
         history.push("test").unwrap();
         history.push("build").unwrap();
         assert_eq!(history.entries(), ["test", "build"]);
+    }
+
+    #[test]
+    fn a_prompt_typed_again_is_the_newest_one_in_the_file_too() {
+        let path = temporary().join("history");
+        let mut history = History::at(Some(path.clone()));
+        history.push("build").unwrap();
+        history.push("test").unwrap();
+        history.push("build").unwrap();
+        assert_eq!(history.entries(), ["test", "build"]);
+        assert_eq!(
+            History::at(Some(path)).entries(),
+            ["test", "build"],
+            "the file holds the same order, so the next session recalls it the same way"
+        );
     }
 
     #[test]
