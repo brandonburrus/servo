@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
 
-use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
+use args::{Command, Fail, InspectArgs, PluginArgs, Resume, SessionArgs};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -175,7 +175,15 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
     // config that will not load is the config's problem, said as one.
     let plugins_on = match app::load_plugins_at(at.as_deref().map(Path::new)) {
         Ok(plugins) => plugins,
-        Err(fail) => return usage(fail),
+        Err(fail) => {
+            // A resume settles what a killed servo left running before anything
+            // reads the config, so a config that will not load still must not
+            // leave a command editing the workspace unwatched.
+            if let Some(target) = start.resume.as_ref() {
+                settle(target);
+            }
+            return usage(fail);
+        }
     };
     let Some(surface) = plugins::surface(id, &plugins_on) else {
         // A surface the settings turned off and one this build never linked are
@@ -200,6 +208,17 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }
+}
+
+/// Take a resume's lock and settle the commands a killed servo left behind,
+/// without a session: the store's `run/` pass is the one part that needs no
+/// configuration, and it is the only part a config error may not skip.
+fn settle(target: &ResumeTarget) {
+    let resume = match target {
+        ResumeTarget::Latest => Resume::Latest,
+        ResumeTarget::Id(id) => Resume::Id(id.clone()),
+    };
+    let _ = assemble::opening(Some(&resume), None);
 }
 
 /// A usage or configuration problem: two lines, exit 2.
