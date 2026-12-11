@@ -16,9 +16,17 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use servo_plugin_api::{
-    API_VERSION, Contributions, Manifest, Plugin, PluginConfig, Registry, Result,
+    API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, Registry, Result,
 };
 use servo_protocol::PluginRef;
+
+use crate::prompt::{IndexEntry, base};
+
+/// The most words a command summary may spend on the index line.
+///
+/// Past this the index stops being an index, so it warns rather than failing: a
+/// long summary is a plugin to fix, not a session that cannot start.
+pub const SUMMARY_MAX_WORDS: usize = 60;
 
 /// Per-plugin settings, as the configuration layer hands them over: keyed by plugin
 /// id, with one object of settings each.
@@ -73,6 +81,7 @@ impl std::error::Error for PluginError {}
 pub struct PluginSet {
     enabled: Vec<Manifest>,
     contributions: Contributions,
+    warnings: Vec<String>,
 }
 
 impl PluginSet {
@@ -104,7 +113,7 @@ impl PluginSet {
             if !on {
                 continue;
             }
-            let mut registry = Registry::new(manifest.id);
+            let mut registry = Registry::new(manifest.id).with_priority(manifest.priority);
             let scoped = PluginConfig::new(scoped_settings(settings, manifest.id));
             plugin.register(&mut registry, &scoped).map_err(|error| {
                 PluginError::new(
@@ -120,9 +129,13 @@ impl PluginSet {
             enabled.push(*manifest);
         }
 
+        check_command_names(&contributions)?;
+        let warnings = summary_warnings(&contributions);
+
         Ok(Self {
             enabled,
             contributions,
+            warnings,
         })
     }
 
@@ -149,6 +162,108 @@ impl PluginSet {
     pub fn contributions(&self) -> &Contributions {
         &self.contributions
     }
+
+    /// Things that are worth saying but not worth refusing to start over.
+    ///
+    /// Startup prints them, and `session inspect` prints them with the prompt, so
+    /// a plugin author sees them without reading the source of the host.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// The command index, in the order it renders.
+    ///
+    /// Commands are ordered by their plugin's `priority` and then by name, so a
+    /// plugin can put its commands at the top of the index without controlling the
+    /// names of the others. The name is the tie-break because two plugins with the
+    /// same priority are a common case and the order still has to be stable.
+    #[must_use]
+    pub fn index(&self) -> Vec<IndexEntry> {
+        let mut entries: Vec<(i32, IndexEntry)> = self
+            .contributions
+            .commands()
+            .iter()
+            .map(|registered| {
+                let spec = registered.spec();
+                let summary = spec.one_line_summary();
+                (
+                    registered.priority(),
+                    IndexEntry::new(spec.name.clone(), summary),
+                )
+            })
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        entries.into_iter().map(|(_, entry)| entry).collect()
+    }
+}
+
+/// Two plugins cannot install one command name.
+///
+/// A name is how the model reaches a command, so a duplicate would make the shim on
+/// `PATH` ambiguous and the index list the same name twice. Registration order would
+/// settle it silently, which is exactly the kind of bug that shows up as "the wrong
+/// command ran".
+fn check_command_names(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<(String, &str)> = Vec::new();
+    for registered in contributions.commands() {
+        let spec = registered.spec();
+        if !CommandSpec::is_valid_name(&spec.name) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs a command named `{}`, which is not a shape `PATH` \
+                     can hold",
+                    registered.plugin(),
+                    spec.name
+                ),
+                "a command name is lower case letters, digits, and hyphens, between 2 and 32 \
+                 characters, and starts with a letter",
+            ));
+        }
+        if let Some((_, first)) = seen
+            .iter()
+            .find(|(name, _)| name.as_str() == spec.name.as_str())
+        {
+            let (first, second) = (*first, registered.plugin());
+            return Err(PluginError::new(
+                format!(
+                    "the `{first}` and `{second}` plugins both install a command named `{}`",
+                    spec.name
+                ),
+                "a command name is how the model reaches it, so it has to be unique; \
+                 rename one of them",
+            ));
+        }
+        seen.push((spec.name.clone(), registered.plugin()));
+    }
+    Ok(())
+}
+
+/// Summaries that say nothing, or that spend more than [`SUMMARY_MAX_WORDS`] on the
+/// index.
+fn summary_warnings(contributions: &Contributions) -> Vec<String> {
+    contributions
+        .commands()
+        .iter()
+        .filter_map(|registered| {
+            let spec = registered.spec();
+            if spec.one_line_summary().is_empty() {
+                return Some(format!(
+                    "the `{}` command has no summary, so the index lists its name alone; \
+                     say when the model should reach for it",
+                    spec.name
+                ));
+            }
+            let words = spec.summary_words();
+            (words > SUMMARY_MAX_WORDS).then(|| {
+                format!(
+                    "the `{}` command's summary is {words} words, over the {SUMMARY_MAX_WORDS} \
+                     it may spend on the index; shorten it",
+                    spec.name
+                )
+            })
+        })
+        .collect()
 }
 
 /// Read and check every manifest, before any of them registers.
@@ -277,20 +392,24 @@ impl Plugin for CorePlugin {
     }
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
-        // The base prompt and the command index become prompt contributions with the
-        // prompt slice; until then core has nothing to add, and nothing to configure
-        // either: a `plugin.core` table with a key in it is a typo, not a setting.
+        // The base prompt is a contribution so another plugin can render above it.
+        // The command index is not: it is built from the commands the other plugins
+        // registered, which are not known until they have all registered.
         config.expect_no_settings()?;
-        let _ = registry;
+        registry.prompt(base());
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use servo_plugin_api::{Error, PromptContribution};
+    use async_trait::async_trait;
+    use servo_plugin_api::{
+        Command, CommandIo, CommandSpec, Error, Invocation, PromptContribution,
+    };
     use servo_protocol::PromptEnv;
+
+    use super::*;
 
     /// A plugin the tests write inline, so a validation rule can be broken one field
     /// at a time.
@@ -299,6 +418,7 @@ mod tests {
         /// `Err` makes `register` fail the way a plugin with bad settings does.
         fail: bool,
         blocks: Vec<(&'static str, i32)>,
+        commands: Vec<(&'static str, &'static str)>,
     }
 
     impl TestPlugin {
@@ -307,11 +427,22 @@ mod tests {
                 manifest: Manifest::new(id, "0.0.1", "a test plugin"),
                 fail: false,
                 blocks: Vec::new(),
+                commands: Vec::new(),
             }
         }
 
         fn with_block(mut self, text: &'static str, order: i32) -> Self {
             self.blocks.push((text, order));
+            self
+        }
+
+        fn with_command(mut self, name: &'static str, summary: &'static str) -> Self {
+            self.commands.push((name, summary));
+            self
+        }
+
+        fn with_priority(mut self, priority: i32) -> Self {
+            self.manifest.priority = priority;
             self
         }
 
@@ -336,7 +467,27 @@ mod tests {
                     order: *order,
                 }));
             }
+            for (name, summary) in &self.commands {
+                registry.command(Arc::new(Echo { name, summary }));
+            }
             Ok(())
+        }
+    }
+
+    /// A command that answers nothing, so a test can look at its spec alone.
+    struct Echo {
+        name: &'static str,
+        summary: &'static str,
+    }
+
+    #[async_trait]
+    impl Command for Echo {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new(self.name, self.summary, format!("usage: {}", self.name))
+        }
+
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> Result<i32> {
+            Ok(0)
         }
     }
 
@@ -346,6 +497,10 @@ mod tests {
     }
 
     impl PromptContribution for Block {
+        fn id(&self) -> &'static str {
+            "block"
+        }
+
         fn order(&self) -> i32 {
             self.order
         }
@@ -543,6 +698,124 @@ mod tests {
             "{error}"
         );
         assert!(error.hint().contains("plugin.jobs"), "{error}");
+    }
+
+    #[test]
+    fn two_plugins_cannot_install_one_command_name() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("job", "run a command"),
+            TestPlugin::new("shell").with_command("job", "wait for one"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` and `shell` plugins both install a command named `job`"
+        );
+        assert!(error.hint().contains("has to be unique"), "{error}");
+    }
+
+    #[test]
+    fn a_command_name_path_cannot_hold_fails_the_load() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("Job_List", "run a command"),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs a command named `Job_List`, which is not a shape `PATH` \
+             can hold"
+        );
+    }
+
+    #[test]
+    fn a_command_over_the_summary_limit_warns_instead_of_failing() {
+        let summary = "word ".repeat(SUMMARY_MAX_WORDS + 1);
+        let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
+        let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", summary)]);
+        let set =
+            PluginSet::load(&plugins, &settings("{}"), &[]).expect("a warning is not a failure");
+        assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
+        assert!(
+            set.warnings()[0].contains("over the 60"),
+            "{:?}",
+            set.warnings()
+        );
+        assert!(set.warnings()[0].contains("`job`"), "{:?}", set.warnings());
+    }
+
+    #[test]
+    fn a_command_with_no_summary_warns() {
+        let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", "  ")]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
+        assert!(
+            set.warnings()[0].contains("`job` command has no summary"),
+            "{:?}",
+            set.warnings()
+        );
+    }
+
+    #[test]
+    fn a_wrapped_summary_is_one_index_line() {
+        let plugins = arced(vec![
+            TestPlugin::new("jobs").with_command("job", "run\n  a  command\tin the background"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        assert_eq!(set.index()[0].summary, "run a command in the background");
+    }
+
+    #[test]
+    fn a_summary_at_the_limit_is_accepted() {
+        let summary = "word ".repeat(SUMMARY_MAX_WORDS);
+        let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
+        let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", summary)]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        assert!(set.warnings().is_empty(), "{:?}", set.warnings());
+    }
+
+    #[test]
+    fn the_index_orders_by_plugin_priority_then_name() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs")
+                .with_priority(10)
+                .with_command("job", "background work"),
+            TestPlugin::new("shell")
+                .with_priority(10)
+                .with_command("watch", "follow a session")
+                .with_command("attach", "join one"),
+            TestPlugin::new("agents")
+                .with_priority(-10)
+                .with_command("sessions", "list sessions"),
+        ]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let index = set.index();
+        let names: Vec<&str> = index.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["sessions", "attach", "job", "watch"],
+            "lowest priority first, then names within one priority"
+        );
+    }
+
+    #[test]
+    fn the_core_plugin_registers_the_base_prompt() {
+        let set =
+            PluginSet::load(&arced(vec![TestPlugin::new("core")]), &settings("{}"), &[]).unwrap();
+        assert!(set.contributions().prompts().is_empty());
+
+        let mut registry = Registry::new("core");
+        CorePlugin
+            .register(&mut registry, &PluginConfig::new(Map::new()))
+            .unwrap();
+        assert_eq!(
+            registry.into_contributions().prompts()[0]
+                .contribution()
+                .id(),
+            "base"
+        );
     }
 
     #[test]

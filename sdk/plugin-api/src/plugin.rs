@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use crate::command::{Command, CommandSpec};
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
 use crate::{Error, Result};
@@ -94,6 +95,7 @@ impl PluginConfig {
 #[derive(Debug)]
 pub struct Registry {
     plugin: String,
+    priority: i32,
     contributions: Contributions,
 }
 
@@ -103,8 +105,27 @@ impl Registry {
     pub fn new(plugin: impl Into<String>) -> Self {
         Self {
             plugin: plugin.into(),
+            priority: 0,
             contributions: Contributions::default(),
         }
+    }
+
+    /// Tag what this plugin adds with the priority its manifest declares.
+    ///
+    /// The host sets it from the manifest, and only it can: a plugin's priority is
+    /// part of how the build orders plugins against each other, not something a
+    /// registration decides. It applies to contributions added before or after, so
+    /// a caller does not have to remember which order to call it in.
+    #[must_use]
+    pub fn with_priority(mut self, priority: i32) -> Self {
+        self.priority = priority;
+        for command in &mut self.contributions.commands {
+            command.priority = priority;
+        }
+        for prompt in &mut self.contributions.prompts {
+            prompt.priority = priority;
+        }
+        self
     }
 
     /// The id of the plugin registering, for a contribution that wants to know.
@@ -113,10 +134,29 @@ impl Registry {
         &self.plugin
     }
 
+    /// Install a command.
+    ///
+    /// The command appears on the session's `PATH` under its spec's name, and in
+    /// the command index. Two plugins claiming one name is an error the host
+    /// reports at startup rather than a race settled by registration order.
+    pub fn command(&mut self, command: Arc<dyn Command>) {
+        // The spec is read here, once, and kept: the name, summary, and help text
+        // are what the index, the validation passes, and `--help` all describe, so
+        // they have to be the same answer every time they are asked for.
+        let spec = command.spec();
+        self.contributions.commands.push(RegisteredCommand {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            spec,
+            command,
+        });
+    }
+
     /// Add a block to the system prompt.
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>) {
         self.contributions.prompts.push(RegisteredPrompt {
             plugin: self.plugin.clone(),
+            priority: self.priority,
             contribution,
         });
     }
@@ -135,14 +175,22 @@ impl Registry {
 /// plugin, so the same build and config always produce the same set.
 #[derive(Debug, Default)]
 pub struct Contributions {
+    commands: Vec<RegisteredCommand>,
     prompts: Vec<RegisteredPrompt>,
 }
 
 impl Contributions {
     /// Fold one plugin's registry into the set, keeping its tags.
     pub fn add(&mut self, registry: Registry) {
-        let Contributions { prompts } = registry.contributions;
+        let Contributions { commands, prompts } = registry.contributions;
+        self.commands.extend(commands);
         self.prompts.extend(prompts);
+    }
+
+    /// Every command, in the order the plugins registered them.
+    #[must_use]
+    pub fn commands(&self) -> &[RegisteredCommand] {
+        &self.commands
     }
 
     /// Every prompt block, in the order the plugins registered them.
@@ -152,9 +200,56 @@ impl Contributions {
     }
 }
 
+/// A [`Command`] and the plugin that registered it.
+pub struct RegisteredCommand {
+    plugin: String,
+    priority: i32,
+    spec: CommandSpec,
+    command: Arc<dyn Command>,
+}
+
+impl RegisteredCommand {
+    /// The id of the plugin that installed this command.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that installed it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The command itself.
+    #[must_use]
+    pub fn command(&self) -> Arc<dyn Command> {
+        Arc::clone(&self.command)
+    }
+
+    /// The name, summary, and help text, as they were when the command registered.
+    #[must_use]
+    pub fn spec(&self) -> &CommandSpec {
+        &self.spec
+    }
+}
+
+impl fmt::Debug for RegisteredCommand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The help text can be long and is already in the prompt and the log; what
+        // a debug dump needs is whose command this is.
+        f.debug_struct("RegisteredCommand")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("name", &self.spec.name)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A [`PromptContribution`] and the plugin that registered it.
 pub struct RegisteredPrompt {
     plugin: String,
+    priority: i32,
     contribution: Arc<dyn PromptContribution>,
 }
 
@@ -163,6 +258,12 @@ impl RegisteredPrompt {
     #[must_use]
     pub fn plugin(&self) -> &str {
         &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
     }
 
     /// The block itself.
@@ -178,6 +279,7 @@ impl fmt::Debug for RegisteredPrompt {
         // what a debug dump needs is whose it is.
         f.debug_struct("RegisteredPrompt")
             .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
             .field("order", &self.contribution.order())
             .finish_non_exhaustive()
     }
@@ -190,11 +292,16 @@ mod tests {
     use servo_protocol::PromptEnv;
 
     struct Fixed {
+        id: &'static str,
         order: i32,
         text: String,
     }
 
     impl PromptContribution for Fixed {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+
         fn order(&self) -> i32 {
             self.order
         }
@@ -206,6 +313,8 @@ mod tests {
 
     fn block(order: i32, text: &str) -> Arc<dyn PromptContribution> {
         Arc::new(Fixed {
+            id: "block",
+
             order,
             text: text.to_owned(),
         })
@@ -288,6 +397,50 @@ mod tests {
         assert_eq!(registry.plugin_id(), "jobs");
         registry.prompt(block(100, "index"));
         assert_eq!(registry.into_contributions().prompts().len(), 1);
+    }
+
+    /// A command whose help changes on every read, so a host that asks twice can be
+    /// caught disagreeing with itself.
+    struct Drifting {
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Command for Drifting {
+        fn spec(&self) -> CommandSpec {
+            use std::sync::atomic::Ordering;
+            let read = self.reads.fetch_add(1, Ordering::Relaxed);
+            CommandSpec::new(format!("cmd{read}"), "does nothing", "help")
+        }
+
+        async fn invoke(
+            &self,
+            _: crate::command::Invocation,
+            _: crate::command::CommandIo,
+        ) -> Result<i32> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn the_spec_is_read_once_and_kept() {
+        use std::sync::atomic::Ordering;
+
+        let command = Arc::new(Drifting {
+            reads: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let mut registry = Registry::new("jobs");
+        registry.command(command.clone());
+        let contributions = registry.into_contributions();
+        let registered = &contributions.commands()[0];
+
+        assert_eq!(registered.spec().name, "cmd0");
+        assert!(format!("{registered:?}").contains("cmd0"));
+        assert_eq!(
+            command.reads.load(Ordering::Relaxed),
+            1,
+            "the spec is read when the command registers, not on every question"
+        );
     }
 
     #[test]

@@ -41,6 +41,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &servo_plugin_api::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )

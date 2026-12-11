@@ -13,6 +13,13 @@ use servo_protocol::PromptEnv;
 /// would make two identical sessions differ and defeat provider prompt caching.
 /// [`PromptEnv`] is the whole vocabulary for that.
 pub trait PromptContribution: Send + Sync {
+    /// The block's name inside its plugin, e.g. `base` or `index`.
+    ///
+    /// The host attributes the block as `<plugin id>.<id>` in the budget
+    /// breakdown, so two blocks from one plugin stay distinguishable and a size
+    /// report names the thing to trim rather than the whole plugin.
+    fn id(&self) -> &'static str;
+
     /// Lower renders first. Core owns 0 (the base prompt) and 100 (the command
     /// index), leaving negative orders for a contribution that must precede the
     /// base and everything above 100 for one that follows the index.
@@ -31,11 +38,16 @@ mod tests {
     use super::*;
 
     struct Fixed {
+        id: &'static str,
         order: i32,
         text: Option<String>,
     }
 
     impl PromptContribution for Fixed {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+
         fn order(&self) -> i32 {
             self.order
         }
@@ -64,6 +76,7 @@ mod tests {
     #[test]
     fn the_render_can_decline_to_contribute() {
         let silent = Fixed {
+            id: "silent",
             order: 0,
             text: None,
         };
@@ -74,14 +87,17 @@ mod tests {
     fn the_order_is_readable_through_the_trait_object() {
         let mut contributions: Vec<Box<dyn PromptContribution>> = vec![
             Box::new(Fixed {
+                id: "index",
                 order: 100,
                 text: Some("index".to_owned()),
             }),
             Box::new(Fixed {
+                id: "earlier",
                 order: -10,
                 text: Some("earlier".to_owned()),
             }),
             Box::new(Fixed {
+                id: "base",
                 order: 0,
                 text: Some("base".to_owned()),
             }),

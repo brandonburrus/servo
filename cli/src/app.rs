@@ -60,22 +60,44 @@ fn prepare_from(sources: Sources, model: Option<&str>) -> Result<Prepared, Fail>
     })
 }
 
-/// The prompt alone, which needs no model: `inspect` has to answer on a machine
-/// that has not been pointed at an endpoint yet.
-pub(crate) fn render_prompt() -> Result<Prompt, Fail> {
-    let sources = Sources::from_process().map_err(fail_from)?;
-    let config = load_prompt_config(&sources).map_err(fail_from)?;
-    Ok(render_for(
-        &sources.cwd.to_string_lossy(),
-        config.soft_budget_tokens,
-    ))
+/// A rendered prompt and the plugins it was rendered from.
+///
+/// The plugins come back with it because `inspect` reports the command index,
+/// which is not part of the prompt's text but is built from them.
+#[derive(Debug)]
+pub(crate) struct Rendered {
+    pub prompt: Prompt,
+    pub plugins: PluginSet,
 }
 
-fn render_for(cwd: &str, soft_budget_tokens: u64) -> Prompt {
+/// The prompt alone, which needs no model: `inspect` has to answer on a machine
+/// that has not been pointed at an endpoint yet.
+pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
+    let sources = Sources::from_process().map_err(fail_from)?;
+    let setup = load_prompt_config(&sources).map_err(fail_from)?;
+    let plugins = PluginSet::load(&plugins::builtins(), &setup.plugin, plugins::REQUIRED)
+        .map_err(fail_plugin)?;
+    let prompt = render_for(
+        &sources.cwd.to_string_lossy(),
+        setup.prompt.soft_budget_tokens,
+        &plugins,
+    );
+    Ok(Rendered { prompt, plugins })
+}
+
+/// Render the prompt for a workspace from what the plugins contributed.
+///
+/// The plugin set is an argument rather than something this reads itself, so
+/// `inspect` — which never builds a `Prepared` — renders the same prompt a
+/// session would, from the same contributions.
+fn render_for(cwd: &str, soft_budget_tokens: u64, plugins: &PluginSet) -> Prompt {
     let env = PromptEnv::new(std::env::consts::OS, std::env::consts::ARCH, cwd, today());
-    // M0 installs no commands: the index section is omitted entirely until a
-    // plugin contributes one.
-    render(&env, &[], soft_budget_tokens)
+    render(
+        &env,
+        plugins.contributions(),
+        &plugins.index(),
+        soft_budget_tokens,
+    )
 }
 
 impl Prepared {
@@ -84,7 +106,7 @@ impl Prepared {
     /// A resumed session keeps the directory it was started in, so the prompt it
     /// gets back describes that directory and not wherever the resume was typed.
     pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
-        render_for(cwd, self.config.prompt.soft_budget_tokens)
+        render_for(cwd, self.config.prompt.soft_budget_tokens, &self.plugins)
     }
 
     /// The provider the resolved endpoint names.

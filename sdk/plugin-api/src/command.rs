@@ -1,0 +1,278 @@
+//! The commands a plugin installs, and the call it answers when the model runs one.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+use tokio::io::AsyncWrite;
+
+use crate::Result;
+
+/// Everything the model can be told about a command without running it.
+///
+/// The summary is the index line, so it is the one field with a size rule: the
+/// index is a prompt contribution, and a command whose summary is a paragraph
+/// spends the session's budget on itself. `help` is printed for `--help` and is
+/// never in the prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandSpec {
+    /// The name on `PATH`, matching `^[a-z][a-z0-9-]{1,31}$`.
+    pub name: String,
+    /// One line for the index: when to reach for the command. Sixty words at most.
+    pub summary: String,
+    /// The full text of `--help`.
+    pub help: String,
+}
+
+impl CommandSpec {
+    /// Build a spec.
+    pub fn new(
+        name: impl Into<String>,
+        summary: impl Into<String>,
+        help: impl Into<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            summary: summary.into(),
+            help: help.into(),
+        }
+    }
+
+    /// How many words the summary spends. The index rule is counted this way.
+    #[must_use]
+    pub fn summary_words(&self) -> usize {
+        self.summary.split_whitespace().count()
+    }
+
+    /// The summary as the index renders it: one line, whatever the author wrote.
+    ///
+    /// Every run of whitespace becomes one space, so a summary can be wrapped at
+    /// the margin in the source and still be a single index line. The host does
+    /// this rather than trusting plugins to, because one newline in one summary
+    /// breaks the shape of the whole section.
+    #[must_use]
+    pub fn one_line_summary(&self) -> String {
+        self.summary
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// Whether `name` is a command name the host can put on `PATH`.
+    ///
+    /// The shape is `^[a-z][a-z0-9-]{1,31}$`: lower case, no leading digit, because
+    /// this is a program name the model types, and short, because it is also an
+    /// index line.
+    #[must_use]
+    pub fn is_valid_name(name: &str) -> bool {
+        let mut chars = name.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        first.is_ascii_lowercase()
+            && (2..=32).contains(&name.chars().count())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    }
+}
+
+/// A command, hosted in-process and reached through its shim on `PATH`.
+///
+/// `--help` and `-h` as the only argument never reach [`invoke`](Command::invoke):
+/// the host answers them from [`CommandSpec::help`], so the help text and the help
+/// output cannot drift apart.
+#[async_trait]
+pub trait Command: Send + Sync {
+    /// The name, summary, and help text. Called once, when the command registers;
+    /// the host keeps the result and answers every later question from it.
+    fn spec(&self) -> CommandSpec;
+
+    /// Run the command. The return value is the process exit code.
+    async fn invoke(&self, invocation: Invocation, io: CommandIo) -> Result<i32>;
+}
+
+/// What a caller asked for: the argv after the program name, and where from.
+///
+/// Every field is the caller's, not the session's: a command runs in the cwd of the
+/// `bash` call that reached it, with the environment that call was given. Non-
+/// exhaustive because the session handle joins it once child sessions exist.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invocation {
+    /// The arguments, `argv[0]` excluded: `["world"]` for `hello world`.
+    pub argv: Vec<String>,
+    /// The directory the caller was in.
+    pub cwd: PathBuf,
+    /// The caller's environment, including the `SERVO_*` variables the host sets.
+    pub env: BTreeMap<String, String>,
+    /// The caller's stdin, when it was not `/dev/null` and fit the size cap.
+    pub stdin: Option<Vec<u8>>,
+}
+
+impl Invocation {
+    /// A call with no environment and no stdin, for a command that needs neither.
+    #[must_use]
+    pub fn new(argv: Vec<String>, cwd: PathBuf) -> Self {
+        Self {
+            argv,
+            cwd,
+            env: BTreeMap::new(),
+            stdin: None,
+        }
+    }
+
+    /// The caller's environment: what a shim on `PATH` would have inherited, plus
+    /// the `SERVO_*` variables the host adds.
+    #[must_use]
+    pub fn with_env(mut self, env: BTreeMap<String, String>) -> Self {
+        self.env = env;
+        self
+    }
+
+    /// The caller's stdin, when it piped something that fit the size cap.
+    #[must_use]
+    pub fn with_stdin(mut self, stdin: Vec<u8>) -> Self {
+        self.stdin = Some(stdin);
+        self
+    }
+}
+
+/// Where a command writes while it runs.
+///
+/// Bytes go back over the socket as they are written, so a command that streams is
+/// one the model can watch the way it watches `bash` output. Nothing here is a
+/// buffer to return: a command that finishes without writing anything says nothing.
+pub struct CommandIo {
+    stdout: Box<dyn AsyncWrite + Send + Unpin>,
+    stderr: Box<dyn AsyncWrite + Send + Unpin>,
+}
+
+impl CommandIo {
+    /// Wrap the two sinks the host is streaming into.
+    pub fn new(
+        stdout: impl AsyncWrite + Send + Unpin + 'static,
+        stderr: impl AsyncWrite + Send + Unpin + 'static,
+    ) -> Self {
+        Self {
+            stdout: Box::new(stdout),
+            stderr: Box::new(stderr),
+        }
+    }
+
+    /// Standard output.
+    pub fn stdout(&mut self) -> &mut (dyn AsyncWrite + Send + Unpin) {
+        self.stdout.as_mut()
+    }
+
+    /// Standard error.
+    pub fn stderr(&mut self) -> &mut (dyn AsyncWrite + Send + Unpin) {
+        self.stderr.as_mut()
+    }
+}
+
+impl fmt::Debug for CommandIo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CommandIo").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll};
+
+    use super::*;
+
+    /// A sink a test can read back, since [`CommandIo`] takes its writers by value.
+    #[derive(Clone, Debug, Default)]
+    struct Capture(Arc<Mutex<Vec<u8>>>);
+
+    impl Capture {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    impl AsyncWrite for Capture {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    struct Echo;
+
+    #[async_trait]
+    impl Command for Echo {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("echo", "Print the arguments.", "echo <words>")
+        }
+
+        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+            use tokio::io::AsyncWriteExt;
+            let line = invocation.argv.join(" ");
+            io.stdout()
+                .write_all(format!("{line}\n").as_bytes())
+                .await
+                .expect("the sink accepts writes");
+            Ok(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_command_writes_where_the_host_streams() {
+        let out = Capture::default();
+        let err = Capture::default();
+        let io = CommandIo::new(out.clone(), err.clone());
+        let invocation = Invocation::new(vec!["hi".to_owned()], PathBuf::from("/tmp"));
+        assert_eq!(Echo.invoke(invocation, io).await.unwrap(), 0);
+        assert_eq!(out.text(), "hi\n");
+        assert_eq!(err.text(), "");
+    }
+
+    #[test]
+    fn the_summary_is_counted_in_words() {
+        let spec = CommandSpec::new("echo", "Print  the  arguments.", "help");
+        assert_eq!(spec.summary_words(), 3);
+    }
+
+    #[test]
+    fn a_wrapped_summary_becomes_one_line() {
+        let spec = CommandSpec::new("echo", "  Print\n  the  arguments.\t", "help");
+        assert_eq!(spec.one_line_summary(), "Print the arguments.");
+        assert_eq!(spec.summary_words(), 3);
+    }
+
+    #[test]
+    fn a_command_name_is_lower_case_words() {
+        for valid in ["jo", "job", "hello", "a-1", "mcp-github"] {
+            assert!(CommandSpec::is_valid_name(valid), "{valid}");
+        }
+        for invalid in [
+            "",
+            "j",
+            "Job",
+            "1job",
+            "-job",
+            "job_list",
+            "job ",
+            &"j".repeat(33),
+        ] {
+            assert!(!CommandSpec::is_valid_name(invalid), "{invalid:?}");
+        }
+    }
+}

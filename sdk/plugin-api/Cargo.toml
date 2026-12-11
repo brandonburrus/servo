@@ -18,5 +18,8 @@ servo-protocol.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
+
 [lints]
 workspace = true
