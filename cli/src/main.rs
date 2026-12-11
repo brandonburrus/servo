@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
 
-use args::{Command, Fail, InspectArgs, PluginArgs, Resume, SessionArgs};
+use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -60,13 +60,13 @@ fn main() -> ExitCode {
             "`session inspect request` needs a stored session log",
             "session storage lands with the store; `servo run --events jsonl` writes one today",
         ),
-        Command::Tui => show(
+        Command::Tui => surface(
             "tui",
             FrontendStart::default(),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
-        Command::Session(SessionArgs::Resume { id }) => show(
+        Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
             FrontendStart {
                 resume: Some(ResumeTarget::from_arg(id.as_deref())),
@@ -213,17 +213,6 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }
-}
-
-/// Take a resume's lock and settle the commands a killed servo left behind,
-/// without a session: the store's `run/` pass is the one part that needs no
-/// configuration, and it is the only part a config error may not skip.
-fn settle(target: &ResumeTarget) {
-    let resume = match target {
-        ResumeTarget::Latest => Resume::Latest,
-        ResumeTarget::Id(id) => Resume::Id(id.clone()),
-    };
-    let _ = assemble::opening(Some(&resume), None);
 }
 
 /// A usage or configuration problem: two lines, exit 2.
