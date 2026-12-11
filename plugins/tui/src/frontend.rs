@@ -44,104 +44,119 @@ impl Frontend for Interactive {
     async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
         let here = here()?;
         let opened = open(&*manager, &start, &here).await?;
-        let Opened { session, warnings } = opened;
-        let snapshot = session.snapshot().await?;
-        let model = snapshot
-            .session
-            .as_ref()
-            .map(|info| info.model.clone())
-            .or_else(|| start.model.clone())
-            .unwrap_or_default();
-        let mut app = App::new(Arc::clone(&session), model, History::load());
-        // The view is rebuilt from the committed events, because the transcript
-        // says what was said but not how each command ended or where its output
-        // went. The replay `subscribe(Some(0))` starts with is already in hand, so
-        // it is drained before the first frame; what follows arrives live.
-        let mut stream = session.subscribe(Some(0)).await?;
-        let mut replayed = Vec::new();
-        while let Some(item) = stream.next().now_or_never().flatten() {
-            replayed.push(item);
-        }
-        app.replay(replayed, &warnings);
-
-        let _screen = Screen::enter().map_err(terminal_error)?;
-        let mut terminal =
-            Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
-        let mut keys = EventStream::new();
-        let mut tick = tokio::time::interval(TICK);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut dirty = true;
-
-        loop {
-            if dirty {
-                let mut settled = app.scroll;
-                terminal
-                    .draw(|frame| settled = view::draw(frame, &View::from(&app)))
-                    .map_err(terminal_error)?;
-                // The draw clamps the scroll to the transcript it measured, so the
-                // position it settled on is the one the next page key counts from.
-                app.scroll = settled;
-                dirty = false;
-            }
-            if app.quit {
-                break;
-            }
-            tokio::select! {
-                // Folded without a draw: a burst of deltas is one redraw on the
-                // next tick, not one redraw each.
-                item = stream.next() => match item {
-                    Some(item) => {
-                        app.apply(item);
-                    }
-                    None => break,
-                },
-                event = keys.next() => match event {
-                    Some(Ok(Input::Key(key))) => match app.key(key) {
-                        Action::None => dirty = true,
-                        Action::Send(line) => {
-                            app.sent(line.clone());
-                            session.send(&line).await?;
-                            dirty = true;
-                        }
-                        Action::Interrupt => {
-                            session.interrupt().await?;
-                            dirty = true;
-                        }
-                        Action::Quit => {
-                            app.quit = true;
-                        }
-                    },
-                    Some(Ok(Input::Paste(text))) => {
-                        app.input.insert(&text);
-                        dirty = true;
-                    }
-                    Some(Ok(Input::Resize(_, _))) => {
-                        terminal.clear().map_err(terminal_error)?;
-                        dirty = true;
-                    }
-                    Some(Ok(_)) | Some(Err(_)) => dirty = true,
-                    None => break,
-                },
-                _ = tick.tick() => dirty = true,
+        // A failure once the session is open still gives it back: the manager
+        // holds the closer, so a session returned without one keeps its teardown,
+        // and whatever runs at the end of a session, from happening.
+        let session = Arc::clone(&opened.session);
+        match attend(&*manager, &start, opened).await {
+            Ok(code) => Ok(code),
+            Err(error) => {
+                let _ = manager.close(session, EndReason::Error).await;
+                Err(error)
             }
         }
-
-        // Only a turn still running has an outcome to wait for; waiting on an idle
-        // session would wait for a turn that nobody is going to start.
-        if app.status.busy()
-            && let Ok(outcome) = session.wait_idle().await
-        {
-            app.finished(&outcome);
-        }
-        let reason = app.last.unwrap_or(TurnReason::Completed);
-        let id = session.id();
-        manager
-            .close(Arc::clone(&session), end_reason(reason))
-            .await?;
-        drop(_screen);
-        eprintln!("resume with: servo session resume {id}");
-        Ok(exit_code(reason))
     }
+}
+
+/// Draw, fold, and answer keys until the surface quits.
+async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Opened) -> Result<u8> {
+    let Opened { session, warnings } = opened;
+    let snapshot = session.snapshot().await?;
+    let model = snapshot
+        .session
+        .as_ref()
+        .map(|info| info.model.clone())
+        .or_else(|| start.model.clone())
+        .unwrap_or_default();
+    let mut app = App::new(Arc::clone(&session), model, History::load());
+    // The view is rebuilt from the committed events, because the transcript
+    // says what was said but not how each command ended or where its output
+    // went. The replay `subscribe(Some(0))` starts with is already in hand, so
+    // it is drained before the first frame; what follows arrives live.
+    let mut stream = session.subscribe(Some(0)).await?;
+    let mut replayed = Vec::new();
+    while let Some(item) = stream.next().now_or_never().flatten() {
+        replayed.push(item);
+    }
+    app.replay(replayed, &warnings);
+
+    let _screen = Screen::enter().map_err(terminal_error)?;
+    let mut terminal =
+        Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+    let mut keys = EventStream::new();
+    let mut tick = tokio::time::interval(TICK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut dirty = true;
+
+    loop {
+        if dirty {
+            let mut settled = app.scroll;
+            terminal
+                .draw(|frame| settled = view::draw(frame, &View::from(&app)))
+                .map_err(terminal_error)?;
+            // The draw clamps the scroll to the transcript it measured, so the
+            // position it settled on is the one the next page key counts from.
+            app.scroll = settled;
+            dirty = false;
+        }
+        if app.quit {
+            break;
+        }
+        tokio::select! {
+            // Folded without a draw: a burst of deltas is one redraw on the
+            // next tick, not one redraw each.
+            item = stream.next() => match item {
+                Some(item) => {
+                    app.apply(item);
+                }
+                None => break,
+            },
+            event = keys.next() => match event {
+                Some(Ok(Input::Key(key))) => match app.key(key) {
+                    Action::None => dirty = true,
+                    Action::Send(line) => {
+                        app.sent(line.clone());
+                        session.send(&line).await?;
+                        dirty = true;
+                    }
+                    Action::Interrupt => {
+                        session.interrupt().await?;
+                        dirty = true;
+                    }
+                    Action::Quit => {
+                        app.quit = true;
+                    }
+                },
+                Some(Ok(Input::Paste(text))) => {
+                    app.input.insert(&text);
+                    dirty = true;
+                }
+                Some(Ok(Input::Resize(_, _))) => {
+                    terminal.clear().map_err(terminal_error)?;
+                    dirty = true;
+                }
+                Some(Ok(_)) | Some(Err(_)) => dirty = true,
+                None => break,
+            },
+            _ = tick.tick() => dirty = true,
+        }
+    }
+
+    // Only a turn still running has an outcome to wait for; waiting on an idle
+    // session would wait for a turn that nobody is going to start.
+    if app.status.busy()
+        && let Ok(outcome) = session.wait_idle().await
+    {
+        app.finished(&outcome);
+    }
+    let reason = app.last.unwrap_or(TurnReason::Completed);
+    let id = session.id();
+    manager
+        .close(Arc::clone(&session), end_reason(reason))
+        .await?;
+    drop(_screen);
+    eprintln!("resume with: servo session resume {id}");
+    Ok(exit_code(reason))
 }
 
 /// How a turn ended, as the session it ended is closed.
