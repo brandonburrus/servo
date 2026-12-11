@@ -277,8 +277,187 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use servo_plugin_api::{
+        ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
+    };
+    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
+
     use super::*;
     use crate::surface::named;
+
+    /// A session that is either mid-turn forever or idle the moment it is asked,
+    /// and that records the model each switch asked for.
+    ///
+    /// Busy is "`wait_idle` is pending", which is the question `running` asks and
+    /// the one a startup hook turn answers the same way: the turn has started as
+    /// far as the session is concerned, whether or not `turn.started` is logged.
+    struct Fake {
+        busy: bool,
+        switches: Mutex<Vec<String>>,
+    }
+
+    impl Fake {
+        fn ready() -> Arc<Self> {
+            Arc::new(Self {
+                busy: false,
+                switches: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn mid_turn() -> Arc<Self> {
+            Arc::new(Self {
+                busy: true,
+                switches: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn switches(&self) -> Vec<String> {
+            self.switches
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionHandle for Fake {
+        fn id(&self) -> SessionId {
+            SessionId::new("fake")
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(Error::Other("this session starts no children".into()))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(Error::Other("this session takes no tasks".into()))
+        }
+
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(Error::Other("this session takes no input".into()))
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(Error::Other("this session streams nothing".into()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Ok(SessionSnapshot::default())
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            if self.busy {
+                return std::future::pending().await;
+            }
+            Ok(TurnOutcome {
+                turn_id: TurnId::new("turn"),
+                reason: TurnReason::Completed,
+                text: String::new(),
+            })
+        }
+
+        async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
+            self.switches
+                .lock()
+                .expect("the record is not poisoned")
+                .push(spec.to_owned());
+            Ok(ModelInfo {
+                provider: "fake".into(),
+                model: spec.to_owned(),
+                api: "fake".into(),
+            })
+        }
+    }
+
+    /// A manager nothing here reaches: `/model` with a name asks the session.
+    struct NoManager;
+
+    #[async_trait]
+    impl SessionManager for NoManager {
+        async fn create(&self, _opts: CreateOpts) -> Result<servo_plugin_api::Opened> {
+            Err(Error::Other("this manager opens nothing".into()))
+        }
+
+        async fn resume(&self, _opts: ResumeOpts) -> Result<servo_plugin_api::Opened> {
+            Err(Error::Other("this manager resumes nothing".into()))
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<Vec<servo_protocol::SessionMeta>> {
+            Ok(Vec::new())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A surface that only remembers what it was told.
+    struct Said {
+        manager: Arc<NoManager>,
+        said: Mutex<Vec<String>>,
+    }
+
+    impl Said {
+        fn new() -> Self {
+            Self {
+                manager: Arc::new(NoManager),
+                said: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn said(&self) -> Vec<String> {
+            self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl FrontendServices for Said {
+        fn print(&self, markdown: &str) {
+            self.said
+                .lock()
+                .expect("the record is not poisoned")
+                .push(markdown.to_owned());
+        }
+
+        async fn ask(&self, _question: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        async fn pick(&self, _title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn manager(&self) -> Arc<dyn SessionManager> {
+            self.manager.clone()
+        }
+
+        async fn switch_to(&self, _session: Arc<dyn SessionHandle>) -> Result<()> {
+            Ok(())
+        }
+
+        fn slash_commands(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+
+        fn quit(&self) {}
+    }
 
     /// Every name and alias this surface contributes is listed by the spelling it
     /// is reached by, so `/help` and the routing are one list read twice.
@@ -309,5 +488,64 @@ mod tests {
         let exit = named(&commands, "exit").expect("`/exit` is the same command");
         assert_eq!(quit.name(), exit.name());
         assert!(named(&commands, "nothing").is_none());
+    }
+
+    /// Switching the model is asked of the session, and asked of it only when it
+    /// has nothing in flight: `set_model` between turns is the one that does not
+    /// wait for the turn, so a command running mid-turn says why instead of
+    /// freezing the screen until the reply is done.
+    #[tokio::test]
+    async fn asking_for_a_model_waits_for_the_turn_to_end() {
+        let busy = Fake::mid_turn();
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "model").expect("`/model` is a command");
+        command
+            .run("gpt-5", &surface, busy.clone())
+            .await
+            .expect("a busy session is not an error");
+
+        assert!(
+            busy.switches().is_empty(),
+            "the session was asked mid-turn: {:?}",
+            busy.switches()
+        );
+        assert!(
+            surface
+                .said()
+                .iter()
+                .any(|said| said.contains("running a turn")),
+            "the surface did not say why: {:?}",
+            surface.said()
+        );
+    }
+
+    /// An idle session is asked for the model the command was given, and the
+    /// surface says which one it ended up on.
+    #[tokio::test]
+    async fn an_idle_session_is_switched_to_the_model_it_was_told() {
+        let idle = Fake::ready();
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "model").expect("`/model` is a command");
+        command
+            .run("gpt-5", &surface, idle.clone())
+            .await
+            .expect("switching an idle session is not an error");
+
+        assert_eq!(idle.switches(), vec!["gpt-5".to_owned()]);
+        assert!(
+            surface.said().iter().any(|said| said.contains("`gpt-5`")),
+            "the surface did not say what it switched to: {:?}",
+            surface.said()
+        );
+    }
+
+    /// A probe of no duration is how a command tells a running turn from an idle
+    /// session without waiting for either.
+    #[tokio::test]
+    async fn a_running_turn_is_told_apart_from_an_idle_session() {
+        assert!(running(&*Fake::mid_turn()).await, "a turn is in flight");
+        assert!(!running(&*Fake::ready()).await, "nothing is in flight");
     }
 }
