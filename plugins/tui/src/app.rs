@@ -516,6 +516,15 @@ impl App {
     pub(crate) fn said(&mut self, markdown: &str) {
         self.blocks.push(Block::Output(markdown.to_owned()));
         self.scroll = 0;
+        self.touch();
+    }
+
+    /// A line the surface says on its own: a question, an error, what a command
+    /// declined to do.
+    pub(crate) fn note(&mut self, line: String) {
+        self.blocks.push(Block::Note(line));
+        self.scroll = 0;
+        self.touch();
     }
 
     /// The line that ran a command, echoed where a typed line goes.
@@ -526,6 +535,7 @@ impl App {
         self.history.push(line).ok();
         self.blocks.push(Block::User(line.to_owned()));
         self.scroll = 0;
+        self.touch();
     }
 
     /// The turn that is over, once it is.
@@ -994,6 +1004,21 @@ mod tests {
             )),
             "the executor's complaint is on screen"
         );
+    }
+
+    #[test]
+    fn what_a_command_says_is_a_new_revision() {
+        let mut app = app();
+        app.said("/help listed what there is");
+        let after_said = app.revision;
+        assert!(after_said > 0, "the transcript cache is told to rebuild");
+        app.note("no `/nope` here".to_owned());
+        assert!(
+            app.revision > after_said,
+            "a line the surface says on its own is drawn too"
+        );
+        app.slashed("/help");
+        assert!(app.revision > after_said);
     }
 
     #[test]

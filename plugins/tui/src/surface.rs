@@ -156,7 +156,7 @@ impl FrontendServices for Shared {
     async fn ask(&self, question: &str) -> Result<String> {
         {
             let mut app = self.app();
-            app.blocks.push(Block::Note(question.to_owned()));
+            app.note(question.to_owned());
             app.input.clear();
         }
         self.draw()?;
