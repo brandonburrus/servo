@@ -116,7 +116,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
   1. Run `servo session resume` (latest session in this directory) or `servo session resume <id>`; `servo session ls` lists recent sessions.
   2. The full conversation reappears; any turn interrupted by the crash is marked as interrupted.
   3. The owner continues typing.
-- Error states: the session is open in another servo process → the owner is told which process holds it and can open it read-only; a damaged final record → the damaged tail is dropped and the owner is told how many events were recovered.
+- Error states: the session is open in another servo process → the owner is told which process holds it and how to continue there, since only one process may write a session; a damaged final record → the damaged tail is dropped and the owner is told how many events were recovered.
 - Completion signal: the conversation history is visible and the next message works.
 - Exit: as in the interactive session.
 
@@ -135,7 +135,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### Strip a built-in (daily driver)
 - Trigger: the owner dislikes a built-in behavior.
 - Goal: "Turn it off without forking."
-- Steps: disable the plugin in configuration; restart; the plugin listing (which returns with the registry) shows it disabled and `servo session inspect --system-prompt` shows its commands gone.
+- Steps: disable the plugin in configuration; restart; `servo plugin ls` shows it disabled and `servo session inspect --system-prompt` shows its commands gone.
 - Error states: disabling something the session cannot run without (the only executor, the only model provider, or the only interface in interactive mode) → servo names the missing capability and which plugins could provide it.
 - Completion signal: the behavior is gone.
 - Exit: none.
@@ -143,7 +143,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### See what the model sees (daily driver, evaluator)
 - Trigger: the model behaved strangely or a change to a plugin needs checking.
 - Goal: "Show me exactly what went to the model."
-- Steps: `/prompt` in the terminal UI or `servo session inspect --system-prompt` shows the current system prompt and command index with sizes; the session log holds every request and response exactly as sent; traces can be exported to a tracing backend.
+- Steps: `/system-prompt` in the terminal UI (F5) or `servo session inspect --system-prompt` shows the current system prompt and command index with sizes; the session log holds every request and response exactly as sent; traces can be exported to a tracing backend.
 - Error states: tracing endpoint unreachable → the session continues and a single warning is shown.
 - Completion signal: the owner finds the request that explains the behavior.
 - Exit: none.
@@ -161,11 +161,14 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 ### Build order
 
 The features are numbered F1–F7 for reading, not for building. They ship in
-dependency order: **F1 (built) → F4 → F3 → F2 → F6 → F5 → F7.** F4 comes first
-because the store needs nothing from anything else. F3 needs F4 (`/resume` and
-`session resume` open a stored session in the frontend, so the store must exist)
-and drives `bash` alone, so it needs no registry. F2 comes after F3, because the
-TUI is how its commands are exercised. F5 needs F4 (request recipes are read from
+dependency order: **F1 (built) → F4 (built) → F2 (built) → F3 → F6 → F5 → F7.** F4
+came first because the store needed nothing from anything else. F2 came next: its
+independent test was headless, and it shipped the registry, the command index,
+hooks, and child sessions. F3 needs F2 for the registry and F4
+(`/resume` and `session resume` open a stored session in the frontend, so the
+store must exist); the frontend and slash-command contributions are F3's own, on
+top of F2's registry, because nothing before it could exercise them. F5 needs F4
+(request recipes are read from
 the stored log). F6 is a command plugin, so it needs F2. F7 covers every other
 feature's criteria, so it is written last. Hooks belong to F2, because the hook
 chain is a registry contribution.
@@ -183,10 +186,11 @@ chain is a registry contribution.
   - [ ] Several commands requested in one model reply run in the order given.
   - [ ] A malformed command request from the model is returned to the model as an error; the session continues.
   - [ ] Works with any OpenAI-compatible Chat Completions endpoint configured by base URL, model name, and API key variable.
+  - [ ] The reply streams as the endpoint sends it, and `--no-stream` asks for the whole body instead.
   - [ ] Transient endpoint failures (rate limits, server errors, network drops) are retried with increasing delay before failing.
   - [ ] The API key is not visible to commands the model runs.
 - Inputs: task text, configuration (endpoint, model, key variable). Outputs: model messages, command results, file changes.
-- Business rules: commands run with the owner's permissions in M0; the first interactive launch shows a one-time notice that there is no sandbox.
+- Business rules: commands run with the owner's permissions in M0. There is no sandbox, and no notice says so: the risk is stated in the spec and in the README, and a notice on the first launch is a thing to dismiss rather than a thing that changes what runs.
 - Edge cases: the model replies with text only → the turn ends; a command waits for input → it receives end-of-input immediately; a command prints binary data → shown as a short placeholder with the saved location.
 - Dependencies: none.
 
@@ -213,20 +217,22 @@ chain is a registry contribution.
 ### F3. Interactive terminal UI
 - Serves: interactive session.
 - Priority: P1.
-- Independent test: with F1 and F4 only, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
+- Independent test: with F1, F2, and F4, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
 - Description: a full-screen terminal interface modeled on Claude Code's interactive mode.
 - Acceptance criteria:
   - [ ] Multi-line input with history recall.
   - [ ] Model replies stream as rendered Markdown, including code blocks.
   - [ ] Each command shows as a block with the command, an output preview, exit code, and duration; blocks expand to show the full captured output.
   - [ ] A status line shows model, session id, and token usage from the last reply.
-  - [ ] Ctrl-C during a turn stops the model and any running command within 2 seconds; Ctrl-C twice at an idle prompt exits.
-  - [ ] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/prompt`, `/quit`; plugins can add more.
+  - [ ] Ctrl-C during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C twice at an idle prompt exits.
+  - [ ] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
   - [ ] Disabling the UI plugin leaves `servo run` fully working.
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
-- Dependencies: F1, F4 (`/resume` and `session resume` read the store). Its plugin-facing pieces — slash commands contributed by plugins, and disabling the UI plugin — land with F2.
+- Deferred, with what decides each: `/system-prompt` moves to F5, because it prints the prompt F5 is about; a job status line waits for F6, because there are no jobs to show; Ctrl-C reaching a nested turn waits for M1 agents: F2's `delegate` already starts a child whose turn outlives its parent's cancel, so the guarantee above holds for the foreground turn only; a session fork waits for M1's `/btw`; `serve` waits for M2.
+- Not in this feature: mouse capture, tabs, `@`-mentions, tab completion, and paste handling; `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
+- Dependencies: F1, F2 (the registry it registers a frontend and its slash commands through), F4 (`/resume` and `session resume` read the store). The frontend and slash-command contributions it needs are F3's own, added on top of F2's registry.
 
 ### F4. Session persistence and resume
 - Serves: resume after crash or close.
@@ -241,7 +247,7 @@ chain is a registry contribution.
   - [x] A session open in one servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.
-- Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the UI shows an error and stops sending to the model until space is available.
+- Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the frontend shows an error and refuses to send until the session log can be appended to again.
 - Dependencies: F1.
 
 ### F5. Inspectability
@@ -254,10 +260,11 @@ chain is a registry contribution.
   - [ ] Credentials never appear in logs or traces.
   - [ ] Traces are off by default and turned on by setting an endpoint in configuration.
   - [ ] Message contents are excluded from traces unless explicitly enabled.
+  - [ ] `/system-prompt` in the terminal UI and `servo session inspect --system-prompt` print the exact rendered prompt, with the command index and per-contribution sizes.
 - Inputs: configuration. Outputs: session log, traces.
 - Business rules: everything stays local unless the owner configures an export endpoint.
 - Edge cases: trace endpoint down → session continues, one warning.
-- Dependencies: F1, F4.
+- Dependencies: F1, F3 (`/system-prompt` is a slash command it adds to the terminal UI), F4.
 
 ### F6. Background jobs
 - Serves: interactive session, headless task.

@@ -12,7 +12,7 @@ flowchart LR
   plugins --> mcp[MCP servers]
   plugins --> skills[skills]
   plugins --> subagents[subagents]
-  loop -- executor --> sandbox[sandboxed processes]
+  loop -- executor --> proc[processes on this machine]
 ```
 
 The whole harness is small on purpose: the model sees a prompt, a workspace, and
@@ -20,11 +20,22 @@ one tool. Everything else it might want — MCP servers, skills, subagents, jobs
 memory — is a command it discovers by running `--help`. That keeps the loop
 stable while the capability surface grows without bound.
 
+## No sandbox
+
+In M0 every command the model runs executes on your machine with your
+permissions: there is no sandbox yet. A session can read, write, and delete
+anything you can, and a command it runs sees your environment — minus the API
+key, which is withheld from commands and sent only to the endpoint. Treat a
+model's command as a command you typed yourself, and run servo where that is
+acceptable. Sandboxing is the executor's job and arrives as a different
+`Executor`; the milestones are in
+[`spec/product-spec.md`](spec/product-spec.md).
+
 ## Status
 
-Scaffolding. Every crate compiles and holds the module shape the spec calls for;
-no harness behavior is implemented yet. The M0 scope and done criteria are in
-[`spec/product-spec.md`](spec/product-spec.md).
+The loop, the `chat-completions` provider, one command tool, session persistence,
+resume, and the plugin system are built; the terminal frontend is next. The M0
+scope and done criteria are in [`spec/product-spec.md`](spec/product-spec.md).
 
 ## Docs
 

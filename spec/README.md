@@ -29,16 +29,18 @@ once everything it cannot be tested without exists.
 |---|---|---|---|
 | 1 | F1 loop + bash | — | done: the skeleton every later step drives |
 | 2 | F4 sessions | F1 | done: the store, `session ls`, `run --resume`, crash recovery; no UI needed |
-| 3 | F3 terminal UI | F1, F4 | bare `servo`, streaming, command blocks, `/resume`; it drives `bash` alone, so it needs no registry |
-| 4 | F2 plugin registry | F1 | commands and the index, the dispatcher socket and shims, hooks; it fills in F3's plugin slash commands and UI toggle |
+| 3 | F2 plugin registry | F1 | done: commands and the index, the dispatcher socket and shims, hooks, and child sessions; its independent test is headless, so it needed no UI |
+| 4 | F3 terminal UI | F1, F2, F4 | bare `servo`, streaming, command blocks, `/resume`, plugin slash commands, and the UI toggle; it registers as a frontend plugin, so it needs the registry, and it adds the frontend and slash-command contributions F2 did not ship |
 | 5 | F6 jobs | F1, F2 | a command plugin, so it needs the registry |
-| 6 | F5 inspectability | F1, F4 | request recipes live in the stored log |
+| 6 | F5 inspectability | F1, F3, F4 | request recipes live in the stored log |
 | 7 | F7 evals | F1–F6 | it covers every other feature's criteria, so it is last |
 
 F4 comes first because the store needs nothing from anything else and both the
-TUI and F5 read it. The TUI comes before the registry because it only needs the
-loop and the store to open a session, stream a reply, and render a command block,
-and because it is the surface the registry's commands are then exercised through.
+TUI and F5 read it. The registry comes before the TUI because the TUI is a
+plugin: it registers a frontend and its slash commands through contracts F3 adds
+on top of F2's registry, so building it first would mean refitting it once they
+land. F2 does not need the TUI in return, because its commands are exercised
+headlessly and through `servo session inspect --system-prompt`.
 Hooks are part of F2, because the hook chain is a registry contribution, not a
 feature of its own. F6 follows F2 because jobs is a command plugin.
 
@@ -65,12 +67,10 @@ specified but not written. What exists today:
 - `servo session inspect --system-prompt [--json]`, which renders the prompt without a model, with the tool schema, per-contribution sizes, and the token budget.
 - Ctrl-C cancels the turn, kills the running command, and exits 3.
 - An offline suite: an axum mock endpoint plus YAML scenarios driven against the real binary in `servo-e2e` (`task test:e2e`).
+- The plugin registry (F2): built-in plugins in a static list, commands the model runs through bash as one prompt index line each, hooks at every point of the loop, and child sessions a plugin can start and drive. `servo plugin ls [--json]` shows what this build installs and what each plugin contributes, `servo run --cmd <name>` runs one plugin command with no model in the loop, and `--features fixtures` installs the test-only plugin whose `hello` and `delegate` commands are the regression test.
 
-Not built yet, in [build order](#build-order): the TUI (F3); the plugin registry
-and command index (F2 — the traits and prompt seam exist, but nothing
-contributes a command, and hooks land with it); jobs (F6); evals (F7); any
-sandbox other than `none`; and persistent shells. The CLI surfaces those need —
-`session resume`, `session inspect request`, `run --cmd`, and bare `servo` —
-parse and then exit 2 naming the surface they are waiting on. There is no
-`plugins` command until the registry exists; `session inspect --system-prompt`
-renders the same information today.
+Not built yet, in [build order](#build-order): the terminal UI and the
+frontend and slash-command contributions it registers through (F3); jobs (F6);
+evals (F7); any sandbox other than `none`; and persistent shells. The CLI
+surfaces those need — `session resume`, `session inspect request`, and bare
+`servo` — parse and then exit 2 naming the surface they are waiting on.
