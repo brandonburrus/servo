@@ -397,7 +397,10 @@ impl SessionStore {
 
     /// Every session, newest activity first.
     ///
-    /// `cwd` restricts the listing to sessions started in that directory. A
+    /// `cwd` restricts the listing to sessions started in that directory, named
+    /// by any spelling of it: a session started through a symlink is a session in
+    /// the directory the caller is in, and a resume in the real directory has to
+    /// find it. A
     /// session whose `meta.json` is unreadable is rebuilt in memory from its
     /// log rather than left out, because a listing is where a person goes to
     /// find it. A directory whose log cannot be read at all is listed under
@@ -418,6 +421,10 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Listed::default()),
             Err(error) => return Err(StoreError::io(&self.root, error)),
         };
+
+        // Resolved once: every entry is compared against the same question, and
+        // the answer does not change inside one walk.
+        let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
 
         let mut listed = Listed::default();
         for entry in entries {
@@ -457,7 +464,10 @@ impl SessionStore {
                     rebuild_meta(&id, &events)
                 }
             };
-            if cwd.is_none_or(|cwd| meta.cwd == cwd) {
+            if asked
+                .as_ref()
+                .is_none_or(|(cwd, resolved)| same_workspace(&meta.cwd, cwd, resolved.as_deref()))
+            {
                 listed.entries.push(meta);
             }
         }
@@ -1409,6 +1419,24 @@ fn validate_id(id: &SessionId) -> Result<(), StoreError> {
 }
 
 /// Whether the log has the event that gives a session its identity.
+/// Whether a stored `cwd` and the directory a caller asked about are the same
+/// place.
+///
+/// A session records the directory it was started in, and a caller asks with the
+/// one it is in: those are the same directory even when one spelling reached it
+/// through a symlink. The strings are compared first because that always works,
+/// including for a directory that has since been removed; resolving needs both
+/// sides to exist and only says what the strings could not.
+fn same_workspace(stored: &str, asked: &str, resolved: Option<&Path>) -> bool {
+    if stored == asked {
+        return true;
+    }
+    match resolved.map(|asked| fs::canonicalize(stored).map(|stored| stored == asked)) {
+        Some(Ok(same)) => same,
+        _ => false,
+    }
+}
+
 fn is_initialized(events: &[Event]) -> bool {
     events
         .iter()
@@ -2320,6 +2348,35 @@ mod tests {
         assert_eq!(only_here[0].id, here_id);
         assert_eq!(only_here[0].title.as_deref(), Some("later"));
         assert_eq!(store.latest_in("/here").expect("latest").0, here_id);
+    }
+
+    #[test]
+    fn a_session_started_through_a_symlink_is_listed_where_its_directory_is() {
+        let (_home, store) = store();
+        let base = std::env::temp_dir().join(format!("servo-store-symlink-{}", std::process::id()));
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).expect("a directory");
+        let link = base.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).expect("a symlink");
+        let spelled = real.display().to_string();
+
+        let session = Arc::new(store.create(new_session(&spelled)).expect("create"));
+        let id = session.meta().id.clone();
+        let events = session.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, &spelled)).expect("write");
+        drop(events);
+        drop(session);
+
+        // The session recorded the directory it was started in; a caller in the
+        // same directory through the other name is asking about the same place.
+        let asked = link.display().to_string();
+        let listed = store.list(Some(&asked)).expect("list").entries;
+        assert_eq!(listed.len(), 1, "the listing found the session");
+        assert_eq!(listed[0].id, id);
+        assert_eq!(store.latest_in(&asked).expect("latest").0, id);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
