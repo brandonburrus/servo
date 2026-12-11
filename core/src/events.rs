@@ -475,6 +475,40 @@ struct Watching {
 }
 
 impl Watching {
+    /// Catch up on the slots the buffer dropped before this reader was given
+    /// them.
+    ///
+    /// The log can supply the committed events that occupied exactly those
+    /// slots, and nothing else: an event still in the buffer arrives in its own
+    /// place, in the order it was written, so replaying it here would put it
+    /// ahead of the deltas written before it. What is left over is what the
+    /// reader lost.
+    fn lag(&mut self, dropped: u64) {
+        let first = self.seen;
+        let last = first.saturating_add(dropped);
+        self.seen = last;
+        let replayed = {
+            let record = self
+                .fanout
+                .record
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            record.committed_between(first, last)
+        };
+        let count = u64::try_from(replayed.len()).unwrap_or(u64::MAX);
+        for event in replayed {
+            if let Some(seq) = event.seq {
+                self.watermark = Some(self.watermark.map_or(seq, |at| at.max(seq)));
+            }
+            self.pending.push_back(StreamItem::Event(Box::new(event)));
+        }
+        if dropped > count {
+            self.pending.push_back(StreamItem::Lagged {
+                dropped: dropped - count,
+            });
+        }
+    }
+
     /// Give the reader what the session's ending still owes it, then say the
     /// stream is over.
     ///
@@ -495,10 +529,9 @@ impl Watching {
                     }
                     self.pending.push_back(StreamItem::Event(Box::new(event)));
                 }
-                // The buffer lost events this reader never saw. The log holds the
-                // committed ones and the replay below covers them; the rest are
-                // gone and the stream is ending anyway.
-                Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
+                // Ending the stream is not a reason to skip what the buffer
+                // dropped before it ended: the log still has the committed ones.
+                Err(broadcast::error::TryRecvError::Lagged(dropped)) => self.lag(dropped),
                 Err(_) => break,
             }
         }
@@ -539,39 +572,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
                 }
                 return Some((StreamItem::Event(Box::new(event)), watching));
             }
-            Err(broadcast::error::RecvError::Lagged(dropped)) => {
-                // The slots that fell out of the buffer are the ones this reader
-                // was not given. The log can supply the committed events that
-                // occupied exactly those slots, and nothing else: an event still
-                // in the buffer arrives in its own place, in the order it was
-                // written, so replaying it here would put it ahead of the deltas
-                // written before it. What is left over is what the reader lost.
-                let first = watching.seen;
-                let last = first.saturating_add(dropped);
-                watching.seen = last;
-                let replayed = {
-                    let record = watching
-                        .fanout
-                        .record
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    record.committed_between(first, last)
-                };
-                let count = u64::try_from(replayed.len()).unwrap_or(u64::MAX);
-                for event in replayed {
-                    if let Some(seq) = event.seq {
-                        watching.watermark = Some(watching.watermark.map_or(seq, |at| at.max(seq)));
-                    }
-                    watching
-                        .pending
-                        .push_back(StreamItem::Event(Box::new(event)));
-                }
-                if dropped > count {
-                    watching.pending.push_back(StreamItem::Lagged {
-                        dropped: dropped - count,
-                    });
-                }
-            }
+            Err(broadcast::error::RecvError::Lagged(dropped)) => watching.lag(dropped),
             Err(broadcast::error::RecvError::Closed) => return watching.close_out(),
         }
     }
@@ -994,6 +995,33 @@ mod tests {
             "and the delta after it"
         );
         assert_eq!(seen.len(), 2, "then the stream ends");
+    }
+
+    /// A release overtaking a lag still owes the committed events the buffer
+    /// dropped: closing out is not a second chance to lose them.
+    #[tokio::test]
+    async fn a_release_after_a_lag_still_delivers_the_committed_events() {
+        let fanout = fanout(2);
+        let emitter = emitter_over(&fanout);
+        let mut events = fanout.subscribe(None);
+        // Four committed events into two slots: the reader was never given any
+        // of them, and the release comes before its first read.
+        for _ in 0..4 {
+            emitter.commit(payload());
+        }
+        fanout.release();
+        let mut seqs = Vec::new();
+        while let Some(item) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+                .await
+                .expect("the stream ends rather than waiting")
+        {
+            match item {
+                StreamItem::Event(event) => seqs.extend(event.seq),
+                StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
+            }
+        }
+        assert_eq!(seqs, vec![1, 2, 3, 4], "every committed event survives");
     }
 
     /// A handle that subscribes after the session ended is told so immediately,
