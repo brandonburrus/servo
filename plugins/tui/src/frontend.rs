@@ -212,6 +212,15 @@ impl Interactive {
             }
         }
 
+        // A turn that ended while the loop was busy elsewhere — a command being
+        // awaited, a `/resume` picker open — landed in the stream and not in the
+        // app, because nothing was reading. Folded before the close reason is
+        // chosen: `/quit` straight after such a turn must not close the turn
+        // before it, and a turn that failed must not exit 0.
+        while let Some(item) = stream.next().now_or_never().flatten() {
+            shared.app().apply(item);
+        }
+
         // Only a turn still running has an outcome to wait for; waiting on an idle
         // session would wait for a turn that nobody is going to start. Leaving on
         // `/quit` waits for nothing either: closing the session cancels the turn, so
