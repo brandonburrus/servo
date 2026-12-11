@@ -531,6 +531,11 @@ async fn end(
     // history, and the writer behind the log -- must not outlive it: a retained
     // handle that kept the log's lock would stop the session being resumed.
     fanout.release();
+    // The session's own settings hold the open handle on its directory, and that
+    // handle is the lock. Dropping it before the closer is woken is what lets a
+    // resume issued straight after `close().await` open the session rather than
+    // find it locked.
+    drop(session);
     if let Some(ack) = closing.ack {
         let _ = ack.send(ended);
     }
