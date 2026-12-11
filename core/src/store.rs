@@ -97,6 +97,12 @@ pub enum StoreError {
     NotInitialized(SessionId),
     /// Nothing in this directory to resume.
     NothingToResume(String),
+    /// A prefix names more than one session, so it names none of them.
+    Ambiguous {
+        prefix: String,
+        /// Every id it starts.
+        matches: Vec<SessionId>,
+    },
     /// A file exists but does not say what it should.
     Corrupt { path: PathBuf, reason: String },
     /// A read, write, or lock failed.
@@ -135,6 +141,15 @@ impl std::fmt::Display for StoreError {
                 )
             }
             Self::NothingToResume(cwd) => write!(f, "no stored session in {cwd}"),
+            Self::Ambiguous { prefix, matches } => write!(
+                f,
+                "{prefix} names more than one session: {}",
+                matches
+                    .iter()
+                    .map(SessionId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
@@ -209,6 +224,48 @@ impl SessionStore {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The one session a prefix names.
+    ///
+    /// A person reads a short id off a listing and types it back, so a prefix is
+    /// answered as the id it starts. One that starts more than one is refused
+    /// rather than resolved to the first: continuing the wrong conversation is
+    /// worse than being asked for more of the id.
+    ///
+    /// Read from the directory names only. No lock is taken and nothing is read,
+    /// so this is the step that comes before a session is locked.
+    pub fn resolve(&self, prefix: &str) -> Result<SessionId, StoreError> {
+        let wanted = SessionId::from(prefix.to_owned());
+        validate_id(&wanted)?;
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(StoreError::NotFound(wanted));
+            }
+            Err(error) => return Err(StoreError::io(&self.root, error)),
+        };
+        let mut matches = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            if let Some(name) = name.to_str()
+                && name.starts_with(prefix)
+            {
+                matches.push(SessionId::from(name.to_owned()));
+            }
+        }
+        match matches.len() {
+            0 => Err(StoreError::NotFound(wanted)),
+            1 => Ok(matches.remove(0)),
+            _ => Err(StoreError::Ambiguous {
+                prefix: prefix.to_owned(),
+                matches,
+            }),
+        }
     }
 
     /// The directory for one session, whether or not it exists.
@@ -1607,6 +1664,30 @@ mod tests {
             out.push(b'\n');
         }
         out
+    }
+
+    #[test]
+    fn a_prefix_names_the_one_session_it_starts() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        drop(open);
+        let prefix = &id.as_str()[..8];
+        assert_eq!(store.resolve(prefix).expect("one match"), id);
+    }
+
+    #[test]
+    fn a_prefix_that_names_two_sessions_is_refused() {
+        let (_home, store) = store();
+        fs::create_dir_all(store.root()).expect("a store root");
+        for name in ["01A-first", "01A-second"] {
+            fs::create_dir(store.root().join(name)).expect("a session directory");
+        }
+        assert!(
+            matches!(store.resolve("01A"), Err(StoreError::Ambiguous { .. })),
+            "an ambiguous prefix names no session"
+        );
+        assert!(matches!(store.resolve("01B"), Err(StoreError::NotFound(_))));
     }
 
     #[test]

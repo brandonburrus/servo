@@ -128,7 +128,12 @@ fn lock(
     skipped: &mut Vec<String>,
 ) -> Result<LockedDir, OpenError> {
     let id = match request {
-        Resume::Id(id) => SessionId::from(id.clone()),
+        // A prefix is resolved to the one id it names before anything is locked,
+        // so the lock and the reconciliation after it are the resume's own and
+        // not a directory joined onto the store root.
+        Resume::Id(id) => store
+            .resolve(id)
+            .map_err(|error| OpenError::Other(sessions::fail(error)))?,
         Resume::Latest => {
             let (id, bypassed) = store
                 .latest_in(here)

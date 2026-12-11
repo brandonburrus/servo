@@ -91,6 +91,7 @@ pub(crate) fn fail(error: StoreError) -> Fail {
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume(_) => "start one without `--resume`",
+        StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }
