@@ -7,7 +7,7 @@
 //! test can drive a surface step by step without a thread or a socket. A turn
 //! the script did not plan fails the test rather than hanging it.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -97,6 +97,9 @@ pub struct FakeSession {
     interrupts: AtomicU64,
     idle: Notify,
     last: Mutex<Option<TurnOutcome>>,
+    /// Every outcome by the turn it ended, so a caller that asked for a turn
+    /// another caller ended first still gets the answer it was given.
+    finished: Mutex<HashMap<TurnId, TurnOutcome>>,
     model: Mutex<ModelInfo>,
     closed: Mutex<Option<EndReason>>,
 }
@@ -131,6 +134,7 @@ impl FakeSession {
             interrupts: AtomicU64::new(0),
             idle: Notify::new(),
             last: Mutex::new(None),
+            finished: Mutex::new(HashMap::new()),
             model: Mutex::new(ModelInfo {
                 provider: "fake".to_owned(),
                 model: "fake".to_owned(),
@@ -440,6 +444,9 @@ impl FakeSession {
             reason,
             text,
         };
+        // Recorded under the queue lock, so a caller that found the queue
+        // without this turn is certain to find its outcome too.
+        Self::lock(&self.finished).insert(outcome.turn_id.clone(), outcome.clone());
         *Self::lock(&self.last) = Some(outcome.clone());
         drop(open);
         // A waiter may be waiting for this turn while a later one keeps the
@@ -489,9 +496,18 @@ impl SessionHandle for FakeSession {
         // test that does not care when the turn ends. A test that does uses
         // `send` and `finish_turn` instead.
         let turn = self.send(task).await?;
-        let ended = self
-            .end(false, Some(&turn))
-            .expect("the turn this ask just sent is in flight");
+        // Another caller may end this turn first — an interrupt, a
+        // `finish_turn` from the test thread, or the close a manager does — and
+        // that is a race the script allows rather than a test that asked for
+        // nothing. The turn ended either way, so the answer is the one it was
+        // given.
+        let ended = match self.end(false, Some(&turn)) {
+            Some(ended) => ended,
+            None => Self::lock(&self.finished)
+                .get(&turn)
+                .cloned()
+                .expect("a turn out of the queue has its outcome recorded"),
+        };
         Ok(ended.text)
     }
 
@@ -1231,6 +1247,37 @@ mod tests {
                 Some(session.model_info().model.as_str()),
                 "the last switch in the log is the model the session is on"
             );
+        }
+    }
+
+    #[test]
+    fn an_ask_whose_turn_another_caller_ended_is_still_answered() {
+        let session = FakeSession::new();
+        for _ in 0..128 {
+            // One turn each, so a turn an interrupt takes first is one no asker
+            // is left waiting on.
+            session.extend((0..3).map(|_| FakeTurn::new("hi", "hello")));
+            let start = std::sync::Barrier::new(6);
+            std::thread::scope(|scope| {
+                for asking in [true, true, true, false, false, false] {
+                    let (session, start) = (&session, &start);
+                    scope.spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .unwrap();
+                        start.wait();
+                        if asking {
+                            // Interrupted before it ended means an empty answer,
+                            // which is the reply a cancelled turn has.
+                            let answer = runtime.block_on(session.ask("hi")).unwrap();
+                            assert!(answer == "hello" || answer.is_empty());
+                        } else {
+                            runtime.block_on(session.interrupt()).unwrap();
+                        }
+                    });
+                }
+            });
+            assert!(!session.is_busy(), "every turn this round sent has ended");
         }
     }
 
