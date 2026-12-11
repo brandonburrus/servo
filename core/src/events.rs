@@ -499,7 +499,13 @@ impl Watching {
         let count = u64::try_from(replayed.len()).unwrap_or(u64::MAX);
         for event in replayed {
             if let Some(seq) = event.seq {
-                self.watermark = Some(self.watermark.map_or(seq, |at| at.max(seq)));
+                // A subscriber that started from a cursor already has these: the
+                // replay answered them, and recovering them here would hand back
+                // events it asked to start after.
+                if self.watermark.is_some_and(|seen| seq <= seen) {
+                    continue;
+                }
+                self.watermark = Some(seq);
             }
             self.pending.push_back(StreamItem::Event(Box::new(event)));
         }
@@ -988,6 +994,38 @@ mod tests {
             "what the buffer kept arrives in the order it was written"
         );
         assert!(matches!(&seen[2], StreamItem::Event(event) if event.seq == Some(2)));
+    }
+
+    /// A subscriber that started from a cursor is not owed what the cursor
+    /// already covered, even when the log can hand those events back after a
+    /// lag: the replay skipped them, and so must the recovery.
+    #[tokio::test]
+    async fn a_lagged_recovery_does_not_deliver_events_before_the_cursor() {
+        let fanout = fanout(2);
+        let emitter = emitter_over(&fanout);
+        // The log is empty, so both committed events that fall out of the buffer
+        // are ones the cursor has already covered.
+        let mut events = fanout.subscribe(Some(2));
+        for _ in 0..4 {
+            emitter.commit(payload());
+        }
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+                .await
+                .expect("the buffer still has events");
+            seen.push(item.expect("a stream with more to say"));
+        }
+        let seqs: Vec<_> = seen
+            .iter()
+            .map(|item| match item {
+                StreamItem::Event(event) => event.seq.expect("a committed event"),
+                StreamItem::Lagged { dropped } => {
+                    panic!("a gap at or before the cursor: {dropped}")
+                }
+            })
+            .collect();
+        assert_eq!(seqs, [3, 4], "only what the cursor left is delivered");
     }
 
     /// A replay must not overtake what the buffer still holds: only the slots
