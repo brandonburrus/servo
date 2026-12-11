@@ -143,11 +143,14 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     }
 
     // Only a turn still running has an outcome to wait for; waiting on an idle
-    // session would wait for a turn that nobody is going to start.
-    if app.status.busy()
-        && let Ok(outcome) = session.wait_idle().await
-    {
-        app.finished(&outcome);
+    // session would wait for a turn that nobody is going to start. A session that
+    // cannot be asked leaves the turn unreported rather than reading as one that
+    // went well: the surface is about to exit on that answer.
+    if app.status.busy() {
+        match session.wait_idle().await {
+            Ok(outcome) => app.finished(&outcome),
+            Err(_) => app.unreported(),
+        }
     }
     let reason = app.last.unwrap_or(TurnReason::Completed);
     let id = session.id();
