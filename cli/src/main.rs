@@ -186,6 +186,11 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
         }
     };
     let Some(surface) = plugins::surface(id, &plugins_on) else {
+        // A build that cannot start the surface still opened the session's store,
+        // so the run it is giving up on is settled here as well.
+        if let Some(target) = start.resume.as_ref() {
+            settle(target);
+        }
         // A surface the settings turned off and one this build never linked are
         // both absent here, and only the first is the person's to turn back on.
         return match plugins::owner(id).ok().flatten() {
