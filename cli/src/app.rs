@@ -100,9 +100,10 @@ pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
 
 /// The build's plugins, registered by the settings, without a model.
 ///
-/// Running a single plugin command is the other question that has to answer on a
-/// machine with no endpoint configured: which commands this build hosts, and what
-/// each registers, does not depend on which model serves it.
+/// Listing plugins and running a single plugin command are the two questions that
+/// have to answer on a machine with no endpoint configured: what this build
+/// installs, and what each plugin registers, does not depend on which model
+/// serves it.
 pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;

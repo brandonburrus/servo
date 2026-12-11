@@ -16,10 +16,11 @@ mod run;
 mod sessions;
 mod shim;
 mod sink;
+mod table;
 
 use std::process::ExitCode;
 
-use args::{Command, Fail, InspectArgs, SessionArgs};
+use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -60,6 +61,10 @@ fn main() -> ExitCode {
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
         ),
+        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

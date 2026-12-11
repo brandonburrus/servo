@@ -196,15 +196,15 @@ chain is a registry contribution.
 - Independent test: build servo with `--features fixtures`, which installs the test-only `servo-fixture-plugin` and its `hello` and `delegate` commands; `servo session inspect --system-prompt` lists them; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output; and `delegate read the tests` starts a child session, whose turn the scripted endpoint answers, and the parent's command prints the child's answer and logs the child it spawned. No core changes are needed to add any of it.
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
-  - [ ] A plugin adds a command without any change to the core.
-  - [ ] Every optional built-in plugin, including the terminal UI, can be disabled in configuration. `core` and `headless` are fixed: they are what serves `bash` and runs the loop, so a session cannot exist without them.
-  - [ ] Two plugins registering the same command name stop startup with an error naming both.
-  - [ ] Only each command's name and short description appear in the prompt; its help text does not.
-  - [ ] `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.
-  - [ ] Exceeding the configurable soft prompt budget shows a warning but does not block the session.
-  - [ ] A plugin can block a command before it runs; the model receives the plugin's reason.
-  - [ ] A plugin can start a child session and read its result.
-  - [ ] A plugin listing shows each plugin, whether it is enabled, and what it contributes. (Not in the build: the command was withdrawn until the registry lands.)
+  - [x] A plugin adds a command without any change to the core.
+  - [x] Any optional plugin can be disabled in configuration, and a disabled plugin contributes nothing. `core` and `headless` are fixed: they are what serves `bash` and runs the loop, so a session cannot exist without them, and configuring one off is an error. (The terminal UI plugin arrives in F3; its toggle is the same one.)
+  - [x] Two plugins registering the same command name stop startup with an error naming both.
+  - [x] Only each command's name and short description appear in the prompt; its help text does not.
+  - [x] `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.
+  - [x] Exceeding the configurable soft prompt budget shows a warning but does not block the session.
+  - [x] A plugin can block a command before it runs; the model receives the plugin's reason.
+  - [x] A plugin can start a child session and read its result.
+  - [x] A plugin listing shows each plugin, whether it is enabled, and what it contributes. A plugin the settings disabled is still listed, with nothing under it, because it is still in the build.
 - Inputs: plugin build and configuration. Outputs: commands, behaviors, and UI available in sessions.
 - Business rules: M0 plugins are compiled into the servo binary; any-language plugins arrive in M1.
 - Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → servo names the plugin and refuses to start.

@@ -16,6 +16,7 @@ pub(crate) enum Command {
     Tui,
     Run(RunArgs),
     Session(SessionArgs),
+    Plugin(PluginArgs),
     /// `run --cmd`: one installed command, the way the model would.
     Cmd(Vec<String>),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -28,6 +29,12 @@ pub(crate) enum SessionArgs {
     Ls { all: bool, json: bool },
     Resume { id: Option<String> },
     Inspect(InspectArgs),
+}
+
+/// `servo plugin`: what to ask about the plugins this build installs.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PluginArgs {
+    Ls { json: bool },
 }
 
 /// The command a help text belongs to.
@@ -45,6 +52,8 @@ pub(crate) enum HelpTopic {
     SessionResume,
     SessionInspect,
     SessionInspectRequest,
+    Plugin,
+    PluginLs,
 }
 
 /// `servo run`: one task, headless.
@@ -158,6 +167,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
     match name.as_str() {
         "run" => run_args(&mut parser),
         "session" => session_args(&mut parser),
+        "plugin" => plugin_args(&mut parser),
         "help" => help_args(&mut parser),
         other => Err(Fail::new(
             format!("`{other}` is not a command"),
@@ -340,6 +350,44 @@ fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Resume { id }))
 }
 
+/// `servo plugin [sub-command]`: listing is the only one, and the default.
+fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Plugin(PluginArgs::Ls { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Plugin)),
+        Long("json") => plugin_ls_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo plugin --help`")
+            })?;
+            match sub.as_str() {
+                "ls" => plugin_ls_args(parser, false),
+                other => Err(Fail::new(
+                    format!("`plugin {other}` is not a sub-command"),
+                    "the sub-command is `ls`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo plugin --help`",
+        )),
+    }
+}
+
+fn plugin_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::PluginLs)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Plugin(PluginArgs::Ls { json }))
+}
+
 fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Err(Fail::new(
@@ -424,6 +472,8 @@ pub(crate) fn help(topic: HelpTopic) -> &'static str {
         HelpTopic::SessionResume => SESSION_RESUME_HELP,
         HelpTopic::SessionInspect => SESSION_INSPECT_HELP,
         HelpTopic::SessionInspectRequest => SESSION_INSPECT_REQUEST_HELP,
+        HelpTopic::Plugin => PLUGIN_HELP,
+        HelpTopic::PluginLs => PLUGIN_LS_HELP,
     }
 }
 
@@ -434,6 +484,7 @@ Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
   session <sub-command>  List, resume, or inspect a session
+  plugin <sub-command>   Show the plugins this build installs
   help [command]         Show this text, or one command's
 
 Run `servo <command> --help` for its arguments, options, and output.
@@ -513,6 +564,26 @@ Arguments:
   <seq>        The `seq` of that session's `model.request` event
 ";
 
+const PLUGIN_HELP: &str = "\
+Usage: servo plugin [sub-command]
+
+What this build installs. Without a sub-command, list the plugins.
+
+Sub-commands:
+  ls [options]       List every plugin, whether it is on, and what it adds
+";
+
+const PLUGIN_LS_HELP: &str = "\
+Usage: servo plugin ls [options]
+
+List every plugin this build links, in load order, with whether the settings left
+it on and what it contributes: its commands, its hook points, and its prompt
+blocks. A plugin that is off is still listed, because it is still in the build.
+
+Options:
+  --json    Print one JSON object per plugin
+";
+
 /// `help [command]`, where the command names a [`HelpTopic`].
 fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let mut topic = HelpTopic::Root;
@@ -534,6 +605,7 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Session, "resume") => HelpTopic::SessionResume,
             (HelpTopic::Session, "inspect") => HelpTopic::SessionInspect,
             (HelpTopic::SessionInspect, "request") => HelpTopic::SessionInspectRequest,
+            (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
             (_, other) => {
                 return Err(Fail::new(
                     format!("`{other}` is not a subject of the command before it"),
@@ -549,6 +621,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
     Some(match name {
         "run" => HelpTopic::Run,
         "session" => HelpTopic::Session,
+        "plugin" => HelpTopic::Plugin,
         "help" => HelpTopic::Root,
         _ => return None,
     })
@@ -698,6 +771,47 @@ mod tests {
                 json: true
             })
         );
+    }
+
+    #[test]
+    fn a_bare_plugin_lists_and_ls_says_the_same() {
+        let listed = Command::Plugin(PluginArgs::Ls { json: false });
+        assert_eq!(parse_args(&["plugin"]).unwrap(), listed);
+        assert_eq!(parse_args(&["plugin", "ls"]).unwrap(), listed);
+        assert_eq!(
+            parse_args(&["plugin", "--json"]).unwrap(),
+            Command::Plugin(PluginArgs::Ls { json: true })
+        );
+        assert_eq!(
+            parse_args(&["plugin", "ls", "--json"]).unwrap(),
+            Command::Plugin(PluginArgs::Ls { json: true })
+        );
+    }
+
+    #[test]
+    fn a_plugin_sub_command_that_is_not_a_listing_is_refused() {
+        let error = parse_args(&["plugin", "install"]).unwrap_err();
+        assert_eq!(error.problem, "`plugin install` is not a sub-command");
+        assert_eq!(error.hint, "the sub-command is `ls`");
+        assert!(parse_args(&["plugin", "ls", "--all"]).is_err());
+    }
+
+    #[test]
+    fn every_plugin_help_text_is_reachable() {
+        assert_eq!(
+            parse_args(&["plugin", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Plugin)
+        );
+        assert_eq!(
+            parse_args(&["plugin", "ls", "--help"]).unwrap(),
+            Command::Help(HelpTopic::PluginLs)
+        );
+        assert_eq!(
+            parse_args(&["help", "plugin", "ls"]).unwrap(),
+            Command::Help(HelpTopic::PluginLs)
+        );
+        assert!(help(HelpTopic::Root).contains("plugin <sub-command>"));
+        assert!(help(HelpTopic::PluginLs).contains("--json"));
     }
 
     #[test]

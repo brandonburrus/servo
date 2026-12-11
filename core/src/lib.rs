@@ -47,7 +47,9 @@ pub use fold::{fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;
-pub use plugins::{CorePlugin, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS};
+pub use plugins::{
+    CorePlugin, Installed, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS,
+};
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
     SOFT_BUDGET_TOKENS, Size, estimate_tokens, render, render_with,

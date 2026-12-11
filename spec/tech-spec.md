@@ -582,6 +582,7 @@ error: /repo/.servo.json sets providers.openai.base_url, which only user config 
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo session inspect request <session> <seq>` | Re-materialize a request body and verify its hash |
+| `servo plugin [ls] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and the commands, hook points, and prompt blocks it contributes; `ls` is the default sub-command |
 | `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging); needs no endpoint configured, and a name nothing hosts exits 127 |
 | `servo run --resume[=ID] <task\|->` | Continue a stored session headlessly, with `--resume` alone meaning the latest one in this directory |
 

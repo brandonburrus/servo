@@ -79,6 +79,11 @@ fn a_single_command_needs_no_model_and_a_missing_one_is_not_found() {
 }
 
 #[test]
+fn a_build_lists_its_plugins_and_what_they_contribute() {
+    common::run("plugin-listing");
+}
+
+#[test]
 fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
     common::run("child-session");
 }
