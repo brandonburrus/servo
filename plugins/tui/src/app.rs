@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use servo_plugin_api::{SessionHandle, StreamItem, TurnOutcome};
-use servo_protocol::{CallId, ContentPart, Event, EventPayload, Message, TurnReason, Usage};
+use servo_protocol::{CallId, ContentPart, Event, EventPayload, TurnReason, Usage};
 
 use crate::history::History;
 use crate::input::Input;
@@ -144,74 +144,28 @@ impl App {
         }
     }
 
-    /// The transcript a resumed session already has.
+    /// The warnings a resumed session brings with it, and the settled state the
+    /// replay of its log leaves behind.
     ///
-    /// A tool call in the transcript is paired with the result the log kept for it,
-    /// so an old turn redraws the way it ran: the same block, the same output, and
-    /// the same reason the command ended the way it did.
-    pub(crate) fn preload(&mut self, messages: &[Message], warnings: &[String]) {
-        let mut calls: Vec<(CallId, usize)> = Vec::new();
-        for message in messages {
-            match message {
-                Message::User { .. } => {
-                    self.blocks.push(Block::User(message.text()));
-                    self.reply = None;
-                }
-                Message::Assistant {
-                    content,
-                    tool_calls,
-                } => {
-                    if !content.trim().is_empty() {
-                        self.blocks.push(Block::Reply {
-                            text: content.clone(),
-                            running: false,
-                        });
-                        self.reply = Some(self.blocks.len() - 1);
-                    }
-                    for call in tool_calls {
-                        let command = field(&call.arguments_raw, "command");
-                        let description = field(&call.arguments_raw, "description");
-                        calls.push((call.call_id.clone(), self.blocks.len()));
-                        self.blocks.push(Block::Tool(Tool {
-                            call_id: call.call_id.clone(),
-                            description: if description.is_empty() {
-                                call.name.clone()
-                            } else {
-                                description
-                            },
-                            command,
-                            output: String::new(),
-                            state: ToolState::Ok,
-                            exit: None,
-                            duration_ms: None,
-                            output_bytes: None,
-                            output_path: None,
-                            binary: false,
-                            expanded: false,
-                        }));
-                        self.reply = None;
-                    }
-                }
-                Message::Tool {
-                    tool_call_id,
-                    content,
-                } => {
-                    // One result per call occurrence: a provider may reuse an id,
-                    // and the second call's result belongs to the second block.
-                    let paired = calls
-                        .iter()
-                        .position(|(id, _)| id == tool_call_id)
-                        .map(|at| calls.remove(at).1);
-                    if let Some(Block::Tool(tool)) = paired.and_then(|at| self.blocks.get_mut(at)) {
-                        tool.output = tail(content);
-                    }
-                }
-            }
+    /// The view is rebuilt from the committed events rather than from the
+    /// transcript: a message pair says what was said, but only the events say how
+    /// each command ended and where its output went.
+    pub(crate) fn replay(
+        &mut self,
+        items: impl IntoIterator<Item = StreamItem>,
+        warnings: &[String],
+    ) {
+        for item in items {
+            self.apply(item);
         }
         for warning in warnings {
             self.blocks.push(Block::Note(warning.clone()));
         }
-        self.status = Status::Idle;
+        // A log that ends with nothing in flight is a session at rest, whatever
+        // the last event left the status saying.
+        if !self.status.busy() || matches!(self.status, Status::Writing) {
+            self.status = Status::Idle;
+        }
     }
 
     /// Fold one stream item in.
@@ -717,27 +671,11 @@ fn boundary(text: &str, at: usize) -> usize {
     at
 }
 
-/// One field of a tool call's arguments, as a string.
-///
-/// The arguments are kept as the model sent them, so a block reads them the way the
-/// model wrote them rather than failing to render because one field is missing.
-fn field(arguments: &str, name: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(arguments)
-        .ok()
-        .and_then(|value| {
-            value
-                .get(name)
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned)
-        })
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
-    use servo_protocol::{Message, ReqId, SessionId, SessionSnapshot, ToolCall, TurnId};
+    use servo_protocol::{Event, ReqId, SessionId, SessionSnapshot, TurnId};
 
     /// A handle nothing is asked of: the surface shapes events, and the frontend
     /// is what talks to the session.
@@ -795,29 +733,49 @@ mod tests {
     }
 
     fn event(payload: EventPayload) -> StreamItem {
-        StreamItem::Event(Box::new(Event::committed(
-            1,
-            "1970-01-01T00:00:00.000Z",
-            payload,
-        )))
+        StreamItem::Event(Box::new(event_of(payload)))
+    }
+
+    fn tools(app: &App) -> Vec<&Tool> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Tool(tool) => Some(tool),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn replies(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Reply { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     fn call(id: &str) -> CallId {
         CallId::from(id.to_owned())
     }
 
-    fn started(id: &str) -> StreamItem {
-        event(EventPayload::ToolStarted {
+    fn event_of(payload: EventPayload) -> Event {
+        Event::committed(1, "1970-01-01T00:00:00.000Z", payload)
+    }
+
+    fn started_payload(id: &str) -> EventPayload {
+        EventPayload::ToolStarted {
             call_id: call(id),
             description: "listing".to_owned(),
             command: "ls".to_owned(),
             timeout_s: 60,
             shell: None,
-        })
+        }
     }
 
-    fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
-        event(EventPayload::ToolFinished {
+    fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> EventPayload {
+        EventPayload::ToolFinished {
             call_id: call(id),
             exit_code,
             signal: None,
@@ -831,7 +789,15 @@ mod tests {
             output_bytes: output.len() as u64,
             output_lines: 1,
             binary: false,
-        })
+        }
+    }
+
+    fn started(id: &str) -> StreamItem {
+        event(started_payload(id))
+    }
+
+    fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
+        event(finished_payload(id, exit_code, output))
     }
 
     fn delta(text: &str) -> StreamItem {
@@ -840,44 +806,6 @@ mod tests {
             text: Some(text.to_owned()),
             tool_call_delta: None,
         })
-    }
-
-    /// What the log keeps for a call: the user's message, the call, its result.
-    fn exchange(command: &str, output: &str) -> Vec<Message> {
-        vec![
-            Message::Assistant {
-                content: String::new(),
-                tool_calls: vec![ToolCall {
-                    call_id: call("c1"),
-                    name: "bash".to_owned(),
-                    arguments_raw: format!("{{\"command\":\"{command}\"}}"),
-                }],
-            },
-            Message::Tool {
-                tool_call_id: call("c1"),
-                content: output.to_owned(),
-            },
-        ]
-    }
-
-    fn replies(app: &App) -> Vec<&str> {
-        app.blocks
-            .iter()
-            .filter_map(|block| match block {
-                Block::Reply { text, .. } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn tools(app: &App) -> Vec<&Tool> {
-        app.blocks
-            .iter()
-            .filter_map(|block| match block {
-                Block::Tool(tool) => Some(tool),
-                _ => None,
-            })
-            .collect()
     }
 
     #[test]
@@ -913,11 +841,15 @@ mod tests {
     #[test]
     fn a_result_is_paired_once_so_a_reused_id_pairs_in_order() {
         let mut app = app();
-        let messages: Vec<Message> = exchange("ls", "first")
-            .into_iter()
-            .chain(exchange("pwd", "second"))
-            .collect();
-        app.preload(&messages, &[]);
+        app.replay(
+            [
+                started("c1"),
+                finished("c1", Some(0), "first"),
+                started("c1"),
+                finished("c1", Some(0), "second"),
+            ],
+            &[],
+        );
         let output: Vec<&str> = tools(&app)
             .iter()
             .map(|tool| tool.output.as_str())
