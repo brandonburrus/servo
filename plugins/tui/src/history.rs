@@ -37,6 +37,9 @@ pub(crate) struct History {
     /// putting it back would land it after everything the other session has saved
     /// since — with a full history, that is all of it.
     unsaved: Vec<String>,
+    /// The prompt the last send owed the file, so a later attempt writes the
+    /// entry that was typed rather than whichever one is oldest among the owed.
+    last_sent: Option<String>,
 }
 
 impl History {
@@ -58,6 +61,7 @@ impl History {
             cursor: None,
             draft: String::new(),
             unsaved: Vec::new(),
+            last_sent: None,
         }
     }
 
@@ -69,6 +73,7 @@ impl History {
         }
         remember(&mut self.entries, entry);
         remember(&mut self.unsaved, entry);
+        self.last_sent = Some(entry.to_owned());
         self.cursor = None;
         let Some(path) = self.path.as_deref() else {
             // Nothing will ever be written, so nothing is owed to the file.
@@ -131,6 +136,34 @@ impl History {
         }
         write(path, &entries)?;
         Ok(Some(entries))
+    }
+
+    /// Store what an earlier send left owed, if the lock is free now.
+    ///
+    /// A send that found the file locked keeps its prompt in hand and never tries
+    /// again, so a prompt typed into a session that then closed was recalled by
+    /// nothing. This is only called where a wait costs nothing — the surface going
+    /// idle and the surface shutting down — and it takes the lock without waiting,
+    /// so a session that is still contending leaves the entry owed rather than
+    /// stalling a frame.
+    pub(crate) fn flush(&mut self) {
+        if self.unsaved.is_empty() {
+            return;
+        }
+        let Some(path) = self.path.as_deref() else {
+            self.unsaved.clear();
+            return;
+        };
+        let sent = self
+            .last_sent
+            .clone()
+            .unwrap_or_else(|| self.unsaved.last().cloned().unwrap_or_default());
+        // Still locked, or still unwritable, leaves the prompt owed for the next
+        // flush rather than blocking this one.
+        if let Ok(Some(merged)) = self.save(path, &sent) {
+            self.entries = merged;
+            self.unsaved.clear();
+        }
     }
 
     /// The prompt before the one being typed, or `None` at the oldest.
@@ -359,6 +392,38 @@ mod tests {
             .push("third")
             .expect("the owed prompt is written now");
         assert_eq!(read(&path), ["first", "second", "third"]);
+    }
+
+    /// A send that found the file locked and a session that then closed used to
+    /// lose the prompt: nothing tried again. Going idle and shutting down both
+    /// store what is owed, which is the last chance the session gets.
+    #[test]
+    fn a_flush_stores_what_a_locked_send_left_owed() {
+        let path = temporary().join("history");
+        fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
+        let mut history = History::at(Some(path.clone()));
+        let elsewhere = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .expect("the lock file opens");
+        elsewhere.lock().expect("the other session takes the lock");
+        history.push("owed").expect("a held lock is not a failure");
+        history.flush();
+        assert!(
+            read(&path).is_empty(),
+            "a flush that meets the lock leaves the prompt owed"
+        );
+        elsewhere.unlock().expect("the other session lets go");
+        history.flush();
+        assert_eq!(read(&path), ["owed"], "the owed prompt is stored now");
+        history.flush();
+        assert_eq!(
+            read(&path),
+            ["owed"],
+            "a flush with nothing owed writes nothing"
+        );
     }
 
     #[test]
