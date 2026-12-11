@@ -361,6 +361,11 @@ async fn switch(
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
     shared.replace(app);
+    // Drawn before the old session is closed: closing it runs its `session.end`
+    // hooks and stops its children, and all of that happens while a person who
+    // just asked for another session is looking at the screen. Failing to draw is
+    // reported by the caller's next frame, and does not skip the close.
+    let _ = shared.draw();
     // The session being replaced is closed once the replacement is up, so nothing
     // running is lost to a switch that served nothing. It is closed the way it
     // ended: a `/new` typed after a turn failed is not that session completing,
