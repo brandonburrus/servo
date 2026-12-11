@@ -4,6 +4,8 @@
 //! prompt and one status line, and the transcript is read from its newest line
 //! upwards so a reply that outgrows the screen shows its end rather than its start.
 
+use std::cell::RefCell;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -30,6 +32,10 @@ pub(crate) struct View<'a> {
     pub(crate) status: &'a Status,
     pub(crate) scroll: usize,
     pub(crate) queue: Option<String>,
+    /// What the transcript drew last, when the surface keeps one.
+    pub(crate) cache: Option<&'a RefCell<Rendered>>,
+    /// What the blocks were at when the cache was filled.
+    pub(crate) revision: u64,
 }
 
 impl<'a> From<&'a App> for View<'a> {
@@ -44,11 +50,19 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             scroll: app.scroll,
             queue: app.queue_text(),
+            cache: Some(&app.rendered),
+            revision: app.revision,
         }
     }
 }
 
-pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) {
+/// Draw the surface, and answer where the transcript settled.
+///
+/// The draw is the only place that knows how tall the transcript is, so the
+/// position it clamped the scroll to is handed back: without it a page key
+/// would count from a number past the top of the transcript and keep the
+/// surface pinned there.
+pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> usize {
     let area = frame.area();
     let prompt_rows = prompt_rows(view.prompt, area.width as usize);
     let layout = Layout::vertical([
@@ -58,23 +72,62 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) {
     ])
     .split(area);
 
-    draw_transcript(frame, layout[0], view);
+    let settled = draw_transcript(frame, layout[0], view);
     draw_prompt(frame, layout[1], view, prompt_rows);
     draw_status(frame, layout[2], view);
+    settled
 }
 
-fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> usize {
     let width = area.width.saturating_sub(2).max(1) as usize;
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    for block in view.blocks {
-        block_lines(&mut lines, block, width);
-    }
     let height = area.height as usize;
+    // Built again only when the transcript or the width moved: an idle screen
+    // redraws on every tick, and parsing and highlighting every reply in the log
+    // to show the same rows again is what a long session cannot afford.
+    let scratch;
+    let cache = match view.cache {
+        Some(cache) => cache,
+        None => {
+            scratch = RefCell::new(Rendered::default());
+            &scratch
+        }
+    };
+    let mut rendered = cache.borrow_mut();
+    let lines = rendered.lines(view.blocks, width, view.revision);
     let scroll = view.scroll.min(lines.len().saturating_sub(height));
     let end = lines.len().saturating_sub(scroll);
     let start = end.saturating_sub(height);
     let visible: Vec<Line<'static>> = lines[start..end].to_vec();
+    drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
+    scroll
+}
+
+/// The transcript as it was last drawn.
+///
+/// Kept by the surface rather than by the view, so a frame that changes nothing
+/// reuses every line of it.
+#[derive(Default)]
+pub(crate) struct Rendered {
+    width: usize,
+    revision: u64,
+    lines: Vec<Line<'static>>,
+}
+
+impl Rendered {
+    /// The lines for `blocks` at `width`, built only if they are not the ones
+    /// already held.
+    fn lines(&mut self, blocks: &[Block], width: usize, revision: u64) -> &[Line<'static>] {
+        if self.width != width || self.revision != revision {
+            self.lines.clear();
+            for block in blocks {
+                block_lines(&mut self.lines, block, width);
+            }
+            self.width = width;
+            self.revision = revision;
+        }
+        &self.lines
+    }
 }
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
@@ -244,11 +297,16 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
     ));
     out.push(Line::from(head));
     if tool.expanded {
+        // A command that was read in full is wrapped rather than clipped: the
+        // rows a terminal cuts off the end of are not reachable by scrolling.
         for line in tool.command.lines() {
-            out.push(Line::from(Span::styled(
-                format!("  $ {line}"),
-                Style::new().add_modifier(Modifier::DIM),
-            )));
+            for (at, row) in wrap(line, width.saturating_sub(4)).into_iter().enumerate() {
+                let prefix = if at == 0 { "  $ " } else { "    " };
+                out.push(Line::from(Span::styled(
+                    format!("{prefix}{row}"),
+                    Style::new().add_modifier(Modifier::DIM),
+                )));
+            }
         }
     }
     let output: Vec<&str> = tool.output.lines().collect();
@@ -260,10 +318,14 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
         output.len().saturating_sub(4)
     };
     for line in output.iter().skip(skipped) {
-        out.push(Line::from(vec![
-            Span::raw("  "),
-            Span::raw(clamp(line, width.saturating_sub(2))),
-        ]));
+        let rows = if tool.expanded {
+            wrap(line, width.saturating_sub(2))
+        } else {
+            vec![clamp(line, width.saturating_sub(2))]
+        };
+        for row in rows {
+            out.push(Line::from(vec![Span::raw("  "), Span::raw(row)]));
+        }
     }
     if skipped > 0 {
         let rest = format!("  … {skipped} lines not shown, ctrl-o");
@@ -277,29 +339,30 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
 
 /// The prompt as it is drawn, one entry per screen row.
 fn prompt_lines(prompt: &str, width: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in prompt.split('\n') {
-        if line.is_empty() {
-            out.push(String::new());
-            continue;
+    prompt
+        .split('\n')
+        .flat_map(|line| wrap(line, width))
+        .collect()
+}
+
+/// `line` as the display rows it takes at `width`, cut only where a character
+/// would not fit.
+fn wrap(line: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    let mut current = String::new();
+    let mut used = 0usize;
+    for ch in line.chars() {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width && used > 0 {
+            rows.push(std::mem::take(&mut current));
+            used = 0;
         }
-        let mut current = String::new();
-        let mut used = 0usize;
-        for ch in line.chars() {
-            let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + wide > width && used > 0 {
-                out.push(std::mem::take(&mut current));
-                used = 0;
-            }
-            current.push(ch);
-            used += wide;
-        }
-        out.push(current);
+        current.push(ch);
+        used += wide;
     }
-    if out.is_empty() {
-        out.push(String::new());
-    }
-    out
+    rows.push(current);
+    rows
 }
 
 /// Which row and column the cursor is drawn at, in screen cells.
@@ -388,7 +451,9 @@ mod tests {
     fn drawn_at(view: &View<'_>, width: u16, height: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
         terminal
-            .draw(|frame| draw(frame, view))
+            .draw(|frame| {
+                draw(frame, view);
+            })
             .expect("the frame renders");
         let buffer = terminal.backend().buffer();
         let mut lines = Vec::new();
@@ -420,6 +485,8 @@ mod tests {
             status,
             scroll: 0,
             queue: None,
+            cache: None,
+            revision: 0,
         }
     }
 
@@ -437,6 +504,77 @@ mod tests {
             binary: false,
             expanded: false,
         }
+    }
+
+    /// A command that was read in full wraps: the rows a terminal clips off the
+    /// end of a long line are not reachable by scrolling.
+    #[test]
+    fn an_expanded_output_wraps_instead_of_being_clipped() {
+        let output = format!("{}\n", "z".repeat(60));
+        let mut tool = finished(&output);
+        tool.expanded = true;
+        let blocks = vec![Block::Tool(tool)];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 16);
+        assert_eq!(
+            drawn.matches('z').count(),
+            60,
+            "every character of the line is on the screen"
+        );
+    }
+
+    /// A frame that changes nothing reuses the lines the one before it built;
+    /// only a new revision or a new width builds them again.
+    #[test]
+    fn the_transcript_is_built_again_only_when_it_changed() {
+        let mut rendered = Rendered::default();
+        let one = vec![Block::User("first".to_owned())];
+        let once = rendered.lines(&one, 40, 1).len();
+        let two = vec![
+            Block::User("first".to_owned()),
+            Block::User("second".to_owned()),
+        ];
+        let both = Rendered::default().lines(&two, 40, 2).len();
+        assert_eq!(
+            rendered.lines(&two, 40, 1).len(),
+            once,
+            "an unchanged transcript is not parsed again"
+        );
+        assert_eq!(
+            rendered.lines(&two, 40, 2).len(),
+            both,
+            "a new revision is built again"
+        );
+    }
+
+    /// The draw is the only thing that knows how tall the transcript is, so it
+    /// answers where the scroll settled: a page key that counted from a position
+    /// past the end of the transcript would never leave the bottom.
+    #[test]
+    fn the_draw_reports_where_the_transcript_settled() {
+        let output: String = (1..=60).map(|line| format!("line {line}\n")).collect();
+        let mut tool = finished(&output);
+        tool.expanded = true;
+        let blocks = vec![Block::Tool(tool)];
+        let mut view = view(&blocks, &Status::Idle);
+        view.scroll = usize::MAX;
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
+        let mut settled = usize::MAX;
+        terminal
+            .draw(|frame| settled = draw(frame, &view))
+            .expect("the frame renders");
+        assert!(
+            settled > 0 && settled < usize::MAX,
+            "the scroll comes back as a position on the transcript, not as a sentinel"
+        );
+        view.scroll = settled;
+        let mut again = usize::MAX;
+        terminal
+            .draw(|frame| again = draw(frame, &view))
+            .expect("the frame renders");
+        assert_eq!(
+            again, settled,
+            "a settled position is already where it belongs"
+        );
     }
 
     #[test]

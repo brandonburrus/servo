@@ -122,6 +122,15 @@ pub(crate) struct App {
     pub(crate) quit: bool,
     /// How the last turn ended, which is what the process exits with.
     pub(crate) last: Option<TurnReason>,
+    /// Bumped whenever what the transcript shows changes.
+    ///
+    /// The view keeps the lines it built last and builds them again only when
+    /// this moved or the width did: the screen redraws on every tick, and a
+    /// Markdown parse and a highlight per block is too much to pay for a frame
+    /// that shows what the frame before it showed.
+    pub(crate) revision: u64,
+    /// The transcript as the view last drew it.
+    pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     reply: Option<usize>,
 }
 
@@ -140,8 +149,15 @@ impl App {
             queued: 0,
             quit: false,
             last: None,
+            revision: 0,
+            rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reply: None,
         }
+    }
+
+    /// Say that what the transcript shows has changed.
+    fn touch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// The warnings a resumed session brings with it, and the settled state the
@@ -166,10 +182,17 @@ impl App {
         if !self.status.busy() || matches!(self.status, Status::Writing) {
             self.status = Status::Idle;
         }
+        self.touch();
     }
 
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
+        let asked = self.fold(item);
+        self.touch();
+        asked
+    }
+
+    fn fold(&mut self, item: StreamItem) -> bool {
         match item {
             StreamItem::Lagged { dropped } => {
                 self.blocks.push(Block::Note(format!(
@@ -313,7 +336,16 @@ impl App {
                 tool.output_path = output_path;
                 tool.output_bytes = Some(output_bytes);
                 tool.binary = binary;
-                tool.output = tail(&output_inline);
+                // Core keeps a result inline whole when it fits its own budget and
+                // writes a capture when it does not: with nothing to point at, what
+                // arrived here is the only copy there is, so it is kept entire and
+                // the collapsed preview is what limits the drawing.
+                let captured = tool.output_path.is_some();
+                tool.output = if captured {
+                    tail(&output_inline)
+                } else {
+                    output_inline.clone()
+                };
                 // An exit code has to say zero to be a success: a command killed by
                 // a signal and one the executor could not launch have none.
                 tool.state = if interrupted {
@@ -446,6 +478,12 @@ impl App {
 
     /// What a keypress does.
     pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
+        let action = self.handle(key);
+        self.touch();
+        action
+    }
+
+    fn handle(&mut self, key: KeyEvent) -> Action {
         if key.kind == KeyEventKind::Release {
             return Action::None;
         }
@@ -579,6 +617,7 @@ impl App {
 
     /// Open every command block.
     fn expand(&mut self) {
+        self.touch();
         for block in &mut self.blocks {
             let Block::Tool(tool) = block else { continue };
             tool.expanded = true;
@@ -595,6 +634,7 @@ impl App {
 
     /// Close every command block.
     fn collapse(&mut self) {
+        self.touch();
         for block in &mut self.blocks {
             if let Block::Tool(tool) = block {
                 tool.expanded = false;
@@ -655,8 +695,14 @@ fn tail(text: &str) -> String {
         return text.to_owned();
     }
     let cut = boundary(text, text.len() - TAIL);
-    let cut = text[cut..].find('\n').map_or(cut, |at| cut + at + 1);
-    text[cut..].to_owned()
+    let ahead = text[cut..].find('\n').map_or(cut, |at| cut + at + 1);
+    // Only once past the break when something follows it: a window that ends on
+    // its own last line break would otherwise show nothing at all.
+    if ahead < text.len() {
+        text[ahead..].to_owned()
+    } else {
+        text[cut..].to_owned()
+    }
 }
 
 /// `at`, moved forward to a character boundary.
