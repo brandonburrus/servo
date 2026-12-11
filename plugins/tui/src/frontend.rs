@@ -5,35 +5,52 @@
 //! timer rather than on every delta is what keeps a fast reply from spending the
 //! turn redrawing: the deltas fold in as they arrive, and the screen catches up at
 //! the next tick or at the next keystroke.
+//!
+//! A line that opens with `/` does not reach the session. It names a slash command
+//! the build registered, which runs here and talks to the person instead: what it
+//! says is a block in the transcript, and none of it is logged.
 
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use crossterm::event::{Event as Input, EventStream};
+use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
-    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    ResumeTarget, SessionManager,
+    CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
+    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StreamItem,
 };
 use servo_protocol::TurnReason;
 
-use crate::app::{Action, App};
+use crate::app::{Action, App, Block};
 use crate::history::History;
+use crate::surface::{Shared, terminal_error};
 use crate::terminal::Screen;
-use crate::view::{self, View};
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
 const TICK: Duration = Duration::from_millis(60);
 
 /// The terminal frontend.
-#[derive(Debug)]
-pub(crate) struct Interactive;
+#[derive(Default)]
+pub(crate) struct Interactive {
+    /// The commands the build registered, set once before the surface runs.
+    commands: OnceLock<Vec<Arc<dyn SlashCommand>>>,
+}
+
+impl fmt::Debug for Interactive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Interactive")
+            .field("commands", &self.commands.get().map(Vec::len))
+            .finish()
+    }
+}
 
 #[async_trait]
 impl Frontend for Interactive {
@@ -41,122 +58,214 @@ impl Frontend for Interactive {
         "tui"
     }
 
+    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+        // Once, before `run`: a command set that arrived mid-session would be a
+        // second build of the registry, which is a bug in whoever installed it.
+        let _ = self.commands.set(commands);
+    }
+
     async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
         let here = here()?;
-        let opened = open(&*manager, &start, &here).await?;
+        let Opened {
+            session: opened,
+            warnings,
+        } = open(&*manager, &start, &here).await?;
         // A failure once the session is open still gives it back: the manager
         // holds the closer, so a session returned without one keeps its teardown,
         // and whatever runs at the end of a session, from happening.
-        let session = Arc::clone(&opened.session);
-        match attend(&*manager, &start, opened).await {
+        let kept = Arc::clone(&opened);
+        match self
+            .attend(Arc::clone(&manager), start, warnings, opened)
+            .await
+        {
             Ok(code) => Ok(code),
             Err(error) => {
-                let _ = manager.close(session, EndReason::Error).await;
+                let _ = manager.close(kept, EndReason::Error).await;
                 Err(error)
             }
         }
     }
 }
 
-/// Draw, fold, and answer keys until the surface quits.
-async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Opened) -> Result<u8> {
-    let Opened { session, warnings } = opened;
-    let snapshot = session.snapshot().await?;
-    let model = snapshot
-        .session
-        .as_ref()
-        .map(|info| info.model.clone())
-        .or_else(|| start.model.clone())
-        .unwrap_or_default();
-    let mut app = App::new(Arc::clone(&session), model, History::load());
-    // The view is rebuilt from the committed events, because the transcript
-    // says what was said but not how each command ended or where its output
-    // went. The replay `subscribe(Some(0))` starts with is already in hand, so
-    // it is drained before the first frame; what follows arrives live.
-    let mut stream = session.subscribe(Some(0)).await?;
-    let mut replayed = Vec::new();
-    while let Some(item) = stream.next().now_or_never().flatten() {
-        replayed.push(item);
-    }
-    app.replay(replayed, &warnings);
+impl Interactive {
+    /// Draw, fold, and answer keys until the surface quits.
+    async fn attend(
+        &self,
+        manager: Arc<dyn SessionManager>,
+        start: FrontendStart,
+        warnings: Vec<String>,
+        mut session: Arc<dyn SessionHandle>,
+    ) -> Result<u8> {
+        let model = model_of(&*session)
+            .await
+            .or_else(|| start.model.clone())
+            .unwrap_or_default();
 
-    let _screen = Screen::enter().map_err(terminal_error)?;
-    let mut terminal =
-        Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
-    let mut keys = EventStream::new();
-    let mut tick = tokio::time::interval(TICK);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut dirty = true;
+        // The view is rebuilt from the committed events, because the transcript
+        // says what was said but not how each command ended or where its output
+        // went. The replay `subscribe(Some(0))` starts with is already in hand, so
+        // it is drained before the first frame; what follows arrives live.
+        let mut stream = session.subscribe(Some(0)).await?;
+        let mut app = App::new(Arc::clone(&session), model, History::load());
+        app.replay(drain(&mut stream), &warnings);
 
-    loop {
-        if dirty {
-            let mut settled = app.scroll;
-            terminal
-                .draw(|frame| settled = view::draw(frame, &View::from(&app)))
-                .map_err(terminal_error)?;
-            // The draw clamps the scroll to the transcript it measured, so the
-            // position it settled on is the one the next page key counts from.
-            app.scroll = settled;
-            dirty = false;
-        }
-        if app.quit {
-            break;
-        }
-        tokio::select! {
-            // Folded without a draw: a burst of deltas is one redraw on the
-            // next tick, not one redraw each.
-            item = stream.next() => match item {
-                Some(item) => {
-                    app.apply(item);
-                }
-                None => break,
-            },
-            event = keys.next() => match event {
-                Some(Ok(Input::Key(key))) => match app.key(key) {
-                    Action::None => dirty = true,
-                    Action::Send(line) => {
-                        app.sent(line.clone());
-                        session.send(&line).await?;
-                        dirty = true;
+        let _screen = Screen::enter().map_err(terminal_error)?;
+        let terminal =
+            Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+        let commands = self.commands.get().cloned().unwrap_or_default();
+        let shared = Shared::new(app, terminal, commands, Arc::clone(&manager));
+
+        let mut tick = tokio::time::interval(TICK);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut dirty = true;
+
+        loop {
+            if dirty {
+                shared.draw()?;
+                dirty = false;
+            }
+            if shared.app().quit {
+                break;
+            }
+            tokio::select! {
+                // Folded without a draw: a burst of deltas is one redraw on the
+                // next tick, not one redraw each.
+                item = stream.next() => match item {
+                    Some(item) => {
+                        shared.app().apply(item);
                     }
-                    Action::Interrupt => {
-                        session.interrupt().await?;
-                        dirty = true;
-                    }
-                    Action::Quit => {
-                        app.quit = true;
-                    }
+                    None => break,
                 },
-                Some(Ok(Input::Paste(text))) => {
-                    app.input.insert(&text);
-                    dirty = true;
-                }
-                Some(Ok(Input::Resize(_, _))) => {
-                    terminal.clear().map_err(terminal_error)?;
-                    dirty = true;
-                }
-                Some(Ok(_)) | Some(Err(_)) => dirty = true,
-                None => break,
-            },
-            _ = tick.tick() => dirty = true,
+                event = shared.next_key() => match event {
+                    Some(Input::Key(key)) => match pressed(&shared, key) {
+                        Action::None => dirty = true,
+                        Action::Send(line) => {
+                            shared.app().sent(line.clone());
+                            session.send(&line).await?;
+                            dirty = true;
+                        }
+                        Action::Slash(line) => {
+                            shared.app().slashed(&line);
+                            if let Some(next) = slash(&shared, &session, &line).await {
+                                stream = switch(&shared, &mut session, next, &*manager).await?;
+                            }
+                            dirty = true;
+                        }
+                        Action::Interrupt => {
+                            session.interrupt().await?;
+                            dirty = true;
+                        }
+                        Action::Quit => {
+                            shared.app().quit = true;
+                        }
+                    },
+                    Some(Input::Paste(text)) => {
+                        shared.app().input.insert(&text);
+                        dirty = true;
+                    }
+                    // A different size is a different transcript: the terminal
+                    // keeps nothing and the next draw lays it out again.
+                    Some(Input::Resize(_, _)) => dirty = true,
+                    Some(_) | None => dirty = true,
+                },
+                _ = tick.tick() => dirty = true,
+            }
         }
-    }
 
-    // Only a turn still running has an outcome to wait for; waiting on an idle
-    // session would wait for a turn that nobody is going to start.
-    if app.status.busy()
-        && let Ok(outcome) = session.wait_idle().await
-    {
-        app.finished(&outcome);
+        // Only a turn still running has an outcome to wait for; waiting on an idle
+        // session would wait for a turn that nobody is going to start.
+        if shared.app().status.busy()
+            && let Ok(outcome) = session.wait_idle().await
+        {
+            shared.app().finished(&outcome);
+        }
+        let reason = shared.app().last.unwrap_or(TurnReason::Completed);
+        let id = session.id();
+        manager.close(session, end_reason(reason)).await?;
+        drop(_screen);
+        eprintln!("resume with: servo session resume {id}");
+        Ok(exit_code(reason))
     }
-    let reason = app.last.unwrap_or(TurnReason::Completed);
-    let id = session.id();
-    manager
-        .close(Arc::clone(&session), end_reason(reason))
-        .await?;
-    drop(_screen);
-    eprintln!("resume with: servo session resume {id}");
-    Ok(exit_code(reason))
+}
+
+/// What a keypress asks for, with the app let go of before anything is awaited.
+///
+/// The lock is taken and released inside this call: a guard that outlived it would
+/// be held across the `await` a send or an interrupt does, and the surface would
+/// deadlock itself on the next draw.
+fn pressed(shared: &Shared, key: KeyEvent) -> Action {
+    shared.app().key(key)
+}
+
+/// Run the command a `/name` line names, and give back the session it asked to be
+/// shown instead.
+async fn slash(
+    shared: &Shared,
+    session: &Arc<dyn SessionHandle>,
+    line: &str,
+) -> Option<Arc<dyn SessionHandle>> {
+    let (name, args) = route(line);
+    let Some(command) = shared.find(&name).cloned() else {
+        shared.app().blocks.push(Block::Note(format!(
+            "there is no `/{name}`: /help lists what this build has"
+        )));
+        let _ = shared.draw();
+        return None;
+    };
+    if let Err(error) = command.run(args, shared, Arc::clone(session)).await {
+        shared.app().blocks.push(Block::Note(error.to_string()));
+    }
+    let switched = shared.take_switch();
+    let _ = shared.draw();
+    switched
+}
+
+/// Put `next` up in place of the session the surface was showing, and give back
+/// the stream that continues where its log already got to.
+async fn switch(
+    shared: &Shared,
+    session: &mut Arc<dyn SessionHandle>,
+    next: Arc<dyn SessionHandle>,
+    manager: &dyn SessionManager,
+) -> Result<EventStream> {
+    let model = model_of(&*next).await.unwrap_or_default();
+    let mut stream = next.subscribe(Some(0)).await?;
+    let mut app = App::new(Arc::clone(&next), model, History::load());
+    app.replay(drain(&mut stream), &[]);
+    let old = std::mem::replace(session, next);
+    shared.replace(app);
+    // The session being replaced is closed once the replacement is up, so nothing
+    // running is lost to a switch that served nothing.
+    let _ = manager.close(old, EndReason::Completed).await;
+    Ok(stream)
+}
+
+/// The name and the arguments of a `/name args` line.
+fn route(line: &str) -> (String, &str) {
+    let rest = line.trim_start().trim_start_matches('/');
+    match rest.split_once(char::is_whitespace) {
+        Some((name, args)) => (name.to_lowercase(), args.trim()),
+        None => (rest.to_lowercase(), ""),
+    }
+}
+
+/// What a fresh subscription already has in hand.
+fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
+    let mut items = Vec::new();
+    while let Some(item) = stream.next().now_or_never().flatten() {
+        items.push(item);
+    }
+    items
+}
+
+/// The model a session is on, when it says.
+async fn model_of(session: &dyn SessionHandle) -> Option<String> {
+    session
+        .snapshot()
+        .await
+        .ok()?
+        .session
+        .map(|info| info.model)
 }
 
 /// How a turn ended, as the session it ended is closed.
@@ -214,12 +323,35 @@ fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
     }
 }
 
-fn here() -> Result<PathBuf> {
+/// The directory a session is opened in, which is the one the process runs in.
+pub(crate) fn here() -> Result<PathBuf> {
     std::env::current_dir()
         .map_err(|error| Error::Other(format!("the working directory is unreadable: {error}")))
 }
 
-/// A terminal that cannot be driven is a surface that cannot run.
-fn terminal_error(error: io::Error) -> Error {
-    Error::Other(format!("the terminal could not be driven: {error}"))
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The name is matched without the case it was typed in, so `/Help` finds
+    /// `/help`, and the rest of the line arrives as an argument with its own
+    /// whitespace already trimmed.
+    #[test]
+    fn a_line_splits_into_a_name_and_its_arguments() {
+        assert_eq!(route("/help"), ("help".to_owned(), ""));
+        assert_eq!(route("  /Help  "), ("help".to_owned(), ""));
+        assert_eq!(route("/model gpt-5"), ("model".to_owned(), "gpt-5"));
+        assert_eq!(route("/resume   abc  "), ("resume".to_owned(), "abc"));
+        assert_eq!(route("/"), ("".to_owned(), ""));
+    }
+
+    /// The surface exits with what `servo run` exits with for the same turn, so a
+    /// script that checks the code does not have to know which surface ran.
+    #[test]
+    fn a_finished_turn_is_a_successful_exit() {
+        assert_eq!(exit_code(TurnReason::Completed), 0);
+        assert_eq!(exit_code(TurnReason::Stopped), 0);
+        assert_eq!(exit_code(TurnReason::Interrupted), 3);
+        assert_eq!(exit_code(TurnReason::Error), 1);
+    }
 }

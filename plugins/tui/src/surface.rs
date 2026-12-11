@@ -1,0 +1,258 @@
+//! What a slash command shares with the loop that runs the surface.
+//!
+//! A command runs inside this loop but is written for any surface, so it reaches
+//! this one through [`FrontendServices`]: printing, asking, picking, and switching
+//! sessions all come back here. The state a command touches is therefore behind
+//! locks rather than owned by the loop — a command's `await` points are ones the
+//! loop resumes from inside itself, and the two cannot both hold it.
+
+use std::fmt::Write as _;
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use crossterm::event::{Event as Input, EventStream, KeyCode, KeyEventKind, KeyModifiers};
+use futures::StreamExt;
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use servo_plugin_api::{
+    Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager, SlashCommand,
+};
+
+use crate::app::{App, Block};
+use crate::view::{self, View};
+
+/// How many rows a picker draws before it stops listing. A list longer than the
+/// screen is not a list anyone picks from, and `/resume` in a busy directory is
+/// exactly that.
+const PICK_LIMIT: usize = 20;
+
+/// The terminal, the app, and the keys, as a command sees them.
+pub(crate) struct Shared {
+    app: Mutex<App>,
+    terminal: Mutex<Terminal<CrosstermBackend<io::Stdout>>>,
+    keys: tokio::sync::Mutex<EventStream>,
+    commands: Vec<Arc<dyn SlashCommand>>,
+    manager: Arc<dyn SessionManager>,
+    switched: Mutex<Option<Arc<dyn SessionHandle>>>,
+}
+
+impl Shared {
+    /// The surface, before the first frame is drawn.
+    pub(crate) fn new(
+        app: App,
+        terminal: Terminal<CrosstermBackend<io::Stdout>>,
+        commands: Vec<Arc<dyn SlashCommand>>,
+        manager: Arc<dyn SessionManager>,
+    ) -> Self {
+        Self {
+            app: Mutex::new(app),
+            terminal: Mutex::new(terminal),
+            keys: tokio::sync::Mutex::new(EventStream::new()),
+            commands,
+            manager,
+            switched: Mutex::new(None),
+        }
+    }
+
+    /// The app, for a caller that might be holding nothing else.
+    pub(crate) fn app(&self) -> MutexGuard<'_, App> {
+        self.app.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    /// Show what the app now holds.
+    pub(crate) fn draw(&self) -> Result<()> {
+        let mut app = self.app();
+        let mut terminal = self
+            .terminal
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut settled = app.scroll;
+        terminal
+            .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
+            .map_err(terminal_error)?;
+        // The draw is the only thing that knows how tall the transcript is, so
+        // the position it clamped the scroll to is the one the next page key
+        // counts from.
+        app.scroll = settled;
+        Ok(())
+    }
+
+    /// The next key, paste, or resize, or `None` once the terminal is gone.
+    ///
+    /// The stream is behind an async mutex so that the one reader which matters —
+    /// a command asking a question — can take the keys while the loop waits for
+    /// the command to finish instead of drawing them into a prompt.
+    pub(crate) async fn next_key(&self) -> Option<Input> {
+        let mut keys = self.keys.lock().await;
+        match keys.next().await {
+            Some(Ok(event)) => Some(event),
+            Some(Err(_)) | None => None,
+        }
+    }
+
+    /// The session a command asked to be shown instead of this one.
+    pub(crate) fn take_switch(&self) -> Option<Arc<dyn SessionHandle>> {
+        self.switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+    }
+
+    /// Put a different session's app up, after a switch.
+    pub(crate) fn replace(&self, app: App) {
+        *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) = app;
+    }
+
+    /// The command `name` routes to, by its own name or by an alias.
+    pub(crate) fn find(&self, name: &str) -> Option<&Arc<dyn SlashCommand>> {
+        named(&self.commands, name)
+    }
+}
+
+/// The command `name` routes to, by its own name or by an alias.
+pub(crate) fn named<'a>(
+    commands: &'a [Arc<dyn SlashCommand>],
+    name: &str,
+) -> Option<&'a Arc<dyn SlashCommand>> {
+    commands
+        .iter()
+        .find(|command| command.name() == name || command.aliases().contains(&name))
+}
+
+#[async_trait]
+impl FrontendServices for Shared {
+    fn print(&self, markdown: &str) {
+        self.app().said(markdown);
+        let _ = self.draw();
+    }
+
+    /// Ask, and give back what was typed up to Enter.
+    ///
+    /// An empty line, Escape, or ctrl-c is no answer at all: the command that
+    /// asked says what it does with nothing, and `/model` with nothing changes
+    /// nothing.
+    async fn ask(&self, question: &str) -> Result<String> {
+        {
+            let mut app = self.app();
+            app.blocks.push(Block::Note(question.to_owned()));
+            app.input.clear();
+        }
+        self.draw()?;
+        loop {
+            let Some(event) = self.next_key().await else {
+                return Err(Error::Other("the terminal was closed".to_owned()));
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+                    match key.code {
+                        KeyCode::Esc => return Ok(String::new()),
+                        KeyCode::Char('c') if ctrl => return Ok(String::new()),
+                        KeyCode::Enter => return Ok(self.app().input.take()),
+                        _ => {
+                            // Every other key edits the line the way it would edit
+                            // a turn being typed: the prompt is one prompt.
+                            self.app().key(key);
+                            self.draw()?;
+                        }
+                    }
+                }
+                Input::Paste(text) => {
+                    self.app().input.insert(&text);
+                    self.draw()?;
+                }
+                Input::Resize(_, _) => self.draw()?,
+                Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+            }
+        }
+    }
+
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+        if items.is_empty() {
+            return Ok(None);
+        }
+        let mut list = String::new();
+        for (at, item) in items.iter().take(PICK_LIMIT).enumerate() {
+            let _ = write!(list, "{}. {}", at + 1, item.label);
+            if let Some(detail) = &item.detail {
+                let _ = write!(list, " — {detail}");
+            }
+            list.push('\n');
+        }
+        self.print(&list);
+        let answer = self.ask(title).await?;
+        Ok(picked(&answer, items.len()))
+    }
+
+    fn manager(&self) -> Arc<dyn SessionManager> {
+        Arc::clone(&self.manager)
+    }
+
+    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
+        // Held until the loop has caught up: the session is open here and shown
+        // there, and the loop is the one that can close what it replaces.
+        *self
+            .switched
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(session);
+        Ok(())
+    }
+
+    fn slash_commands(&self) -> Vec<(String, String)> {
+        self.commands
+            .iter()
+            .map(|command| (command.name().to_owned(), command.summary().to_owned()))
+            .collect()
+    }
+
+    fn quit(&self) {
+        self.app().quit = true;
+    }
+}
+
+/// Which item an answer names: counted from one, and only if there is one there.
+///
+/// A list of twenty drawn under a screen of ten rows is answered by the number
+/// that was read off it, so anything past the end is no answer at all.
+fn picked(answer: &str, len: usize) -> Option<usize> {
+    let named = answer.trim().parse::<usize>().ok()?;
+    named.checked_sub(1).filter(|at| *at < len.min(PICK_LIMIT))
+}
+
+/// A terminal that cannot be driven is a surface that cannot run.
+pub(crate) fn terminal_error(error: io::Error) -> Error {
+    Error::Other(format!("the terminal could not be driven: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An answer names the row it was read from, so the first row is one and the
+    /// math that turns it into an index has to subtract exactly once.
+    #[test]
+    fn an_answer_names_the_row_it_was_read_from() {
+        assert_eq!(picked("1", 3), Some(0));
+        assert_eq!(picked("3", 3), Some(2));
+        assert_eq!(picked(" 2 ", 3), Some(1));
+        assert_eq!(picked("0", 3), None, "the list starts at one");
+        assert_eq!(picked("4", 3), None, "there is no fourth row");
+        assert_eq!(picked("", 3), None);
+        assert_eq!(picked("two", 3), None);
+    }
+
+    /// A picker stops drawing at twenty, so the answer after that is not a row
+    /// that was ever shown.
+    #[test]
+    fn an_answer_past_the_drawn_rows_is_no_answer() {
+        assert_eq!(
+            picked(&PICK_LIMIT.to_string(), PICK_LIMIT * 2),
+            Some(PICK_LIMIT - 1)
+        );
+        assert_eq!(picked(&(PICK_LIMIT + 1).to_string(), PICK_LIMIT * 2), None);
+    }
+}

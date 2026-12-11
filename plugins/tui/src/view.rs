@@ -264,6 +264,10 @@ fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize) {
             }
             out.push(Line::default());
         }
+        Block::Output(text) => {
+            out.extend(markdown::render(text, width));
+            out.push(Line::default());
+        }
         Block::Note(text) => {
             for line in text.lines() {
                 out.push(Line::from(Span::styled(
