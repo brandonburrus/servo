@@ -692,15 +692,21 @@ impl SessionHandle for FakeSession {
     }
 
     async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
-        if let Some(reason) = self.closed() {
+        let Some((provider, model)) = spec.split_once('/') else {
+            return Err(Error::Invalid(format!("{spec} is not provider/model")));
+        };
+        // The closure flag is held for the whole switch, not read once at the top.
+        // Let go of it and a close can land between the check and the event, so a
+        // closed session records a switch; two switches that read the state and
+        // then published would commit in the opposite order to the model they left
+        // behind, and a fold of the log would disagree with the live session.
+        let closed = self.lock_closed();
+        if let Some(reason) = *closed {
             return Err(Error::Invalid(format!(
                 "session {} is closed: {reason:?}",
                 self.id
             )));
         }
-        let Some((provider, model)) = spec.split_once('/') else {
-            return Err(Error::Invalid(format!("{spec} is not provider/model")));
-        };
         {
             let mut current = Self::lock(&self.model);
             // Asking for the model already in use commits nothing: a switch to
@@ -714,7 +720,9 @@ impl SessionHandle for FakeSession {
         // A frontend reads a switch from the stream, so a successful one is a
         // committed event here too.
         self.commit_switch();
-        Ok(self.model_info())
+        let info = self.model_info();
+        drop(closed);
+        Ok(info)
     }
 }
 
@@ -1188,6 +1196,42 @@ mod tests {
             panic!("a switch is an event");
         };
         assert_eq!((provider.as_str(), model.as_str()), ("fake", "fast"));
+    }
+
+    /// Two switches from different threads are two commits, and the log has to
+    /// end on the model the session is on: a fold that disagreed with the live
+    /// session would have a surface drawing one model and sending to another.
+    #[test]
+    fn a_switch_beside_another_leaves_the_log_on_the_live_model() {
+        let session = FakeSession::new();
+        let specs = ["fake/fast", "fake/slow", "fake/wide", "fake/narrow"];
+        for _ in 0..256 {
+            let start = std::sync::Barrier::new(specs.len());
+            std::thread::scope(|scope| {
+                for spec in specs {
+                    let (session, start) = (&session, &start);
+                    scope.spawn(move || {
+                        let runtime = tokio::runtime::Builder::new_current_thread()
+                            .build()
+                            .unwrap();
+                        start.wait();
+                        runtime.block_on(session.set_model(spec)).unwrap();
+                    });
+                }
+            });
+            let committed = FakeSession::lock(&session.events)
+                .iter()
+                .rev()
+                .find_map(|event| match &event.payload {
+                    EventPayload::ModelChanged { model, .. } => Some(model.clone()),
+                    _ => None,
+                });
+            assert_eq!(
+                committed.as_deref(),
+                Some(session.model_info().model.as_str()),
+                "the last switch in the log is the model the session is on"
+            );
+        }
     }
 
     #[tokio::test]
