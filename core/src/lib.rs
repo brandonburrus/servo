@@ -10,6 +10,7 @@
 //! local executor and shell manager, the `chat-completions` encoder, and the retry
 //! wrapper so far.
 
+mod actor;
 mod child;
 mod clock;
 mod config;
@@ -30,6 +31,7 @@ mod session;
 mod shell;
 mod store;
 
+pub use actor::{Closer, Started, start};
 pub use child::{
     ChildHost, ChildRequest, ChildSession, Children, CurrentSession, Hosting, ModelSelector,
     commands_from, granted_from,
@@ -41,7 +43,7 @@ pub use config::{
     SandboxConfig, Sources, load, load_prompt_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
-pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
+pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
 pub use exec::LocalExecutor;
 pub use fold::{fold, tool_result_text};
 pub use hash::sha256_hex;
@@ -59,7 +61,7 @@ pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_protocol::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{
-    BlobStore, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionSettings, Turn,
+    BlobStore, Ids, ModelChoice, Providers, SCHEMA_VERSION, Session, SessionSettings, Turn,
 };
 pub use shell::{
     DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, Shell, ShellCall, ShellError,

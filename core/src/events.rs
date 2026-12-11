@@ -4,12 +4,17 @@
 //! counter, so the core stamps them here: `seq` starts at 1 and is gap-free over
 //! the committed events only, and a transient delta carries neither.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use futures::StreamExt;
+use futures::stream;
+use servo_plugin_api::{EventStream, StreamItem};
 use servo_protocol::{Event, EventPayload};
+use tokio::sync::{broadcast, watch};
 
 use crate::clock::utc_now;
 
@@ -227,6 +232,303 @@ impl Emitter {
     #[must_use]
     pub fn next_seq(&self) -> u64 {
         self.inner.next_seq.load(Ordering::Relaxed)
+    }
+}
+
+/// How many events a subscriber may fall behind before it is told it lagged.
+///
+/// Big enough for a burst of streamed deltas between two redraws of a surface,
+/// small enough that a subscriber nobody reads cannot grow the process without
+/// bound.
+pub const FANOUT_CAPACITY: usize = 1024;
+
+/// A sink that records a session's events and hands them to every watcher.
+///
+/// It wraps the sink that owns durability and writes there first, so an event a
+/// watcher sees is one the log has, and an event whose write failed is neither
+/// recorded nor broadcast. The committed events are also kept here: a surface
+/// that opens a resumed session has no watcher of its own yet, and both its first
+/// `snapshot` and a replay `subscribe(Some(n))` are answered from this list rather
+/// than from a re-read of the log on the loop's path.
+pub struct Fanout {
+    /// The sink that owns durability, and with it the log's lock. Held behind a
+    /// lock so [`Fanout::release`] can let go of it while handles on this fanout
+    /// remain: an `Arc` a frontend still holds must not keep a finished session's
+    /// log locked against the resume that follows.
+    inner: Mutex<Option<Arc<dyn EventSink>>>,
+    live: broadcast::Sender<Live>,
+    /// Set when the session ends, so every watcher's stream ends rather than
+    /// waiting on a broadcast that no one will ever send to again.
+    ended: watch::Sender<bool>,
+    /// Under one lock because a subscriber's starting point and what is already
+    /// committed have to agree: a commit landing between them would be replayed
+    /// as a gap it is not.
+    record: Mutex<Record>,
+}
+
+/// What a watcher receives: the event, and the slot it was broadcast in so a
+/// reader that lagged can say exactly which slots it missed.
+#[derive(Clone)]
+struct Live {
+    at: u64,
+    event: Event,
+}
+
+/// A committed event and the slot it was broadcast in, or `0` for one a resumed
+/// log already held before this fanout existed.
+struct Recorded {
+    at: u64,
+    event: Event,
+}
+
+struct Record {
+    /// How many events have been broadcast through `live`.
+    sent: u64,
+    committed: Vec<Recorded>,
+}
+
+impl Record {
+    /// The committed events in the slots `(first, last]`, which are the ones a
+    /// lag can supply from the log instead of losing.
+    fn committed_between(&self, first: u64, last: u64) -> u64 {
+        self.committed
+            .iter()
+            .filter(|recorded| recorded.at > first && recorded.at <= last)
+            .count() as u64
+    }
+}
+
+impl fmt::Debug for Fanout {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fanout")
+            .field("watchers", &self.live.receiver_count())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Fanout {
+    /// A fanout over `inner`, keeping the events `history` already recorded.
+    ///
+    /// `history` is what a resumed session's log folded to so far: without it a
+    /// surface that opens an old session would start with no transcript.
+    #[must_use]
+    pub fn new(inner: Arc<dyn EventSink>, capacity: usize, history: Vec<Event>) -> Arc<Self> {
+        let (live, _) = broadcast::channel(capacity.max(1));
+        let (ended, _) = watch::channel(false);
+        let committed = history
+            .into_iter()
+            .map(|event| Recorded { at: 0, event })
+            .collect();
+        Arc::new(Self {
+            inner: Mutex::new(Some(inner)),
+            live,
+            ended,
+            record: Mutex::new(Record { sent: 0, committed }),
+        })
+    }
+
+    /// The committed events, in the order the log has them.
+    #[must_use]
+    pub fn committed(&self) -> Vec<Event> {
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record
+            .committed
+            .iter()
+            .map(|recorded| recorded.event.clone())
+            .collect()
+    }
+
+    /// The committed events after `after`, which is what a replay owes a reader.
+    #[must_use]
+    pub fn committed_since(&self, after: Option<u64>) -> Vec<Event> {
+        let after = after.unwrap_or(0);
+        let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record
+            .committed
+            .iter()
+            .map(|recorded| &recorded.event)
+            .filter(|event| event.seq.is_some_and(|seq| seq > after))
+            .cloned()
+            .collect()
+    }
+
+    /// Let go of the log, and end every watcher's stream.
+    ///
+    /// Called when the session has ended: the writer is dropped here rather than
+    /// when the last handle drops, because a frontend's `Arc` on this fanout is
+    /// not the record's owner and must not hold the log's lock.
+    pub fn release(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let _ = self.ended.send(true);
+    }
+
+    /// Watch this session's events, from `since` or from now.
+    ///
+    /// `None` is live only, which is the surface that opened the session: it has
+    /// the transcript from [`Fanout::committed`] and wants nothing twice. `Some(n)`
+    /// replays what the log kept after `n` before it starts listening, so a surface
+    /// whose stream broke loses nothing it could have recorded.
+    #[must_use]
+    pub fn subscribe(self: &Arc<Self>, since: Option<u64>) -> EventStream {
+        // The receiver is created and the watermark taken inside one hold of the
+        // history: a commit cannot land between them, so an event is either in the
+        // replay or on the receiver and never in neither. Live only takes the
+        // sequence it starts from, or a burst the reader falls behind on before its
+        // first read would be replayed as if it had missed the whole transcript.
+        let ended = self.ended.subscribe();
+        let (live, backlog, watermark, seen) = {
+            let record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+            // Taken before the receiver, under the same lock the next broadcast
+            // assigns its slot under, so the slot this reader starts after is the
+            // last one it could have been given.
+            let seen = record.sent;
+            let live = self.live.subscribe();
+            let backlog: Vec<Event> = match since {
+                Some(after) => record
+                    .committed
+                    .iter()
+                    .map(|recorded| &recorded.event)
+                    .filter(|event| event.seq.is_some_and(|seq| seq > after))
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
+            let watermark = match since {
+                Some(after) => backlog.last().and_then(|event| event.seq).or(Some(after)),
+                None => record
+                    .committed
+                    .last()
+                    .and_then(|recorded| recorded.event.seq),
+            };
+            drop(record);
+            (live, backlog, watermark, seen)
+        };
+        let replay = backlog
+            .into_iter()
+            .map(|event| StreamItem::Event(Box::new(event)));
+        let watching = Watching {
+            fanout: Arc::clone(self),
+            live,
+            ended,
+            watermark,
+            seen,
+            pending: VecDeque::new(),
+        };
+        stream::iter(replay)
+            .chain(stream::unfold(watching, next_watched))
+            .boxed()
+    }
+}
+
+impl EventSink for Fanout {
+    fn write(&self, event: Event) -> io::Result<()> {
+        // Cloned out of the lock rather than held under it, so a write in flight
+        // cannot be cut short by `release` taking the writer away.
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or_else(|| io::Error::other("the session has ended"))?;
+        // Recorded first: a watcher that sees this event before the log has it
+        // could be told about an event whose write then failed.
+        inner.write(event.clone())?;
+        // The slot is assigned, the event recorded, and the broadcast made under
+        // one hold, so a subscriber that starts in between is on one side of it
+        // rather than holding a watermark for a slot it will never be given.
+        let mut record = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        record.sent += 1;
+        let at = record.sent;
+        if event.seq.is_some() {
+            record.committed.push(Recorded {
+                at,
+                event: event.clone(),
+            });
+        }
+        let _ = self.live.send(Live { at, event });
+        Ok(())
+    }
+}
+
+/// One subscriber's place in the stream.
+struct Watching {
+    fanout: Arc<Fanout>,
+    live: broadcast::Receiver<Live>,
+    /// Set when the session ends: the stream ends with it.
+    ended: watch::Receiver<bool>,
+    /// The last committed sequence handed out: what makes a live event either new
+    /// or one the replay already covered.
+    watermark: Option<u64>,
+    /// The last broadcast slot the reader was given, so a lag can name the slots
+    /// it missed rather than guessing from the buffer's capacity.
+    seen: u64,
+    /// Items owed to the reader that are not the next live event: the committed
+    /// events a lag skipped, and the notice that follows them.
+    pending: VecDeque<StreamItem>,
+}
+
+async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> {
+    loop {
+        if let Some(item) = watching.pending.pop_front() {
+            return Some((item, watching));
+        }
+        if *watching.ended.borrow() {
+            return None;
+        }
+        let received = tokio::select! {
+            // Released, or dropped: either way the session is over and so is the
+            // stream. Without this, a watcher outlives the session it watches.
+            _ = watching.ended.changed() => return None,
+            received = watching.live.recv() => received,
+        };
+        match received {
+            Ok(Live { at, event }) => {
+                watching.seen = at;
+                if let Some(seq) = event.seq {
+                    if watching.watermark.is_some_and(|seen| seq <= seen) {
+                        continue;
+                    }
+                    watching.watermark = Some(seq);
+                }
+                return Some((StreamItem::Event(Box::new(event)), watching));
+            }
+            Err(broadcast::error::RecvError::Lagged(dropped)) => {
+                // The slots that fell out of the buffer are the ones this reader
+                // was not given. The log can supply the committed ones, so what it
+                // is told it lost is the rest: a delta the buffer dropped is gone,
+                // and a subscriber that is told nothing was lost must not have
+                // lost anything.
+                let first = watching.seen;
+                let last = first.saturating_add(dropped);
+                watching.seen = last;
+                let replayed = {
+                    let record = watching
+                        .fanout
+                        .record
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    record.committed_between(first, last)
+                };
+                let missed = watching.fanout.committed_since(watching.watermark);
+                if let Some(seq) = missed.last().and_then(|event| event.seq) {
+                    watching.watermark = Some(seq);
+                }
+                for event in missed {
+                    watching
+                        .pending
+                        .push_back(StreamItem::Event(Box::new(event)));
+                }
+                if dropped > replayed {
+                    watching.pending.push_back(StreamItem::Lagged {
+                        dropped: dropped - replayed,
+                    });
+                }
+            }
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
     }
 }
 
@@ -510,6 +812,105 @@ mod tests {
             [false, false]
         );
         assert_eq!(emitter.next_seq(), 3);
+    }
+
+    /// A fanout over a recorder, with room for `capacity` live events.
+    fn fanout(capacity: usize) -> Arc<Fanout> {
+        Fanout::new(recorder(), capacity, Vec::new())
+    }
+
+    fn emitter_over(fanout: &Arc<Fanout>) -> Emitter {
+        Emitter::with_clock(Arc::clone(fanout) as Arc<dyn EventSink>, || {
+            "1970-01-01T00:00:00.000Z".into()
+        })
+    }
+
+    /// A live-only subscription starts at what the surface already has: falling
+    /// behind before its first read must not be answered with the transcript it
+    /// was not asking for.
+    #[tokio::test]
+    async fn a_live_subscription_that_lags_before_its_first_read_replays_nothing_it_had() {
+        let fanout = fanout(2);
+        let emitter = emitter_over(&fanout);
+        for _ in 0..5 {
+            emitter.commit(payload());
+        }
+        let mut events = fanout.subscribe(None);
+        // More than the buffer holds, so the receiver has lagged by the time the
+        // reader asks for anything.
+        for _ in 0..5 {
+            emitter.commit(payload());
+        }
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the replay is already there")
+            .expect("a stream with more to say");
+        let seq = match first {
+            StreamItem::Event(event) => event.seq.expect("a committed event"),
+            StreamItem::Lagged { dropped } => panic!("a gap reported before the replay: {dropped}"),
+        };
+        assert!(
+            seq > 5,
+            "the events the surface already had are not replayed: {seq}"
+        );
+    }
+
+    /// The buffer evicts deltas and committed events alike, and only the log can
+    /// give the committed ones back: what a reader is told it lost is the rest.
+    #[tokio::test]
+    async fn a_lag_counts_the_deltas_the_log_cannot_supply() {
+        let fanout = fanout(2);
+        let emitter = emitter_over(&fanout);
+        let mut events = fanout.subscribe(None);
+        // Two slots, four events: both deltas fall out of the buffer, and both
+        // committed events are still in the log.
+        emitter.transient(payload());
+        emitter.transient(payload());
+        emitter.commit(payload());
+        emitter.commit(payload());
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+                .await
+                .expect("the replay is already there");
+            seen.push(item.expect("a stream with more to say"));
+        }
+        assert!(
+            matches!(&seen[0], StreamItem::Event(event) if event.seq == Some(1)),
+            "the committed events come back before the gap is reported"
+        );
+        assert!(matches!(&seen[1], StreamItem::Event(event) if event.seq == Some(2)));
+        match &seen[2] {
+            StreamItem::Lagged { dropped } => assert_eq!(
+                *dropped, 2,
+                "the two deltas were lost and the two committed events were not"
+            ),
+            StreamItem::Event(event) => panic!("a gap is reported: {event:?}"),
+        }
+    }
+
+    /// A session that has ended lets go of what it held, and its watchers end
+    /// with it: a stream that waited on a broadcast nobody may send to again would
+    /// never finish.
+    #[tokio::test]
+    async fn releasing_the_fanout_ends_every_stream_and_refuses_later_writes() {
+        let fanout = fanout(4);
+        let recorder = Arc::clone(&fanout) as Arc<dyn EventSink>;
+        let emitter = emitter_over(&fanout);
+        emitter.commit(payload());
+        let mut events = fanout.subscribe(None);
+        fanout.release();
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the stream ends rather than waiting")
+            .is_none();
+        assert!(ended, "the stream ends when the session does");
+        emitter.commit(payload());
+        assert!(
+            emitter.failure().is_some(),
+            "a write after the session ended is refused rather than recorded"
+        );
+        drop(recorder);
     }
 
     #[test]

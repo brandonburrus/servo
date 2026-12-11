@@ -1,0 +1,314 @@
+//! The sessions a frontend opens, assembled from the store on demand.
+//!
+//! This is the composition root the plugin API describes: a frontend asks for a
+//! session and gets a handle, without assembling a config, a prompt, a command
+//! table and a log of its own. What it does not get is a say in the order those
+//! are settled in — that is [`crate::assemble`], which the headless `run` uses
+//! too, so the two surfaces cannot drift.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
+use servo_plugin_api::{
+    CreateOpts, EndReason, Error, ListFilter, Opened, Reaped, Result, ResumeTarget, SessionHandle,
+    SessionManager,
+};
+use servo_protocol::{SessionId, SessionMeta};
+
+use crate::app;
+use crate::args::{Fail, Resume};
+use crate::assemble::{self, Built, Opening, Request};
+use crate::sessions;
+
+const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How many stored sessions a listing returns without a limit of its own.
+const LIST_LIMIT: usize = 50;
+
+/// The process's one manager.
+///
+/// Two sessions open at once are two sessions, not two harnesses, so a frontend
+/// shares this rather than building one per surface.
+pub(crate) struct Sessions {
+    /// The way to end each session this manager opened and has not closed.
+    ///
+    /// A `SessionHandle` cannot be ended from the outside — that is the point of
+    /// the handle being read-and-send-only — so the closer that came back with
+    /// it is kept here, keyed by the id its handle reports.
+    open: Mutex<BTreeMap<SessionId, Closer>>,
+    /// What config names as switchable, read once because `models` cannot await.
+    catalogue: Vec<String>,
+}
+
+/// What an opener settled before the session itself is built.
+struct Settled {
+    store: SessionStore,
+    left_behind: Vec<Reaped>,
+    rewrite: bool,
+    unsettled: bool,
+    /// What the frontend is already owed, before the build adds its own.
+    warnings: Vec<String>,
+}
+
+impl Sessions {
+    /// The manager, with the model catalogue read from this directory's config.
+    ///
+    /// A config that will not load leaves the catalogue empty rather than failing
+    /// here: the failure belongs to whoever asks for a session, and reporting it
+    /// as "no models" from a listing nobody asked to run would hide the reason.
+    pub(crate) fn new() -> Self {
+        let catalogue = app::prepare(None, None, None)
+            .map(|prepared| vec![prepared.config.model_selector()])
+            .unwrap_or_default();
+        Self {
+            open: Mutex::new(BTreeMap::new()),
+            catalogue,
+        }
+    }
+
+    /// Build the session `open` and `settled` describe, then drive it in a task.
+    fn build(
+        &self,
+        settled: Settled,
+        prepared: app::Prepared,
+        open: Arc<OpenSession>,
+        workspace: String,
+        resuming: bool,
+    ) -> Result<Opened> {
+        let Settled {
+            store,
+            left_behind,
+            rewrite,
+            unsettled,
+            mut warnings,
+        } = settled;
+        warnings.extend(prepared.plugins.warnings().iter().cloned());
+        let built = assemble::build(Request {
+            store,
+            open,
+            prepared,
+            workspace,
+            resuming,
+            left_behind,
+            rewrite,
+            unsettled,
+            // A surface renders what it subscribes to; the log is written either
+            // way, so nothing is forwarded anywhere else.
+            params: serde_json::Map::new(),
+            forward: Arc::new(DiscardEvents),
+        })
+        .map_err(failed)?;
+        self.drive(built, warnings)
+    }
+
+    /// Drive a built session, and record the way to end it.
+    fn drive(&self, built: Built, mut warnings: Vec<String>) -> Result<Opened> {
+        let Built {
+            session,
+            fanout,
+            children,
+            hosted,
+            warnings: reported,
+            shadowed,
+            ..
+        } = built;
+        warnings.extend(reported);
+        warnings.extend(shadowed);
+        let Started { session, closer } = servo_core::start(session, hosted, children, fanout);
+        self.registry()?.insert(session.id(), closer);
+        Ok(Opened { session, warnings })
+    }
+
+    /// The sessions this manager is driving, or the reason it stopped.
+    fn registry(&self) -> Result<MutexGuard<'_, BTreeMap<SessionId, Closer>>> {
+        self.open
+            .lock()
+            .map_err(|_| Error::Other("the session registry was poisoned".to_owned()))
+    }
+}
+
+/// The workspace a frontend named, as the absolute string the store records.
+///
+/// A session is recorded under one spelling of its directory and looked up by it
+/// again, so what a caller typed is not what the store keeps: a `.` recorded
+/// verbatim is a session no other directory can find, and a path whose bytes are
+/// not UTF-8 has no spelling to record at all. `None` stays `None`, which is what
+/// tells a listing every workspace and a create the process's own.
+fn named(path: Option<&Path>) -> Result<Option<String>> {
+    path.map(workspace).transpose()
+}
+
+fn workspace(path: &Path) -> Result<String> {
+    let absolute = path.canonicalize().map_err(|error| {
+        Error::Invalid(format!(
+            "{} is not a directory this process can use: {error}",
+            path.display()
+        ))
+    })?;
+    absolute.to_str().map(ToOwned::to_owned).ok_or_else(|| {
+        Error::Invalid(format!(
+            "{} is not a path this build can record",
+            path.display()
+        ))
+    })
+}
+
+#[async_trait]
+impl SessionManager for Sessions {
+    async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+        // A frontend's session is the top of its tree: nothing spawned above it
+        // to inherit a model from, and no stored log to resume.
+        let here = named(opts.cwd.as_deref())?;
+        let Opening {
+            store,
+            cwd,
+            left_behind,
+            rewrite,
+            unsettled,
+            ..
+        } = assemble::opening(None, here.as_deref())?;
+        let prepared = assemble::prepare(opts.model.as_deref(), here.as_deref()).map_err(failed)?;
+        let workspace = assemble::workspace(None, &prepared, &cwd);
+        let open = store
+            .create(NewSession {
+                cwd: workspace.clone(),
+                model: prepared.config.model.id.clone(),
+                provider: prepared.config.model.provider.clone(),
+                api: prepared.config.endpoint.api.clone(),
+                servo_version: SERVO_VERSION.to_owned(),
+            })
+            .map_err(|error| failed(sessions::fail(error)))?;
+        let settled = Settled {
+            store,
+            left_behind,
+            rewrite,
+            unsettled,
+            warnings: Vec::new(),
+        };
+        self.build(settled, prepared, Arc::new(open), workspace, false)
+    }
+
+    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened> {
+        let request = match target {
+            ResumeTarget::Latest => Resume::Latest,
+            ResumeTarget::Id(id) => Resume::Id(id),
+        };
+        let here = workspace(cwd)?;
+        let Opening {
+            store,
+            cwd: started_in,
+            locked,
+            left_behind,
+            rewrite,
+            unsettled,
+            skipped,
+        } = assemble::opening(Some(&request), Some(&here))?;
+        let Some(locked) = locked else {
+            return Err(Error::Invalid("a resume opened no session".to_owned()));
+        };
+        // The index is read and the log repaired on the same lock, which is where
+        // an unreadable log or an unidentified directory fails the resume.
+        let (stored, torn) = assemble::scan(locked).map_err(failed)?;
+        let mut warnings = skipped;
+        // A torn record is dropped rather than guessed at, but the frontend is
+        // told: a conversation that quietly lost its last command is worse.
+        warnings.extend(torn.map(|warning| format!("warning: {warning}")));
+        let spec = assemble::spec(None, Some(&stored));
+        let stored_cwd = stored.meta().cwd;
+        let prepared = assemble::prepare(spec.as_deref(), Some(&stored_cwd)).map_err(failed)?;
+        let workspace = assemble::workspace(Some(stored_cwd), &prepared, &started_in);
+        let settled = Settled {
+            store,
+            left_behind,
+            rewrite,
+            unsettled,
+            warnings,
+        };
+        self.build(settled, prepared, Arc::new(stored), workspace, true)
+    }
+
+    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>> {
+        let (store, _) = sessions::store().map_err(failed)?;
+        let cwd = named(filter.cwd.as_deref())?;
+        let listed = store
+            .list(cwd.as_deref())
+            .map_err(|error| failed(sessions::fail(error)))?;
+        let mut entries = listed.entries;
+        entries.truncate(filter.limit.unwrap_or(LIST_LIMIT));
+        Ok(entries)
+    }
+
+    fn models(&self) -> Vec<String> {
+        self.catalogue.clone()
+    }
+
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        let id = session.id();
+        let closer = self.registry()?.remove(&id);
+        match closer {
+            Some(closer) => closer.close(reason).await,
+            None => Err(Error::Invalid(format!(
+                "session {id} is not one this manager opened"
+            ))),
+        }
+    }
+}
+
+/// A failure as the plugin API spells it: the readers of this boundary are
+/// frontends of their own, and none of them has a command line to print a hint on.
+fn failed(fail: Fail) -> Error {
+    Error::Other(fail.message().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn tempdir() -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "servo-manager-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir_all(&path).expect("a temporary directory");
+        path
+    }
+
+    /// The store records the directory it was handed, so a listing filtered by a
+    /// relative path would match nothing it ever wrote.
+    #[test]
+    fn a_relative_directory_is_recorded_absolute() {
+        let recorded = workspace(Path::new(".")).expect("a usable directory");
+        assert!(
+            Path::new(&recorded).is_absolute(),
+            "the recorded directory is absolute: {recorded}"
+        );
+        assert_eq!(
+            Path::new(&recorded)
+                .canonicalize()
+                .expect("a usable directory"),
+            std::env::current_dir()
+                .expect("a working directory")
+                .canonicalize()
+                .expect("a usable directory"),
+            "it names the directory it was asked about"
+        );
+    }
+
+    /// Folding an unreadable path into `None` would silently drop the filter and
+    /// list every workspace instead of the one asked for.
+    #[test]
+    fn a_directory_that_is_not_there_is_refused_rather_than_dropped() {
+        let missing = tempdir().join("gone");
+        assert!(
+            matches!(named(Some(&missing)), Err(Error::Invalid(_))),
+            "a directory that is not there cannot be listed"
+        );
+        assert!(named(None).expect("no directory filters nothing").is_none());
+    }
+}

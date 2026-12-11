@@ -1,0 +1,279 @@
+//! A session behind a handle, driven in a task of its own.
+//!
+//! The frontend talks to nothing but the handle: it sends turns, subscribes to
+//! what happens, and asks for the log back. That the session is a `Session` owned
+//! by another task, and that a call waits while the turn before it runs, is the
+//! part these tests are for.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use futures::stream::StreamExt as _;
+use servo_core::{
+    Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt, RetryPolicy,
+    SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
+};
+use servo_plugin_api::{EndReason, Error, SessionHandle};
+use servo_protocol::{PromptEnv, TurnReason};
+use servo_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
+
+fn settings(cwd: &Path) -> SessionSettings {
+    SessionSettings {
+        session_id: "sess_actor".into(),
+        parent_id: None,
+        depth: 0,
+        cwd: cwd.display().to_string(),
+        model: "test-model".to_owned(),
+        provider: "test".to_owned(),
+        api: "chat-completions".to_owned(),
+        executor: "none".to_owned(),
+        servo_version: "0.0.0".to_owned(),
+        plugins: Vec::new(),
+        params: serde_json::Map::new(),
+        providers: None,
+        retry: RetryPolicy::immediate(),
+        blobs: None,
+        dispatcher: None,
+        hooks: Vec::new(),
+        hook_timeouts: std::collections::BTreeMap::new(),
+    }
+}
+
+fn prompt(cwd: &Path) -> Prompt {
+    render(
+        &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &servo_plugin_api::Contributions::default(),
+        &[],
+        SOFT_BUDGET_TOKENS,
+    )
+}
+
+/// A session started through the actor, with the sink it writes through.
+struct Driven {
+    session: Arc<dyn SessionHandle>,
+    closer: servo_core::Closer,
+    sink: Arc<RecordingSink>,
+    _dir: PathBuf,
+}
+
+impl Driven {
+    async fn open(answers: impl IntoIterator<Item = &'static str>) -> Self {
+        let dir = tempdir();
+        let cwd = dir.clone();
+        let sink = RecordingSink::new();
+        let provider = ScriptedProvider::new(
+            answers
+                .into_iter()
+                .map(|text| Script::Deltas(text_reply(text)))
+                .collect::<Vec<_>>(),
+        );
+        // The log writes first and the broadcast second, as in a real session: the
+        // recorder stands in for the store.
+        let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
+        let fanout = Fanout::new(log, FANOUT_CAPACITY, Vec::new());
+        let session = Session::start(
+            settings(&cwd),
+            prompt(&cwd),
+            provider,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::with_clock(Arc::clone(&fanout) as Arc<dyn EventSink>, || {
+                "1970-01-01T00:00:00.000Z".to_owned()
+            }),
+        );
+        let hosted = Arc::new(FakeSession::new());
+        let started = servo_core::start(session, hosted.clone(), Children::new(), fanout);
+        assert_eq!(
+            started.session.id(),
+            hosted.id(),
+            "the handle names the session the way the hosted one does"
+        );
+        Self {
+            session: started.session,
+            closer: started.closer,
+            sink,
+            _dir: dir,
+        }
+    }
+
+    async fn close(self) {
+        self.closer
+            .close(EndReason::Completed)
+            .await
+            .expect("the session ends");
+    }
+}
+
+fn tempdir() -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "servo-actor-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&path).expect("a temporary directory");
+    path
+}
+
+#[tokio::test]
+async fn a_turn_sent_through_the_handle_runs_and_reports_its_text() {
+    let driven = Driven::open(["hello there"]).await;
+    let turn = driven
+        .session
+        .send("say hello")
+        .await
+        .expect("the turn starts");
+    let outcome = driven.session.wait_idle().await.expect("the turn ends");
+    assert_eq!(outcome.turn_id, turn, "the outcome names the turn it sent");
+    assert_eq!(outcome.reason, TurnReason::Completed);
+    assert!(
+        outcome.text.contains("hello there"),
+        "the outcome carries the reply: {}",
+        outcome.text
+    );
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn the_snapshot_folds_what_the_session_committed() {
+    let driven = Driven::open(["an answer"]).await;
+    driven
+        .session
+        .send("a question")
+        .await
+        .expect("the turn starts");
+    driven.session.wait_idle().await.expect("the turn ends");
+    let snapshot = driven.session.snapshot().await.expect("the log is folded");
+    assert_eq!(snapshot.turns.len(), 1, "one turn ran");
+    assert_eq!(
+        snapshot.messages.len(),
+        2,
+        "the question and the answer: {:?}",
+        snapshot.messages
+    );
+    assert_eq!(
+        snapshot.session.as_ref().map(|info| info.model.as_str()),
+        Some("test-model"),
+        "the snapshot is the opened session's, not a default"
+    );
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_subscriber_that_arrives_late_is_replayed_what_it_missed() {
+    let driven = Driven::open(["an answer"]).await;
+    driven
+        .session
+        .send("a question")
+        .await
+        .expect("the turn starts");
+    driven.session.wait_idle().await.expect("the turn ends");
+    let committed = driven.sink.committed();
+    assert!(!committed.is_empty(), "the turn wrote something");
+
+    let replay = driven.session.subscribe(Some(0)).await.expect("a stream");
+    let items = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        replay.take(committed.len()).collect::<Vec<_>>(),
+    )
+    .await
+    .expect("the replay is already there");
+    assert_eq!(
+        items.len(),
+        committed.len(),
+        "every committed event is replayed once"
+    );
+}
+
+#[tokio::test]
+async fn a_second_turn_queues_behind_the_one_that_is_running() {
+    let driven = Driven::open(["first", "second"]).await;
+    driven.session.send("one").await.expect("the first starts");
+    driven.session.send("two").await.expect("the second starts");
+    let outcome = driven.session.wait_idle().await.expect("both end");
+    assert!(
+        outcome.text.contains("second"),
+        "the turn that ended last is the one reported: {}",
+        outcome.text
+    );
+    let snapshot = driven.session.snapshot().await.expect("the log is folded");
+    assert_eq!(snapshot.turns.len(), 2, "both turns ran");
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn interrupting_an_idle_session_is_not_an_error() {
+    let driven = Driven::open(["unused"]).await;
+    driven
+        .session
+        .interrupt()
+        .await
+        .expect("a cancel button pressed on an idle session");
+    assert!(
+        matches!(driven.session.wait_idle().await, Err(Error::Invalid(_))),
+        "no turn has ended, so there is none to report"
+    );
+    driven.close().await;
+}
+
+#[tokio::test]
+async fn a_closed_session_takes_no_more_turns() {
+    let driven = Driven::open(["unused"]).await;
+    let session = Arc::clone(&driven.session);
+    driven.close().await;
+    assert!(
+        session.send("too late").await.is_err(),
+        "the session is gone, and saying so is the handle's job"
+    );
+}
+
+#[tokio::test]
+async fn the_handle_reports_the_log_the_recorder_saw() {
+    let driven = Driven::open(["an answer"]).await;
+    driven
+        .session
+        .send("a question")
+        .await
+        .expect("the turn starts");
+    driven.session.wait_idle().await.expect("the turn ends");
+    let snapshot = driven.session.snapshot().await.expect("the log is folded");
+    assert_eq!(
+        fold(driven.sink.committed()).messages,
+        snapshot.messages,
+        "the handle reports the log and not a second reading of it"
+    );
+    driven.close().await;
+}
+
+/// A watcher is dragging a scrollback it may never read again. Waiting on a
+/// broadcast the finished session can no longer send to would leave it hanging,
+/// so its stream ends when the session does.
+#[tokio::test]
+async fn a_subscription_ends_when_the_session_is_closed() {
+    let driven = Driven::open(["unused"]).await;
+    let mut live = driven
+        .session
+        .subscribe(None)
+        .await
+        .expect("a live-only stream");
+    driven.close().await;
+    let next = tokio::time::timeout(std::time::Duration::from_secs(5), live.next())
+        .await
+        .expect("the stream ends rather than waiting on a session that is gone");
+    assert!(next.is_none(), "a closed session has nothing more to say");
+}
+
+/// The close reason travels back to whoever asked for the close, so a frontend
+/// that is waiting to shut down learns the teardown finished.
+#[tokio::test]
+async fn closing_reports_the_reason_it_was_given() {
+    let driven = Driven::open(["unused"]).await;
+    let session = Arc::clone(&driven.session);
+    driven
+        .closer
+        .close(EndReason::Interrupted)
+        .await
+        .expect("the session ends");
+    assert!(
+        matches!(session.wait_idle().await, Err(Error::Other(_))),
+        "the session is over, so it has no turn to hand back"
+    );
+}

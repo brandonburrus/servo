@@ -10,8 +10,11 @@
 
 use std::sync::Arc;
 
+use serde_json::Map;
 use servo_core::{CorePlugin, PluginSet};
-use servo_plugin_api::{Manifest, Plugin, PluginConfig, Registry, Result};
+use servo_plugin_api::{
+    Frontend, Manifest, Plugin, PluginConfig, RegisteredFrontend, Registry, Result,
+};
 
 use crate::args::Fail;
 #[cfg(test)]
@@ -45,12 +48,10 @@ fn fixtures() -> Vec<Arc<dyn Plugin>> {
     Vec::new()
 }
 
-/// The non-interactive surface: `servo run` prints the event stream and exits.
+/// The non-interactive surface: one turn, the answer, and out.
 ///
-/// A plugin for the same reason the TUI is one. What it registers is a frontend,
-/// and frontends are registered when the surface selection lands, so for now it
-/// is here to be the second entry in the static list — which is what makes the
-/// list a list rather than a constant.
+/// A plugin for the same reason the TUI is one: the surfaces a build can start are
+/// contributions, and a build that links no terminal frontend still has this one.
 #[derive(Clone, Copy, Debug, Default)]
 struct Headless;
 
@@ -59,15 +60,39 @@ impl Plugin for Headless {
         Manifest::new(
             "headless",
             env!("CARGO_PKG_VERSION"),
-            "The non-interactive surface: runs a session and prints the stream",
+            "The non-interactive surface: runs a session and prints the answer",
         )
     }
 
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
-        let _ = registry;
+        registry.frontend(Arc::new(crate::headless::Headless));
         Ok(())
     }
+}
+
+/// The frontend this build has under `id`, when it linked one.
+///
+/// Read from the static list rather than from a loaded config: a surface is chosen
+/// before anything is assembled, so a broken config reports itself as a config
+/// problem rather than as a missing frontend.
+pub(crate) fn frontend(id: &str) -> Result<Option<Arc<dyn Frontend>>> {
+    for plugin in builtins() {
+        let manifest = plugin.manifest();
+        let mut registry = Registry::new(manifest.id);
+        plugin.register(&mut registry, &PluginConfig::new(Map::new()))?;
+        let contributions = registry.into_contributions();
+        let found = contributions
+            .frontends()
+            .iter()
+            .find(|registered| registered.frontend().id() == id)
+            .cloned()
+            .map(RegisteredFrontend::into_frontend);
+        if found.is_some() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
 }
 
 /// One plugin as a listing shows it.
@@ -266,6 +291,20 @@ mod tests {
     #[test]
     fn the_static_list_leads_with_core() {
         assert_eq!(ids().first(), Some(&"core"), "core sets the prompt base");
+    }
+
+    /// A frontend is chosen from what the build links, so a surface that is not
+    /// linked is reported missing rather than silently replaced.
+    #[test]
+    fn the_build_selects_the_surfaces_it_links() {
+        let headless = frontend("headless")
+            .expect("the build loads")
+            .expect("the headless frontend is what this build has");
+        assert_eq!(headless.id(), "headless");
+        assert!(
+            frontend("tui").expect("the build loads").is_none(),
+            "this build links no terminal surface"
+        );
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {

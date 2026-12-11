@@ -8,9 +8,12 @@
 
 mod app;
 mod args;
+mod assemble;
 mod child;
+mod headless;
 mod hint;
 mod inspect;
+mod manager;
 mod plugins;
 mod run;
 mod sessions;
@@ -19,6 +22,9 @@ mod sink;
 mod table;
 
 use std::process::ExitCode;
+use std::sync::Arc;
+
+use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
 
 use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 
@@ -53,11 +59,18 @@ fn main() -> ExitCode {
             "`session inspect request` needs a stored session log",
             "session storage lands with the store; `servo run --events jsonl` writes one today",
         ),
-        Command::Tui => missing(
+        Command::Tui => surface(
+            "tui",
+            FrontendStart::default(),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
-        Command::Session(SessionArgs::Resume { .. }) => missing(
+        Command::Session(SessionArgs::Resume { id }) => surface(
+            "tui",
+            FrontendStart {
+                resume: Some(ResumeTarget::from_arg(id.as_deref())),
+                ..FrontendStart::default()
+            },
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
         ),
@@ -140,6 +153,33 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
                 "this is a bug in servo",
             )
         })
+}
+
+/// Run the frontend the build has under `id`, or say what is missing instead.
+///
+/// Which surface to start is a contribution like any other: the build decides it by
+/// which plugin registered a frontend under that id, so a build that links the
+/// terminal frontend starts it with no change here.
+fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
+    let frontend = match plugins::frontend(id) {
+        Ok(Some(frontend)) => frontend,
+        Ok(None) => return missing(problem, hint),
+        Err(error) => {
+            return missing(
+                &format!("the `{id}` frontend could not be registered: {error}"),
+                "this is a bug in servo",
+            );
+        }
+    };
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(fail) => return usage(fail),
+    };
+    let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::new());
+    match runtime.block_on(frontend.run(manager, start)) {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => missing(&error.to_string(), "the session could not be started"),
+    }
 }
 
 /// A usage or configuration problem: two lines, exit 2.

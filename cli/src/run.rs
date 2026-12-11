@@ -1,27 +1,21 @@
 //! `servo run`: one task, no frontend, exit codes as the spec defines them.
 
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::ops::ControlFlow;
-use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
-
-use serde_json::{Map, Value};
 
 use servo_core::{
-    BlobStore, ChildHost, Children, CurrentSession, DiscardEvents, Dispatcher, Emitter, Hosting,
-    LockedDir, ModelSelector, NewSession, OpenSession, Session, SessionSettings, SinkError,
-    StoreError, Turn,
+    DiscardEvents, Emitter, LockedDir, NewSession, Session, SinkError, StoreError, Turn,
 };
 use servo_plugin_api::Reaped;
-use servo_plugin_api::{EndReason, Error, RegisteredCommand, SessionHandle};
-use servo_protocol::{Message, Refusal, SessionId, TurnReason};
+use servo_plugin_api::{EndReason, Error};
+use servo_protocol::{Message, Refusal, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
-use crate::child::{self, ChildSessions};
+use crate::assemble::{self, Opening, start_dispatcher};
+
 use crate::hint;
 use crate::sessions;
 use crate::shim;
@@ -46,37 +40,28 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         params.insert("stream".to_owned(), serde_json::Value::Bool(false));
     }
 
-    let (store, cwd) = sessions::store()?;
-
-    // The store and the lock come first on a resume: the lock decides whether this
-    // run may write at all, and it is held from here until the index is read, so
-    // nothing else can open the session in between. The index and the log are read
-    // below, once the command a killed servo left running has been settled.
-    let resuming = resume.is_some();
-    let locked = match &resume {
-        Some(request) => Some(sessions::resume(&store, request, &cwd)?),
-        None => None,
-    };
-
-    // A command keeps its own process group, so one started by a servo that was
-    // killed is still running and can still be writing to this workspace. It is
-    // settled here, before the index, the log, the config, the prompt or the
-    // model: this run holds the session's lock from `resume` to `into_session`,
-    // and neither an `meta.json` nor a log that cannot be read is allowed to fail
-    // the resume first, because that would leave the killed servo's command
-    // racing the next session for the same files. Only the lock and `run/` are
-    // needed, which is why it can come first.
-    let (left_behind, rewrite, unsettled) = match locked.as_ref() {
-        Some(locked) => reconcile(locked),
-        None => (Vec::new(), true, false),
-    };
-
-    // The task is read only now. A `-` task waits for stdin to close, which can
-    // take as long as whatever is writing to it, and the command a killed servo
-    // left running must not keep writing to the workspace for that whole wait. A
-    // task that is empty or cannot be read fails the run, so reading it after the
-    // command is settled is also what leaves that command settled when the task
-    // itself ends the run.
+    // The store, the lock and what a killed servo left running come first, and
+    // the task is read only after them: a `-` task waits for stdin to close, which
+    // can take as long as whatever is writing to it, and the command a killed
+    // servo left running must not keep writing to the workspace for that whole
+    // wait. A task that is empty or cannot be read fails the run, so reading it
+    // after the command is settled is also what leaves that command settled when
+    // the task itself ends the run.
+    let Opening {
+        store,
+        cwd,
+        locked,
+        left_behind,
+        rewrite,
+        unsettled,
+        skipped,
+    } = assemble::opening(resume.as_ref(), None).map_err(crate::assemble::OpenError::into_fail)?;
+    // The newest session may be one the store could not read, and continuing an
+    // older conversation without a word would look like the newest one resumed.
+    for line in &skipped {
+        eprintln!("{line}");
+    }
+    let resuming = locked.is_some();
     let task = read_task(task)?;
 
     // The index is read and the log repaired here, on the same lock the
@@ -85,58 +70,25 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // command a killed servo left running has been settled. The index the log
     // rebuilds is what decides the endpoint below: where the log recorded a model
     // change that the index write dropped, a resume must not prepare the endpoint
-    // the log says was left behind. A half-written final record cannot be appended
-    // to, so it is dropped as part of the read.
-    let stored = match locked {
+    // the log says was left behind.
+    let (stored, torn) = match locked {
         Some(locked) => {
-            let open = locked.into_session().map_err(sessions::fail)?;
-            Some(open.scan().map_err(sessions::fail)?)
+            let (open, warning) = assemble::scan(locked)?;
+            (Some(open), warning)
         }
-        None => None,
+        None => (None, None),
     };
 
     // A torn final record is dropped rather than guessed at, but the run says so:
     // a session that quietly lost its last command is worse than a noisy one.
-    if let Some(open) = stored.as_ref()
-        && let Some(warning) = torn_log_warning(open.dropped_bytes())
-    {
+    if let Some(warning) = torn {
         eprintln!("warning: {warning}");
     }
 
-    let spec = match (model.as_deref(), stored.as_ref()) {
-        (Some(flag), _) => Some(flag.to_owned()),
-        // No `-m`: the stored model answers, spelled the way config parses it,
-        // so the resume reaches the endpoint that served the session, and the
-        // index just rebuilt from the log is what says which one that is.
-        (None, Some(open)) => {
-            let meta = open.meta();
-            Some(format!("{}/{}", meta.provider, meta.model))
-        }
-        (None, None) => None,
-    };
+    let spec = assemble::spec(model.as_deref(), stored.as_ref());
     let stored_cwd = stored.as_ref().map(|open| open.meta().cwd);
-    let prepared = app::prepare(
-        spec.as_deref(),
-        // A run is the top of the tree: nothing spawned above it to inherit from.
-        None,
-        // The stored directory, so the project layers are the workspace's and not
-        // wherever the resume was typed: B's config cannot change or block A.
-        stored_cwd.as_deref().map(Path::new),
-    )?;
-
-    // A resumed session keeps the directory it was started in, so its prompt
-    // describes that workspace and not wherever the resume was typed.
-    //
-    // A resume's string is the one the index was written with, and that was the
-    // string `sessions::store` accepted; a fresh run's directory is the process
-    // directory that store has just accepted. Neither is a lossy rendering, so
-    // the only fallback is the store's own string for the same directory.
-    let session_cwd = stored_cwd.unwrap_or_else(|| {
-        prepared
-            .cwd
-            .to_str()
-            .map_or_else(|| cwd.clone(), str::to_owned)
-    });
+    let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref())?;
+    let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
     for warning in prepared.plugins.warnings() {
         eprintln!("warning: {warning}");
     }
@@ -145,7 +97,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         Some(open) => open,
         None => store
             .create(NewSession {
-                cwd: session_cwd.clone(),
+                cwd: workspace.clone(),
                 model: prepared.config.model.id.clone(),
                 provider: prepared.config.model.provider.clone(),
                 api: prepared.config.endpoint.api.clone(),
@@ -157,137 +109,39 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // it above, and `create` hands one back as if it had been.
     let open = Arc::new(open);
 
-    // What this session hosts, and the prompt that says so. A resumed child keeps
-    // the filter it was spawned under: the session that started it recorded the
-    // spec, so a resume reads that back instead of this workspace's config, which
-    // would hand the child every command the config hosts -- the commands its
-    // parent deliberately left out among them.
-    let resumed = child::resumed_child(&store, &open.meta(), &prepared.plugins)?;
-    let commands: Vec<RegisteredCommand> = match &resumed {
-        Some(resumed) => resumed.commands.clone(),
-        None => prepared.plugins.commands().to_vec(),
-    };
-    let hosted: Vec<String> = commands
-        .iter()
-        .map(|registered| registered.spec().name.clone())
-        .collect();
-    // A spawned session describes the commands it hosts and not the ones it does
-    // not, and keeps the base its spawn put in place: the index in its prompt is
-    // what a model reads to decide what to try, and the base is the role it was
-    // started with.
-    let prompt = match &resumed {
-        Some(resumed) => prepared.child_prompt(&session_cwd, &hosted, resumed.base.as_deref()),
-        None => prepared.prompt_for(&session_cwd),
-    };
-    if let Some(warning) = app::budget_warning(&prompt) {
+    let sink = Arc::new(StreamSink::new(
+        if events_jsonl {
+            Mode::Jsonl
+        } else {
+            Mode::Human { quiet }
+        },
+        hint::Context {
+            provider: prepared.config.model.provider.clone(),
+            api: prepared.config.endpoint.api.clone(),
+            base_url: prepared.config.endpoint.base_url.clone(),
+            api_key_env: prepared.config.endpoint.api_key_env.clone(),
+        },
+    ));
+    let built = assemble::build(assemble::Request {
+        store,
+        open,
+        prepared,
+        workspace,
+        resuming,
+        left_behind,
+        rewrite,
+        unsettled,
+        params,
+        forward: sink.clone(),
+    })?;
+    for warning in &built.warnings {
         eprintln!("warning: {warning}");
     }
-
-    let mode = if events_jsonl {
-        Mode::Jsonl
-    } else {
-        Mode::Human { quiet }
-    };
-    let context = hint::Context {
-        provider: prepared.config.model.provider.clone(),
-        api: prepared.config.endpoint.api.clone(),
-        base_url: prepared.config.endpoint.base_url.clone(),
-        api_key_env: prepared.config.endpoint.api_key_env.clone(),
-    };
-    let sink = Arc::new(StreamSink::new(mode, context));
-    let emitter = Emitter::new(open.sink(sink.clone()));
-
-    // The session's command socket, before the shell: what a shell needs to find
-    // a plugin command by name is the `PATH` entry the dispatcher installs, and
-    // what a `bash` call needs to have its invocations attributed is the same
-    // handle. A session whose plugins host no command gets neither.
-    // The children this run starts outlive the handles on them, so one registry
-    // holds every driver: that is what lets them be ended before the process is.
-    let started_children = Children::new();
-    // The knobs this run sends with its own prompt are the knobs its children send
-    // with theirs: a child asks the same endpoint.
-    let children: Arc<dyn ChildHost> =
-        ChildSessions::new(store.clone(), started_children.clone(), params.clone());
-    // Shared with the session below, so a `/model` switch reaches the children
-    // started after it rather than being inherited from startup's answer.
-    let selector = ModelSelector::new(prepared.config.model_selector());
-    let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
-        Hosting::new(open.meta().id.clone(), open.meta().depth, &session_cwd)
-            // What this session hosts and the model it asks: every child of it
-            // inherits both, and the child's filter can only narrow the first.
-            .with_commands(hosted)
-            .with_model(selector.clone()),
-        children,
-        emitter.clone(),
-        started_children.clone(),
-    );
-    let dispatcher = start_dispatcher(
-        Some(open.meta().id),
-        Some(open.bin_dir()),
-        &commands,
-        emitter.clone(),
-        Some(handle),
-    )?;
-    let extra_env = dispatcher
-        .as_ref()
-        .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
-
-    // The shell a run uses, which is the one the config shapes: a timeout, an
-    // output limit, and the session's own `outputs/` directory. What a killed
-    // servo left running was already settled above, with `app::reconcile_shell`.
-    let shell = prepared.shell(Path::new(&session_cwd), Some(open.as_ref()), &extra_env)?;
-
-    // The prompt is stored as well as hashed, so the one this session ran with
-    // can be read back. A record pointing at a blob that was never written
-    // cannot be rebuilt once the date or the directory changes, so this fails
-    // before the first event is committed or any request is sent.
-    store_prompt(&open, prompt.text())?;
-    let provider = prepared.provider()?;
-
-    let blobs: Arc<dyn BlobStore> = open.clone();
-    let settings = SessionSettings {
-        session_id: open.meta().id,
-        // A session started by hand is at the top, and nothing spawns above it.
-        parent_id: None,
-        depth: 0,
-        cwd: session_cwd,
-        model: prepared.config.model.id.clone(),
-        provider: prepared.config.model.provider.clone(),
-        api: prepared.config.endpoint.api.clone(),
-        executor: prepared.config.sandbox.mode.clone(),
-        servo_version: SERVO_VERSION.to_owned(),
-        plugins: prepared.plugins.refs(),
-        params,
-        providers: Some(Arc::new(prepared.providers())),
-        retry: servo_core::RetryPolicy::default(),
-        blobs: Some(blobs),
-        dispatcher,
-        hooks: prepared.plugins.hooks().to_vec(),
-        hook_timeouts: hook_timeouts(&prepared.config.plugin),
-    };
-    let mut session = if resuming {
-        Session::resume(
-            settings,
-            prompt,
-            Arc::new(provider),
-            shell,
-            emitter,
-            &open.log(),
-            left_behind,
-            unsettled,
-        )
-    } else {
-        Session::start(settings, prompt, Arc::new(provider), shell, emitter)
-    };
-    session.share_model(&selector);
-    // `Session::resume` is where the interrupted results and `command.reaped`
-    // are committed. A log failure there means the outcomes are still not
-    // recorded, so the file stays for the next resume to apply; a commit that
-    // landed despite one is replayed once, which repeats a line rather than
-    // losing it. A file this run could not read is not its to remove.
-    if session.log_failure().is_none() && rewrite {
-        open.forget_reaped();
+    for warning in &built.shadowed {
+        eprintln!("servo: {warning}");
     }
+    let mut session = built.session;
+    let started_children = built.children;
 
     let cancel = CancellationToken::new();
     watch_interrupt(cancel.clone());
@@ -355,7 +209,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 /// Returns the verdicts `Session::resume` has to report, whether this run may
 /// rewrite the file an earlier one wrote them to, and whether this pass left a
 /// record it could not settle.
-fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
+pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
     let (mut left_behind, rewrite) = pending_outcomes(locked.pending_reaped());
     // Each verdict is stored as the executor reaches it, before the next record is
     // touched. The executor deletes the record it settled, so the file is the only
@@ -503,30 +357,11 @@ fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> 
     ]
 }
 
-/// Store the prompt this run will send, or refuse to run.
-///
-/// The log records the prompt's hash, so a prompt that is not stored leaves a
-/// record that cannot be resolved or reproduced later. Failing here leaves the
-/// session with no committed event, which is a session that never started.
-pub(crate) fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail> {
-    open.write_blob(prompt.as_bytes())
-        .map(|_| ())
-        .map_err(|error| {
-            Fail::new(
-                format!("the system prompt could not be stored: {error}"),
-                format!(
-                    "check that {} is writable, then run it again",
-                    open.dir().display()
-                ),
-            )
-        })
-}
-
 /// What to say about a log whose last record did not parse.
 ///
 /// A torn final record is dropped rather than guessed at, but the run says so: a
 /// session that quietly lost its last command is worse than a noisy one.
-fn torn_log_warning(dropped: u64) -> Option<String> {
+pub(crate) fn torn_log_warning(dropped: u64) -> Option<String> {
     (dropped > 0)
         .then(|| format!("{dropped} bytes at the end of the log were incomplete and were dropped"))
 }
@@ -605,49 +440,6 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
             Message::Assistant { content, .. } => Some(content.clone()),
             _ => None,
         })
-}
-
-/// The per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
-///
-/// Seconds, and at least one: a zero would turn every hook into an instant timeout,
-/// which is a plugin quietly switched off. A plugin that should not run hooks at
-/// all is one whose settings say `disabled`.
-pub(crate) fn hook_timeouts(
-    plugin: &BTreeMap<String, Map<String, Value>>,
-) -> BTreeMap<String, Duration> {
-    plugin
-        .iter()
-        .filter_map(|(id, settings)| {
-            let seconds = settings.get("hook_timeout_s")?.as_u64()?;
-            Some((id.clone(), Duration::from_secs(seconds.max(1))))
-        })
-        .collect()
-}
-
-/// Start the socket a session's plugin commands answer on, when it hosts any.
-///
-/// A session with no commands gets no socket and no `PATH` entry: there would be
-/// nothing to find and nothing to talk to, and an empty directory on `PATH` is
-/// one more thing for a shell to search.
-fn start_dispatcher(
-    session: Option<SessionId>,
-    bin: Option<std::path::PathBuf>,
-    commands: &[RegisteredCommand],
-    emitter: Emitter,
-    handle: Option<Arc<dyn SessionHandle>>,
-) -> Result<Option<Arc<Dispatcher>>, Fail> {
-    if commands.is_empty() {
-        return Ok(None);
-    }
-    let dispatcher = Dispatcher::start(session, bin, commands, emitter, handle)
-        .map_err(|error| Fail::new(error.problem(), error.hint()))?;
-    // A command hidden behind another binary of the same name is worth knowing
-    // about and not worth refusing: the shell decides which one it runs, and it
-    // runs the first on `PATH`, which is the shim.
-    for warning in dispatcher.warnings() {
-        eprintln!("servo: {warning}");
-    }
-    Ok(Some(Arc::new(dispatcher)))
 }
 
 /// `servo run --cmd <name> [args…]`: one plugin command, run in a session of its
@@ -780,9 +572,11 @@ mod tests {
     use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError};
     use servo_plugin_api::{Error, Reaped};
 
+    use crate::assemble::store_prompt;
+
     use super::{
         Pending, StoreError, answer_since, failure_lines, merge_verdict, pending_outcomes,
-        report_teardown_failure, store_prompt, torn_log_warning, turn_answer,
+        report_teardown_failure, torn_log_warning, turn_answer,
     };
     use servo_protocol::Message;
 

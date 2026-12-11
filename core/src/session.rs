@@ -123,6 +123,41 @@ pub struct Turn {
     pub reason: TurnReason,
 }
 
+/// The counter a session numbers its turns and messages with.
+///
+/// A session driven by a surface is owned by the task that runs its turns, and
+/// that task has to name a turn before the turn runs, so the counter is shared
+/// rather than held: two counters would mint the same id twice.
+#[derive(Clone, Debug)]
+pub struct Ids(Arc<AtomicU64>);
+
+impl Ids {
+    /// A counter whose first id is `prefix_1`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::starting(1)
+    }
+
+    /// A counter whose next id is `prefix_n`.
+    #[must_use]
+    pub fn starting(n: u64) -> Self {
+        Self(Arc::new(AtomicU64::new(n)))
+    }
+
+    /// The next id with `prefix`, as `prefix_7`.
+    #[must_use]
+    pub fn next(&self, prefix: &str) -> String {
+        let n = self.0.fetch_add(1, Ordering::Relaxed);
+        format!("{prefix}_{n}")
+    }
+}
+
+impl Default for Ids {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
@@ -149,7 +184,9 @@ pub struct Session {
     ended: bool,
     /// The selector a child session inherits, when a surface installed one.
     selector: Option<ModelSelector>,
-    next_id: AtomicU64,
+    /// The counter turns and messages are numbered from, shared with the task
+    /// that drives this session so a turn can be named before it runs.
+    ids: Ids,
 }
 
 impl fmt::Debug for Session {
@@ -200,7 +237,7 @@ impl Session {
             announced: false,
             ended: false,
             selector: None,
-            next_id: AtomicU64::new(1),
+            ids: Ids::new(),
         }
     }
 
@@ -315,7 +352,7 @@ impl Session {
             announced: false,
             ended: false,
             selector: None,
-            next_id: AtomicU64::new(recovery.last_counter + 1),
+            ids: Ids::starting(recovery.last_counter + 1),
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -478,12 +515,33 @@ impl Session {
     /// and is not an error. A turn whose record lost an event is an error too,
     /// whatever else it did: the log is the session.
     pub async fn send(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
+        let turn_id = TurnId::from(self.mint("turn"));
+        self.send_as(turn_id, input, cancel).await
+    }
+
+    /// Take one user message as the turn `turn_id` names.
+    ///
+    /// The id is the caller's because a surface reports the turn to a person
+    /// before it ends, and it is the only thing that lets a later `turn.finished`
+    /// be matched to the message it answers.
+    pub async fn send_as(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
         self.announce_start().await;
-        let outcome = self.run_turn(input, cancel).await;
+        let outcome = self.run_turn(turn_id, input, cancel).await;
         if let Some(error) = self.emitter.failure() {
             return Err(store_error(error));
         }
         outcome
+    }
+
+    /// The shared counter, for a caller that names turns before it runs them.
+    #[must_use]
+    pub fn ids(&self) -> Ids {
+        self.ids.clone()
     }
 
     /// Ask the `session.start` hooks, once, before the first turn.
@@ -556,9 +614,12 @@ impl Session {
         }
     }
 
-    async fn run_turn(&mut self, input: &str, cancel: &CancellationToken) -> Result<Turn> {
-        let turn_id = TurnId::from(self.mint("turn"));
-
+    async fn run_turn(
+        &mut self,
+        turn_id: TurnId,
+        input: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Turn> {
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1247,8 +1308,7 @@ impl Session {
     }
 
     fn mint(&self, prefix: &str) -> String {
-        let n = self.next_id.fetch_add(1, Ordering::Relaxed);
-        format!("{prefix}_{n}")
+        self.ids.next(prefix)
     }
 }
 
