@@ -471,7 +471,7 @@ and eval exit codes.
   - Warnings the manager returned when it opened the session are printed in the transcript, because the manager never prints: a repaired log or a skipped record is only visible if the surface says so.
   - Enter sends the turn and Shift-Enter (or ctrl-j) starts a new line; Up and Down walk `~/.servo/history` at the input's first and last line, and move within the line otherwise.
   - Ctrl-C or Esc during a turn calls `interrupt()`. Ctrl-C with text on the line clears it; Ctrl-C at an idle empty prompt exits.
-  - On the way out it closes the session with the reason the last turn ended and prints `resume with: servo session resume <id>` after restoring the terminal, so the id does not scroll away with the screen.
+  - On the way out it closes the session with the reason the last turn ended and prints `resume with: servo session resume <id>` after restoring the terminal, so the id does not scroll away with the screen. A turn still running when the surface leaves is waited for, and a session that cannot be asked how it ended leaves the turn unreported rather than clean: the close reason and the exit code then say error, because nothing observed that it went well.
 - **serve** (M2): `servo serve --stdio` speaks the protocol in [protocols.md](tech/protocols.md#serve-protocol-m2).
 
 ## Data
@@ -552,7 +552,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
 | Order | Source | Notes |
 |---|---|---|
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
-| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. |
+| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
 | 4 (highest) | CLI flags: `-m/--model` | Same syntax as `model` |
 
