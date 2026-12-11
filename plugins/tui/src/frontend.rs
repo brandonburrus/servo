@@ -289,11 +289,12 @@ async fn model_of(session: &dyn SessionHandle) -> Option<String> {
 /// interrupted rather than as completed, so the log does not claim a reply that
 /// never finished.
 fn last_turn(left: bool, busy: bool, last: Option<TurnReason>) -> TurnReason {
-    match last {
-        Some(reason) => reason,
-        None if left && busy => TurnReason::Interrupted,
-        None => TurnReason::Completed,
+    // A turn left running is interrupted whatever the turn before it ended as:
+    // the last outcome belongs to a finished turn, not to this one.
+    if left && busy {
+        return TurnReason::Interrupted;
     }
+    last.unwrap_or(TurnReason::Completed)
 }
 
 /// How a turn ended, as the session it ended is closed.
@@ -393,7 +394,12 @@ mod tests {
             "a turn that ended says how"
         );
         assert_eq!(
-            last_turn(true, true, Some(TurnReason::Error)),
+            last_turn(true, true, Some(TurnReason::Completed)),
+            TurnReason::Interrupted,
+            "a second turn left running is not the first turn's success"
+        );
+        assert_eq!(
+            last_turn(false, true, Some(TurnReason::Error)),
             TurnReason::Error
         );
     }
