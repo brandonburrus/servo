@@ -18,7 +18,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -131,7 +131,9 @@ pub struct Dispatcher {
     warnings: Vec<String>,
     /// The commands this session hosts, as the shims name them.
     commands: Vec<String>,
-    listener: tokio::task::JoinHandle<()>,
+    listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The invocations a shutdown still has to stop.
+    running: Arc<Running>,
 }
 
 impl fmt::Debug for Dispatcher {
@@ -236,6 +238,7 @@ impl Dispatcher {
             None => Vec::new(),
         };
 
+        let running = Running::new();
         let state = Arc::new(Server {
             table,
             token: token.clone(),
@@ -243,6 +246,7 @@ impl Dispatcher {
             closed: Arc::new(AtomicBool::new(false)),
             emitter,
             session,
+            running: Arc::clone(&running),
         });
         let listener = tokio::spawn(accept(listener, state.clone()));
 
@@ -255,8 +259,38 @@ impl Dispatcher {
             active: state.active.clone(),
             closed: state.closed.clone(),
             warnings,
-            listener,
+            listener: Mutex::new(Some(listener)),
+            running,
         })
+    }
+
+    /// Stop accepting, stop the invocations still running, and wait for each of
+    /// them to record its completion.
+    ///
+    /// A shim outlives the `bash` call that started it: the process can still be
+    /// connected, with its command still running, after the turn that opened it
+    /// has finished. Releasing the writer underneath that command would reject
+    /// its `command.finished` and leave the log with an invocation that never
+    /// ended, so a session stops them here, before its teardown reads the log
+    /// and the fanout lets go of the writer.
+    pub async fn shutdown(&self) {
+        // A connection that is already open is answered `busy` rather than left
+        // waiting on a session that is going away.
+        self.closed.store(true, Ordering::SeqCst);
+        let listener = self
+            .listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(listener) = listener {
+            listener.abort();
+        }
+        self.running.stop();
+        // A command that ignores its cancellation is not waited on forever: what
+        // it would have written is lost either way, and a close that never
+        // returns is worse than one that reports a short log.
+        let _ = tokio::time::timeout(SHUTDOWN_GRACE, self.running.quiet()).await;
+        let _ = std::fs::remove_file(&self.socket);
     }
 
     /// Where the shims connect.
@@ -346,8 +380,113 @@ impl Drop for Dispatcher {
         // A connection that is already open is answered `busy` rather than left
         // waiting on a session that is going away.
         self.closed.store(true, Ordering::SeqCst);
-        self.listener.abort();
+        let listener = self
+            .listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(listener) = listener {
+            listener.abort();
+        }
         let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+/// How long a shutdown waits for a cancelled invocation to record its
+/// completion before it gives up on it.
+///
+/// A command is cancelled at an await, so this is spent only by one that never
+/// yields: a plugin blocking its own thread cannot be stopped from here.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// The invocations this dispatcher has started and not yet seen finish.
+///
+/// A session's teardown reads the log to decide what it failed to write, so it
+/// has to know that nothing is still going to write to it. Nothing here holds a
+/// handle on an invocation: an abort is a request, and the guard the invocation
+/// holds is what says it is over.
+struct Running {
+    next: AtomicU64,
+    /// The invocation each in-flight command is running as, so a shutdown can
+    /// stop it.
+    commands: Mutex<BTreeMap<u64, tokio::task::AbortHandle>>,
+    /// Bumped when a command stops, so a shutdown can wait for the rest.
+    quiet: tokio::sync::Notify,
+}
+
+impl Running {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            next: AtomicU64::new(1),
+            commands: Mutex::new(BTreeMap::new()),
+            quiet: tokio::sync::Notify::new(),
+        })
+    }
+
+    /// Name a command so a shutdown can stop it.
+    fn track<T>(self: &Arc<Self>, task: &tokio::task::JoinHandle<T>) -> Tracked {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        self.commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, task.abort_handle());
+        Tracked {
+            running: Arc::clone(self),
+            id,
+        }
+    }
+
+    /// Ask every running command to stop. Each one records its own completion on
+    /// the way out, which is the whole point of stopping it here.
+    fn stop(&self) {
+        let stops: Vec<_> = self
+            .commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for stop in stops {
+            stop.abort();
+        }
+    }
+
+    /// Wait until nothing is running.
+    async fn quiet(&self) {
+        loop {
+            // Enabled before the map is read: a command that finishes in between
+            // would otherwise wake nobody and the wait would never see it end.
+            let notified = self.quiet.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self
+                .commands
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+            {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// One command's presence in [`Running`], for as long as it has not finished
+/// recording itself.
+struct Tracked {
+    running: Arc<Running>,
+    id: u64,
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        self.running
+            .commands
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+        self.running.quiet.notify_waiters();
     }
 }
 
@@ -359,6 +498,8 @@ struct Server {
     closed: Arc<AtomicBool>,
     emitter: Emitter,
     session: Option<Arc<dyn SessionHandle>>,
+    /// What a shutdown waits for before the writer goes.
+    running: Arc<Running>,
 }
 
 /// One frame the connection writes, in the order it was queued.
@@ -682,6 +823,9 @@ impl Server {
         }
 
         let started = Instant::now();
+        // Held for the whole of the invocation, so a shutdown that waits for the
+        // running commands cannot finish before this one has recorded itself.
+        let mut tracked = None;
         let exit_code = if wants_help(&params.argv) {
             emit(frames, Stream::Stdout, help_text(&spec.help));
             0
@@ -689,7 +833,7 @@ impl Server {
             let invocation = match invocation_for(params, stdin, self.session.clone()) {
                 Ok(invocation) => invocation,
                 Err(error) => {
-                    self.finish(&invocation_id, 1, started);
+                    self.finish(&invocation_id, 1, started, None);
                     reply(frames, refuse(id, Refusal::Failed, error));
                     return Ok(());
                 }
@@ -726,6 +870,9 @@ impl Server {
                     None => invoke.await,
                 }
             });
+            // Named before it is waited on, so a shutdown that arrives while it
+            // runs stops it and lets it record its own completion.
+            tracked = Some(self.running.track(&ran));
             let joined = tokio::select! {
                 joined = &mut ran => Some(joined),
                 () = hung_up => None,
@@ -736,13 +883,13 @@ impl Server {
                 // record still closes: `command.invoked` was written.
                 ran.abort();
                 let _ = ran.await;
-                self.finish(&invocation_id, 1, started);
+                self.finish(&invocation_id, 1, started, tracked.take());
                 return Ok(());
             };
             match joined {
                 Ok(Ok(code)) => code,
                 Ok(Err(error)) => {
-                    self.finish(&invocation_id, 1, started);
+                    self.finish(&invocation_id, 1, started, tracked.take());
                     reply(frames, refuse(id, Refusal::Failed, error.to_string()));
                     return Ok(());
                 }
@@ -752,13 +899,13 @@ impl Server {
                     } else {
                         "the command panicked"
                     };
-                    self.finish(&invocation_id, 1, started);
+                    self.finish(&invocation_id, 1, started, tracked.take());
                     reply(frames, refuse(id, Refusal::Failed, message));
                     return Ok(());
                 }
             }
         };
-        self.finish(&invocation_id, exit_code, started);
+        self.finish(&invocation_id, exit_code, started, tracked.take());
         reply(
             frames,
             Frame::Reply(Box::new(Response {
@@ -771,12 +918,23 @@ impl Server {
         Ok(())
     }
 
-    fn finish(&self, invocation_id: &InvocationId, exit_code: i32, started: Instant) {
+    /// Record the invocation's end and let go of what said it was running.
+    ///
+    /// The guard is dropped after the write, not before: a shutdown waiting for
+    /// the running commands to stop is waiting for a log that already has this.
+    fn finish(
+        &self,
+        invocation_id: &InvocationId,
+        exit_code: i32,
+        started: Instant,
+        tracked: Option<Tracked>,
+    ) {
         self.emitter.commit(EventPayload::CommandFinished {
             invocation_id: invocation_id.clone(),
             exit_code,
             duration_ms: started.elapsed().as_millis() as u64,
         });
+        drop(tracked);
     }
 }
 
@@ -1104,7 +1262,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::events::{DiscardEvents, EventSink};
+    use crate::events::{DiscardEvents, EventSink, Fanout};
 
     struct Echo;
 
@@ -1150,6 +1308,22 @@ mod tests {
 
         async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
             panic!("a plugin bug is not the session's problem");
+        }
+    }
+
+    /// A command that runs until something stops it, having first said it
+    /// started.
+    struct Blocks(Arc<Notify>);
+
+    #[async_trait::async_trait]
+    impl Command for Blocks {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("blocks", "runs until it is stopped", "blocks")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            self.0.notify_one();
+            std::future::pending().await
         }
     }
 
@@ -1382,6 +1556,69 @@ mod tests {
             outputs(&frames),
             vec![("stdout".to_owned(), hosted.to_string())],
             "{frames:?}"
+        );
+    }
+
+    /// A shim outlives the `bash` call that started it, so a command can still
+    /// be running when the session closes. Stopping it is what lets it record
+    /// its own completion: the writer goes immediately after, and a
+    /// `command.finished` written then would be rejected.
+    #[tokio::test]
+    async fn a_close_stops_the_commands_that_are_still_running_and_records_them() {
+        let fanout = Fanout::new(Arc::new(DiscardEvents), 8, Vec::new());
+        let entered = Arc::new(Notify::new());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000C")),
+                Some(dir.path().join("bin")),
+                &registered(vec![Arc::new(Blocks(Arc::clone(&entered)))]),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "blocks", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("the command starts");
+
+        tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown())
+            .await
+            .expect("the shutdown does not wait out its grace on a command it stopped");
+
+        let finished: Vec<_> = fanout
+            .committed()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::CommandFinished {
+                    invocation_id,
+                    exit_code,
+                    ..
+                } => Some((invocation_id, exit_code)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            finished.len(),
+            1,
+            "the stopped invocation recorded exactly one completion"
+        );
+        assert_eq!(finished[0].1, 1, "a stopped invocation failed");
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the connection is answered")
+            .expect("the shim task did not panic");
+        assert!(
+            frames.iter().any(|frame| frame["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("cancelled"))),
+            "the shim is told the invocation was stopped: {frames:?}"
         );
     }
 

@@ -638,6 +638,11 @@ async fn teardown(session: &mut Session, reason: EndReason, children: &Children)
     // Children first: a child is the parent's to clean up, and a driver left
     // behind is a `session.end` hook that never ran.
     let mut failure = children.shutdown().await.map(unlogged);
+    // A shim outlives the `bash` call that started it, so a command can still be
+    // running when the turn that opened it is over. Stopping it here is what lets
+    // it record its completion: the writer goes just below, and a `finished`
+    // event written after that is rejected as a write to a session that ended.
+    session.stop_commands().await;
     session.end(reason).await;
     if failure.is_none() {
         failure = session.log_failure().map(unlogged);

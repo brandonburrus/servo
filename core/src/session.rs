@@ -583,6 +583,20 @@ impl Session {
             .await;
     }
 
+    /// Stop the plugin commands this session hosts and wait for the ones still
+    /// running to record their completion.
+    ///
+    /// A shim outlives the `bash` call that started it, so an invocation can
+    /// still be going when the turn that opened it has finished. The teardown
+    /// calls this while the log is still writable: a `command.finished` written
+    /// after the writer is released is rejected, which would leave the log with
+    /// an invocation that never ended.
+    pub(crate) async fn stop_commands(&self) {
+        if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
+            dispatcher.shutdown().await;
+        }
+    }
+
     /// The record of a turn a plugin ended before the model was asked: it started,
     /// and who ended it is on the turn.
     fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
