@@ -609,7 +609,8 @@ impl App {
         self.follow = true;
     }
 
-    /// A line the surface says to the person rather than the model.
+    /// A line the surface says on its own: a question, an error, what a command
+    /// declined to do.
     pub(crate) fn note(&mut self, text: impl Into<String>) {
         self.push_block(Block::Note(text.into()));
         self.follow = true;
@@ -1276,6 +1277,37 @@ mod tests {
         assert_eq!(
             app.model, "other/model",
             "a resume that names no model leaves the one already shown"
+        );
+    }
+
+    #[test]
+    fn what_a_command_says_is_a_new_revision() {
+        let mut app = app();
+        // Everything built and the cache told nothing is owed, then one line.
+        fn owed(app: &mut App, add: impl FnOnce(&mut App), what: &str) {
+            app.settle(crate::view::Settled {
+                top: 0,
+                follow: true,
+            });
+            let built = app.blocks.len();
+            add(app);
+            assert_eq!(app.blocks.len(), built + 1, "{what} joins the transcript");
+            assert_eq!(app.dirty, built, "{what} is the one the cache is missing");
+        }
+        owed(
+            &mut app,
+            |app| app.said("/help listed what there is"),
+            "a line a command printed",
+        );
+        owed(
+            &mut app,
+            |app| app.note("no `/nope` here"),
+            "a line the surface says on its own",
+        );
+        owed(
+            &mut app,
+            |app| app.slashed("/help"),
+            "the command echoed where a typed line goes",
         );
     }
 
