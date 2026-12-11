@@ -337,7 +337,7 @@ pub trait ExecChild: Send {
 Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
-- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; `core` cannot be disabled.
+- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; a build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
 - Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
@@ -502,7 +502,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
   "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } },
   "plugin": {
     "jobs": { "max_log_bytes": 52428800 },
-    "hello": { "disabled": true }
+    "tui": { "disabled": true }
   }
 }
 ```

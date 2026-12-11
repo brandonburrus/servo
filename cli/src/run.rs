@@ -182,7 +182,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         api: prepared.config.endpoint.api.clone(),
         executor: prepared.config.sandbox.mode.clone(),
         servo_version: SERVO_VERSION.to_owned(),
-        plugins: Vec::new(),
+        plugins: prepared.plugins.refs(),
         params: serde_json::Map::new(),
         retry: servo_core::RetryPolicy::default(),
         blobs: Some(blobs),

@@ -29,11 +29,22 @@ sequenceDiagram
 - The registry is **frozen** after validation. Plugins cannot add contributions at runtime. Dynamic sets, such as MCP tools discovered after connect, live *inside* one command (`mcp-<server>`), not as new commands.
 - Plugin state lives in the plugin struct (shared across sessions in the process) or in per-session state obtained from `SessionCtx::state::<T>()`. That is a type map keyed by plugin id, created lazily.
 
+### What the host enforces at startup
+
+`servo-core` loads the composition root's static list (`PluginSet::load`); it does not know which plugins a surface links. In order, and stopping at the first failure with an `error:` plus `hint:` pair:
+
+1. **Manifests, before anything registers.** The id matches the rule above, no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
+2. **`plugin.<id>` names an installed plugin.** A block for an id this build does not have is an error, not a no-op: silently ignoring it would make `plugin.jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in.
+3. **The enabled set.** `plugin.<id>.disabled: true` (user config only) drops the plugin before it is asked to register. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-core` cannot start a session, and the headless surface is what `servo run` is.
+4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
+
+The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks, hook chains — and never reorders the list.
+
 ## Core traits
 
 ```rust
 pub struct Manifest {
-    pub id: &'static str,              // ^[a-z][a-z0-9-]{1,31}$, unique
+    pub id: &'static str,              // ^[a-z][a-z0-9]*(-[a-z0-9]+)*$, 2-32 chars, unique
     pub version: &'static str,         // semver of the plugin
     pub api_version: u32,              // servo-plugin-api major it targets
     pub description: &'static str,

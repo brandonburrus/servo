@@ -10,6 +10,7 @@ mod app;
 mod args;
 mod hint;
 mod inspect;
+mod plugins;
 mod run;
 mod sessions;
 mod sink;

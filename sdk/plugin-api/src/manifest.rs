@@ -1,0 +1,127 @@
+//! Who a plugin is, and which version of the contract it targets.
+
+use std::fmt;
+
+/// The major version of `servo-plugin-api` a plugin is written against.
+///
+/// A plugin states this in its [`Manifest`] and the host refuses a mismatch at
+/// startup. The trait signatures *are* the contract, so a plugin built against
+/// another major was compiled against different ones; the alternative to refusing
+/// it is a build that links and then contributes something the host reads wrong.
+pub const API_VERSION: u32 = 1;
+
+/// A plugin's identity, and the priority its contributions run at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Manifest {
+    /// Unique id, `^[a-z][a-z0-9-]{1,31}$`. It is the config key (`plugin.<id>`),
+    /// the name the log uses, and the tag on every contribution the plugin adds.
+    pub id: &'static str,
+    /// The plugin's own version, semver. Recorded in `session.created` so a stored
+    /// session names the build it ran on.
+    pub version: &'static str,
+    /// The `servo-plugin-api` major this plugin was built against; must equal
+    /// [`API_VERSION`].
+    pub api_version: u32,
+    /// One line, for `servo plugin ls`.
+    pub description: &'static str,
+    /// Lower runs first, both for prompt contributions and for hooks. It orders a
+    /// plugin's contributions against other plugins' and never reorders the static
+    /// list the host loads.
+    pub priority: i32,
+}
+
+impl Manifest {
+    /// A manifest for a plugin written against this crate, at the default priority.
+    ///
+    /// `api_version` is filled from [`API_VERSION`] rather than written out at each
+    /// call site, so the one value a plugin cannot know by itself is never stale.
+    #[must_use]
+    pub fn new(id: &'static str, version: &'static str, description: &'static str) -> Self {
+        Self {
+            id,
+            version,
+            api_version: API_VERSION,
+            description,
+            priority: 0,
+        }
+    }
+
+    /// Whether `id` is a shape a manifest may use: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`,
+    /// 2 to 32 characters.
+    ///
+    /// Lower-case words joined by single hyphens, the whole thing starting with a
+    /// letter. The id is a config key (`plugin.<id>`) and a directory name, so it
+    /// stays something a person can type on a command line without quoting it, and
+    /// hyphen-separated words keep it readable rather than a run of letters.
+    #[must_use]
+    pub fn is_valid_id(id: &str) -> bool {
+        if !(2..=32).contains(&id.len()) {
+            return false;
+        }
+        if !id.starts_with(|c: char| c.is_ascii_lowercase()) {
+            return false;
+        }
+        id.split('-').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+    }
+}
+
+impl fmt::Display for Manifest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.id, self.version)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_manifest_targets_this_api() {
+        let manifest = Manifest::new("jobs", "0.0.0", "background jobs");
+        assert_eq!(manifest.api_version, API_VERSION);
+        assert_eq!(manifest.priority, 0, "the default orders nothing");
+    }
+
+    #[test]
+    fn ids_are_lower_case_config_keys() {
+        for good in [
+            "core",
+            "jobs",
+            "agents-md",
+            "a1",
+            "abcdefghijklmnopqrstuvwxyz-12345",
+        ] {
+            assert!(Manifest::is_valid_id(good), "{good} should be usable");
+        }
+        for bad in [
+            "",
+            "a",
+            "Core",
+            "agents_md",
+            "-jobs",
+            "1jobs",
+            "jobs-",
+            "jobs--md",
+            "jobs md",
+            "abcdefghijklmnopqrstuvwxyz-123456",
+        ] {
+            assert!(!Manifest::is_valid_id(bad), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn the_longest_valid_id_is_thirty_two_characters() {
+        assert!(Manifest::is_valid_id(&"a".repeat(32)));
+        assert!(!Manifest::is_valid_id(&"a".repeat(33)));
+    }
+
+    #[test]
+    fn display_names_the_version_with_the_id() {
+        assert_eq!(Manifest::new("core", "1.2.3", "").to_string(), "core 1.2.3");
+    }
+}

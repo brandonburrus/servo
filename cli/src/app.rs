@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, DEFAULT_SANDBOX_MODE,
-    LocalExecutor, Prompt, Shell, ShellSettings, Sources, load, load_prompt_config, render, today,
+    LocalExecutor, PluginError, PluginSet, Prompt, Shell, ShellSettings, Sources, load,
+    load_prompt_config, render, today,
 };
 use servo_protocol::PromptEnv;
 
 use crate::args::Fail;
+use crate::plugins;
 
 /// Everything a surface needs before it makes a session.
 #[derive(Debug)]
@@ -20,6 +22,8 @@ pub(crate) struct Prepared {
     /// The directory the project layers were discovered from: the workspace on a
     /// resume, this process's directory otherwise.
     pub cwd: PathBuf,
+    /// The build's plugins, already registered and frozen.
+    pub plugins: PluginSet,
 }
 
 /// Read the config layers and resolve the model, for a workspace.
@@ -47,9 +51,12 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
 
 fn prepare_from(sources: Sources, model: Option<&str>) -> Result<Prepared, Fail> {
     let config = load(&sources, model).map_err(fail_from)?;
+    let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
+        .map_err(fail_plugin)?;
     Ok(Prepared {
         config,
         cwd: sources.cwd,
+        plugins,
     })
 }
 
@@ -162,6 +169,10 @@ pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
     })
 }
 
+fn fail_plugin(error: PluginError) -> Fail {
+    Fail::new(error.problem(), error.hint())
+}
+
 fn fail_from(error: ConfigError) -> Fail {
     let problem = match error.source() {
         Some(source) => format!("{source} {}", error.problem()),
@@ -203,6 +214,59 @@ mod tests {
         Sources::new(dir.join(name))
             .with_user_config(dir.join("home/config.json"))
             .with_env("K", "sk-test")
+    }
+
+    #[test]
+    fn the_builds_plugins_are_recorded_in_order() {
+        let dir = tree(&[("home/config.json", USER_CONFIG)]);
+        let prepared =
+            prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5")).expect("loads");
+        let refs = prepared.plugins.refs();
+        let ids: Vec<&str> = refs.iter().map(|plugin| plugin.id.as_str()).collect();
+        // A `fixtures` build appends the test plugin after these two, which is
+        // what "in load order" means: the list decides, not `Manifest::priority`.
+        assert_eq!(&ids[..2], ["core", "headless"]);
+    }
+
+    #[test]
+    fn a_configured_plugin_this_build_lacks_stops_startup() {
+        let dir = tree(&[
+            ("home/config.json", USER_CONFIG),
+            (".servo.json", r#"{"plugin": {"jobs": {"tail": 50}}}"#),
+        ]);
+        let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"))
+            .expect_err("a block naming no plugin is an error");
+        assert!(
+            fail.to_string()
+                .contains("no plugin in this build is named `jobs`"),
+            "{fail}"
+        );
+    }
+
+    #[test]
+    fn a_required_plugin_cannot_be_disabled_in_the_config() {
+        // `disabled` is user-only: a project layer may not turn off what the
+        // person running servo chose to install.
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K"
+                    }
+                },
+                "plugin": {"headless": {"disabled": true}}
+            }"#,
+        )]);
+        let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"))
+            .expect_err("the headless surface cannot be turned off");
+        assert!(
+            fail.to_string()
+                .contains("`headless` plugin cannot be disabled"),
+            "{fail}"
+        );
     }
 
     #[test]
