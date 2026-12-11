@@ -185,8 +185,9 @@ impl FakeSession {
             api: "chat-completions".to_owned(),
         };
         // A session opened on a model is one whose log says so, which is the
-        // switch a snapshot and a listing read the model from.
-        self.commit_switch();
+        // switch a snapshot and a listing read the model from. A builder that has
+        // not opened the log yet says it in the event it opens with instead.
+        self.commit_switch_if_open();
         self
     }
 
@@ -237,7 +238,11 @@ impl FakeSession {
         // subscriber treat the later number as its watermark and drop the earlier
         // event for good, since no lag is involved.
         let mut events = Self::lock(&self.events);
-        self.open_log(&mut events);
+        self.commit_locked(&mut events, payload);
+    }
+
+    fn commit_locked(&self, events: &mut Vec<Event>, payload: EventPayload) {
+        self.open_log(events);
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
         let event = Event::committed(seq, "2026-01-01T00:00:00.000Z", payload);
         events.push(event.clone());
@@ -290,7 +295,6 @@ impl FakeSession {
         Self::lock(&self.model).clone()
     }
 
-    /// Record the model it holds now as a switch, if its log has opened.
     fn commit_switch(&self) {
         let info = self.model_info();
         self.commit(EventPayload::ModelChanged {
@@ -298,6 +302,27 @@ impl FakeSession {
             model: info.model,
             api: info.api,
         });
+    }
+
+    /// Record the model it holds now as a switch, if its log has opened.
+    ///
+    /// A log that has not opened yet carries the model in the event it opens
+    /// with, so committing one here would open the log too early — with whatever
+    /// directory and depth the builder had not been given yet.
+    fn commit_switch_if_open(&self) {
+        let info = self.model_info();
+        let mut events = Self::lock(&self.events);
+        if events.is_empty() {
+            return;
+        }
+        self.commit_locked(
+            &mut events,
+            EventPayload::ModelChanged {
+                provider: info.provider,
+                model: info.model,
+                api: info.api,
+            },
+        );
     }
 
     fn lock_closed(&self) -> MutexGuard<'_, Option<EndReason>> {
@@ -1316,6 +1341,18 @@ mod tests {
         assert_eq!(opened.session_id, session.id());
         assert_eq!(opened.cwd, "/work");
         assert_eq!(opened.model, "fast");
+    }
+
+    #[tokio::test]
+    async fn a_model_set_before_the_directory_does_not_open_the_log_early() {
+        // The builder's order must not decide what the log says: a session asked
+        // for a model first still opens on the directory it was given after.
+        let session = FakeSession::new().on_model("fake/fast").in_dir("/work");
+        let snapshot = session.snapshot().await.unwrap();
+        let opened = snapshot.session.expect("the log says what the session is");
+        assert_eq!(opened.cwd, "/work");
+        assert_eq!(opened.model, "fast");
+        assert_eq!(snapshot.messages.len(), 0, "no switch was committed");
     }
 
     #[tokio::test]
