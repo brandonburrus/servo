@@ -69,6 +69,10 @@ fn logical(text: &str) -> Vec<Logical> {
                 }
                 Tag::List(first) => list.push(first),
                 Tag::Item => {
+                    // A tight list nests without ending the item above it, so the
+                    // break has to happen where the next item starts or the two
+                    // markers run together on one line.
+                    out.break_line();
                     let depth = list.len().saturating_sub(1);
                     let item_indent = (quote + depth) * 2;
                     let marker = match list.last_mut() {
@@ -385,6 +389,11 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
         let mut used = 0usize;
         let mut room = width.saturating_sub(line.indent).max(1);
         let indent = " ".repeat(line.indent);
+        // The first row is indented like the ones after it: without it a nested
+        // item starts at the column its parent's marker does.
+        if !indent.is_empty() {
+            current.push(Span::raw(indent.clone()));
+        }
         for span in line.spans {
             let style = span.style;
             for word in words(&span.content) {
@@ -499,6 +508,14 @@ mod tests {
     fn a_table_keeps_its_rows_and_its_cells_apart() {
         let lines = text(&render("| a | b |\n| - | - |\n| 1 | 2 |\n", 80));
         assert_eq!(lines, ["a │ b", "1 │ 2"]);
+    }
+
+    /// A tight nested list breaks where each item starts and indents the first
+    /// row of one, so a child reads under its parent rather than beside it.
+    #[test]
+    fn a_tight_nested_list_indents_its_children() {
+        let lines = text(&render("- parent\n  - child\n", 80));
+        assert_eq!(lines, ["• parent", "  • child"]);
     }
 
     /// A blank line inside a fenced block is one of its lines, not spacing.
