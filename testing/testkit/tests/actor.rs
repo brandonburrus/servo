@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use futures::stream::StreamExt as _;
 use servo_core::{
-    Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt, RetryPolicy,
-    SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
+    BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
+    RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
 };
 use servo_plugin_api::{EndReason, Error, SessionHandle};
 use servo_protocol::{EventPayload, PromptEnv, TurnReason};
@@ -68,6 +68,10 @@ impl Driven {
     }
 
     async fn scripted(script: Vec<Script>) -> Self {
+        Self::stored(script, None).await
+    }
+
+    async fn stored(script: Vec<Script>, blobs: Option<Arc<dyn BlobStore>>) -> Self {
         let dir = tempdir();
         let cwd = dir.clone();
         let sink = RecordingSink::new();
@@ -76,8 +80,10 @@ impl Driven {
         // recorder stands in for the store.
         let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
         let fanout = Fanout::new(log, FANOUT_CAPACITY, Vec::new());
+        let mut settings = settings(&cwd);
+        settings.blobs = blobs;
         let session = Session::start(
-            settings(&cwd),
+            settings,
             prompt(&cwd),
             provider,
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
@@ -276,6 +282,48 @@ async fn wait_for(sink: &RecordingSink, wanted: impl Fn(&EventPayload) -> bool) 
     })
     .await
     .unwrap_or_else(|_| panic!("the session got there: {:?}", sink.payloads()));
+}
+
+/// Where a reply's raw bytes go, refusing every write.
+#[derive(Debug)]
+struct NoRoom;
+
+impl BlobStore for NoRoom {
+    fn write(&self, _bytes: &[u8]) -> servo_plugin_api::Result<servo_protocol::BlobRef> {
+        Err(Error::Other("no room on the disk".to_owned()))
+    }
+}
+
+/// A turn can fail without a model failure to name it: here the reply came back
+/// and its raw bytes could not be stored. The reason goes into the log, so the
+/// frontend says what went wrong instead of only exiting with a code.
+#[tokio::test]
+async fn a_turn_that_failed_without_a_model_error_says_why() {
+    let driven = Driven::stored(
+        vec![Script::Deltas(text_reply("an answer"))],
+        Some(Arc::new(NoRoom)),
+    )
+    .await;
+    if driven.session.send("a question").await.is_ok() {
+        let outcome = driven.session.wait_idle().await.expect("the turn ends");
+        assert_eq!(outcome.reason, TurnReason::Error, "the turn failed");
+    }
+    let payloads = driven.sink.payloads();
+    assert!(
+        payloads.iter().any(|payload| matches!(
+            payload,
+            EventPayload::TurnFinished { reason, .. } if *reason == TurnReason::Error
+        )),
+        "the turn ended on the failure: {payloads:?}"
+    );
+    assert!(
+        payloads.iter().any(
+            |payload| matches!(payload, EventPayload::Warning { message, .. }
+                if message.contains("no room on the disk"))
+        ),
+        "the failure is in the log and not only in the exit code: {payloads:?}"
+    );
+    driven.close().await;
 }
 
 #[tokio::test]
