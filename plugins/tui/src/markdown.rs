@@ -60,7 +60,11 @@ fn logical(text: &str) -> Vec<Logical> {
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
             Event::Start(tag) => match tag {
-                Tag::Paragraph => {}
+                // The quote depth is the paragraph's indent, so a quoted line is
+                // drawn in from the text around it. A paragraph inside a list
+                // item finds its line already open, and `start_line` keeps the
+                // indent the item's marker was drawn at.
+                Tag::Paragraph => out.start_line(quote * 2),
                 Tag::Heading { level, .. } => {
                     out.blank();
                     heading = Some(level);
@@ -202,7 +206,7 @@ fn logical(text: &str) -> Vec<Logical> {
             Event::HardBreak => out.break_line(),
             Event::Rule => {
                 out.blank();
-                out.start_line(0);
+                out.start_line(quote * 2);
                 out.push(&"─".repeat(40), Style::new().add_modifier(Modifier::DIM));
                 out.break_line();
                 out.blank();
@@ -599,6 +603,14 @@ mod tests {
     fn a_tight_nested_list_indents_its_children() {
         let lines = text(&render("- parent\n  - child\n", 80));
         assert_eq!(lines, ["• parent", "  • child"]);
+    }
+
+    /// A quote is not a paragraph: its depth is the indent its lines are drawn
+    /// at, so what was quoted reads as set aside from the reply around it.
+    #[test]
+    fn a_quote_is_indented_by_its_depth() {
+        let lines = text(&render("plain\n\n> quoted\n>\n> > nested\n", 80));
+        assert_eq!(lines, ["plain", "", "  quoted", "", "    nested"]);
     }
 
     /// A blank line inside a fenced block is one of its lines, not spacing.
