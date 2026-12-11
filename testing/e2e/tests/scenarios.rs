@@ -52,6 +52,11 @@ fn a_resume_whose_config_is_broken_still_stops_the_killed_command() {
 }
 
 #[test]
+fn a_session_resume_whose_config_is_broken_still_stops_the_killed_command() {
+    common::run("session-resume-bad-config");
+}
+
+#[test]
 fn a_resume_whose_task_is_empty_still_stops_the_killed_command() {
     common::run("resume-empty-task");
 }
