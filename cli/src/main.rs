@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
 
-use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
+use args::{Command, Fail, InspectArgs, PluginArgs, Resume, SessionArgs};
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os();
@@ -213,6 +213,17 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }
+}
+
+/// Take a resume's lock and settle the commands a killed servo left behind,
+/// without a session: the store's `run/` pass is the one part that needs no
+/// configuration, and it is the only part a config error may not skip.
+fn settle(target: &ResumeTarget) {
+    let resume = match target {
+        ResumeTarget::Latest => Resume::Latest,
+        ResumeTarget::Id(id) => Resume::Id(id.clone()),
+    };
+    let _ = assemble::opening(Some(&resume), None);
 }
 
 /// A usage or configuration problem: two lines, exit 2.
