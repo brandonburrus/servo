@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use servo_plugin_api::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, ModelInfo, Opened, Result,
-    ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem, TurnOutcome,
+    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem, TurnOutcome,
 };
 use servo_protocol::{
     BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
@@ -807,7 +807,9 @@ impl SessionManager for FakeManager {
         })
     }
 
-    async fn resume(&self, target: ResumeTarget, cwd: &std::path::Path) -> Result<Opened> {
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        let ResumeOpts { target, cwd, model } = opts;
+        let cwd = cwd.as_path();
         let opened = self.opened();
         let session = match target {
             // `Latest` means the newest session *in the directory asked about*.
@@ -833,15 +835,18 @@ impl SessionManager for FakeManager {
                 first
             }
         };
-        session.map_or_else(
-            || Err(Error::Invalid("no session to resume".to_owned())),
-            |session| {
-                Ok(Opened {
-                    session,
-                    warnings: self.warnings.clone(),
-                })
-            },
-        )
+        let Some(session) = session else {
+            return Err(Error::Invalid("no session to resume".to_owned()));
+        };
+        // Resuming opens the session on the model asked for, as the real manager
+        // chooses the provider during the resume rather than after it.
+        if let Some(model) = model {
+            session.set_model(&model).await?;
+        }
+        Ok(Opened {
+            session,
+            warnings: self.warnings.clone(),
+        })
     }
 
     async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>> {
@@ -1126,7 +1131,7 @@ mod tests {
             .unwrap();
         assert_eq!(opened.warnings, ["no history file"]);
         let resumed = manager
-            .resume(ResumeTarget::Latest, std::path::Path::new("/fake"))
+            .resume(ResumeOpts::new(ResumeTarget::Latest, "/fake"))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), opened.session.id());
@@ -1622,7 +1627,7 @@ mod tests {
         assert!(session.set_model("fake/fast").await.is_err());
         assert!(
             manager
-                .resume(ResumeTarget::Latest, std::path::Path::new("/one"))
+                .resume(ResumeOpts::new(ResumeTarget::Latest, "/one"))
                 .await
                 .is_err(),
             "a closed session is not one to hand back"
@@ -1656,12 +1661,12 @@ mod tests {
         assert_eq!(listed[0].id, first.session.id());
         assert_eq!(listed[0].cwd, "/one");
         let resumed = manager
-            .resume(ResumeTarget::Latest, std::path::Path::new("/one"))
+            .resume(ResumeOpts::new(ResumeTarget::Latest, "/one"))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), first.session.id());
         let resumed = manager
-            .resume(ResumeTarget::Latest, std::path::Path::new("/two"))
+            .resume(ResumeOpts::new(ResumeTarget::Latest, "/two"))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), second.session.id());
@@ -1673,17 +1678,14 @@ mod tests {
         let first = manager.create(CreateOpts::none()).await.unwrap();
         manager.create(CreateOpts::none()).await.unwrap();
         let resumed = manager
-            .resume(
-                ResumeTarget::Id("01J".to_owned()),
-                std::path::Path::new("/fake"),
-            )
+            .resume(ResumeOpts::new(ResumeTarget::Id("01J".to_owned()), "/fake"))
             .await;
         assert!(resumed.is_err(), "an ambiguous prefix is refused");
         let resumed = manager
-            .resume(
+            .resume(ResumeOpts::new(
                 ResumeTarget::Id(first.session.id().as_str().to_owned()),
-                std::path::Path::new("/fake"),
-            )
+                "/fake",
+            ))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), first.session.id());

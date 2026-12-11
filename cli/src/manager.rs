@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 use servo_plugin_api::{
-    CreateOpts, EndReason, Error, ListFilter, Opened, Reaped, Result, ResumeTarget, SessionHandle,
-    SessionManager,
+    CreateOpts, EndReason, Error, ListFilter, Opened, Reaped, Result, ResumeOpts, ResumeTarget,
+    SessionHandle, SessionManager,
 };
 use servo_protocol::{SessionId, SessionMeta};
 
@@ -191,12 +191,13 @@ impl SessionManager for Sessions {
         self.build(settled, prepared, Arc::new(open), workspace, false)
     }
 
-    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened> {
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        let ResumeOpts { target, cwd, model } = opts;
         let request = match target {
             ResumeTarget::Latest => Resume::Latest,
             ResumeTarget::Id(id) => Resume::Id(id),
         };
-        let here = workspace(cwd)?;
+        let here = workspace(&cwd)?;
         let Opening {
             store,
             cwd: started_in,
@@ -216,7 +217,10 @@ impl SessionManager for Sessions {
         // A torn record is dropped rather than guessed at, but the frontend is
         // told: a conversation that quietly lost its last command is worse.
         warnings.extend(torn.map(|warning| format!("warning: {warning}")));
-        let spec = assemble::spec(None, Some(&stored));
+        // The stored provider is what the session resumes on, and a provider that
+        // has since been removed or lost its key would fail here: the override is
+        // read into the spec so the replacement is chosen before setup.
+        let spec = assemble::spec(model.as_deref(), Some(&stored));
         let stored_cwd = stored.meta().cwd;
         let prepared = assemble::prepare(spec.as_deref(), Some(&stored_cwd)).map_err(failed)?;
         let workspace = assemble::workspace(Some(stored_cwd), &prepared, &started_in);
