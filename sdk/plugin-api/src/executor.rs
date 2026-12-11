@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use futures::future::BoxFuture;
+use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::Result;
@@ -199,6 +199,7 @@ pub trait Executor: Send + Sync {
 ///
 /// `output` is merged stdout and stderr, because the transcript interleaves them
 /// anyway and a merged pipe keeps the byte order the child wrote.
+#[async_trait]
 pub trait ExecChild: Send {
     /// A writable stdin, or `None` when the spec asked for `Stdin::Null`.
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
@@ -231,7 +232,7 @@ pub trait ExecChild: Send {
     }
 
     /// Wait for the child to exit.
-    fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>>;
+    async fn wait(&mut self) -> Result<ExitStatus>;
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ publish.workspace = true
 license = "FSL-1.1-MIT"
 
 [dependencies]
+async-trait.workspace = true
 futures.workspace = true
 jiff.workspace = true
 nix = { workspace = true, features = ["signal", "process", "fs"] }

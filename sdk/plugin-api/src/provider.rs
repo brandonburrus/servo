@@ -1,6 +1,6 @@
 //! What a model endpoint implements.
 
-use futures::future::BoxFuture;
+use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_protocol::{ModelDelta, ModelRequest, WireRequest};
 use tokio_util::sync::CancellationToken;
@@ -17,6 +17,7 @@ use crate::Result;
 /// The same implementation serves many endpoints. `providers.<name>.api` in the
 /// config picks the implementation, and `id` returns the `api` value, so two
 /// configured endpoints sharing a dialect share an `id` but not a `base_url`.
+#[async_trait]
 pub trait Provider: Send + Sync {
     /// The `api` value this implementation answers to, e.g. `chat-completions`.
     fn id(&self) -> &str;
@@ -38,11 +39,11 @@ pub trait Provider: Send + Sync {
     /// stop the request promptly, and a stream that is simply dropped must not
     /// leave a task running. `'static` on the stream lets the caller hold it
     /// across turns without borrowing the provider.
-    fn send(
+    async fn send(
         &self,
         wire: WireRequest,
         cancel: CancellationToken,
-    ) -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>>;
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>>;
 }
 
 #[cfg(test)]

@@ -86,7 +86,7 @@ flowchart LR
 | `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | api, protocol |
 | `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
 | `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
-| `plugins/hello` | `servo-plugin-hello` | MIT | Example plugin and the extensibility test fixture | api |
+| `testing/fixture-plugin` | `servo-fixture-plugin` | FSL | Test-only plugin that installs a hosted command. Behind the `servo-cli` `fixtures` feature, so no released binary carries it | api |
 | `cli` | `servo-cli` | FSL | `servo` binary: composition root, arg parsing, headless runner, shim-client mode | core, all plugins |
 | `testing/testkit` | `servo-testkit` | FSL | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, api, protocol |
 | `testing/e2e` | `servo-e2e` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
@@ -273,15 +273,18 @@ When the task is complete, reply with an overview summary of what you did.
 The core ships one provider, `chat-completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
 
 ```rust
+#[async_trait]
 pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
     /// Deterministic: same request + encoder_version => identical bytes.
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest>;
     fn encoder_version(&self) -> u32;
-    fn send(&self, wire: WireRequest, cancel: CancellationToken)
-        -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>>;
+    async fn send(&self, wire: WireRequest, cancel: CancellationToken)
+        -> Result<BoxStream<'static, Result<ModelDelta>>>;
 }
 ```
+
+Every async trait method in `servo-plugin-api` is written as `async fn` under `#[async_trait]`. A plugin author writes the obvious signature and the macro does the boxing; a hand-rolled `BoxFuture` return made each implementation pin its own future and read as a lifetime puzzle in the spec.
 
 - `encode` must be deterministic. Structs serialize in field order and `HashMap` is forbidden in wire types, so the stored hash can be checked by re-encoding.
 - **A failure names what it was talking to.** A non-2xx answer records the URL it earned alongside the excerpt of the body, because a status alone does not say whether the host, the path, or the model was wrong — and a 404 is almost always the path. A transport failure keeps the client's own message, which already carries the URL.
@@ -306,12 +309,13 @@ pub trait Executor: Send + Sync {
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
     fn reap(&self, record: &Path) -> Result<Reaped>;            // default: Gone
 }
+#[async_trait]
 pub trait ExecChild: Send {
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
     fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;   // merged
     fn signal_group(&self, sig: Signal) -> Result<()>;
     fn guard(&self, path: &Path) -> Result<()>;                  // default: writes nothing
-    fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>>;
+    async fn wait(&mut self) -> Result<ExitStatus>;
 }
 ```
 

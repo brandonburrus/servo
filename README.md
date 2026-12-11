@@ -71,7 +71,7 @@ sdk/plugin-api/    servo-plugin-api    plugin contract                 (MIT)
 cli/               servo-cli           the `servo` binary
 plugins/tui/       servo-tui           terminal frontend
 plugins/jobs/      servo-plugin-jobs   background jobs as commands
-plugins/hello/     servo-plugin-hello  reference plugin                (MIT)
+testing/fixture-plugin/ servo-fixture-plugin test-only plugin (`fixtures` feature)
 testing/testkit/   servo-testkit       in-process fakes
 testing/e2e/       servo-e2e           real-binary end-to-end suite
 evals/benchmark/   servo-bench         Harbor benchmark adapter        (Python)

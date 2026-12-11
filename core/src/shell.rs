@@ -914,6 +914,8 @@ fn cut(text: &str, max_bytes: usize, max_lines: usize) -> (String, String, Optio
 mod tests {
     use std::path::Path;
 
+    use async_trait::async_trait;
+
     use super::*;
     use crate::exec::LocalExecutor;
 
@@ -1244,6 +1246,7 @@ mod tests {
         paths: Arc<std::sync::Mutex<Vec<PathBuf>>>,
     }
 
+    #[async_trait]
     impl ExecChild for StubChild {
         fn stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
             None
@@ -1268,12 +1271,10 @@ mod tests {
             Ok(())
         }
 
-        fn wait(&mut self) -> futures::future::BoxFuture<'_, servo_plugin_api::Result<ExitStatus>> {
-            Box::pin(async {
-                Ok(ExitStatus {
-                    code: Some(0),
-                    signal: None,
-                })
+        async fn wait(&mut self) -> servo_plugin_api::Result<ExitStatus> {
+            Ok(ExitStatus {
+                code: Some(0),
+                signal: None,
             })
         }
     }

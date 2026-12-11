@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use futures::future::BoxFuture;
+use async_trait::async_trait;
 use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
@@ -127,6 +127,7 @@ impl ChatCompletions {
     }
 }
 
+#[async_trait]
 impl Provider for ChatCompletions {
     fn id(&self) -> &str {
         DEFAULT_API
@@ -164,51 +165,49 @@ impl Provider for ChatCompletions {
         Ok(WireRequest { body })
     }
 
-    fn send(
+    async fn send(
         &self,
         wire: WireRequest,
         cancel: CancellationToken,
-    ) -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>> {
-        Box::pin(async move {
-            let url = self.url();
-            let request = self
-                .client
-                .post(&url)
-                .headers(self.headers.clone())
-                .header("authorization", format!("Bearer {}", self.api_key))
-                .header("content-type", "application/json")
-                .header("accept", "application/json")
-                .body(wire.body);
-            let response = tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Err(cancelled()),
-                response = request.send() => response.map_err(transport)?,
-            };
-            let status = response.status();
-            let retry_after_ms = retry_after_ms(response.headers());
-            let body = tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Err(cancelled()),
-                body = response.bytes() => body.map_err(|error| {
-                    Error::Stream(format!("reading the reply body: {error}"))
-                })?,
-            };
-            if !status.is_success() {
-                // A status alone does not say which URL earned it, and a 404 is
-                // almost always the URL. Name it here, where it is known.
-                return Err(Error::Status {
-                    status: status.as_u16(),
-                    message: match excerpt(&body).trim() {
-                        "" => url,
-                        detail => format!("{url}: {detail}"),
-                    },
-                    retry_after_ms,
-                });
-            }
-            let deltas = decode_body(&body)?;
-            Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
-                as BoxStream<'static, Result<ModelDelta>>)
-        })
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
+        let url = self.url();
+        let request = self
+            .client
+            .post(&url)
+            .headers(self.headers.clone())
+            .header("authorization", format!("Bearer {}", self.api_key))
+            .header("content-type", "application/json")
+            .header("accept", "application/json")
+            .body(wire.body);
+        let response = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(cancelled()),
+            response = request.send() => response.map_err(transport)?,
+        };
+        let status = response.status();
+        let retry_after_ms = retry_after_ms(response.headers());
+        let body = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(cancelled()),
+            body = response.bytes() => body.map_err(|error| {
+                Error::Stream(format!("reading the reply body: {error}"))
+            })?,
+        };
+        if !status.is_success() {
+            // A status alone does not say which URL earned it, and a 404 is
+            // almost always the URL. Name it here, where it is known.
+            return Err(Error::Status {
+                status: status.as_u16(),
+                message: match excerpt(&body).trim() {
+                    "" => url,
+                    detail => format!("{url}: {detail}"),
+                },
+                retry_after_ms,
+            });
+        }
+        let deltas = decode_body(&body)?;
+        Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
+            as BoxStream<'static, Result<ModelDelta>>)
     }
 }
 

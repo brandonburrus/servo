@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use futures::future::BoxFuture;
+use async_trait::async_trait;
 use futures::stream::BoxStream;
 use servo_core::{Emitter, EventSink};
 use servo_plugin_api::{Error, Provider, Result};
@@ -84,6 +84,7 @@ impl ScriptedProvider {
     }
 }
 
+#[async_trait]
 impl Provider for ScriptedProvider {
     fn id(&self) -> &str {
         &self.id
@@ -103,11 +104,11 @@ impl Provider for ScriptedProvider {
         1
     }
 
-    fn send(
+    async fn send(
         &self,
         _wire: WireRequest,
         _cancel: tokio_util::sync::CancellationToken,
-    ) -> BoxFuture<'_, Result<BoxStream<'static, Result<ModelDelta>>>> {
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         self.attempts.fetch_add(1, Ordering::Relaxed);
         let next = {
             let mut script = self.script.lock().expect("the script is only locked here");
@@ -117,21 +118,19 @@ impl Provider for ScriptedProvider {
                 script.pop_front()
             }
         };
-        Box::pin(async move {
-            match next {
-                Some(Script::Deltas(deltas)) => {
-                    let stream = futures::stream::iter(deltas.into_iter().map(Ok));
-                    Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
-                }
-                Some(Script::DeltasThenCancel(deltas, cancel)) => {
-                    let stream = futures::stream::iter(deltas.into_iter().map(Ok));
-                    cancel.cancel();
-                    Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
-                }
-                Some(Script::Fail(error)) => Err(error),
-                None => Err(Error::Other("the scripted provider ran out".to_owned())),
+        match next {
+            Some(Script::Deltas(deltas)) => {
+                let stream = futures::stream::iter(deltas.into_iter().map(Ok));
+                Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
             }
-        })
+            Some(Script::DeltasThenCancel(deltas, cancel)) => {
+                let stream = futures::stream::iter(deltas.into_iter().map(Ok));
+                cancel.cancel();
+                Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
+            }
+            Some(Script::Fail(error)) => Err(error),
+            None => Err(Error::Other("the scripted provider ran out".to_owned())),
+        }
     }
 }
 

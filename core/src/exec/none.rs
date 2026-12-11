@@ -12,7 +12,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::Stdio;
 
-use futures::future::BoxFuture;
+use async_trait::async_trait;
 use nix::sys::signal::killpg;
 use nix::unistd::Pid;
 use servo_plugin_api::{
@@ -259,6 +259,7 @@ struct LocalChild {
     output: Option<tokio::net::unix::pipe::Receiver>,
 }
 
+#[async_trait]
 impl ExecChild for LocalChild {
     fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>> {
         self.child
@@ -298,15 +299,14 @@ impl ExecChild for LocalChild {
         })
     }
 
-    fn wait(&mut self) -> BoxFuture<'_, Result<ExitStatus>> {
-        Box::pin(async move {
-            let status = self.child.wait().await.map_err(|error| {
+    async fn wait(&mut self) -> Result<ExitStatus> {
+        let status =
+            self.child.wait().await.map_err(|error| {
                 Error::Process(format!("could not wait for the command: {error}"))
             })?;
-            Ok(ExitStatus {
-                code: status.code(),
-                signal: status.signal(),
-            })
+        Ok(ExitStatus {
+            code: status.code(),
+            signal: status.signal(),
         })
     }
 }

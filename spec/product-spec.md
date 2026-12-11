@@ -193,11 +193,11 @@ chain is a registry contribution.
 ### F2. Plugin system and command index
 - Serves: add a command with a plugin, strip a built-in.
 - Priority: P1.
-- Independent test: build servo with a sample plugin that adds a `hello` command; `servo session inspect --system-prompt` lists it; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output. No core changes are needed to add it.
+- Independent test: build servo with `--features fixtures`, which installs the test-only `servo-fixture-plugin` and its `hello` command; `servo session inspect --system-prompt` lists it; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output. No core changes are needed to add it.
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - [ ] A plugin adds a command without any change to the core.
-  - [ ] Every built-in plugin, including the terminal UI, can be disabled in configuration.
+  - [ ] Every optional built-in plugin, including the terminal UI, can be disabled in configuration. `core` and `headless` are fixed: they are what serves `bash` and runs the loop, so a session cannot exist without them.
   - [ ] Two plugins registering the same command name stop startup with an error naming both.
   - [ ] Only each command's name and short description appear in the prompt; its help text does not.
   - [ ] `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.

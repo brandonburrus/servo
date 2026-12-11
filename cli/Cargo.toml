@@ -13,8 +13,14 @@ license = "FSL-1.1-MIT"
 name = "servo"
 path = "src/main.rs"
 
+[features]
+# Installs the test-only fixture plugin. The end-to-end suite needs a plugin that
+# installs a hosted command; shipping one in every build is what this replaces.
+fixtures = ["dep:servo-fixture-plugin"]
+
 [dependencies]
 servo-core.workspace = true
+servo-fixture-plugin = { workspace = true, optional = true }
 servo-plugin-api.workspace = true
 servo-protocol.workspace = true
 lexopt.workspace = true

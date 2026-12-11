@@ -217,7 +217,6 @@ pub struct ForkSpec {
 | `headless` (not disableable) | servo-cli | M0 | `headless` frontend |
 | `tui` | servo-tui | M0 | `tui` frontend, TUI slash commands |
 | `jobs` | servo-plugin-jobs | M0 | `job` command, `SessionEnd` hook (kills jobs) |
-| `hello` | servo-plugin-hello | M0 | `hello` command (fixture; release config sets `plugin.hello.disabled`) |
 | `seatbelt` | servo-plugin-seatbelt | M1 | `seatbelt` executor, escalation `ToolAfter` hook |
 | `agents-md` | servo-plugin-agents-md | M1 | Prompt contribution |
 | `skills` | servo-plugin-skills | M1 | `skill` command, per-skill index lines via a prompt contribution |
@@ -247,7 +246,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 ### `hello` command (fixture)
 
-Proves the extensibility acceptance criteria. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input.
+Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`, which `servo-cli` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input.
 
 ## Adapters (M1)
 

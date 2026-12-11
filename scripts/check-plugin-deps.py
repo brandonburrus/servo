@@ -3,7 +3,8 @@
 
 A plugin is only supposed to reach the harness through published contracts, so it
 may depend on the two MIT crates and anything third-party, but never on
-``servo-core`` or another plugin. The rule is what keeps the desktop surface from
+``servo-core`` or another plugin. The test-only fixture plugin is held to the same
+rule, so it cannot quietly reach past the contract the real ones are limited to. The rule is what keeps the desktop surface from
 dragging the terminal one in, and what keeps the MIT/FSL split honest
 (spec/adr/0006-licensing.md).
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 
 ALLOWED = {"servo-plugin-api", "servo-protocol"}
 TABLE_KINDS = ("dependencies", "dev-dependencies", "build-dependencies")
+PLUGIN_GLOBS = ("plugins/*/Cargo.toml", "testing/fixture-plugin/Cargo.toml")
 
 
 def workspace_root(start: Path) -> Path:
@@ -39,7 +41,8 @@ def offenders(manifest: Path, root: Path) -> list[str]:
 def main() -> int:
     root = workspace_root(Path(__file__).resolve().parent)
     problems = []
-    for manifest in sorted(root.glob("plugins/*/Cargo.toml")):
+    manifests = [manifest for glob in PLUGIN_GLOBS for manifest in sorted(root.glob(glob))]
+    for manifest in manifests:
         problems.extend(offenders(manifest, root))
     if problems:
         print("plugin dependency rule violated:", file=sys.stderr)
@@ -47,7 +50,7 @@ def main() -> int:
             print(f"  {problem}", file=sys.stderr)
         print(f"allowed servo crates: {', '.join(sorted(ALLOWED))}", file=sys.stderr)
         return 1
-    print(f"plugin dependency rule: ok ({len(list(root.glob('plugins/*/Cargo.toml')))} plugins)")
+    print(f"plugin dependency rule: ok ({len(manifests)} plugins)")
     return 0
 
 
