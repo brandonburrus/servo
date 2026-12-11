@@ -684,17 +684,20 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 | Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager |
 | Persistent-shell call overhead | ≤5ms p95 | criterion bench |
 | Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell |
-| Keypress to render | ≤16ms | the frame line's `since_input_us` |
+| Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
 | Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
 | Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
 
 Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 10` in a
-120x40 pty: cold start to first frame 16ms median and 24ms worst, keypress to render 0.2ms, idle
-resident set 7MB. Cold start is read from the first frame's own `at_unix_us` stamp against the
-harness's spawn time, so the harness's polling is not in it. Delta arrival to render is
-instrumented but needs a provider stream, so the harness does not cover it.
+120x40 pty: cold start to first frame 14ms median and 14ms worst, keypress to render 0.2ms, idle
+resident set 7MB. Both are read from a frame's own `at_unix_us` stamp — cold start against the
+harness's spawn time and a keystroke against the harness's write — so the wait between the write and
+the loop reading the key is in the keystroke, and nothing the harness did after the frame landed is
+in either. The trace holds only lines written under the `servo_tui` target, so another crate logging
+at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
+harness does not cover it.
 
 The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo session inspect --system-prompt --json`, wired into `task verify`.
 

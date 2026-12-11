@@ -8,6 +8,12 @@ between spawning the binary and that stamp rather than the moment a poll noticed
 the line: config load, the session open, the log replay, and the render are all in
 it, and none of the harness's own latency is.
 
+A keystroke is timed from the write to that same stamp: the key waits in the
+terminal's buffer until the loop reads it, and that wait is part of what pressing
+a key costs, so a measurement taken from the surface's own read would leave it
+out. The stamp is the frame's, not the poll's, so the harness's latency after the
+frame landed is not in it.
+
     python3 scripts/tui-bench.py [--runs N] [--binary PATH]
 """
 
@@ -66,15 +72,20 @@ def run(binary, trace):
         if not stamped:
             raise SystemExit("the first frame carried no at_unix_us stamp")
         cold = int(stamped) / 1e6 - started
-        box.type(b"x")
+        typed = box.type(b"x")
+        if not typed:
+            raise SystemExit(f"the key could not be written to {binary} in 5s")
         # An idle timer frame can land before the one handling the key, so this
-        # waits for a frame that says how long the key waited, not for any new
-        # frame, and says so when none arrives instead of reporting nothing.
+        # waits for the frame whose `since_input_us` says it drew the key, not for
+        # any new frame, and says so when none arrives instead of reporting nothing.
         after = box.wait_until(
             lambda line: "since_input_us=" in line, len(first), time.monotonic() + 5)
         if not after:
-            raise SystemExit(f"no frame carried since_input_us after a key in 5s from {binary}")
-        keys = fields(after).get("since_input_us")
+            raise SystemExit(f"no frame followed a key in 5s from {binary}")
+        landed = fields(after).get("at_unix_us")
+        if not landed:
+            raise SystemExit("the keypress frame carried no at_unix_us stamp")
+        keys = round((int(landed) / 1e6 - typed) * 1e6)
         # The first ctrl-c clears the line and the second leaves at an idle
         # prompt; a surface that does not leave is killed, never waited on.
         resident = box.resident()
@@ -82,7 +93,7 @@ def run(binary, trace):
         box.leave()
     finally:
         box.close()
-    return cold, int(keys) if keys else None, resident
+    return cold, keys, resident
 
 
 class Box:
@@ -106,16 +117,19 @@ class Box:
                 return
 
     def type(self, keys):
-        """Write `keys` once the child is willing to take them."""
+        """Write `keys` once the child is willing to take them, and say when."""
         deadline = time.monotonic() + 5
+        written = None
         while keys and time.monotonic() < deadline:
             try:
                 _, ready, _ = select.select([], [self.fd], [], 0.01)
                 if ready:
+                    written = time.time()
                     keys = keys[os.write(self.fd, keys):]
             except OSError:
-                return
+                return written
             self.pump(0.01)
+        return written
 
     def wait(self, want, deadline):
         """The trace lines once there are `want` of them, draining as it goes."""
