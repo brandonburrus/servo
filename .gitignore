@@ -16,3 +16,5 @@ testing/e2e/scenarios/.tmp/
 .DS_Store
 .idea/
 *.snap.new
+
+__pycache__/
