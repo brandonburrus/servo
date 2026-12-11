@@ -6,8 +6,10 @@
 //! turn redrawing: the deltas fold in as they arrive, and the screen catches up at
 //! the next tick or at the next keystroke.
 
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,7 +20,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
     CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    ResumeTarget, SessionManager,
+    ResumeTarget, SessionManager, TurnOutcome,
 };
 use servo_protocol::TurnReason;
 
@@ -87,20 +89,57 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
+    // Watching the session go idle is what lets the surface leave a turn whose
+    // finish event it will never see: a log write that fails once is latched, and
+    // the actor stays silent about the turn it could not record. The monitor is
+    // polled rather than awaited so that the fold keeps draining while a turn runs.
+    let mut monitor: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send + '_>>> = None;
 
     loop {
         if dirty {
-            let mut settled = app.scroll;
+            let mut settled = view::Settled {
+                top: app.scroll,
+                follow: app.follow,
+            };
             terminal
                 .draw(|frame| settled = view::draw(frame, &View::from(&app)))
                 .map_err(terminal_error)?;
-            // The draw clamps the scroll to the transcript it measured, so the
-            // position it settled on is the one the next page key counts from.
-            app.scroll = settled;
+            // The draw is the only place that measures the transcript, so the
+            // row it settled on and whether it stayed at the bottom come back
+            // here rather than being guessed at from a keypress.
+            app.settle(settled);
             dirty = false;
         }
         if app.quit {
             break;
+        }
+        if app.status.busy() && monitor.is_none() {
+            monitor = Some(Box::pin(session.wait_idle()));
+        }
+        if monitor.is_some() {
+            // A monitor whose session is no longer busy has an outcome in hand:
+            // take it, and drop the probe so the next turn gets its own.
+            match monitor
+                .as_mut()
+                .map(|future| future.as_mut().now_or_never())
+            {
+                Some(Some(Ok(outcome))) => {
+                    app.finished(&outcome);
+                    monitor = None;
+                    dirty = true;
+                }
+                Some(Some(Err(_))) => {
+                    app.unreported();
+                    monitor = None;
+                    dirty = true;
+                }
+                _ => {}
+            }
+            if !app.status.busy() {
+                // The turn is over, and so is any reason to make the surface wait
+                // before it may store the prompt a locked send left owed.
+                app.history.flush();
+            }
         }
         tokio::select! {
             // Folded without a draw: a burst of deltas is one redraw on the
@@ -117,6 +156,7 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                     Action::Send(line) => {
                         app.sent(line.clone());
                         session.send(&line).await?;
+                        monitor = Some(Box::pin(session.wait_idle()));
                         dirty = true;
                     }
                     Action::Interrupt => {
@@ -147,11 +187,18 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     // cannot be asked leaves the turn unreported rather than reading as one that
     // went well: the surface is about to exit on that answer.
     if app.status.busy() {
-        match session.wait_idle().await {
+        let outcome = match monitor {
+            Some(future) => future.await,
+            None => session.wait_idle().await,
+        };
+        match outcome {
             Ok(outcome) => app.finished(&outcome),
             Err(_) => app.unreported(),
         }
     }
+    // The prompt a locked send left owed is stored now if it can be: this is the
+    // last moment the session exists to recall it.
+    app.history.flush();
     let reason = app.last.unwrap_or(TurnReason::Completed);
     let id = session.id();
     manager

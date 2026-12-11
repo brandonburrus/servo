@@ -30,12 +30,15 @@ pub(crate) struct View<'a> {
     pub(crate) usage: Option<Usage>,
     pub(crate) session: String,
     pub(crate) status: &'a Status,
+    /// The first row of the transcript to show, once it is scrolled up.
     pub(crate) scroll: usize,
+    /// Whether the transcript follows its newest row.
+    pub(crate) follow: bool,
     pub(crate) queue: Option<String>,
     /// What the transcript drew last, when the surface keeps one.
     pub(crate) cache: Option<&'a RefCell<Rendered>>,
-    /// What the blocks were at when the cache was filled.
-    pub(crate) revision: u64,
+    /// The first block whose lines are no longer the ones the cache holds.
+    pub(crate) dirty: usize,
 }
 
 impl<'a> From<&'a App> for View<'a> {
@@ -49,20 +52,29 @@ impl<'a> From<&'a App> for View<'a> {
             status: &app.status,
             usage: app.usage,
             scroll: app.scroll,
+            follow: app.follow,
             queue: app.queue_text(),
             cache: Some(&app.rendered),
-            revision: app.revision,
+            dirty: app.dirty,
         }
     }
 }
 
-/// Draw the surface, and answer where the transcript settled.
+/// Where a draw left the transcript.
 ///
-/// The draw is the only place that knows how tall the transcript is, so the
-/// position it clamped the scroll to is handed back: without it a page key
-/// would count from a number past the top of the transcript and keep the
-/// surface pinned there.
-pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> usize {
+/// The draw is the only place that knows how tall the transcript is, so the row
+/// it settled on is handed back: without it a page key would count from a row
+/// that is not on the screen, and a reader at the bottom would never start
+/// following again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Settled {
+    /// The first row the view showed.
+    pub(crate) top: usize,
+    /// Whether the view was at the bottom, and so follows what arrives.
+    pub(crate) follow: bool,
+}
+
+pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let area = frame.area();
     let prompt_rows = prompt_rows(view.prompt, area.width as usize);
     let layout = Layout::vertical([
@@ -78,12 +90,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> usize {
     settled
 }
 
-fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> usize {
+fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
     let width = area.width.saturating_sub(2).max(1) as usize;
     let height = area.height as usize;
-    // Built again only when the transcript or the width moved: an idle screen
-    // redraws on every tick, and parsing and highlighting every reply in the log
-    // to show the same rows again is what a long session cannot afford.
+    // Built again from the first block that changed: an idle screen redraws on
+    // every tick, and parsing and highlighting every reply in the log to show
+    // rows that are already known is what a long session cannot afford.
     let scratch;
     let cache = match view.cache {
         Some(cache) => cache,
@@ -93,40 +105,71 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> usize 
         }
     };
     let mut rendered = cache.borrow_mut();
-    let lines = rendered.lines(view.blocks, width, view.revision);
-    let scroll = view.scroll.min(lines.len().saturating_sub(height));
-    let end = lines.len().saturating_sub(scroll);
-    let start = end.saturating_sub(height);
-    let visible: Vec<Line<'static>> = lines[start..end].to_vec();
+    let blocks = rendered.lines(view.blocks, width, view.dirty);
+    let total: usize = blocks.iter().map(Vec::len).sum();
+    let bottom = total.saturating_sub(height);
+    let (top, follow) = if view.follow {
+        (bottom, true)
+    } else {
+        let top = view.scroll.min(bottom);
+        // Paging down to the end is how the view starts following again.
+        (top, top >= bottom)
+    };
+    let end = (top + height).min(total);
+    let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top);
+    let mut at = 0;
+    for block in blocks {
+        let block_end = at + block.len();
+        if block_end <= top {
+            at = block_end;
+            continue;
+        }
+        if at >= end {
+            break;
+        }
+        let from = top.saturating_sub(at);
+        let to = block.len().min(end - at);
+        visible.extend(block[from..to].iter().cloned());
+        at = block_end;
+    }
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
-    scroll
+    Settled { top, follow }
 }
 
-/// The transcript as it was last drawn.
+/// The transcript as it was last drawn, block by block.
 ///
 /// Kept by the surface rather than by the view, so a frame that changes nothing
-/// reuses every line of it.
+/// reuses every line of it, and a frame that changes one block — the reply being
+/// streamed, which is the only block that changes while a turn runs — builds that
+/// block again and keeps the rest.
 #[derive(Default)]
 pub(crate) struct Rendered {
     width: usize,
-    revision: u64,
-    lines: Vec<Line<'static>>,
+    blocks: Vec<Vec<Line<'static>>>,
 }
 
 impl Rendered {
-    /// The lines for `blocks` at `width`, built only if they are not the ones
-    /// already held.
-    fn lines(&mut self, blocks: &[Block], width: usize, revision: u64) -> &[Line<'static>] {
-        if self.width != width || self.revision != revision {
-            self.lines.clear();
-            for block in blocks {
-                block_lines(&mut self.lines, block, width);
-            }
+    /// The lines for `blocks` at `width`, with everything from `dirty` on built.
+    fn lines(&mut self, blocks: &[Block], width: usize, dirty: usize) -> &[Vec<Line<'static>>] {
+        if self.width != width {
+            self.blocks.clear();
             self.width = width;
-            self.revision = revision;
         }
-        &self.lines
+        // A transcript that lost a block cannot be kept: every row after the one
+        // that went moved.
+        let from = if self.blocks.len() > blocks.len() {
+            0
+        } else {
+            dirty.min(self.blocks.len()).min(blocks.len())
+        };
+        self.blocks.truncate(from);
+        for block in &blocks[from..] {
+            let mut lines = Vec::new();
+            block_lines(&mut lines, block, width);
+            self.blocks.push(lines);
+        }
+        &self.blocks
     }
 }
 
@@ -502,9 +545,10 @@ mod tests {
             session: "0197c3a4-9f2b-7d3e-8a11-4c5e6f7a8b9c".to_owned(),
             status,
             scroll: 0,
+            follow: true,
             queue: None,
             cache: None,
-            revision: 0,
+            dirty: 0,
         }
     }
 
@@ -555,33 +599,38 @@ mod tests {
         );
     }
 
-    /// A frame that changes nothing reuses the lines the one before it built;
-    /// only a new revision or a new width builds them again.
+    /// A frame that changes nothing reuses the lines the one before it built,
+    /// and a frame with a new block builds that block rather than every block.
     #[test]
-    fn the_transcript_is_built_again_only_when_it_changed() {
+    fn the_transcript_is_built_again_from_the_block_that_changed() {
         let mut rendered = Rendered::default();
-        let one = vec![Block::User("first".to_owned())];
-        let once = rendered.lines(&one, 40, 1).len();
         let two = vec![
             Block::User("first".to_owned()),
             Block::User("second".to_owned()),
         ];
-        let both = Rendered::default().lines(&two, 40, 2).len();
+        assert_eq!(rendered.lines(&two, 40, 0).len(), 2);
+        let kept = rendered.blocks[0].clone();
+        let longer = vec![
+            Block::User("first".to_owned()),
+            Block::User("second".to_owned()),
+            Block::User("third".to_owned()),
+        ];
+        assert_eq!(rendered.lines(&longer, 40, 2).len(), 3);
         assert_eq!(
-            rendered.lines(&two, 40, 1).len(),
-            once,
-            "an unchanged transcript is not parsed again"
+            rendered.blocks[0], kept,
+            "the blocks before the one that changed are kept rather than built again"
         );
-        assert_eq!(
-            rendered.lines(&two, 40, 2).len(),
-            both,
-            "a new revision is built again"
-        );
+        // A transcript that lost a block cannot be kept: every row after the one
+        // that went moved.
+        let shorter = vec![Block::User("first".to_owned())];
+        assert_eq!(rendered.lines(&shorter, 40, 0).len(), 1);
+        // A new width is every row over again.
+        assert_eq!(rendered.lines(&two, 30, 0).len(), 2);
     }
 
     /// The draw is the only thing that knows how tall the transcript is, so it
-    /// answers where the scroll settled: a page key that counted from a position
-    /// past the end of the transcript would never leave the bottom.
+    /// answers which row it settled on: a page key that counted from a row past
+    /// the end of the transcript would never leave the bottom.
     #[test]
     fn the_draw_reports_where_the_transcript_settled() {
         let output: String = (1..=60).map(|line| format!("line {line}\n")).collect();
@@ -590,23 +639,65 @@ mod tests {
         let blocks = vec![Block::Tool(tool)];
         let mut view = view(&blocks, &Status::Idle);
         view.scroll = usize::MAX;
+        view.follow = false;
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
-        let mut settled = usize::MAX;
+        let mut settled = Settled {
+            top: usize::MAX,
+            follow: false,
+        };
         terminal
             .draw(|frame| settled = draw(frame, &view))
             .expect("the frame renders");
         assert!(
-            settled > 0 && settled < usize::MAX,
-            "the scroll comes back as a position on the transcript, not as a sentinel"
+            settled.top > 0 && settled.top < usize::MAX,
+            "the scroll comes back as a row on the transcript, not as a sentinel"
         );
-        view.scroll = settled;
-        let mut again = usize::MAX;
+        assert!(
+            settled.follow,
+            "a scroll past the end of the transcript is at the bottom, and follows"
+        );
+        view.scroll = settled.top;
+        view.follow = settled.follow;
+        let mut again = settled;
         terminal
             .draw(|frame| again = draw(frame, &view))
             .expect("the frame renders");
+        assert_eq!(again, settled, "a settled row is already where it belongs");
+    }
+
+    /// Appending rows below a reader who paged up does not move what they read:
+    /// the viewport is a row of the transcript, not a distance from its end.
+    #[test]
+    fn rows_appended_below_do_not_move_a_reader_who_paged_up() {
+        let output: String = (1..=30).map(|line| format!("line {line}\n")).collect();
+        let mut tool = finished(&output);
+        tool.expanded = true;
+        let mut blocks = vec![Block::Tool(tool)];
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
+        let mut settled = Settled {
+            top: 0,
+            follow: true,
+        };
+        terminal
+            .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
+            .expect("the frame renders");
+        let mut scrolled = view(&blocks, &Status::Idle);
+        scrolled.scroll = settled.top.saturating_sub(10);
+        scrolled.follow = false;
+        terminal
+            .draw(|frame| settled = draw(frame, &scrolled))
+            .expect("the frame renders");
+        let anchor = drawn_at(&scrolled, 40, 12);
+        blocks.push(Block::Note("a note that arrived later".to_owned()));
+        let longer = View {
+            scroll: settled.top,
+            follow: false,
+            ..view(&blocks, &Status::Idle)
+        };
         assert_eq!(
-            again, settled,
-            "a settled position is already where it belongs"
+            drawn_at(&longer, 40, 12),
+            anchor,
+            "the rows the reader was on did not move"
         );
     }
 
