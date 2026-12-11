@@ -30,7 +30,8 @@ use servo_plugin_api::{
 };
 use servo_protocol::{SessionId, TurnReason};
 
-use crate::app::{Action, App};
+use crate::app::{Action, App, Block};
+use crate::commands;
 use crate::history::History;
 use crate::surface::{Shared, terminal_error};
 use crate::terminal::Screen;
@@ -215,7 +216,12 @@ impl Interactive {
         // A session that cannot be asked leaves the turn unreported rather than
         // reading as one that went well: the surface is about to exit on that answer.
         let left = shared.app().quit;
-        let busy = shared.app().status.busy();
+        // Asked of the session rather than of the screen: the display is a fold of
+        // the events drawn so far, so a turn that ended a moment ago still reads as
+        // running and a turn whose hooks are still running reads as idle. Either
+        // way the exit status would be the wrong one, and `/quit` during a startup
+        // hook turn would close it as completed.
+        let busy = commands::running(&*session).await;
         if !left && busy {
             let outcome = match monitor.watching {
                 Some(watching) => watching.await,
@@ -349,8 +355,11 @@ async fn switch(
     let old = std::mem::replace(session, next);
     shared.replace(app);
     // The session being replaced is closed once the replacement is up, so nothing
-    // running is lost to a switch that served nothing.
-    let _ = manager.close(old, EndReason::Completed).await;
+    // running is lost to a switch that served nothing. It is closed the way it
+    // ended: a `/new` typed after a turn failed is not that session completing,
+    // and its `session.end` hooks are told what happened.
+    let reason = ended_as(&*old).await;
+    let _ = manager.close(old, reason).await;
     Ok(stream)
 }
 
@@ -407,6 +416,20 @@ fn last_turn(left: bool, busy: bool, last: Option<TurnReason>) -> TurnReason {
         return TurnReason::Interrupted;
     }
     last.unwrap_or(TurnReason::Completed)
+}
+
+/// How a session being left ended, for the hooks it still has to run.
+async fn ended_as(session: &dyn SessionHandle) -> EndReason {
+    if commands::running(session).await {
+        // A turn still going is abandoned by the switch, so it is not a completion.
+        return EndReason::Interrupted;
+    }
+    let reason = session
+        .snapshot()
+        .await
+        .ok()
+        .and_then(|snapshot| snapshot.turns.last().and_then(|turn| turn.reason));
+    reason.map_or(EndReason::Completed, end_reason)
 }
 
 /// How a turn ended, as the session it ended is closed.

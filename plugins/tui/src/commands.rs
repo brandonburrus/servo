@@ -220,14 +220,17 @@ impl SlashCommand for Model {
     }
 }
 
-/// Whether a turn is in flight, which is the last turn with no reason on it.
-async fn running(session: &dyn SessionHandle) -> bool {
-    session
-        .snapshot()
+/// Whether a turn is in flight, asked of the session and not of the screen.
+///
+/// The log only gains a turn's reason once it is over, and a turn whose hooks are
+/// still running has not committed `turn.started` yet: neither is the question a
+/// command is asking. `wait_idle` is: it hands back the turn that ended and stays
+/// pending while one runs, so a probe of no duration tells them apart without
+/// waiting for the turn to finish.
+pub(crate) async fn running(session: &dyn SessionHandle) -> bool {
+    tokio::time::timeout(std::time::Duration::ZERO, session.wait_idle())
         .await
-        .ok()
-        .and_then(|snapshot| snapshot.turns.last().map(|turn| turn.reason.is_none()))
-        .unwrap_or(false)
+        .is_err()
 }
 
 /// `/quit`: leave, closing the session the way a finished turn does.
