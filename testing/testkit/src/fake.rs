@@ -689,6 +689,11 @@ impl SessionHandle for FakeSession {
         };
         {
             let mut current = Self::lock(&self.model);
+            // Asking for the model already in use commits nothing: a switch to
+            // what a session is running on is not a change to record.
+            if current.provider == provider && current.model == model {
+                return Ok(current.clone());
+            }
             current.provider = provider.to_owned();
             current.model = model.to_owned();
         }
@@ -1481,6 +1486,20 @@ mod tests {
             deltas.last().map(String::as_str),
             Some("delta-99"),
             "the output that survived the channel ends where it was sent"
+        );
+    }
+
+    #[tokio::test]
+    async fn asking_for_the_model_in_use_commits_nothing() {
+        let session = FakeSession::new();
+        session.set_model("fake/fast").await.unwrap();
+        let before = FakeSession::lock(&session.events).len();
+        let info = session.set_model("fake/fast").await.unwrap();
+        assert_eq!(info.model, "fast");
+        assert_eq!(
+            FakeSession::lock(&session.events).len(),
+            before,
+            "a switch to the model in use is not a change to record"
         );
     }
 
