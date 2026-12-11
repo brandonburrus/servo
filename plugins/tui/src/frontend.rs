@@ -228,10 +228,7 @@ async fn slash(
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
-    let said = match switched {
-        Some(next) => Some((next, shared.take_since(before))),
-        None => None,
-    };
+    let said = switched.map(|next| (next, shared.take_since(before)));
     let _ = shared.draw();
     said
 }
