@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, EventStream};
-use futures::StreamExt;
+use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
@@ -45,9 +45,6 @@ impl Frontend for Interactive {
         let here = here()?;
         let opened = open(&*manager, &start, &here).await?;
         let Opened { session, warnings } = opened;
-        // The transcript first, then the live stream: a resumed session is idle, so
-        // nothing can happen between the two, and the alternative — subscribing
-        // first — would draw the last turn twice.
         let snapshot = session.snapshot().await?;
         let model = snapshot
             .session
@@ -56,8 +53,16 @@ impl Frontend for Interactive {
             .or_else(|| start.model.clone())
             .unwrap_or_default();
         let mut app = App::new(Arc::clone(&session), model, History::load());
-        app.preload(&snapshot.messages, &warnings);
-        let mut stream = session.subscribe(None).await?;
+        // The view is rebuilt from the committed events, because the transcript
+        // says what was said but not how each command ended or where its output
+        // went. The replay `subscribe(Some(0))` starts with is already in hand, so
+        // it is drained before the first frame; what follows arrives live.
+        let mut stream = session.subscribe(Some(0)).await?;
+        let mut replayed = Vec::new();
+        while let Some(item) = stream.next().now_or_never().flatten() {
+            replayed.push(item);
+        }
+        app.replay(replayed, &warnings);
 
         let _screen = Screen::enter().map_err(terminal_error)?;
         let mut terminal =
@@ -78,8 +83,12 @@ impl Frontend for Interactive {
                 break;
             }
             tokio::select! {
+                // Folded without a draw: a burst of deltas is one redraw on the
+                // next tick, not one redraw each.
                 item = stream.next() => match item {
-                    Some(item) => dirty = app.apply(item),
+                    Some(item) => {
+                        app.apply(item);
+                    }
                     None => break,
                 },
                 event = keys.next() => match event {
