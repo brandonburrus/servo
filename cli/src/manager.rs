@@ -137,6 +137,9 @@ impl Sessions {
 /// verbatim is a session no other directory can find, and a path whose bytes are
 /// not UTF-8 has no spelling to record at all. `None` stays `None`, which is what
 /// tells a listing every workspace and a create the process's own.
+///
+/// Nothing but a directory is a workspace: `canonicalize` succeeds for a regular
+/// file, and a session recorded under one is a session no turn can ever run in.
 fn named(path: Option<&Path>) -> Result<Option<String>> {
     path.map(workspace).transpose()
 }
@@ -148,6 +151,12 @@ fn workspace(path: &Path) -> Result<String> {
             path.display()
         ))
     })?;
+    if !absolute.is_dir() {
+        return Err(Error::Invalid(format!(
+            "{} is not a directory this process can use",
+            path.display()
+        )));
+    }
     absolute.to_str().map(ToOwned::to_owned).ok_or_else(|| {
         Error::Invalid(format!(
             "{} is not a path this build can record",
