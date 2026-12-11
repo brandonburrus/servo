@@ -96,8 +96,13 @@ impl Shared {
         match keys.next().await {
             Some(Ok(event)) => {
                 // The key is in hand here whether the loop reads it or a command
-                // asking a question does, so this is where its wait begins.
-                self.frames().input();
+                // asking a question does, so this is where its wait begins. Only
+                // what was typed counts: a resize, a focus change, a mouse report
+                // and a key going back up are the terminal talking to itself, and
+                // timing them would report a keystroke nobody made.
+                if typed(&event) {
+                    self.frames().input();
+                }
                 Some(event)
             }
             Some(Err(_)) | None => None,
@@ -281,6 +286,15 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)
     rows
 }
 
+/// Whether a terminal report is something the person at the keyboard did.
+fn typed(event: &Input) -> bool {
+    match event {
+        Input::Key(key) => key.kind != KeyEventKind::Release,
+        Input::Paste(_) => true,
+        _ => false,
+    }
+}
+
 /// Which item an answer names: counted from one, and only if there is one there.
 ///
 /// A list of twenty drawn under a screen of ten rows is answered by the number
@@ -364,7 +378,27 @@ fn submits(key: &KeyEvent) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::KeyEvent;
+
     use super::*;
+
+    /// A keystroke is what the person at the keyboard did, and the terminal reports
+    /// a great deal they did not: a resize, a focus change, a mouse move and the key
+    /// going back up all arrive on the same stream.
+    #[test]
+    fn only_what_was_typed_is_a_keystroke() {
+        let press = |kind| {
+            let mut key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+            key.kind = kind;
+            Input::Key(key)
+        };
+        assert!(typed(&press(KeyEventKind::Press)));
+        assert!(typed(&press(KeyEventKind::Repeat)));
+        assert!(!typed(&press(KeyEventKind::Release)));
+        assert!(typed(&Input::Paste("a".to_owned())));
+        assert!(!typed(&Input::Resize(80, 24)));
+        assert!(!typed(&Input::FocusGained));
+    }
 
     /// An answer names the row it was read from, so the first row is one and the
     /// math that turns it into an index has to subtract exactly once.

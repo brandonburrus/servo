@@ -54,19 +54,29 @@ impl<'a> MakeWriter<'a> for Shared {
     }
 }
 
+/// A trace that cannot be written is dropped, not reported.
+///
+/// This is the terminal's stderr, and the terminal is an alternate screen: a
+/// handled failure would paint the error over the surface it is measuring. The
+/// benchmark reads an incomplete file of frames rather than a corrupted screen,
+/// and `--trace` is a measurement tool whose own failure is not a session's.
 impl Write for Shared {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0
+        let _ = self
+            .0
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .write(buf)
+            .write(buf);
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.0
+        let _ = self
+            .0
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .flush()
+            .flush();
+        Ok(())
     }
 }
 

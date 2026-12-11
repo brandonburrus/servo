@@ -166,6 +166,10 @@ class Box:
                 os.kill(self.pid, 9)
             except ProcessLookupError:
                 pass
+            # Killing is not reaping: the child stays a zombie until it is waited
+            # for, and a run that leaves one behind before the next starts makes
+            # the process count part of what is measured.
+            self.leave()
         try:
             os.close(self.fd)
         except OSError:
