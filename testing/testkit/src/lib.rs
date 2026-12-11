@@ -19,6 +19,7 @@ use servo_plugin_api::{Error, Provider, Result};
 use servo_protocol::{
     CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest,
 };
+use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 /// One attempt's worth of behaviour.
@@ -33,6 +34,10 @@ pub enum Script {
     DeltasThenCancel(Vec<ModelDelta>, CancellationToken),
     /// Stream these deltas, then fail: the shape a dropped connection takes.
     DeltasThenFail(Vec<ModelDelta>, Error),
+    /// Stream these deltas once the test releases the gate: the shape a provider
+    /// that is slow to answer takes, so a test can watch what a caller does while
+    /// a turn is still in flight.
+    Gated(Vec<ModelDelta>, Arc<Notify>),
 }
 
 /// A provider that replies from a script, one step per attempt, and records what
@@ -141,6 +146,19 @@ impl Provider for ScriptedProvider {
                         .map(Ok)
                         .chain(std::iter::once(Err(error))),
                 );
+                Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
+            }
+            Some(Script::Gated(deltas, gate)) => {
+                let state = (gate, VecDeque::from(deltas), false);
+                let stream =
+                    futures::stream::unfold(state, |(gate, mut deltas, waited)| async move {
+                        if !waited {
+                            gate.notified().await;
+                        }
+                        deltas
+                            .pop_front()
+                            .map(|delta| (Ok(delta), (gate, deltas, true)))
+                    });
                 Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
             }
             Some(Script::Fail(error)) => Err(error),
