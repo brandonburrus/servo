@@ -60,8 +60,8 @@ pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_protocol::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{BlobStore, SCHEMA_VERSION, Session, SessionSettings, Turn};
 pub use shell::{
-    DEFAULT_GRACE, DRAIN, Outcome, Reconciled, Shell, ShellCall, ShellError, ShellSettings, Stop,
-    Truncation, command_env, result_header,
+    DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, Shell, ShellCall, ShellError,
+    ShellSettings, Stop, Truncation, command_env, result_header,
 };
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,

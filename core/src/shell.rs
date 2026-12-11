@@ -38,6 +38,26 @@ pub const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 /// How much of the pipe is read at a time.
 const CHUNK: usize = 8 * 1024;
 
+/// The longest a piece of output waits before a frontend sees it.
+///
+/// A command that writes continuously would otherwise produce one broadcast per
+/// read, which is thousands a second and more than a terminal can draw.
+const LIVE_FLUSH: Duration = Duration::from_millis(50);
+
+/// How much output is handed over at once, however fast it arrives.
+const LIVE_BYTES: usize = 16 * 1024;
+
+/// Where a command's output goes while it is still running.
+///
+/// The call is best-effort by design: it carries text a frontend draws and the
+/// log never keeps, so a tap that drops a piece loses nothing but the drawing.
+/// What the model reads, and what the log records, is the whole output the call
+/// returns.
+pub trait OutputTap: Send + Sync {
+    /// One piece of output, already decoded and coalesced.
+    fn output(&self, data: &str);
+}
+
 /// What the manager needs that the model does not supply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShellSettings {
@@ -335,6 +355,20 @@ impl Shell {
         call: ShellCall<'_>,
         cancel: &CancellationToken,
     ) -> Result<Outcome, ShellError> {
+        self.run_with(call, cancel, None).await
+    }
+
+    /// Run one call, handing its output to `live` as it arrives.
+    ///
+    /// The tap sees the same bytes the call collects, decoded and coalesced, and
+    /// it sees them while the command is still running. Everything else is what
+    /// [`Shell::run`] does.
+    pub async fn run_with(
+        &self,
+        call: ShellCall<'_>,
+        cancel: &CancellationToken,
+        live: Option<&dyn OutputTap>,
+    ) -> Result<Outcome, ShellError> {
         let cwd = resolve_dir(
             &self.settings.workspace_root,
             call.dir,
@@ -377,12 +411,29 @@ impl Shell {
         let started = Instant::now();
 
         let mut raw = Vec::new();
-        let (status, stopped) =
-            match run_to_exit(child.as_mut(), output.as_mut(), &mut raw, budget, cancel).await? {
-                Ended::Exited(status) => (status, None),
-                Ended::Stopped(stop) => (self.stop(child.as_mut()).await?, Some(stop)),
-            };
-        drain(output.as_mut(), &mut raw).await;
+        let mut live = Live::new(live);
+        let (status, stopped) = match run_to_exit(
+            child.as_mut(),
+            output.as_mut(),
+            &mut raw,
+            budget,
+            cancel,
+            &mut live,
+        )
+        .await?
+        {
+            Ended::Exited(status) => (status, None),
+            Ended::Stopped(stop) => (
+                self.stop_reading(child.as_mut(), output.as_mut(), &mut raw, &mut live)
+                    .await?,
+                Some(stop),
+            ),
+        };
+        drain(output.as_mut(), &mut raw, &mut live).await;
+        // Whatever the tap was still holding is the last thing the command wrote,
+        // so it goes out before the call reports: a frontend that draws the result
+        // after the output cannot end up with the output arriving behind it.
+        live.flush(true);
         let duration = started.elapsed();
 
         let view = view(
@@ -635,6 +686,40 @@ impl Shell {
             .map_err(ShellError::Executor)?;
         child.wait().await.map_err(ShellError::Executor)
     }
+
+    /// [`Shell::stop`], with the output the command writes while it is shutting
+    /// down still read and handed on as it arrives.
+    ///
+    /// A command that traps SIGINT to clean up can take the whole grace period,
+    /// and it usually says something while it does. Waiting on the stop alone
+    /// would hold that until the call was already returning, which is the one
+    /// window where a frontend sees nothing at all.
+    async fn stop_reading(
+        &self,
+        child: &mut dyn ExecChild,
+        output: &mut (dyn AsyncRead + Send + Unpin),
+        raw: &mut Vec<u8>,
+        live: &mut Live<'_>,
+    ) -> Result<ExitStatus, ShellError> {
+        let stopping = self.stop(child);
+        tokio::pin!(stopping);
+        let mut chunk = [0u8; CHUNK];
+        let mut open = true;
+        loop {
+            tokio::select! {
+                biased;
+                status = stopping.as_mut() => return status,
+                _ = live.waiting(), if live.holding() => live.flush(false),
+                read = output.read(&mut chunk), if open => match read {
+                    Ok(0) | Err(_) => open = false,
+                    Ok(count) => {
+                        raw.extend_from_slice(&chunk[..count]);
+                        live.push(&chunk[..count]);
+                    }
+                },
+            }
+        }
+    }
 }
 
 /// How a call ended before the manager took over.
@@ -652,6 +737,7 @@ async fn run_to_exit(
     raw: &mut Vec<u8>,
     budget: Duration,
     cancel: &CancellationToken,
+    live: &mut Live<'_>,
 ) -> Result<Ended, ShellError> {
     let deadline = tokio::time::sleep(budget);
     tokio::pin!(deadline);
@@ -667,16 +753,24 @@ async fn run_to_exit(
             status = child.wait() => {
                 return status.map(Ended::Exited).map_err(ShellError::Executor);
             }
+            _ = live.waiting(), if live.holding() => live.flush(false),
             read = output.read(&mut chunk), if open => match read {
                 Ok(0) | Err(_) => open = false,
-                Ok(count) => raw.extend_from_slice(&chunk[..count]),
+                Ok(count) => {
+                    raw.extend_from_slice(&chunk[..count]);
+                    live.push(&chunk[..count]);
+                }
             },
         }
     }
 }
 
 /// Collect what is already buffered, then stop listening.
-async fn drain(output: &mut (dyn AsyncRead + Send + Unpin), raw: &mut Vec<u8>) {
+async fn drain(
+    output: &mut (dyn AsyncRead + Send + Unpin),
+    raw: &mut Vec<u8>,
+    live: &mut Live<'_>,
+) {
     let window = tokio::time::sleep(DRAIN);
     tokio::pin!(window);
     let mut chunk = [0u8; CHUNK];
@@ -684,12 +778,123 @@ async fn drain(output: &mut (dyn AsyncRead + Send + Unpin), raw: &mut Vec<u8>) {
         tokio::select! {
             biased;
             _ = &mut window => return,
+            // The pipe closing is what this waits for, but output that arrives while
+            // it is closing is still output: it goes out on the same timer as a
+            // running call's does instead of waiting the window out.
+            _ = live.waiting(), if live.holding() => live.flush(false),
             read = output.read(&mut chunk) => match read {
                 Ok(0) | Err(_) => return,
-                Ok(count) => raw.extend_from_slice(&chunk[..count]),
+                Ok(count) => {
+                    raw.extend_from_slice(&chunk[..count]);
+                    live.push(&chunk[..count]);
+                }
             },
         }
     }
+}
+
+/// A command's live output, coalesced so a fast command does not flood a frontend.
+///
+/// Output is held until either a piece is worth drawing on its own
+/// ([`LIVE_BYTES`]) or the wait has run out ([`LIVE_FLUSH`]), so a command that
+/// writes slowly still shows what it wrote and one that writes quickly shows it in
+/// pieces a terminal can keep up with. Nothing here is part of the record: the log
+/// keeps the whole output the call returns.
+struct Live<'a> {
+    tap: Option<&'a dyn OutputTap>,
+    pending: Vec<u8>,
+    at: Instant,
+}
+
+impl<'a> Live<'a> {
+    fn new(tap: Option<&'a dyn OutputTap>) -> Self {
+        Self {
+            tap,
+            pending: Vec::new(),
+            at: Instant::now(),
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        if self.tap.is_none() {
+            return;
+        }
+        self.pending.extend_from_slice(bytes);
+        if self.pending.len() >= LIVE_BYTES {
+            self.flush(false);
+        }
+    }
+
+    /// Whether anything is waiting to go out; the wait is only armed for a tap.
+    fn holding(&self) -> bool {
+        self.tap.is_some() && !self.pending.is_empty()
+    }
+
+    /// Sleep until the oldest held piece is due.
+    fn waiting(&self) -> tokio::time::Sleep {
+        tokio::time::sleep_until((self.at + LIVE_FLUSH).into())
+    }
+
+    /// Hand the held output to the tap.
+    ///
+    /// `force` decodes whatever is left even if it is not valid text, which is
+    /// what the end of the call needs: bytes that never became a character are
+    /// gone with the command, and holding them back would hide the tail of a
+    /// command that wrote something that is not UTF-8.
+    fn flush(&mut self, force: bool) {
+        self.at = Instant::now();
+        if self.pending.is_empty() {
+            return;
+        }
+        let Some(tap) = self.tap else {
+            self.pending.clear();
+            return;
+        };
+        let text = if force {
+            let text = String::from_utf8_lossy(&self.pending).into_owned();
+            self.pending.clear();
+            text
+        } else {
+            take_text(&mut self.pending)
+        };
+        if !text.is_empty() {
+            tap.output(&text);
+        }
+    }
+}
+
+/// Take the text a byte buffer holds, keeping a character split across the edge.
+///
+/// A read can end in the middle of a multi-byte character, and decoding that half
+/// would draw a replacement character for a letter that is about to arrive. The
+/// partial sequence stays behind for the next piece; only invalid bytes are
+/// replaced.
+fn take_text(pending: &mut Vec<u8>) -> String {
+    let split = pending.len() - incomplete_tail(pending);
+    let text = String::from_utf8_lossy(&pending[..split]).into_owned();
+    pending.drain(..split);
+    text
+}
+
+/// How many trailing bytes could still become a character.
+///
+/// The first invalid byte on its own says nothing about the end of the buffer, so
+/// the scan steps over each definite error and keeps looking: `\xff` followed by a
+/// half-written `é` holds back the `é` alone, and the next read completes it
+/// instead of drawing two replacement characters.
+fn incomplete_tail(bytes: &[u8]) -> usize {
+    let mut at = 0;
+    while at < bytes.len() {
+        match std::str::from_utf8(&bytes[at..]) {
+            Ok(_) => return 0,
+            // The rest is the beginning of a character that has not arrived.
+            Err(error) => match error.error_len() {
+                None => return bytes.len() - at - error.valid_up_to(),
+                Some(len) => at += error.valid_up_to() + len,
+            },
+        }
+    }
+    0
 }
 
 /// The timeout one call actually gets, in seconds.
@@ -1045,6 +1250,198 @@ mod tests {
         assert_eq!(env.get("PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("GIT_PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("SERVO_SESSION_ID").map(String::as_str), Some("abc"));
+    }
+
+    /// Everything a tap was handed, in the order it was handed over.
+    #[derive(Default)]
+    struct Pieces(std::sync::Mutex<Vec<String>>);
+
+    impl Pieces {
+        fn joined(&self) -> String {
+            self.0.lock().expect("the piece list").concat()
+        }
+
+        fn count(&self) -> usize {
+            self.0.lock().expect("the piece list").len()
+        }
+    }
+
+    impl OutputTap for Pieces {
+        fn output(&self, data: &str) {
+            self.0.lock().expect("the piece list").push(data.to_owned());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_running_command_hands_its_output_over_as_it_arrives() {
+        let root = std::env::temp_dir();
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(&root),
+            Vec::new(),
+        );
+        let pieces = Pieces::default();
+        let outcome = shell
+            .run_with(
+                call("printf 'first\\n'; sleep 0.3; printf 'second\\n'", 30),
+                &CancellationToken::new(),
+                Some(&pieces),
+            )
+            .await
+            .expect("the command runs");
+
+        assert_eq!(outcome.output, "first\nsecond\n");
+        assert_eq!(
+            pieces.joined(),
+            outcome.output,
+            "every byte was handed over"
+        );
+        assert!(
+            pieces.count() >= 2,
+            "the two writes arrived as two pieces, not one: {:?}",
+            pieces.joined()
+        );
+    }
+
+    #[tokio::test]
+    async fn output_shown_while_running_is_cut_into_bounded_pieces() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.inline_output_bytes = 8 * 1024 * 1024;
+        settings.inline_output_lines = 1_000_000;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let pieces = Pieces::default();
+        let bytes = 512 * 1024;
+        let outcome = shell
+            .run_with(
+                call(&format!("head -c {bytes} /dev/zero | tr '\\0' 'x'"), 30),
+                &CancellationToken::new(),
+                Some(&pieces),
+            )
+            .await
+            .expect("the command runs");
+
+        assert_eq!(pieces.joined(), outcome.output, "the pieces are the output");
+        // One piece per 16 KiB is the ceiling the coalescer holds itself to, so a
+        // 512 KiB command is a few dozen pieces rather than one per read.
+        let ceiling = bytes / LIVE_BYTES + 4;
+        assert!(
+            pieces.count() <= ceiling,
+            "{} pieces for {bytes} bytes, ceiling {ceiling}",
+            pieces.count()
+        );
+    }
+
+    #[tokio::test]
+    async fn output_written_while_a_command_is_stopping_arrives_before_the_stop_finishes() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.grace = std::time::Duration::from_secs(4);
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        // The trap writes and then keeps going, so its text can only come out
+        // during the stop, and the call reports when the grace period runs out.
+        // Read during the stop and the text arrives a budget later; read after it
+        // and the text arrives when the call already has its answer.
+        let pieces = Timed::default();
+        pieces.started();
+        let outcome = shell
+            .run_with(
+                call("trap 'printf bye; sleep 30' INT; printf hi; sleep 30", 1),
+                &CancellationToken::new(),
+                Some(&pieces),
+            )
+            .await
+            .expect("the command runs");
+
+        assert_eq!(outcome.stopped, Some(Stop::Timeout));
+        assert_eq!(outcome.output, "hibye", "the trap wrote before it died");
+        let bye = pieces.waited().expect("the trap's text was handed over");
+        assert!(
+            bye < std::time::Duration::from_millis(2500),
+            "the trap's text waited for the stop to finish: {bye:?}"
+        );
+    }
+
+    /// Hands every piece over and remembers how long the trap's text waited.
+    #[derive(Default)]
+    struct Timed {
+        started: std::sync::Mutex<Option<std::time::Instant>>,
+        bye: std::sync::Mutex<Option<std::time::Duration>>,
+    }
+
+    impl Timed {
+        fn started(&self) {
+            *self.started.lock().expect("the start") = Some(std::time::Instant::now());
+        }
+
+        fn waited(&self) -> Option<std::time::Duration> {
+            *self.bye.lock().expect("the wait")
+        }
+    }
+
+    impl OutputTap for Timed {
+        fn output(&self, data: &str) {
+            if !data.contains("bye") {
+                return;
+            }
+            let started = *self.started.lock().expect("the start");
+            *self.bye.lock().expect("the wait") = Some(started.expect("started first").elapsed());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_with_no_tap_still_runs() {
+        let root = std::env::temp_dir();
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(&root),
+            Vec::new(),
+        );
+        let outcome = shell
+            .run(call("printf 'quiet\\n'", 30), &CancellationToken::new())
+            .await
+            .expect("the command runs");
+        assert_eq!(outcome.output, "quiet\n");
+    }
+
+    /// A character split across two reads is one character, not two replacement
+    /// marks: the half that arrived first waits for the half that finishes it.
+    #[test]
+    fn a_character_split_across_the_edge_survives_the_wait() {
+        let bytes = "héllo".as_bytes();
+        let mut pending = bytes[..2].to_vec();
+        assert_eq!(take_text(&mut pending), "h", "the partial é is held back");
+        assert_eq!(pending, &bytes[1..2]);
+        pending.extend_from_slice(&bytes[2..]);
+        assert_eq!(take_text(&mut pending), "éllo");
+        assert!(pending.is_empty());
+    }
+
+    /// A byte that is definitely invalid says nothing about the bytes after it, so
+    /// a half-written character behind one still waits for the read that finishes
+    /// it instead of being drawn as two replacement marks.
+    #[test]
+    fn a_half_written_character_behind_an_invalid_byte_still_arrives() {
+        let bytes = "hé".as_bytes();
+        let mut pending = b"\xffh".to_vec();
+        pending.extend_from_slice(&bytes[1..2]);
+        let text = take_text(&mut pending);
+        assert!(text.starts_with('\u{fffd}'), "{text}");
+        assert!(text.ends_with('h'), "{text}");
+        assert_eq!(pending, &bytes[1..2], "the half-written é is held back");
+        pending.extend_from_slice(&bytes[2..]);
+        assert_eq!(take_text(&mut pending), "é");
+    }
+
+    /// Bytes that never become a character are replaced rather than ignored, and
+    /// the tail of the command is still handed over.
+    #[test]
+    fn invalid_bytes_are_replaced_and_nothing_is_left_behind() {
+        let mut pending = b"ok\xff".to_vec();
+        let text = take_text(&mut pending);
+        assert!(text.starts_with("ok"), "{text}");
+        assert!(text.contains('\u{fffd}'), "{text}");
+        assert!(pending.is_empty(), "nothing valid-looking is left to hold");
     }
 
     #[tokio::test]

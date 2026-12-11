@@ -297,7 +297,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let (code, reason, named) = match session.send(&task, &cancel).await {
         Ok(turn) => {
             if !events_jsonl {
-                print_answer(&session, before);
+                print_answer(&session, before, &sink);
             }
             let reason = if turn.reason == TurnReason::Interrupted {
                 EndReason::Interrupted
@@ -558,11 +558,13 @@ fn read_task(task: Task) -> Result<String, Fail> {
 }
 
 /// The final assistant text, on stdout, where a script can read it.
-fn print_answer(session: &Session, before: usize) {
+fn print_answer(session: &Session, before: usize, sink: &StreamSink) {
     if let Some(answer) =
         answer_since(&session.messages(), before).filter(|answer| !answer.is_empty())
     {
-        println!("{answer}");
+        // Through the writer, not around it: progress still queued is drawn by
+        // the thread that owns the stream, and the answer belongs after it.
+        sink.answer(answer);
     }
 }
 
