@@ -18,6 +18,7 @@ mod events;
 mod exec;
 mod fold;
 mod hash;
+mod hooks;
 mod id;
 mod plugins;
 mod prompt;
@@ -37,8 +38,9 @@ pub use config::{
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, SinkError};
 pub use exec::LocalExecutor;
-pub use fold::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord, fold, tool_result_text};
+pub use fold::{fold, tool_result_text};
 pub use hash::sha256_hex;
+pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;
 pub use plugins::{CorePlugin, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS};
 pub use prompt::{
@@ -48,6 +50,7 @@ pub use prompt::{
 pub use provider::ChatCompletions;
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
+pub use servo_protocol::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{BlobStore, SCHEMA_VERSION, Session, SessionSettings, Turn};
 pub use shell::{
     DEFAULT_GRACE, DRAIN, Outcome, Reconciled, Shell, ShellCall, ShellError, ShellSettings, Stop,

@@ -134,6 +134,20 @@ pub struct ModelRequest {
     pub params: Map<String, Value>,
 }
 
+/// A reply the model gave, in servo's own shape: what `model.response` records,
+/// minus the ids and the blob.
+///
+/// It is what a [`HookPoint::ModelResponse`](crate::HookPoint::ModelResponse) hook
+/// is shown, and it is read-only there: the transcript holds what the model said.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelReply {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
+    pub finish_reason: FinishReason,
+    pub usage: Usage,
+}
+
 /// Bytes ready to put on the wire. The provider owns the URL, headers, and
 /// auth, so nothing about transport appears here.
 #[derive(Clone, PartialEq, Eq)]

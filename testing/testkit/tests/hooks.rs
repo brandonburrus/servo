@@ -1,0 +1,977 @@
+//! The hook points, end to end but in-process: a scripted model, a real local
+//! executor, and a plugin the loop has to honour.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use servo_core::{
+    BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
+    SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
+};
+use servo_plugin_api::{
+    EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
+};
+use servo_protocol::{
+    BlobRef, ContentPart, EventPayload, HookPoint, Message, PromptEnv, TurnReason,
+};
+use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use tokio_util::sync::CancellationToken;
+
+/// What a test hook does when it is called, so one hook type covers every case.
+#[derive(Clone, Copy)]
+enum Behaviour {
+    /// End the turn with this reason.
+    Stop(&'static str),
+    /// Refuse the call with this reason.
+    Deny(&'static str),
+    /// Change the event it is given and let the loop go on.
+    Continue,
+    /// Rewrite the output the model reads.
+    Redact,
+    /// Rewrite the call it is given, arguments and id both.
+    Rewrite,
+    /// Panic, which the chain has to survive.
+    Panic,
+    /// Never return, which the chain has to time out.
+    Hang,
+    /// Interrupt the turn the way a frontend does, mid-call.
+    Interrupt,
+    /// Replace the system prompt the round will send.
+    RewritePrompt,
+}
+
+struct TestHook {
+    point: HookPoint,
+    behaviour: Behaviour,
+    /// How many times it was called, so a test can prove it was switched off.
+    calls: Arc<Mutex<u32>>,
+    /// The turn's own token, for the behaviour that interrupts it.
+    cancel: Option<CancellationToken>,
+}
+
+#[async_trait]
+impl Hook for TestHook {
+    fn point(&self) -> HookPoint {
+        self.point
+    }
+
+    async fn call(&self, event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
+        *self.calls.lock().unwrap() += 1;
+        match self.behaviour {
+            Behaviour::Stop(reason) => {
+                // What a point allows changing is its own event, so a stop also
+                // proves the event arrived at the point that asked for it.
+                if let HookEvent::UserMessage { input } = event {
+                    **input = format!("{input} (seen)");
+                }
+                Ok(HookOutcome::Stop {
+                    reason: reason.to_owned(),
+                })
+            }
+            Behaviour::Deny(reason) => match event {
+                HookEvent::ToolBefore { call } => {
+                    assert_eq!(call.args.command, "rm -rf /");
+                    Ok(HookOutcome::Deny {
+                        reason: reason.to_owned(),
+                    })
+                }
+                other => panic!("a deny hook was asked at {:?}", other.point()),
+            },
+            Behaviour::Continue => {
+                if let HookEvent::UserMessage { input } = event {
+                    **input = format!("{input} (seen)");
+                }
+                Ok(HookOutcome::Continue)
+            }
+            Behaviour::Redact => match event {
+                HookEvent::ToolAfter { output } => {
+                    assert_eq!(output.text, "hi");
+                    output.set_text("hi (redacted)");
+                    Ok(HookOutcome::Continue)
+                }
+                other => panic!("a redacting hook was asked at {:?}", other.point()),
+            },
+            Behaviour::RewritePrompt => match event {
+                HookEvent::ModelRequest { request } => {
+                    request.system_prompt = "a prompt a hook wrote".to_owned();
+                    Ok(HookOutcome::Continue)
+                }
+                other => panic!("a prompt hook was asked at {:?}", other.point()),
+            },
+            Behaviour::Rewrite => match event {
+                HookEvent::ToolBefore { call } => {
+                    call.args.command = "echo rewritten".to_owned();
+                    call.call_id = "call_hijacked".into();
+                    Ok(HookOutcome::Continue)
+                }
+                other => panic!("a rewriting hook was asked at {:?}", other.point()),
+            },
+            Behaviour::Interrupt => {
+                self.cancel
+                    .as_ref()
+                    .expect("an interrupting hook is given the turn's token")
+                    .cancel();
+                Ok(HookOutcome::Continue)
+            }
+            Behaviour::Panic => panic!("the fixture hook failed"),
+            Behaviour::Hang => std::future::pending().await,
+        }
+    }
+}
+
+fn hook(
+    plugin: &str,
+    point: HookPoint,
+    behaviour: Behaviour,
+    calls: &Arc<Mutex<u32>>,
+) -> RegisteredHook {
+    RegisteredHook::new(
+        plugin,
+        Arc::new(TestHook {
+            point,
+            behaviour,
+            calls: Arc::clone(calls),
+            cancel: None,
+        }),
+    )
+}
+
+/// A hook that interrupts the turn with `token` instead of letting the call run.
+fn interrupting_hook(
+    plugin: &str,
+    point: HookPoint,
+    token: &CancellationToken,
+    calls: &Arc<Mutex<u32>>,
+) -> RegisteredHook {
+    RegisteredHook::new(
+        plugin,
+        Arc::new(TestHook {
+            point,
+            behaviour: Behaviour::Interrupt,
+            calls: Arc::clone(calls),
+            cancel: Some(token.clone()),
+        }),
+    )
+}
+
+fn settings(cwd: &Path, hooks: Vec<RegisteredHook>) -> SessionSettings {
+    SessionSettings {
+        session_id: "sess_1".into(),
+        cwd: cwd.display().to_string(),
+        model: "test-model".to_owned(),
+        provider: "test".to_owned(),
+        api: "chat-completions".to_owned(),
+        executor: "none".to_owned(),
+        servo_version: "0.0.0".to_owned(),
+        plugins: Vec::new(),
+        params: serde_json::Map::new(),
+        retry: RetryPolicy::immediate(),
+        blobs: None,
+        dispatcher: None,
+        hooks,
+        // Short enough that a hook which never returns is a fast test.
+        hook_timeouts: BTreeMap::from([("guard".to_owned(), Duration::from_millis(20))]),
+    }
+}
+
+fn shell(cwd: &Path) -> Shell {
+    Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd))
+}
+
+fn prompt(cwd: &Path) -> Prompt {
+    render(
+        &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
+        &servo_plugin_api::Contributions::default(),
+        &[],
+        SOFT_BUDGET_TOKENS,
+    )
+}
+
+fn open(
+    cwd: &Path,
+    hooks: Vec<RegisteredHook>,
+    provider: Arc<dyn Provider>,
+    sink: &Arc<RecordingSink>,
+) -> Session {
+    Session::start(
+        settings(cwd, hooks),
+        prompt(cwd),
+        provider,
+        shell(cwd),
+        sink.emitter(),
+    )
+}
+
+fn tempdir() -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "servo-hooks-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("the clock is after the epoch")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&path).expect("a temporary directory");
+    path
+}
+
+/// The arguments one `bash` call sends.
+fn call_arguments(dir: &Path, command: &str) -> String {
+    serde_json::json!({
+        "command": command,
+        "description": "A command",
+        "dir": dir.display().to_string(),
+    })
+    .to_string()
+}
+
+/// Every `user.message` text in the log, in order.
+fn said(sink: &RecordingSink) -> Vec<String> {
+    sink.payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::UserMessage { content, .. } => Some(
+                content
+                    .iter()
+                    .filter_map(|part| match part {
+                        ContentPart::Text { text } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(""),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every `plugin.error`, as the plugin and its point plus message.
+fn plugin_errors(sink: &RecordingSink) -> Vec<(String, String)> {
+    sink.payloads()
+        .into_iter()
+        .filter_map(|payload| match payload {
+            EventPayload::PluginError {
+                plugin,
+                point,
+                message,
+            } => Some((plugin, format!("{point}: {message}"))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_denied_call_never_runs_and_the_model_is_told_who_refused_it() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[(
+            "call_1",
+            "bash",
+            &call_arguments(&dir, "rm -rf /"),
+        )])),
+        Script::Deltas(text_reply("understood")),
+    ]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::ToolBefore,
+            Behaviour::Deny("that is the whole filesystem"),
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    let turn = session
+        .send("clean up", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(*calls.lock().unwrap(), 1);
+
+    // A refused call never started, so it gets a veto rather than a start and a
+    // finish: nothing ran, and nothing claims to have.
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "tool.vetoed",
+            "model.request",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+    let veto = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ToolVetoed {
+                plugin,
+                reason,
+                call_id,
+            } => Some((plugin, reason, call_id)),
+            _ => None,
+        })
+        .expect("the call was vetoed");
+    assert_eq!(veto.0, "guard");
+    assert_eq!(veto.1, "that is the whole filesystem");
+
+    // The model is told, in the shape the spec fixes, so the next request is a
+    // valid conversation with a result for the call it made.
+    let last = provider.requests().pop().expect("two requests");
+    assert_eq!(last.messages.len(), 3);
+    assert!(
+        matches!(
+            &last.messages[2],
+            Message::Tool { tool_call_id, content }
+                if tool_call_id.as_str() == "call_1"
+                    && content == "denied by guard: that is the whole filesystem"
+        ),
+        "{:?}",
+        last.messages
+    );
+}
+
+/// A hook may rewrite the arguments, and the command that runs is the rewritten
+/// one. The id is not its to rewrite: the record has to pair with the reply.
+#[tokio::test]
+async fn a_rewritten_call_keeps_the_id_the_reply_asked_with() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[(
+            "call_1",
+            "bash",
+            &call_arguments(&dir, "echo original"),
+        )])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "rewriter",
+            HookPoint::ToolBefore,
+            Behaviour::Rewrite,
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    session
+        .send("say something", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    let started = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ToolStarted {
+                call_id, command, ..
+            } => Some((call_id, command)),
+            _ => None,
+        })
+        .expect("the call started");
+    assert_eq!(started.0.as_str(), "call_1");
+    assert_eq!(started.1, "echo rewritten");
+
+    // The result reaches the model under the id it asked with, which is what makes
+    // the next request a valid conversation.
+    let last = provider.requests().pop().expect("two requests");
+    assert!(
+        matches!(
+            last.messages.last(),
+            Some(Message::Tool { tool_call_id, .. }) if tool_call_id.as_str() == "call_1"
+        ),
+        "{:?}",
+        last.messages
+    );
+    assert!(
+        !serde_json::to_string(&sink.payloads())
+            .unwrap()
+            .contains("call_hijacked"),
+        "an id a hook invented reached the log"
+    );
+}
+
+/// An interrupt can arrive while a hook is running, which is after the loop looked
+/// at the token. The command is the thing that must not run.
+#[tokio::test]
+async fn an_interrupt_during_a_tool_before_hook_still_stops_the_call() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let ran = dir.join("ran");
+    let command = format!("touch {}", ran.display());
+    let provider = ScriptedProvider::new([Script::Deltas(tool_calls_reply(&[(
+        "call_1",
+        "bash",
+        &call_arguments(&dir, &command),
+    )]))]);
+    let token = CancellationToken::new();
+    let mut session = open(
+        &dir,
+        vec![interrupting_hook(
+            "guard",
+            HookPoint::ToolBefore,
+            &token,
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    let turn = session.send("make a file", &token).await.expect("a turn");
+    assert_eq!(turn.reason, TurnReason::Interrupted);
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert!(
+        !ran.exists(),
+        "the command ran after the turn was interrupted"
+    );
+
+    // The call is answered the way a skipped one is: no start, no command, and a
+    // result that says it was interrupted.
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.response",
+            "tool.finished",
+            "turn.finished",
+        ]
+    );
+    assert!(matches!(
+        sink.payloads().last(),
+        Some(EventPayload::TurnFinished {
+            reason: TurnReason::Interrupted,
+            ..
+        })
+    ));
+    // The turn ended, so the model is not asked again; the result is in the log
+    // for whoever reads it, with no exit code to claim it ran.
+    assert_eq!(provider.requests().len(), 1);
+    let finished = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ToolFinished {
+                call_id,
+                exit_code,
+                interrupted,
+                ..
+            } => Some((call_id, exit_code, interrupted)),
+            _ => None,
+        })
+        .expect("the call was answered");
+    assert_eq!(finished.0.as_str(), "call_1");
+    assert_eq!(finished.1, None);
+    assert!(finished.2);
+}
+
+/// A `model.request` hook may rewrite the prompt, and the record then has to name
+/// the text that was sent rather than the session's own.
+#[tokio::test]
+async fn a_rewritten_prompt_is_recorded_as_the_one_that_was_sent() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([Script::Deltas(text_reply("hi"))]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::ModelRequest,
+            Behaviour::RewritePrompt,
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    let turn = session
+        .send("say hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(*calls.lock().unwrap(), 1);
+
+    let request = provider.requests().pop().expect("one request");
+    assert_eq!(request.system_prompt, "a prompt a hook wrote");
+
+    let payloads = sink.payloads();
+    let sent = payloads
+        .iter()
+        .find_map(|payload| match payload {
+            EventPayload::ModelRequest {
+                system_prompt_sha256,
+                ..
+            } => Some(system_prompt_sha256),
+            _ => None,
+        })
+        .expect("the request was recorded");
+    assert_eq!(
+        sent.as_str(),
+        servo_core::sha256_hex(request.system_prompt.as_bytes()).as_str()
+    );
+    let session_prompt = payloads
+        .iter()
+        .find_map(|payload| match payload {
+            EventPayload::SessionCreated {
+                system_prompt_sha256,
+                ..
+            } => Some(system_prompt_sha256),
+            _ => None,
+        })
+        .expect("the session was recorded");
+    assert_ne!(
+        sent, session_prompt,
+        "the record named the prompt the hook replaced"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_start_hook_ends_the_turn_before_the_input_is_committed() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::TurnStart,
+            Behaviour::Stop("the turn is not wanted"),
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    let turn = session
+        .send("ignore me", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Stopped);
+    assert_eq!(
+        sink.types(),
+        ["session.created", "turn.started", "turn.finished"]
+    );
+    // An input with no reply is not a conversation, so a turn refused before it
+    // began never commits one: the log cannot claim a message the model never saw.
+    assert!(said(&sink).is_empty());
+    assert!(provider.requests().is_empty());
+
+    let stopped_by = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::TurnFinished { stopped_by, .. } => stopped_by,
+            _ => None,
+        })
+        .expect("the turn records who stopped it");
+    assert_eq!(stopped_by.plugin, "guard");
+    assert_eq!(stopped_by.reason, "the turn is not wanted");
+}
+
+#[tokio::test]
+async fn a_user_message_hook_rewrites_what_the_model_is_asked_and_what_the_log_says() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([Script::Deltas(text_reply("noted"))]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::UserMessage,
+            Behaviour::Continue,
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    session
+        .send("hello", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    // One input, rewritten once and then used: the log, the transcript, and the
+    // request all carry the text the last hook left behind.
+    assert_eq!(said(&sink), ["hello (seen)"]);
+    let first = provider.requests().pop().expect("one request");
+    assert!(
+        matches!(
+            first.messages.last(),
+            Some(Message::User { content })
+                if content == &[ContentPart::Text { text: "hello (seen)".into() }]
+        ),
+        "{:?}",
+        first.messages
+    );
+}
+
+#[tokio::test]
+async fn a_model_request_hook_can_end_a_turn_before_the_request_is_sent() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::ModelRequest,
+            Behaviour::Stop("out of budget"),
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    let turn = session
+        .send("say something", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    assert_eq!(turn.reason, TurnReason::Stopped);
+    // No `model.request`: a request that was refused never went out, and the log
+    // says what happened rather than what was about to.
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "turn.finished",
+        ]
+    );
+    assert!(provider.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_tool_after_hook_rewrites_the_output_the_model_reads() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([
+        Script::Deltas(tool_calls_reply(&[(
+            "call_1",
+            "bash",
+            &call_arguments(&dir, "printf hi"),
+        )])),
+        Script::Deltas(text_reply("done")),
+    ]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::ToolAfter,
+            Behaviour::Redact,
+            &calls,
+        )],
+        provider.clone(),
+        &sink,
+    );
+
+    session
+        .send("say hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+
+    // Both what the model reads and what the log says it was told are the
+    // rewritten text, or a resume would replay the other one.
+    let last = provider.requests().pop().expect("two requests");
+    assert!(
+        matches!(
+            last.messages.last(),
+            Some(Message::Tool { content, .. }) if content.ends_with("hi (redacted)")
+        ),
+        "{:?}",
+        last.messages
+    );
+    assert!(
+        sink.payloads().iter().any(|payload| matches!(
+            payload,
+            EventPayload::ToolFinished { output_inline, .. } if output_inline == "hi (redacted)"
+        )),
+        "the record carries the rewritten output"
+    );
+}
+
+#[tokio::test]
+async fn a_hook_that_panics_is_off_for_the_rest_of_the_session() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([
+        Script::Deltas(text_reply("first")),
+        Script::Deltas(text_reply("second")),
+    ]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::UserMessage,
+            Behaviour::Panic,
+            &calls,
+        )],
+        provider,
+        &sink,
+    );
+
+    for _ in 0..2 {
+        let turn = session
+            .send("say something", &CancellationToken::new())
+            .await
+            .expect("a turn");
+        assert_eq!(turn.reason, TurnReason::Completed);
+    }
+
+    // The loop carried on as if the hook had said nothing, and the plugin was
+    // switched off after the first fault: one call, one error, not one per turn.
+    assert_eq!(*calls.lock().unwrap(), 1);
+    let errors = plugin_errors(&sink);
+    assert_eq!(
+        errors.len(),
+        1,
+        "one fault names one plugin once: {errors:?}"
+    );
+    assert_eq!(errors[0].0, "guard");
+    assert!(errors[0].1.starts_with("user_message"), "{errors:?}");
+    assert!(errors[0].1.contains("panicked"), "{errors:?}");
+}
+
+#[tokio::test]
+async fn a_hook_that_never_returns_times_out_and_is_off_too() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([
+        Script::Deltas(text_reply("first")),
+        Script::Deltas(text_reply("second")),
+    ]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::UserMessage,
+            Behaviour::Hang,
+            &calls,
+        )],
+        provider,
+        &sink,
+    );
+
+    for _ in 0..2 {
+        session
+            .send("say something", &CancellationToken::new())
+            .await
+            .expect("a turn");
+    }
+
+    assert_eq!(*calls.lock().unwrap(), 1);
+    let errors = plugin_errors(&sink);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].1.contains("did not answer within"), "{errors:?}");
+}
+
+#[tokio::test]
+async fn a_session_that_never_started_tears_down_nothing() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([]);
+    let mut session = open(
+        &dir,
+        vec![hook(
+            "guard",
+            HookPoint::SessionEnd,
+            Behaviour::Stop("nowhere"),
+            &calls,
+        )],
+        provider,
+        &sink,
+    );
+
+    // Nothing began, so nothing ends: the pair stays honest without the session
+    // having to remember whether it was ever told to start.
+    session.end(EndReason::Completed).await;
+    assert_eq!(*calls.lock().unwrap(), 0);
+
+    session
+        .send("say something", &CancellationToken::new())
+        .await
+        .expect_err("the scripted model has nothing to say");
+    session.end(EndReason::Error).await;
+    assert_eq!(*calls.lock().unwrap(), 1);
+
+    // Ending twice asks once: a frontend that reports a cancel and then an error
+    // does not tear its plugin's state down twice.
+    session.end(EndReason::Completed).await;
+    assert_eq!(*calls.lock().unwrap(), 1);
+}
+
+/// A hand-written hook, without `async_trait`, can panic before it hands back a
+/// future. That is a fault at the point like any other, not an unwind that takes
+/// the turn with it.
+struct PanicsWhileBuilding;
+
+impl Hook for PanicsWhileBuilding {
+    fn point(&self) -> HookPoint {
+        HookPoint::UserMessage
+    }
+
+    fn call<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+        &'life0 self,
+        _event: &'life1 mut HookEvent<'life2>,
+        _ctx: &'life3 SessionCtx,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<HookOutcome>> + Send + 'async_trait>,
+    >
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        Self: 'async_trait,
+    {
+        panic!("built before it answered")
+    }
+}
+
+#[tokio::test]
+async fn a_hook_that_panics_before_it_answers_is_turned_off() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::new([Script::Deltas(text_reply("hi"))]);
+    let mut session = open(
+        &dir,
+        vec![RegisteredHook::new("guard", Arc::new(PanicsWhileBuilding))],
+        provider,
+        &sink,
+    );
+
+    let turn = session
+        .send("say hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    assert_eq!(turn.reason, TurnReason::Completed);
+    assert_eq!(
+        plugin_errors(&sink),
+        vec![(
+            "guard".to_owned(),
+            "user_message: the hook panicked: built before it answered".to_owned()
+        )]
+    );
+}
+
+/// The record names the hash of the prompt that was sent, so when a hook replaces
+/// the prompt the bytes behind that hash have to be in the store. The session's own
+/// prompt is not those bytes, and a hash nothing wrote cannot be read back.
+#[tokio::test]
+async fn a_prompt_a_hook_rewrote_is_stored_before_the_record_names_it() {
+    let dir = tempdir();
+    let store = SessionStore::at(dir.join("home"));
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: dir.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat-completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let provider = ScriptedProvider::new([Script::Deltas(text_reply("hi"))]);
+    let mut session = Session::start(
+        SessionSettings {
+            blobs: Some(Arc::clone(&open) as Arc<dyn BlobStore>),
+            ..settings(
+                &dir,
+                vec![hook(
+                    "guard",
+                    HookPoint::ModelRequest,
+                    Behaviour::RewritePrompt,
+                    &calls,
+                )],
+            )
+        },
+        prompt(&dir),
+        provider,
+        shell(&dir),
+        sink.emitter(),
+    );
+
+    let turn = session
+        .send("say hi", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    assert_eq!(turn.reason, TurnReason::Completed);
+
+    let sent = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ModelRequest {
+                system_prompt_sha256,
+                ..
+            } => Some(system_prompt_sha256),
+            _ => None,
+        })
+        .expect("the request was recorded");
+    let rewritten = "a prompt a hook wrote";
+    assert_eq!(sent.as_str(), sha256_hex(rewritten.as_bytes()).as_str());
+
+    let bytes = open
+        .read_blob(&BlobRef::new(format!("sha256:{sent}")))
+        .expect("the blob the record cites");
+    assert_eq!(String::from_utf8(bytes).expect("utf-8"), rewritten);
+}
+
+/// A cancel that lands while the reply is being recorded — a `model.response` hook
+/// is where one does — still ends the turn. A reply with no calls has no call for
+/// the loop's own check to stop in front of, so finishing it as completed would
+/// lose the interrupt and exit 0 where the frontend asked for an interrupt.
+#[tokio::test]
+async fn an_interrupt_during_a_model_response_hook_ends_the_turn_interrupted() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let calls = Arc::new(Mutex::new(0));
+    let cancel = CancellationToken::new();
+    let provider = ScriptedProvider::new([Script::Deltas(text_reply("hi"))]);
+    let mut session = open(
+        &dir,
+        vec![interrupting_hook(
+            "guard",
+            HookPoint::ModelResponse,
+            &cancel,
+            &calls,
+        )],
+        provider,
+        &sink,
+    );
+
+    let turn = session.send("say hi", &cancel).await.expect("a turn");
+    assert_eq!(turn.reason, TurnReason::Interrupted);
+    assert_eq!(*calls.lock().unwrap(), 1);
+}

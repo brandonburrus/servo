@@ -32,6 +32,8 @@ fn settings(cwd: &Path) -> SessionSettings {
         retry: RetryPolicy::immediate(),
         blobs: None,
         dispatcher: None,
+        hooks: Vec::new(),
+        hook_timeouts: std::collections::BTreeMap::new(),
     }
 }
 

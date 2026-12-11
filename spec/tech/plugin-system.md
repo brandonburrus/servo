@@ -27,7 +27,7 @@ sequenceDiagram
 ```
 
 - The registry is **frozen** after validation. Plugins cannot add contributions at runtime. Dynamic sets, such as MCP tools discovered after connect, live *inside* one command (`mcp-<server>`), not as new commands.
-- Plugin state lives in the plugin struct (shared across sessions in the process) or in per-session state obtained from `SessionCtx::state::<T>()`. That is a type map keyed by plugin id, created lazily.
+- Plugin state lives in the plugin struct (shared across sessions in the process) or in per-session state obtained through `SessionCtx::with_state`. That is a type map keyed by plugin id, created lazily.
 
 ### What the host enforces at startup
 
@@ -121,26 +121,23 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 ## Hooks
 
 ```rust
-pub enum HookPoint {
-    SessionStart, SessionEnd, TurnStart, UserMessage,
-    ModelRequest, ModelResponse, ToolBefore, ToolAfter,
-}
-
 #[async_trait]
-pub trait Hook: Send + Sync {
-    fn priority(&self) -> i32 { 0 }
+pub trait Hook: Send + Sync + 'static {
+    fn point(&self) -> HookPoint;                 // which point it is for
+    fn priority(&self) -> i32 { 0 }               // lower runs first
     async fn call(&self, ev: &mut HookEvent<'_>, ctx: &SessionCtx) -> Result<HookOutcome>;
 }
 
+#[non_exhaustive]
 pub enum HookEvent<'a> {
-    SessionStart { meta: &'a SessionMeta },
-    SessionEnd   { meta: &'a SessionMeta, reason: EndReason },
-    TurnStart    { turn: TurnId, snapshot: &'a SessionSnapshot },
-    UserMessage  { input: &'a mut UserInput },
-    ModelRequest { req: &'a mut ModelRequest },
-    ModelResponse{ resp: &'a ModelResponse },
-    ToolBefore   { call: &'a mut BashCall },          // command, description, timeout, dir, session
-    ToolAfter    { call: &'a BashCall, out: &'a mut BashOutput },
+    SessionStart  { session: &'a SessionInfo },
+    SessionEnd    { session: &'a SessionInfo, reason: EndReason },
+    TurnStart     { turn: &'a TurnId, messages: &'a [Message] },
+    UserMessage   { input: &'a mut String },
+    ModelRequest  { request: &'a mut ModelRequest },
+    ModelResponse { reply: &'a ModelReply },       // what the model said, verbatim
+    ToolBefore    { call: &'a mut BashCall },       // args + call_id
+    ToolAfter     { output: &'a mut BashOutput },
 }
 
 pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String } }
@@ -156,9 +153,22 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
 | `ToolAfter` | output | none | Context meter, sandbox-denial escalation |
 
+- **The event is the permission.** A variant that hands out `&mut` is the point's permission to change that thing; `HookEvent` is `#[non_exhaustive]`, so a new point is not a breaking change for a plugin that matches on it.
+- **`TurnStart` carries the transcript**, not a folded snapshot: a live session holds the transcript, and everything else a log reader sees is derived from it.
+- **`ModelResponse` is read-only.** A reply is what the model said; a plugin that rewrote it would be putting words in the model's mouth in the transcript.
+- **`ToolAfter` may rewrite the output the model reads** through `BashOutput::set_text`, which keeps `output_bytes`/`output_lines`/`binary` honest. A truncated output's counts describe the file, not the tail, and a binary output's describe bytes the text never showed, so both are left alone. `truncated` is the shell's verdict on the output, not whether the full text reached a file: a run with no output directory, or one whose spill failed, still hands the hooks a shortened view. The rewritten text is what the record and the transcript both carry, so a resume replays the same conversation the live model saw.
+- **An unhonourable answer is a fault, not a refusal.** Only `TurnStart`, `UserMessage`, and `ModelRequest` may `Stop`; only `ToolBefore` may `Deny`. Answering anything else is treated exactly like an `Err`.
+- **`SessionStart` fires lazily** on the first `send` (the constructors are sync and hooks are async), and `SessionEnd` fires once, only if the session started: a session that never ran a turn never began, so it never ends.
+- **A `Stop` at `TurnStart` or `UserMessage` commits no user message.** An input with no reply is not a conversation, so the log does not claim a message the model never saw. The turn still gets `turn.started` and a `turn.finished { reason: "stopped", stopped_by }`.
+- **A `Deny` at `ToolBefore` commits no `tool.started`**: the call never ran. It gets a `tool.vetoed { call_id, plugin, reason }` instead, whose transcript content is `denied by <plugin>: <reason>`, which is exactly what the live model was told. Recovery counts a veto as an answer, so a resume does not answer the call twice.
+- **An interrupt that lands while a hook holds a call means the call never runs.** The token is checked again once `ToolBefore` returns, before `tool.started` is committed, so a cancelled turn does not run the command a hook just approved or rewrote. The call is answered as interrupted like any other one the turn announced and did not run.
+- **State:** `SessionCtx` carries the session id, the cwd, and the plugin the context is tagged with. `with_state(|&mut T| ..)` is the calling plugin's own value, created on first use and kept for the session; a plugin never sees another plugin's value, even of the same type.
+- **The host mints the context.** `SessionState` is the host's handle on a session's map, and `SessionState::ctx(session, cwd, plugin)` is the only way to build one. A plugin cannot ask for a context tagged as another plugin, so isolation is a property of the type rather than of a convention a plugin follows.
+- **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
+
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
-**Fault isolation:** a hook gets 5s (configurable as `plugin.<id>.hook_timeout_s`). If it returns `Err`, panics (caught with `catch_unwind` around the future via `FutureExt::catch_unwind`), or times out, that plugin's hooks are disabled for the rest of the session and a `plugin.error` event is emitted. The loop continues as if the hook returned `Continue`.
+**Fault isolation:** a hook gets 5s by default, overridable as `plugin.<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
 
 ## Other contribution traits
 

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{ContentPart, FinishReason, ToolCall, Usage, id_type};
+use crate::{ContentPart, FinishReason, HookPoint, ToolCall, Usage, id_type};
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -185,9 +185,9 @@ impl Event {
 /// The event vocabulary this slice can emit. Names and fields come from
 /// `spec/tech/protocols.md`; renaming one breaks stored logs.
 ///
-/// Types the slice cannot produce yet (hooks, commands, children, context edits,
-/// approvals) are deliberately absent: the range of an enum should be the states
-/// the program can reach.
+/// Types the slice cannot produce yet (children, context edits, approvals) are
+/// deliberately absent: the range of an enum should be the states the program can
+/// reach.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum EventPayload {
@@ -323,6 +323,27 @@ pub enum EventPayload {
         output_bytes: u64,
         output_lines: u64,
         binary: bool,
+    },
+    /// A `bash` call a hook refused. It stands in for the `tool.finished` the
+    /// call never earned, so the transcript pairs the call with a result and the
+    /// model is told who refused it. There is no `tool.started`: the command was
+    /// never run.
+    #[serde(rename = "tool.vetoed")]
+    ToolVetoed {
+        call_id: CallId,
+        /// The plugin that refused it, by id.
+        plugin: String,
+        /// Why, in the plugin's own words.
+        reason: String,
+    },
+    /// A plugin's hook raised, panicked, or ran past its timeout, so how it
+    /// answered cannot be trusted. Its hooks are off for the rest of the session;
+    /// the loop went on as if it had said `continue`.
+    #[serde(rename = "plugin.error")]
+    PluginError {
+        plugin: String,
+        point: HookPoint,
+        message: String,
     },
     #[serde(rename = "turn.finished")]
     TurnFinished {

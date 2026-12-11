@@ -194,10 +194,13 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
     // provider may reuse a call id within one turn, so a result answers one
     // occurrence of that id, not every occurrence: matching it against the
     // whole turn would close the turn with an unmatched call.
+    // A refused call counts: a `tool.vetoed` is the answer it got, and the
+    // resumed turn must not answer it a second time.
     let mut answered: Vec<&CallId> = in_flight
         .iter()
         .filter_map(|event| match &event.payload {
-            EventPayload::ToolFinished { call_id, .. } => Some(call_id),
+            EventPayload::ToolFinished { call_id, .. }
+            | EventPayload::ToolVetoed { call_id, .. } => Some(call_id),
             _ => None,
         })
         .collect();
@@ -221,7 +224,9 @@ pub fn recovery_with(events: &[Event], leftover: Option<Leftover>) -> Recovery {
         .rev()
         .find_map(|event| match &event.payload {
             EventPayload::ToolStarted { call_id, .. } => Some(Some(call_id.clone())),
-            EventPayload::ToolFinished { .. } => Some(None),
+            // A refused call never started, and a finished one is over: either way
+            // the shell is not running anything.
+            EventPayload::ToolFinished { .. } | EventPayload::ToolVetoed { .. } => Some(None),
             _ => None,
         })
         .flatten();
@@ -461,6 +466,33 @@ mod tests {
                 assert!(interrupted);
             }
         }
+    }
+
+    /// A vetoed call is answered by its veto, so a crash after one leaves the
+    /// model's call accounted for and nothing to re-answer.
+    #[test]
+    fn a_vetoed_call_is_not_answered_a_second_time() {
+        let events = vec![
+            committed(1, started("turn_1")),
+            committed(2, reply("req_2", "msg_3", &["call_a"])),
+            committed(
+                3,
+                EventPayload::ToolVetoed {
+                    call_id: CallId::from("call_a"),
+                    plugin: "guard".to_owned(),
+                    reason: "no".to_owned(),
+                },
+            ),
+        ];
+        let recovery = recovery(&events);
+
+        // Only the turn is left open; the call itself needs no repair.
+        assert_eq!(recovery.repair.len(), 1, "{:?}", recovery.repair);
+        assert!(call_ids(&recovery.repair).is_empty());
+        assert_eq!(
+            recovery.repair.last(),
+            Some(&finished("turn_1", TurnReason::Interrupted))
+        );
     }
 
     /// A plugin command the dead process was hosting has a `command.invoked` and
