@@ -233,7 +233,7 @@ pub struct FrontendStart {
 #[async_trait]
 pub trait SessionManager: Send + Sync + 'static {
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
-    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened>;
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
@@ -246,6 +246,15 @@ pub struct Opened {
 
 pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
 pub enum ResumeTarget { Latest, Id(String) }   // Id accepts a unique prefix
+/// `cwd` is the directory the target is resolved in: `Latest` is the newest
+/// session started there. `model` is applied before the stored provider is set up,
+/// so a session whose provider was removed opens on the model named here instead of
+/// failing.
+pub struct ResumeOpts {
+    pub target: ResumeTarget,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+}
 pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
 
 #[async_trait]
