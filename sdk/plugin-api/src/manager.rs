@@ -7,7 +7,7 @@
 //! composition root to show a conversation.
 
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -90,6 +90,42 @@ impl ResumeTarget {
     }
 }
 
+/// What a frontend asks a resume for.
+///
+/// The target and the directory are the same pair [`SessionManager::resume`] has
+/// always taken; the model is there because a resume opens the provider the
+/// session was stored with, and a provider that has since been removed or lost
+/// its key fails the resume before a frontend could switch it. Naming the model
+/// here is what lets the replacement be the one the session is opened on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResumeOpts {
+    /// Which stored session to bring back.
+    pub target: ResumeTarget,
+    /// The directory the target is resolved in.
+    pub cwd: PathBuf,
+    /// The model to open it on, instead of the one it was stored with.
+    pub model: Option<String>,
+}
+
+impl ResumeOpts {
+    /// The session `target` names, resolved in `cwd`.
+    #[must_use]
+    pub fn new(target: ResumeTarget, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            target,
+            cwd: cwd.into(),
+            model: None,
+        }
+    }
+
+    /// The same resume, opening the session on `model` as `provider/model`.
+    #[must_use]
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
+}
+
 /// Which stored sessions to list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListFilter {
@@ -132,7 +168,8 @@ pub trait SessionManager: Send + Sync + 'static {
     /// Start a new session and return the handle that drives it.
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
 
-    /// Bring back a stored session, in `cwd` unless the target names one.
+    /// Bring back a stored session, in the options' `cwd` unless the target names
+    /// one.
     ///
     /// `Latest` is the newest session started in `cwd`. An `Id` prefix that names
     /// more than one session is refused rather than resolved to the first of them:
@@ -141,7 +178,11 @@ pub trait SessionManager: Send + Sync + 'static {
     /// A session another process holds is refused with
     /// [`Error::Locked`](crate::Error::Locked) naming the process: only one process
     /// may write a session's log, and the owner is told which one that is.
-    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened>;
+    ///
+    /// [`ResumeOpts::model`] is applied before the stored provider is set up, so a
+    /// session whose provider was removed or lost its key opens on the model the
+    /// frontend named instead of failing.
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
 
     /// The stored sessions that match, newest first.
     async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;

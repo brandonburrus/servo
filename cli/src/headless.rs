@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_plugin_api::{
-    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeTarget,
-    SessionHandle, SessionManager,
+    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
+    ResumeTarget, SessionHandle, SessionManager,
 };
 use servo_protocol::TurnReason;
 use tokio::task::JoinHandle;
@@ -188,22 +188,20 @@ fn watch_interrupt(session: Arc<dyn SessionHandle>) -> JoinHandle<()> {
 async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) -> Result<Opened> {
     match &start.resume {
         Some(target) => {
-            let opened = manager
-                .resume(target.clone(), here)
-                .await
-                .map_err(|error| refused(target, here, error))?;
             // A resumed session keeps the model it was opened with unless it is
-            // asked for another: `-m` on a resume is an ask like it is on a create,
-            // and ignoring it would run the turn on the model it resumed from.
-            if let Some(model) = start.model.as_deref()
-                && let Err(error) = opened.session.set_model(model).await
-            {
-                let _ = manager
-                    .close(Arc::clone(&opened.session), EndReason::Error)
-                    .await;
-                return Err(error);
+            // asked for another: `-m` on a resume is an ask like it is on a create.
+            // It reaches the manager rather than being set afterwards, because the
+            // stored provider is chosen during the resume: a provider that has
+            // since been removed or lost its key would fail before a later switch
+            // ever ran, and the model asked for is the one to open on.
+            let mut opts = ResumeOpts::new(target.clone(), here);
+            if let Some(model) = start.model.clone() {
+                opts = opts.with_model(model);
             }
-            Ok(opened)
+            manager
+                .resume(opts)
+                .await
+                .map_err(|error| refused(target, here, error))
         }
         None => {
             let mut opts = CreateOpts::none().with_cwd(here);

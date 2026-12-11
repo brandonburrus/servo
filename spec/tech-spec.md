@@ -436,7 +436,11 @@ and eval exit codes.
   It opens a session through the manager, sends the task it was given, prints the answer, and
   closes with the reason the turn ended: the same exit codes as `servo run`, so a build without a
   TUI is scriptable in the same way. A resumed session takes the model it was asked for, or the
-  one its log recorded.
+  one its log recorded. The model asked for reaches the manager with the resume rather than being
+  switched after it, because the stored provider is chosen during the resume: a provider that has
+  since been removed or lost its key would fail before a later switch could replace it. A turn
+  that ends in an error says why before the resume line, since the exit code alone leaves nothing
+  to read.
 - **tui** (`servo-tui` plugin):
   - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
   - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.
