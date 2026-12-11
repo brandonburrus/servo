@@ -82,9 +82,14 @@ pub struct FakeSession {
     events: Arc<Mutex<Vec<Event>>>,
     live: broadcast::Sender<StreamItem>,
     turns: AtomicU64,
-    /// How many transient events were broadcast, which is the only count of the
-    /// ones no log can give back.
-    transients: Arc<AtomicU64>,
+    /// The place the next broadcast takes: a transient's place is the only
+    /// record of it, since no log can give it back.
+    places: Arc<AtomicU64>,
+    /// The places of the transients that have been broadcast and not yet read.
+    unread: Arc<Mutex<VecDeque<u64>>>,
+    /// Held while a broadcast takes a place and sends it, so a place is the
+    /// order the channel received it in.
+    order: Mutex<()>,
     open: Mutex<VecDeque<InFlight>>,
     seq: AtomicU64,
     interrupts: AtomicU64,
@@ -116,7 +121,9 @@ impl FakeSession {
             events: Arc::new(Mutex::new(Vec::new())),
             live,
             turns: AtomicU64::new(0),
-            transients: Arc::new(AtomicU64::new(0)),
+            places: Arc::new(AtomicU64::new(1)),
+            unread: Arc::new(Mutex::new(VecDeque::new())),
+            order: Mutex::new(()),
             open: Mutex::new(VecDeque::new()),
             seq: AtomicU64::new(1),
             interrupts: AtomicU64::new(0),
@@ -230,7 +237,7 @@ impl FakeSession {
         events.push(event.clone());
         // Nobody listening is the normal case between turns. It does not block, so
         // the log lock is held across it to keep the order.
-        let _ = self.live.send(StreamItem::Event(Box::new(event)));
+        self.broadcast(StreamItem::Event(Box::new(event)), false);
     }
 
     /// Write the `session.created` a real log opens with, if it has not been
@@ -247,7 +254,7 @@ impl FakeSession {
         }
         let info = self.model_info();
         let seq = self.seq.fetch_add(1, Ordering::Relaxed);
-        events.push(Event::committed(
+        let event = Event::committed(
             seq,
             "2026-01-01T00:00:00.000Z",
             EventPayload::SessionCreated {
@@ -265,7 +272,12 @@ impl FakeSession {
                 system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
                 system_prompt_blob: BlobRef::new(""),
             },
-        ));
+        );
+        events.push(event.clone());
+        // Broadcast under the log lock, as a commit does: a reader that joined
+        // before the log had opened would otherwise never be told what session it
+        // is reading, and no replay can give back an event it never held.
+        self.broadcast(StreamItem::Event(Box::new(event)), false);
     }
 
     fn model_info(&self) -> ModelInfo {
@@ -295,15 +307,34 @@ impl FakeSession {
 
     /// Broadcast an event that is not in the log.
     pub fn transient(&self, payload: EventPayload) {
-        // Counted after the send, so a subscriber that read the counter when it
-        // subscribed never counts one it can still receive.
-        if self
-            .live
-            .send(StreamItem::Event(Box::new(Event::transient(payload))))
-            .is_ok()
-        {
-            self.transients.fetch_add(1, Ordering::Relaxed);
+        self.broadcast(StreamItem::Event(Box::new(Event::transient(payload))), true);
+    }
+
+    /// Broadcast one item, numbering its place in the stream.
+    ///
+    /// A reader accounts for the stream by place, which is how a lag can say how
+    /// much of the output nothing can replay is gone without counting the event
+    /// it is about to be handed. Only a transient takes a place that has to be
+    /// remembered: a committed event is in the log, so a reader that missed it
+    /// is given it back instead of being told it is lost.
+    fn broadcast(&self, item: StreamItem, transient: bool) {
+        let _ordered = Self::lock(&self.order);
+        let place = self.places.fetch_add(1, Ordering::Relaxed);
+        if self.live.send(item).is_ok() && transient {
+            Self::lock(&self.unread).push_back(place);
         }
+    }
+
+    /// Drop the places in `(first, last]`, which the channel skipped, and say how
+    /// many of them were transients.
+    ///
+    /// They are forgotten as they are counted: a later gap starts after them, and
+    /// reporting one twice would tell a reader it lost more than it did.
+    fn lost(unread: &Mutex<VecDeque<u64>>, first: u64, last: u64) -> u64 {
+        let mut unread = Self::lock(unread);
+        let before = unread.len();
+        unread.retain(|place| *place <= first || *place > last);
+        u64::try_from(before - unread.len()).unwrap_or(u64::MAX)
     }
 
     /// Finish the turn in flight with the reply its script planned.
@@ -426,7 +457,13 @@ impl SessionHandle for FakeSession {
     async fn send(&self, input: &str) -> Result<TurnId> {
         // A handle outlives the close a manager did with it, so a closed session
         // is refused here rather than accepting a turn nothing would ever end.
-        if let Some(reason) = self.closed() {
+        //
+        // The guard is held until the turn is published. Letting go of it after
+        // the check would let a close land in between: it would settle the queue
+        // it found, and the turn admitted after it would stay in flight for ever,
+        // with a `wait_idle` behind it waiting for a turn nothing will end.
+        let closing = Self::lock(&self.closed);
+        if let Some(reason) = *closing {
             return Err(Error::Invalid(format!(
                 "session {} is closed: {reason:?}",
                 self.id
@@ -479,15 +516,16 @@ impl SessionHandle for FakeSession {
             turn_id: turn_id.clone(),
         });
         drop(open);
+        drop(closing);
         Ok(turn_id)
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        // How many transient events were broadcast when this reader joined: it
-        // loses exactly the ones sent since that it never read, which is what a
-        // lag notice has to count, because nothing can replay them.
-        let baseline = self.transients.load(Ordering::Relaxed);
-        let transients = Arc::clone(&self.transients);
+        // The last place this reader did not see. It accounts for the places
+        // after it: the ones before were sent to someone else, and are neither
+        // read nor lost on this reader's account.
+        let joined = self.places.load(Ordering::Relaxed).saturating_sub(1);
+        let unread = Arc::clone(&self.unread);
         // The live receiver is taken before the log is read: an event committed
         // between the two is in the live stream, and the watermark below drops it
         // from there if the replay already carried it.
@@ -517,7 +555,7 @@ impl SessionHandle for FakeSession {
         let delivered = last_sequence(&replay).unwrap_or(after);
         let events = Arc::clone(&self.events);
         let rest: BoxStream<'static, StreamItem> = stream::unfold(
-            (live, delivered, VecDeque::new(), 0_u64),
+            (live, delivered, VecDeque::new(), joined),
             move |(mut live, delivered, mut backlog, read): (
                 broadcast::Receiver<StreamItem>,
                 u64,
@@ -525,33 +563,31 @@ impl SessionHandle for FakeSession {
                 u64,
             )| {
                 let events = Arc::clone(&events);
-                let transients = Arc::clone(&transients);
+                let unread = Arc::clone(&unread);
                 async move {
                     let mut delivered = delivered;
                     let mut read = read;
                     loop {
                         if let Some(item) = backlog.pop_front() {
                             advance(&mut delivered, &item);
-                            if sequence(&item).is_none() {
-                                read += 1;
-                            }
                             return Some((item, (live, delivered, backlog, read)));
                         }
                         match live.recv().await {
                             Ok(item) => {
-                                // A replay and the live stream overlap, and both are
-                                // a way to the same events: the sequence number is
-                                // what says "this one was already delivered".
+                                // Reading it is what makes its place no longer
+                                // unread, whether or not it is handed on: one the
+                                // replay already carried is not lost either.
+                                read += 1;
                                 if sequence(&item).is_some_and(|seq| seq <= delivered) {
                                     continue;
                                 }
-                                advance(&mut delivered, &item);
                                 if sequence(&item).is_none() {
-                                    read += 1;
+                                    Self::lock(&unread).pop_front();
                                 }
+                                advance(&mut delivered, &item);
                                 return Some((item, (live, delivered, backlog, read)));
                             }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                            Err(broadcast::error::RecvError::Lagged(skipped)) => {
                                 // A reader that fell behind loses only what the log
                                 // does not hold. The committed events it missed are
                                 // taken back out of the log, in order.
@@ -567,13 +603,15 @@ impl SessionHandle for FakeSession {
                                 // The channel's own count mixes committed events,
                                 // which are replayed, with the output that is gone
                                 // for good. A notice that named both would tell a
-                                // reader it lost a record it still has, so what was
-                                // lost is read off the counter the session keeps and
+                                // reader it lost a record it still has, so the gap
+                                // is read off the places the transients took, and
                                 // nothing is said when every piece came back.
-                                let sent = transients.load(Ordering::Relaxed);
-                                let lost = sent.saturating_sub(baseline + read);
+                                let lost = Self::lost(&unread, read, read.saturating_add(skipped));
+                                read = read.saturating_add(skipped);
                                 if lost > 0 {
-                                    backlog.push_back(StreamItem::Lagged { dropped: lost });
+                                    // Ahead of the replay: it is the notice of
+                                    // what the reader is about to be handed next.
+                                    backlog.push_front(StreamItem::Lagged { dropped: lost });
                                 }
                             }
                             Err(broadcast::error::RecvError::Closed) => return None,
@@ -1194,15 +1232,24 @@ mod tests {
             let sent_all = Arc::clone(&sent_all);
             std::thread::spawn(move || {
                 barrier.wait();
-                // It stops when the sender is done *and* nothing is left, since
-                // an empty queue in between is a turn not sent yet.
-                while session.end(false, None).is_some() || !sent_all.load(Ordering::Acquire) {
+                loop {
+                    // Reading the flag first is what makes it final. A queue seen
+                    // empty before it is read can be a turn not sent yet; read
+                    // after a drain, it settles whether that drain can be the last.
+                    let done = sent_all.load(Ordering::Acquire);
+                    if session.end(false, None).is_none() && done {
+                        break;
+                    }
                     std::hint::spin_loop();
                 }
             })
         };
         sender.join().expect("the sender ran");
         finisher.join().expect("the finisher ran");
+        assert!(
+            !session.is_busy(),
+            "it stops only once nothing is left to finish, not on a gap between sends"
+        );
 
         let events = FakeSession::lock(&session.events).clone();
         let text = |event: &Event| match &event.payload {
@@ -1280,21 +1327,65 @@ mod tests {
                 turn_id: TurnId::from(format!("turn-{turn}")),
             });
         }
-        let mut dropped = None;
-        while let Some(item) = stream.next().await {
-            match item {
-                StreamItem::Lagged { dropped: lost } => {
-                    dropped = Some(lost);
-                    break;
+        // The output is counted as it falls out of the channel, not in one go: a
+        // transient still buffered is one this reader can still read, so a notice
+        // that named it would be reporting a loss that has not happened.
+        let mut dropped = 0;
+        let mut read = 0;
+        // Every transient ends up on one side or the other: the channel dropped it,
+        // or it is still in the channel for this reader to be handed.
+        while dropped + read < 60 {
+            match stream.next().await.expect("still subscribed") {
+                StreamItem::Lagged { dropped: lost } => dropped += lost,
+                StreamItem::Event(event) => {
+                    if matches!(
+                        &event.payload,
+                        EventPayload::TurnStarted { turn_id } if turn_id.as_str().starts_with("live-")
+                    ) {
+                        read += 1;
+                    }
                 }
-                StreamItem::Event(_) => {}
+            }
+        }
+        assert!(
+            dropped > 0,
+            "the channel dropped output the log cannot give"
+        );
+        assert!(read > 0, "the output it did not drop is read, not reported");
+    }
+
+    #[tokio::test]
+    async fn a_lag_does_not_count_the_output_the_reader_can_still_read() {
+        let session = FakeSession::new();
+        let mut stream = session.subscribe(None).await.unwrap();
+        for turn in 0..100 {
+            session.transient(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("live-{turn}")),
+            });
+        }
+        let StreamItem::Lagged { dropped } = stream.next().await.expect("still subscribed") else {
+            panic!("the first read is the notice of what the channel dropped");
+        };
+        assert_eq!(dropped, 36, "the 64 the channel still holds are not lost");
+        let mut read = Vec::new();
+        while let Some(item) = stream.next().await {
+            let StreamItem::Event(event) = item else {
+                panic!("nothing else was sent, so nothing else can be dropped");
+            };
+            let EventPayload::TurnStarted { turn_id } = &event.payload else {
+                panic!("a transient carries the payload it was sent with");
+            };
+            read.push(turn_id.to_string());
+            if read.len() == 64 {
+                break;
             }
         }
         assert_eq!(
-            dropped,
-            Some(60),
-            "only the output nothing can replay is counted"
+            read.first().map(String::as_str),
+            Some("live-36"),
+            "what survived starts where the dropped ones end"
         );
+        assert_eq!(read.last().map(String::as_str), Some("live-99"));
     }
 
     #[tokio::test]
@@ -1313,6 +1404,71 @@ mod tests {
         session.finish_turn();
         let listed = manager.list(ListFilter::default()).await.unwrap();
         assert_eq!(listed[0].status, SessionStatus::Idle);
+    }
+
+    #[tokio::test]
+    async fn a_subscriber_that_joined_before_the_log_opened_is_still_told_what_session_it_is() {
+        let session = FakeSession::with_script([FakeTurn::new("hi", "hello")]);
+        // Nothing has happened to it, so the log the session event opens with does
+        // not exist yet and no replay can carry it.
+        let mut stream = session.subscribe(Some(0)).await.unwrap();
+        session.send("hi").await.unwrap();
+        let StreamItem::Event(event) = stream.next().await.expect("still subscribed") else {
+            panic!("nothing was dropped, so the first item is the event");
+        };
+        assert!(
+            matches!(&event.payload, EventPayload::SessionCreated { .. }),
+            "the stream says what session it is before it says what the turn did"
+        );
+    }
+
+    #[test]
+    fn a_send_holds_the_close_until_the_turn_it_admits_is_published() {
+        use std::sync::atomic::AtomicBool;
+
+        let session = Arc::new(FakeSession::with_script([FakeTurn::new("hi", "hello")]));
+        // Holding the queue parks the send where a close can be lost: it has read
+        // the reason and has not published the turn yet.
+        let open = FakeSession::lock(&session.open);
+        let sending = {
+            let session = Arc::clone(&session);
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("a runtime");
+                runtime.block_on(session.send("hi")).map(|_| ())
+            })
+        };
+        // The input in the log is the send past its admission, parked on the queue
+        // with the reason it read still in hand.
+        while session.sent().is_empty() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let published = Arc::new(AtomicBool::new(false));
+        let closing = {
+            let session = Arc::clone(&session);
+            let published = Arc::clone(&published);
+            std::thread::spawn(move || {
+                *FakeSession::lock(&session.closed) = Some(EndReason::Completed);
+                published.store(true, Ordering::Release);
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(
+            !published.load(Ordering::Acquire),
+            "a close that overtook the send would settle a queue the turn was not in"
+        );
+        drop(open);
+        sending
+            .join()
+            .expect("the sender ran")
+            .expect("the script answers");
+        closing.join().expect("the closer ran");
+        assert!(
+            published.load(Ordering::Acquire),
+            "the close goes ahead once the send has published its turn"
+        );
     }
 
     #[tokio::test]
