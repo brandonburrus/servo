@@ -85,8 +85,10 @@ pub struct FakeSession {
     /// The place the next broadcast takes: a transient's place is the only
     /// record of it, since no log can give it back.
     places: Arc<AtomicU64>,
-    /// The places of the transients that have been broadcast and not yet read.
-    unread: Arc<Mutex<VecDeque<u64>>>,
+    /// The place every broadcast took, and the record the committed ones
+    /// carried: a stretch of places a reader missed is read off this, so two
+    /// readers never have to agree on what the other has already seen.
+    taken: Arc<Mutex<Vec<Option<u64>>>>,
     /// Held while a broadcast takes a place and sends it, so a place is the
     /// order the channel received it in.
     order: Mutex<()>,
@@ -122,7 +124,7 @@ impl FakeSession {
             live,
             turns: AtomicU64::new(0),
             places: Arc::new(AtomicU64::new(1)),
-            unread: Arc::new(Mutex::new(VecDeque::new())),
+            taken: Arc::new(Mutex::new(Vec::new())),
             order: Mutex::new(()),
             open: Mutex::new(VecDeque::new()),
             seq: AtomicU64::new(1),
@@ -237,7 +239,7 @@ impl FakeSession {
         events.push(event.clone());
         // Nobody listening is the normal case between turns. It does not block, so
         // the log lock is held across it to keep the order.
-        self.broadcast(StreamItem::Event(Box::new(event)), false);
+        self.broadcast(StreamItem::Event(Box::new(event)));
     }
 
     /// Write the `session.created` a real log opens with, if it has not been
@@ -277,7 +279,7 @@ impl FakeSession {
         // Broadcast under the log lock, as a commit does: a reader that joined
         // before the log had opened would otherwise never be told what session it
         // is reading, and no replay can give back an event it never held.
-        self.broadcast(StreamItem::Event(Box::new(event)), false);
+        self.broadcast(StreamItem::Event(Box::new(event)));
     }
 
     fn model_info(&self) -> ModelInfo {
@@ -307,34 +309,65 @@ impl FakeSession {
 
     /// Broadcast an event that is not in the log.
     pub fn transient(&self, payload: EventPayload) {
-        self.broadcast(StreamItem::Event(Box::new(Event::transient(payload))), true);
+        self.broadcast(StreamItem::Event(Box::new(Event::transient(payload))));
     }
 
     /// Broadcast one item, numbering its place in the stream.
     ///
     /// A reader accounts for the stream by place, which is how a lag can say how
     /// much of the output nothing can replay is gone without counting the event
-    /// it is about to be handed. Only a transient takes a place that has to be
-    /// remembered: a committed event is in the log, so a reader that missed it
-    /// is given it back instead of being told it is lost.
-    fn broadcast(&self, item: StreamItem, transient: bool) {
+    /// it is about to be handed. The place is kept with the record it carried:
+    /// a committed event is in the log, so a reader that missed it is given it
+    /// back, and a place with no record is output nothing can give back.
+    fn broadcast(&self, item: StreamItem) {
         let _ordered = Self::lock(&self.order);
         let place = self.places.fetch_add(1, Ordering::Relaxed);
-        if self.live.send(item).is_ok() && transient {
-            Self::lock(&self.unread).push_back(place);
-        }
+        debug_assert_eq!(
+            u64::try_from(Self::lock(&self.taken).len()).unwrap_or(u64::MAX) + 1,
+            place
+        );
+        Self::lock(&self.taken).push(sequence(&item));
+        let _ = self.live.send(item);
     }
 
-    /// Drop the places in `(first, last]`, which the channel skipped, and say how
-    /// many of them were transients.
+    /// What the channel skipped over `count` places from `first`: the records
+    /// among them that the log still holds, in order, and how many places held
+    /// output nothing can replay.
     ///
-    /// They are forgotten as they are counted: a later gap starts after them, and
-    /// reporting one twice would tell a reader it lost more than it did.
-    fn lost(unread: &Mutex<VecDeque<u64>>, first: u64, last: u64) -> u64 {
-        let mut unread = Self::lock(unread);
-        let before = unread.len();
-        unread.retain(|place| *place <= first || *place > last);
-        u64::try_from(before - unread.len()).unwrap_or(u64::MAX)
+    /// Nothing is forgotten as it is counted, so two readers that lag at
+    /// different points are both told the truth, and a gap is reported to the
+    /// reader whose gap it was.
+    fn skipped(
+        taken: &Mutex<Vec<Option<u64>>>,
+        events: &Mutex<Vec<Event>>,
+        first: u64,
+        count: u64,
+    ) -> (Vec<StreamItem>, u64) {
+        let taken = Self::lock(taken);
+        let mut records = Vec::new();
+        let mut lost = 0_u64;
+        for place in first.saturating_add(1)..=first.saturating_add(count) {
+            let record = usize::try_from(place)
+                .ok()
+                .and_then(|place| place.checked_sub(1))
+                .and_then(|place| taken.get(place))
+                .copied()
+                .flatten();
+            match record {
+                Some(seq) => records.push(seq),
+                // A place past the end of the stream was never broadcast: it is
+                // counted as lost rather than pretending something survives it.
+                None => lost += 1,
+            }
+        }
+        let log = Self::lock(events);
+        let back = log
+            .iter()
+            .filter(|event| event.seq.is_some_and(|seq| records.contains(&seq)))
+            .cloned()
+            .map(|event| StreamItem::Event(Box::new(event)))
+            .collect();
+        (back, lost)
     }
 
     /// Finish the turn in flight with the reply its script planned.
@@ -521,15 +554,18 @@ impl SessionHandle for FakeSession {
     }
 
     async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
-        // The last place this reader did not see. It accounts for the places
-        // after it: the ones before were sent to someone else, and are neither
-        // read nor lost on this reader's account.
-        let joined = self.places.load(Ordering::Relaxed).saturating_sub(1);
-        let unread = Arc::clone(&self.unread);
-        // The live receiver is taken before the log is read: an event committed
-        // between the two is in the live stream, and the watermark below drops it
-        // from there if the replay already carried it.
-        let live = self.live.subscribe();
+        // The last place this reader did not see, taken together with the live
+        // receiver: a broadcast between the two would take a place this reader's
+        // cursor never accounted for, and the gap would then be read as output
+        // that went to someone else.
+        let (joined, live) = {
+            let _ordered = Self::lock(&self.order);
+            (
+                self.places.load(Ordering::Relaxed).saturating_sub(1),
+                self.live.subscribe(),
+            )
+        };
+        let taken = Arc::clone(&self.taken);
         // A live-only stream starts at the log's boundary, not at zero: a reader
         // that lags and recovers replays from the log, and starting at zero would
         // hand it the history it was never meant to receive again.
@@ -563,7 +599,7 @@ impl SessionHandle for FakeSession {
                 u64,
             )| {
                 let events = Arc::clone(&events);
-                let unread = Arc::clone(&unread);
+                let taken = Arc::clone(&taken);
                 async move {
                     let mut delivered = delivered;
                     let mut read = read;
@@ -574,39 +610,25 @@ impl SessionHandle for FakeSession {
                         }
                         match live.recv().await {
                             Ok(item) => {
-                                // Reading it is what makes its place no longer
-                                // unread, whether or not it is handed on: one the
-                                // replay already carried is not lost either.
+                                // Reading it accounts for its place whether or
+                                // not it is handed on: one the replay already
+                                // carried is not lost either.
                                 read += 1;
                                 if sequence(&item).is_some_and(|seq| seq <= delivered) {
                                     continue;
-                                }
-                                if sequence(&item).is_none() {
-                                    Self::lock(&unread).pop_front();
                                 }
                                 advance(&mut delivered, &item);
                                 return Some((item, (live, delivered, backlog, read)));
                             }
                             Err(broadcast::error::RecvError::Lagged(skipped)) => {
                                 // A reader that fell behind loses only what the log
-                                // does not hold. The committed events it missed are
-                                // taken back out of the log, in order.
-                                backlog.extend(
-                                    Self::lock(&events)
-                                        .iter()
-                                        .filter(|event| {
-                                            event.seq.is_some_and(|seq| seq > delivered)
-                                        })
-                                        .cloned()
-                                        .map(|event| StreamItem::Event(Box::new(event))),
-                                );
-                                // The channel's own count mixes committed events,
-                                // which are replayed, with the output that is gone
-                                // for good. A notice that named both would tell a
-                                // reader it lost a record it still has, so the gap
-                                // is read off the places the transients took, and
-                                // nothing is said when every piece came back.
-                                let lost = Self::lost(&unread, read, read.saturating_add(skipped));
+                                // does not hold. The records among the skipped
+                                // places are taken back out of the log, and only
+                                // those: replaying everything newer would put a
+                                // committed reply ahead of the output that survived
+                                // the channel and was sent before it.
+                                let (back, lost) = Self::skipped(&taken, &events, read, skipped);
+                                backlog.extend(back);
                                 read = read.saturating_add(skipped);
                                 if lost > 0 {
                                     // Ahead of the replay: it is the notice of
@@ -1386,6 +1408,80 @@ mod tests {
             "what survived starts where the dropped ones end"
         );
         assert_eq!(read.last().map(String::as_str), Some("live-99"));
+    }
+
+    #[tokio::test]
+    async fn two_readers_that_lag_are_each_told_what_their_own_gap_dropped() {
+        let session = FakeSession::new();
+        let mut first = session.subscribe(None).await.unwrap();
+        let mut second = session.subscribe(None).await.unwrap();
+        for turn in 0..100 {
+            session.transient(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("live-{turn}")),
+            });
+        }
+        // Reading one reader's gap is not the other's: each is behind by the 36
+        // the channel could not hold, and neither loses the count to the other.
+        let StreamItem::Lagged { dropped: one } = first.next().await.expect("still subscribed")
+        else {
+            panic!("the first reader fell behind the channel");
+        };
+        let StreamItem::Lagged { dropped: two } = second.next().await.expect("still subscribed")
+        else {
+            panic!("the second reader fell behind the channel");
+        };
+        assert_eq!((one, two), (36, 36), "each reader lost the same 36");
+        for (reader, name) in [(&mut first, "first"), (&mut second, "second")] {
+            let Some(StreamItem::Event(event)) = reader.next().await else {
+                panic!("{name} is handed what survived the channel");
+            };
+            let EventPayload::TurnStarted { turn_id } = &event.payload else {
+                panic!("a transient carries the payload it was sent with");
+            };
+            assert_eq!(
+                turn_id.as_str(),
+                "live-36",
+                "{name} starts where the gap ends"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_gap_is_given_back_only_up_to_where_the_reader_was() {
+        let session = FakeSession::new();
+        let mut stream = session.subscribe(None).await.unwrap();
+        for turn in 0..100 {
+            session.transient(EventPayload::TurnStarted {
+                turn_id: TurnId::from(format!("delta-{turn}")),
+            });
+        }
+        // Committed after the output that the channel still holds: a reader whose
+        // gap is filled must not be handed this before the suriving output it was
+        // sent after.
+        session.commit(EventPayload::Warning {
+            code: "done".to_owned(),
+            message: "done".to_owned(),
+        });
+        let mut deltas = Vec::new();
+        while let Some(item) = stream.next().await {
+            match item {
+                StreamItem::Event(event) => match &event.payload {
+                    EventPayload::TurnStarted { turn_id } => deltas.push(turn_id.to_string()),
+                    EventPayload::Warning { .. } => break,
+                    _ => {}
+                },
+                StreamItem::Lagged { .. } => {}
+            }
+        }
+        assert!(
+            !deltas.is_empty(),
+            "the output the channel still held is read before what was committed after it"
+        );
+        assert_eq!(
+            deltas.last().map(String::as_str),
+            Some("delta-99"),
+            "the output that survived the channel ends where it was sent"
+        );
     }
 
     #[tokio::test]
