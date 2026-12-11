@@ -14,7 +14,7 @@ use servo_core::{
     SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
 };
 use servo_plugin_api::{EndReason, Error, SessionHandle};
-use servo_protocol::{PromptEnv, TurnReason};
+use servo_protocol::{EventPayload, PromptEnv, TurnReason};
 use servo_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -58,15 +58,20 @@ struct Driven {
 
 impl Driven {
     async fn open(answers: impl IntoIterator<Item = &'static str>) -> Self {
-        let dir = tempdir();
-        let cwd = dir.clone();
-        let sink = RecordingSink::new();
-        let provider = ScriptedProvider::new(
+        Self::scripted(
             answers
                 .into_iter()
                 .map(|text| Script::Deltas(text_reply(text)))
                 .collect::<Vec<_>>(),
-        );
+        )
+        .await
+    }
+
+    async fn scripted(script: Vec<Script>) -> Self {
+        let dir = tempdir();
+        let cwd = dir.clone();
+        let sink = RecordingSink::new();
+        let provider = ScriptedProvider::new(script);
         // The log writes first and the broadcast second, as in a real session: the
         // recorder stands in for the store.
         let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
@@ -212,6 +217,65 @@ async fn interrupting_an_idle_session_is_not_an_error() {
         "no turn has ended, so there is none to report"
     );
     driven.close().await;
+}
+
+#[tokio::test]
+async fn a_turn_nobody_is_left_to_read_is_stopped_instead_of_run_to_the_end() {
+    // A command that outlives the test if the turn is not cancelled.
+    let driven = Driven::scripted(vec![Script::Deltas(servo_testkit::tool_call_reply(
+        "call_1",
+        "bash",
+        &serde_json::json!({"command": "sleep 60", "description": "A command"}).to_string(),
+    ))])
+    .await;
+    let Driven {
+        session,
+        closer,
+        sink,
+        _dir,
+    } = driven;
+    let ended = Arc::clone(&sink);
+    let sender = Arc::clone(&session);
+    sender
+        .send("for as long as you like")
+        .await
+        .expect("the turn starts");
+    drop(sender);
+    wait_for(&sink, |payload| {
+        matches!(payload, EventPayload::ToolStarted { .. })
+    })
+    .await;
+
+    // Nothing holds a handle any more, so nobody can read the answer or ask for
+    // the session to end: the turn is stopped rather than run for no one.
+    drop(session);
+    drop(closer);
+    wait_for(&ended, |payload| {
+        matches!(payload, EventPayload::TurnFinished { .. })
+    })
+    .await;
+    assert!(
+        ended.payloads().iter().any(|payload| matches!(
+            payload,
+            EventPayload::TurnFinished { reason, .. } if *reason != TurnReason::Completed
+        )),
+        "the turn was stopped where it stood, not run to the end"
+    );
+}
+
+/// Wait for a payload the recording has not seen yet, or fail the test.
+async fn wait_for(sink: &RecordingSink, wanted: impl Fn(&EventPayload) -> bool) {
+    let deadline = std::time::Duration::from_secs(5);
+    tokio::time::timeout(deadline, async {
+        loop {
+            if sink.payloads().iter().any(&wanted) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the session got there: {:?}", sink.payloads()));
 }
 
 #[tokio::test]
