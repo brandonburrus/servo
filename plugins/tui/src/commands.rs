@@ -211,10 +211,17 @@ impl SlashCommand for Model {
             name => name.to_owned(),
         };
         // A model that does not resolve leaves the session on the one it had: the
-        // session is the one that decides, so the command asks and reports.
+        // session is the one that decides, so the command asks and reports. The
+        // switch can also fail for a reason that has nothing to do with the name,
+        // such as the log refusing `model.changed`, so the error is quoted rather
+        // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
             Ok(info) => services.print(&format!("the model is now `{}`", info.model)),
-            Err(error) => services.print(&format!("`{wanted}` is not a model here: {error}")),
+            Err(error) => {
+                services.print(&format!(
+                    "the model could not be switched to `{wanted}`: {error}"
+                ));
+            }
         }
         Ok(())
     }
