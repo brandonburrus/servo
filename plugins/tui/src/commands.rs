@@ -182,6 +182,16 @@ impl SlashCommand for Model {
         services: &dyn FrontendServices,
         session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
+        // A model change is applied between turns, so asking for one mid-turn would
+        // wait for that turn with the screen frozen and the keys unrouted. The
+        // command says so instead of hanging: the turn can be interrupted with Esc,
+        // and the change then goes through.
+        if running(&*session).await {
+            services.print(
+                "this session is running a turn; interrupt it with Esc, then change the model",
+            );
+            return Ok(());
+        }
         let wanted = match args.trim() {
             "" => {
                 let models = services.manager().models();
@@ -208,6 +218,16 @@ impl SlashCommand for Model {
         }
         Ok(())
     }
+}
+
+/// Whether a turn is in flight, which is the last turn with no reason on it.
+async fn running(session: &dyn SessionHandle) -> bool {
+    session
+        .snapshot()
+        .await
+        .ok()
+        .and_then(|snapshot| snapshot.turns.last().map(|turn| turn.reason.is_none()))
+        .unwrap_or(false)
 }
 
 /// `/quit`: leave, closing the session the way a finished turn does.
