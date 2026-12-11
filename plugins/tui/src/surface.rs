@@ -110,8 +110,17 @@ impl Shared {
     }
 
     /// Put one item of the session's stream into the app.
+    ///
+    /// The delta clock starts when the session handed the event over, not when
+    /// this line runs: an event that waited in the fanout while the loop was
+    /// running a slash command waited there, and timing it from here would report
+    /// that the surface drew it sooner than it could have.
     pub(crate) fn fold(&self, item: StreamItem) {
-        self.frames().delta();
+        let queued_at = match &item {
+            StreamItem::Event { queued_at, .. } => *queued_at,
+            StreamItem::Lagged { .. } => None,
+        };
+        self.frames().delta(queued_at);
         self.app().apply(item);
     }
 
@@ -323,9 +332,12 @@ impl Frames {
         self.input_at = Some(Instant::now());
     }
 
-    /// A session event is waiting for its frame.
-    fn delta(&mut self) {
-        self.delta_at = Some(Instant::now());
+    /// A session event is waiting for its frame, from when it was handed over.
+    ///
+    /// An event with no moment of its own — one replayed from the log — starts
+    /// the clock now, because there is no wait to include.
+    pub(crate) fn delta(&mut self, queued_at: Option<Instant>) {
+        self.delta_at = Some(queued_at.unwrap_or_else(Instant::now));
     }
 
     /// One frame went up: how long it took, how long the run has been going, and
@@ -337,21 +349,46 @@ impl Frames {
     /// harness notices by polling is later than the frame by however long it took
     /// to notice.
     pub(crate) fn drawn(&mut self, render: Duration) {
-        self.count += 1;
-        let since = |at: Option<Instant>| at.map(|at| at.elapsed().as_micros() as u64);
+        let frame = self.frame(render);
         tracing::debug!(
             target: "servo_tui",
-            frame = self.count,
-            render_us = render.as_micros() as u64,
-            since_start_us = self.started.elapsed().as_micros() as u64,
-            at_unix_us = SystemTime::now()
+            frame = frame.count,
+            render_us = frame.render.as_micros() as u64,
+            since_start_us = frame.since_start.as_micros() as u64,
+            at_unix_us = frame.at_unix_us,
+            since_input_us = frame.input.map(|at| at.as_micros() as u64),
+            since_delta_us = frame.delta.map(|at| at.as_micros() as u64),
+        );
+    }
+
+    /// The numbers one frame reports, taken before anything is written: a frame
+    /// that is measured is a frame whose waits are over.
+    fn frame(&mut self, render: Duration) -> Frame {
+        self.count += 1;
+        let since = |at: Option<Instant>| at.map(|at| at.elapsed());
+        Frame {
+            count: self.count,
+            render,
+            since_start: self.started.elapsed(),
+            at_unix_us: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_micros() as u64,
-            since_input_us = since(self.input_at.take()),
-            since_delta_us = since(self.delta_at.take()),
-        );
+            input: since(self.input_at.take()),
+            delta: since(self.delta_at.take()),
+        }
     }
+}
+
+/// One frame's timings, as the trace line reports them.
+#[derive(Debug)]
+struct Frame {
+    count: u64,
+    render: Duration,
+    since_start: Duration,
+    at_unix_us: u64,
+    input: Option<Duration>,
+    delta: Option<Duration>,
 }
 
 fn picked(answer: &str, len: usize) -> Option<usize> {
@@ -433,6 +470,32 @@ mod tests {
             KeyCode::Char('a'),
             KeyModifiers::NONE
         )));
+    }
+
+    /// The delta clock starts when the session handed the event over, not when
+    /// the loop got to it: an event that queued behind a command or a slow turn
+    /// is timed with the wait in it, which is what the spec's target measures.
+    #[test]
+    fn a_delta_is_timed_from_the_moment_it_was_handed_over() {
+        let mut frames = Frames::new();
+        frames.delta(Some(Instant::now() - Duration::from_millis(40)));
+        let queued = frames
+            .frame(Duration::from_micros(5))
+            .delta
+            .expect("the frame times the delta it drew");
+        assert!(
+            queued >= Duration::from_millis(40),
+            "the wait in the queue is in it: {queued:?}"
+        );
+
+        // Nothing said when it was handed over — a replayed event — so the
+        // frame has no wait of its own to report and starts from itself.
+        frames.delta(None);
+        let replayed = frames.frame(Duration::from_micros(5)).delta;
+        assert!(
+            replayed.is_some_and(|at| at < Duration::from_millis(40)),
+            "a replay is timed from the fold: {replayed:?}"
+        );
     }
 
     /// Every row a command offered is drawn, so a long list is still a list where

@@ -9,6 +9,7 @@ use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream;
@@ -302,11 +303,13 @@ pub struct Fanout {
     record: Mutex<Record>,
 }
 
-/// What a watcher receives: the event, and the slot it was broadcast in so a
-/// reader that lagged can say exactly which slots it missed.
+/// What a watcher receives: the event, the slot it was broadcast in so a reader
+/// that lagged can say exactly which slots it missed, and when it was handed
+/// over, which is where a surface's arrival-to-render measurement starts.
 #[derive(Clone)]
 struct Live {
     at: u64,
+    queued: Instant,
     event: Event,
 }
 
@@ -446,9 +449,10 @@ impl Fanout {
             drop(record);
             (live, backlog, watermark, seen)
         };
-        let replay = backlog
-            .into_iter()
-            .map(|event| StreamItem::Event(Box::new(event)));
+        let replay = backlog.into_iter().map(|event| StreamItem::Event {
+            event: Box::new(event),
+            queued_at: None,
+        });
         let watching = Watching {
             fanout: Arc::clone(self),
             live,
@@ -489,7 +493,8 @@ impl EventSink for Fanout {
                 event: event.clone(),
             });
         }
-        let _ = self.live.send(Live { at, event });
+        let queued = Instant::now();
+        let _ = self.live.send(Live { at, queued, event });
         Ok(())
     }
 }
@@ -543,7 +548,10 @@ impl Watching {
                 }
                 self.watermark = Some(seq);
             }
-            self.pending.push_back(StreamItem::Event(Box::new(event)));
+            self.pending.push_back(StreamItem::Event {
+                event: Box::new(event),
+                queued_at: None,
+            });
         }
         if dropped > count {
             self.pending.push_back(StreamItem::Lagged {
@@ -562,7 +570,7 @@ impl Watching {
     fn close_out(mut self) -> Option<(StreamItem, Watching)> {
         loop {
             match self.live.try_recv() {
-                Ok(Live { at, event }) => {
+                Ok(Live { at, queued, event }) => {
                     self.seen = at;
                     if let Some(seq) = event.seq {
                         if self.watermark.is_some_and(|seen| seq <= seen) {
@@ -570,7 +578,10 @@ impl Watching {
                         }
                         self.watermark = Some(seq);
                     }
-                    self.pending.push_back(StreamItem::Event(Box::new(event)));
+                    self.pending.push_back(StreamItem::Event {
+                        event: Box::new(event),
+                        queued_at: Some(queued),
+                    });
                 }
                 // Ending the stream is not a reason to skip what the buffer
                 // dropped before it ended: the log still has the committed ones.
@@ -583,7 +594,10 @@ impl Watching {
             if let Some(seq) = event.seq {
                 self.watermark = Some(self.watermark.map_or(seq, |at| at.max(seq)));
             }
-            self.pending.push_back(StreamItem::Event(Box::new(event)));
+            self.pending.push_back(StreamItem::Event {
+                event: Box::new(event),
+                queued_at: None,
+            });
         }
         self.pending.pop_front().map(|item| (item, self))
     }
@@ -605,7 +619,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
             received = watching.live.recv() => received,
         };
         match received {
-            Ok(Live { at, event }) => {
+            Ok(Live { at, queued, event }) => {
                 watching.seen = at;
                 if let Some(seq) = event.seq {
                     if watching.watermark.is_some_and(|seen| seq <= seen) {
@@ -613,7 +627,11 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
                     }
                     watching.watermark = Some(seq);
                 }
-                return Some((StreamItem::Event(Box::new(event)), watching));
+                let item = StreamItem::Event {
+                    event: Box::new(event),
+                    queued_at: Some(queued),
+                };
+                return Some((item, watching));
             }
             Err(broadcast::error::RecvError::Lagged(dropped)) => watching.lag(dropped),
             Err(broadcast::error::RecvError::Closed) => return watching.close_out(),
@@ -1025,13 +1043,59 @@ mod tests {
             .expect("the replay is already there")
             .expect("a stream with more to say");
         let seq = match first {
-            StreamItem::Event(event) => event.seq.expect("a committed event"),
+            StreamItem::Event { event, .. } => event.seq.expect("a committed event"),
             StreamItem::Lagged { dropped } => panic!("a gap reported before the replay: {dropped}"),
         };
         assert!(
             seq > 5,
             "the events the surface already had are not replayed: {seq}"
         );
+    }
+
+    /// The item says when the fanout handed it over, so a surface can time
+    /// arrival to render from the queue rather than from its own loop.
+    #[tokio::test]
+    async fn a_live_event_carries_the_moment_it_was_handed_over() {
+        let fanout = fanout(4);
+        let emitter = emitter_over(&fanout);
+        let mut events = fanout.subscribe(None);
+        let before = Instant::now();
+        emitter.transient(payload());
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the event is waiting")
+            .expect("a stream with more to say");
+        match item {
+            StreamItem::Event { queued_at, .. } => {
+                let queued = queued_at.expect("a live event says when it was handed over");
+                assert!(
+                    queued >= before && queued <= Instant::now(),
+                    "the moment is the one it was queued at"
+                );
+            }
+            StreamItem::Lagged { dropped } => panic!("nothing was dropped: {dropped}"),
+        }
+    }
+
+    /// An event replayed from the log never waited in a queue, so it says
+    /// nothing about when it was handed over and is timed from the fold.
+    #[tokio::test]
+    async fn a_replayed_event_never_waited_in_a_queue() {
+        let fanout = fanout(4);
+        let emitter = emitter_over(&fanout);
+        emitter.commit(payload());
+        let mut events = fanout.subscribe(Some(0));
+        let item = tokio::time::timeout(std::time::Duration::from_secs(5), events.next())
+            .await
+            .expect("the replay is already there")
+            .expect("a stream with more to say");
+        match item {
+            StreamItem::Event { event, queued_at } => {
+                assert_eq!(event.seq, Some(1));
+                assert!(queued_at.is_none(), "a replay has no moment of its own");
+            }
+            StreamItem::Lagged { dropped } => panic!("nothing was dropped: {dropped}"),
+        }
     }
 
     /// The buffer evicts deltas and committed events alike, and only the log can
@@ -1059,13 +1123,15 @@ mod tests {
                 *dropped, 2,
                 "the two deltas were lost and the two committed events were not"
             ),
-            StreamItem::Event(event) => panic!("a gap is reported before the buffer: {event:?}"),
+            StreamItem::Event { event, .. } => {
+                panic!("a gap is reported before the buffer: {event:?}")
+            }
         }
         assert!(
-            matches!(&seen[1], StreamItem::Event(event) if event.seq == Some(1)),
+            matches!(&seen[1], StreamItem::Event { event, .. } if event.seq == Some(1)),
             "what the buffer kept arrives in the order it was written"
         );
-        assert!(matches!(&seen[2], StreamItem::Event(event) if event.seq == Some(2)));
+        assert!(matches!(&seen[2], StreamItem::Event { event, .. } if event.seq == Some(2)));
     }
 
     /// A subscriber that started from a cursor is not owed what the cursor
@@ -1122,7 +1188,7 @@ mod tests {
         let seqs: Vec<Option<u64>> = seen
             .iter()
             .map(|item| match item {
-                StreamItem::Event(event) => event.seq,
+                StreamItem::Event { event, .. } => event.seq,
                 StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
             })
             .collect();
@@ -1152,11 +1218,11 @@ mod tests {
             seen.push(item);
         }
         assert!(
-            matches!(&seen[0], StreamItem::Event(event) if event.seq == Some(1)),
+            matches!(&seen[0], StreamItem::Event { event, .. } if event.seq == Some(1)),
             "the committed event written before the release is read"
         );
         assert!(
-            matches!(&seen[1], StreamItem::Event(event) if event.seq.is_none()),
+            matches!(&seen[1], StreamItem::Event { event, .. } if event.seq.is_none()),
             "and the delta after it"
         );
         assert_eq!(seen.len(), 2, "then the stream ends");
@@ -1182,7 +1248,7 @@ mod tests {
                 .expect("the stream ends rather than waiting")
         {
             match item {
-                StreamItem::Event(event) => seqs.extend(event.seq),
+                StreamItem::Event { event, .. } => seqs.extend(event.seq),
                 StreamItem::Lagged { dropped } => panic!("nothing was lost: {dropped}"),
             }
         }

@@ -229,7 +229,7 @@ impl App {
                 )));
                 true
             }
-            StreamItem::Event(event) => self.event(*event),
+            StreamItem::Event { event, .. } => self.event(*event),
         }
     }
 
@@ -1005,7 +1005,10 @@ mod tests {
     }
 
     fn event(payload: EventPayload) -> StreamItem {
-        StreamItem::Event(Box::new(event_of(payload)))
+        StreamItem::Event {
+            event: Box::new(event_of(payload)),
+            queued_at: None,
+        }
     }
 
     fn tools(app: &App) -> Vec<&Tool> {
