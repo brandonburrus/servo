@@ -690,10 +690,11 @@ M0 has no out-of-process transport for sessions, but every `SessionHandle` call 
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
 
-Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 5`: cold
-start to first frame 26ms median and 29ms worst, keypress to render 0.1ms, idle resident set 6MB.
-Delta arrival to render is instrumented but needs a provider stream, so the harness does not
-cover it.
+Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 10` in a
+120x40 pty: cold start to first frame 16ms median and 24ms worst, keypress to render 0.2ms, idle
+resident set 7MB. Cold start is read from the first frame's own `at_unix_us` stamp against the
+harness's spawn time, so the harness's polling is not in it. Delta arrival to render is
+instrumented but needs a provider stream, so the harness does not cover it.
 
 The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checked through `servo session inspect --system-prompt --json`, wired into `task verify`.
 

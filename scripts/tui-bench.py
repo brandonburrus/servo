@@ -2,25 +2,34 @@
 """Measure the TUI's first frame and its keypress-to-render from its own trace.
 
 The surface writes one line per frame to the file `SERVO_TUI_TRACE` names, so the
-latencies are the surface's own. Cold start is the one number the harness takes:
-the wall clock from spawning the binary to the first frame landing in the file,
-which also covers config load, the session open, and the log replay.
+latencies are the surface's own. Each line says when the frame landed on the wall
+clock, which is the same clock this harness reads, so cold start is the gap
+between spawning the binary and that stamp rather than the moment a poll noticed
+the line: config load, the session open, the log replay, and the render are all in
+it, and none of the harness's own latency is.
 
     python3 scripts/tui-bench.py [--runs N] [--binary PATH]
 """
 
 import argparse
+import fcntl
 import os
 import pty
 import select
 import re
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 FIELD = re.compile(r"(\w+)=(\w*)")
+
+# The room the surface is measured in. A pty is born 0x0 unless it is told
+# otherwise, and a backend drawing into 0x0 times an empty screen.
+ROWS, COLS = 40, 120
 
 
 def fields(line):
@@ -40,25 +49,32 @@ def run(binary, trace):
     env = dict(os.environ)
     env["SERVO_TUI_TRACE"] = trace
     env["TERM"] = "xterm-256color"
-    env["COLUMNS"] = "120"
-    env["LINES"] = "40"
-    started = time.monotonic()
+    env["COLUMNS"] = str(COLS)
+    env["LINES"] = str(ROWS)
+    started = time.time()
     pid, fd = pty.fork()
     if pid == 0:
+        # The geometry the backend reads, set before the surface is entered.
+        fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         os.execvpe(binary, [binary], env)
     box = Box(pid, fd, trace)
     try:
-        first = box.wait(1, started + 10)
+        first = box.wait(1, time.monotonic() + 10)
         if not first:
             raise SystemExit(f"no first frame in 10s from {binary}")
-        cold = time.monotonic() - started
+        stamped = fields(first[0]).get("at_unix_us")
+        if not stamped:
+            raise SystemExit("the first frame carried no at_unix_us stamp")
+        cold = int(stamped) / 1e6 - started
         box.type(b"x")
-        after = box.wait(len(first) + 1, time.monotonic() + 5)
-        keys = None
-        for line in after or []:
-            if line not in first:
-                keys = fields(line).get("since_input_us")
-                break
+        # An idle timer frame can land before the one handling the key, so this
+        # waits for a frame that says how long the key waited, not for any new
+        # frame, and says so when none arrives instead of reporting nothing.
+        after = box.wait_until(
+            lambda line: "since_input_us=" in line, len(first), time.monotonic() + 5)
+        if not after:
+            raise SystemExit(f"no frame carried since_input_us after a key in 5s from {binary}")
+        keys = fields(after).get("since_input_us")
         # The first ctrl-c clears the line and the second leaves at an idle
         # prompt; a surface that does not leave is killed, never waited on.
         resident = box.resident()
@@ -107,6 +123,15 @@ class Box:
             written = lines(self.trace)
             if len(written) >= want:
                 return written
+            self.pump(0.02)
+        return None
+
+    def wait_until(self, wanted, skip, deadline):
+        """The first line past `skip` that `wanted` accepts, draining as it goes."""
+        while time.monotonic() < deadline:
+            for line in lines(self.trace)[skip:]:
+                if wanted(line):
+                    return line
             self.pump(0.02)
         return None
 
