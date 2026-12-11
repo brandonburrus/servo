@@ -74,9 +74,13 @@ impl Frontend for Interactive {
 
         loop {
             if dirty {
+                let mut settled = app.scroll;
                 terminal
-                    .draw(|frame| view::draw(frame, &View::from(&app)))
+                    .draw(|frame| settled = view::draw(frame, &View::from(&app)))
                     .map_err(terminal_error)?;
+                // The draw clamps the scroll to the transcript it measured, so the
+                // position it settled on is the one the next page key counts from.
+                app.scroll = settled;
                 dirty = false;
             }
             if app.quit {
