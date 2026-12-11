@@ -539,6 +539,7 @@ async fn ended_as(session: &dyn SessionHandle) -> EndReason {
             reason.map_or(EndReason::Completed, end_reason)
         }
     }
+    last.unwrap_or(TurnReason::Completed)
 }
 
 /// How a turn ended, as the session it ended is closed.
