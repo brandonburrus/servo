@@ -173,6 +173,13 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
             );
         }
     };
+    // A resume settles what a killed servo left running before anything that can
+    // fail: a config that will not load must not end the command with those
+    // processes still writing to the workspace. The resume itself is what commits
+    // the verdicts, so this pass only stops what is still running.
+    if let Some(target) = &start.resume {
+        manager::settle_leftovers(target);
+    }
     let set = match app::load_plugins() {
         Ok(set) => set,
         Err(fail) => return usage(fail),
