@@ -209,7 +209,16 @@ impl App {
 
     fn event(&mut self, event: Event) -> bool {
         match event.payload {
-            EventPayload::SessionResumed { .. } => false,
+            // A resume restates the model it is running with, and only when this
+            // run's differs from the one the log recorded — that is what `-m` on a
+            // resume does. Absent, the one already shown is right.
+            EventPayload::SessionResumed {
+                model: Some(model), ..
+            } => {
+                self.model = model;
+                true
+            }
+            EventPayload::SessionResumed { model: None, .. } => false,
             EventPayload::ModelChanged { model, .. } => {
                 self.model = model;
                 true
@@ -471,19 +480,17 @@ impl App {
         self.blocks.len() - 1
     }
 
-    /// The block `call_id` names, preferring the newest one still running.
+    /// The block `call_id` names, if the call it names is still running.
     ///
     /// An id can be used more than once in a session, so a finish that arrives
-    /// after a second call took the same id belongs to the second block.
+    /// after a second call took the same id belongs to the second block. A call
+    /// that is not running is not a match: a finish for an id with nothing in
+    /// flight is one that never started, and the block an earlier call with that id
+    /// left behind is a finished command, not where its result belongs.
     fn tool(&mut self, call_id: &CallId) -> Option<&mut Block> {
-        let running = self.blocks.iter().rposition(|block| {
+        let at = self.blocks.iter().rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id && tool.state == ToolState::Running)
-        });
-        let at = running.or_else(|| {
-            self.blocks
-                .iter()
-                .rposition(|block| matches!(block, Block::Tool(tool) if &tool.call_id == call_id))
         })?;
         self.blocks.get_mut(at)
     }
@@ -758,7 +765,7 @@ mod tests {
     use super::*;
     use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
     use servo_protocol::{
-        BlobRef, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot, TurnId,
+        BlobRef, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot, Sha256Hex, TurnId,
     };
 
     /// A handle nothing is asked of: the surface shapes events, and the frontend
@@ -855,6 +862,18 @@ mod tests {
             command: "ls".to_owned(),
             timeout_s: 60,
             shell: None,
+        }
+    }
+
+    fn session_resumed(model: Option<&str>) -> EventPayload {
+        EventPayload::SessionResumed {
+            recovered_events: 3,
+            dropped_bytes: 0,
+            servo_version: "0.1.0".to_owned(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+            model: model.map(ToOwned::to_owned),
+            provider: None,
         }
     }
 
@@ -964,6 +983,41 @@ mod tests {
                 Block::Note(note) if note.contains("not valid JSON")
             )),
             "the executor's complaint is on screen"
+        );
+    }
+
+    #[test]
+    fn a_finish_for_an_id_an_earlier_call_used_leaves_that_call_alone() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "done"));
+        // A second call took the same id and its arguments did not parse, so there
+        // is a finish and no start: that is a call that never ran, not this one.
+        app.apply(finished("c1", None, "the arguments were not valid JSON"));
+        let tool = tools(&app)[0];
+        assert_eq!(tool.output, "done", "the command that ran keeps its result");
+        assert!(matches!(tool.state, ToolState::Ok), "and the way it ended");
+        assert!(
+            app.blocks.iter().any(|block| matches!(
+                block,
+                Block::Note(note) if note.contains("not valid JSON")
+            )),
+            "the executor's complaint is on screen"
+        );
+    }
+
+    #[test]
+    fn a_resume_shows_the_model_it_is_running_with_only_when_it_says_one() {
+        let mut app = app();
+        app.apply(event(session_resumed(Some("other/model"))));
+        assert_eq!(
+            app.model, "other/model",
+            "the model `-m` gave the resume is the one the status line shows"
+        );
+        app.apply(event(session_resumed(None)));
+        assert_eq!(
+            app.model, "other/model",
+            "a resume that names no model leaves the one already shown"
         );
     }
 
