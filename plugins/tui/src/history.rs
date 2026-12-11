@@ -1,11 +1,16 @@
 //! What was typed before.
 //!
-//! One file, one entry per line, newest last. It is written whole on every send
-//! rather than appended to: a prompt can be several lines long, and a format that
-//! has to escape them is a format that can be half-written. The rewrite is capped,
+//! One file, one escaped entry per line, newest last. It is written whole on every
+//! send rather than appended to: a prompt can be several lines long, so each entry
+//! keeps its newlines as escapes and stays one line on disk. The rewrite is capped,
 //! so the file cannot grow without bound, and it goes through a temporary file so a
 //! crash mid-write leaves the previous history rather than half of this one.
+//!
+//! Two sessions share this file, so a send is a reload, merge, and write under an
+//! exclusive lock on the file next to it. Without one, the second session to send
+//! would write its own stale list over a prompt the first had already saved.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -39,16 +44,7 @@ impl History {
     /// convenience, and a surface that refuses to start because its history file is
     /// unreadable is a surface that cannot be used to fix the reason.
     pub(crate) fn at(path: Option<PathBuf>) -> Self {
-        let entries = path
-            .as_deref()
-            .and_then(|path| fs::read_to_string(path).ok())
-            .map(|text| {
-                text.lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let entries = path.as_deref().map(read).unwrap_or_default();
         Self {
             path,
             entries,
@@ -63,22 +59,42 @@ impl History {
         if entry.is_empty() {
             return Ok(());
         }
-        self.entries.retain(|kept| kept != entry);
-        self.entries.push(entry.to_owned());
-        if self.entries.len() > LIMIT {
-            let excess = self.entries.len() - LIMIT;
-            self.entries.drain(..excess);
-        }
+        remember(&mut self.entries, entry);
         self.cursor = None;
         let Some(path) = self.path.as_deref() else {
             return Ok(());
         };
-        write(path, &self.entries).map_err(|error| {
+        let merged = self.save(path).map_err(|error| {
             Error::Other(format!(
                 "the history in {} was not saved: {error}",
                 path.display()
             ))
-        })
+        })?;
+        self.entries = merged;
+        Ok(())
+    }
+
+    /// Write what this session holds, merged with what the file holds now.
+    ///
+    /// The read is the write's own: another session may have saved a prompt since
+    /// this one loaded, and replacing the file with this session's list would drop
+    /// it. The lock is what makes the read and the write one step.
+    fn save(&self, path: &Path) -> std::io::Result<Vec<String>> {
+        let _locked = Lock::take(path)?;
+        // What only the file has keeps its place ahead of what this session holds,
+        // which is already ordered by what was typed last.
+        let held: HashSet<&str> = self.entries.iter().map(String::as_str).collect();
+        let mut entries: Vec<String> = read(path)
+            .into_iter()
+            .filter(|kept| !held.contains(kept.as_str()))
+            .collect();
+        entries.extend(self.entries.iter().cloned());
+        if entries.len() > LIMIT {
+            let excess = entries.len() - LIMIT;
+            entries.drain(..excess);
+        }
+        write(path, &entries)?;
+        Ok(entries)
     }
 
     /// The prompt before the one being typed, or `None` at the oldest.
@@ -116,6 +132,91 @@ impl History {
     }
 }
 
+/// Append `entry`, keeping the list to its newest `LIMIT` distinct prompts.
+fn remember(entries: &mut Vec<String>, entry: &str) {
+    entries.retain(|kept| kept != entry);
+    entries.push(entry.to_owned());
+    if entries.len() > LIMIT {
+        let excess = entries.len() - LIMIT;
+        entries.drain(..excess);
+    }
+}
+
+/// The prompts a history file holds, in the order it holds them.
+///
+/// A file that cannot be read is empty rather than fatal: recall is a convenience,
+/// and a surface that refuses to start because its history is unreadable is a
+/// surface that cannot be used to fix the reason.
+fn read(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .map(|text| {
+            text.lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(unescape)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One prompt as one line: a newline in a prompt would otherwise end its entry.
+fn escape(entry: &str) -> String {
+    let mut line = String::with_capacity(entry.len());
+    for character in entry.chars() {
+        match character {
+            '\\' => line.push_str("\\\\"),
+            '\n' => line.push_str("\\n"),
+            '\r' => line.push_str("\\r"),
+            other => line.push(other),
+        }
+    }
+    line
+}
+
+/// One line as the prompt it holds. An escape this format never wrote is kept as
+/// it was, so a hand-edited line still reads as itself.
+fn unescape(line: &str) -> String {
+    let mut entry = String::with_capacity(line.len());
+    let mut characters = line.chars();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            entry.push(character);
+            continue;
+        }
+        match characters.next() {
+            Some('n') => entry.push('\n'),
+            Some('r') => entry.push('\r'),
+            Some('\\') => entry.push('\\'),
+            Some(other) => {
+                entry.push('\\');
+                entry.push(other);
+            }
+            None => entry.push('\\'),
+        }
+    }
+    entry
+}
+
+/// The lock that makes a reload, merge, and write one step.
+///
+/// Held on a file next to the history so a directory that is not writable for
+/// anything else still cannot be written half way, and released when it drops.
+struct Lock(#[allow(dead_code)] fs::File);
+
+impl Lock {
+    fn take(path: &Path) -> std::io::Result<Self> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))?;
+        file.lock()?;
+        Ok(Self(file))
+    }
+}
+
 /// Write the history whole, through a temporary file next to it.
 fn write(path: &Path, entries: &[String]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -132,7 +233,7 @@ fn write(path: &Path, entries: &[String]) -> std::io::Result<()> {
     }
     let mut file = options.open(&temporary)?;
     for entry in entries {
-        writeln!(file, "{entry}")?;
+        writeln!(file, "{}", escape(entry))?;
     }
     file.flush()?;
     drop(file);
@@ -203,6 +304,37 @@ mod tests {
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "history is private");
         }
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_prompt_of_several_lines_comes_back_whole() {
+        let path = temporary().join("history");
+        let mut history = History::at(Some(path.clone()));
+        history.push("first\n\nsecond\\n stays").unwrap();
+        history.push("plain").unwrap();
+        assert_eq!(
+            History::at(Some(path.clone())).entries(),
+            ["first\n\nsecond\\n stays", "plain"]
+        );
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// Two sessions open at once: each loads the file before either sends, then
+    /// each sends. The second to send must not write its stale list over the first
+    /// session's prompt.
+    #[test]
+    fn a_prompt_saved_by_another_session_is_kept() {
+        let path = temporary().join("history");
+        let mut first = History::at(Some(path.clone()));
+        let mut second = History::at(Some(path.clone()));
+        first.push("from the first").unwrap();
+        second.push("from the second").unwrap();
+        assert_eq!(
+            History::at(Some(path.clone())).entries(),
+            ["from the first", "from the second"]
+        );
+        assert_eq!(second.entries(), ["from the first", "from the second"]);
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
