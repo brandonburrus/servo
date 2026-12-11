@@ -23,6 +23,7 @@ servo-core.workspace = true
 servo-fixture-plugin = { workspace = true, optional = true }
 servo-plugin-api.workspace = true
 servo-protocol.workspace = true
+servo-tui.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 lexopt.workspace = true
