@@ -115,8 +115,13 @@ pub(crate) struct App {
     /// What the last reply said it cost, which the status line shows.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
-    /// How far up from the newest line the transcript is scrolled.
+    /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
+    /// Whether the transcript follows the newest line.
+    ///
+    /// A reader who paged up keeps the rows they are reading while a turn streams
+    /// past them; only a view at the bottom follows what arrives.
+    pub(crate) follow: bool,
     /// Turns sent that have not started yet.
     pub(crate) queued: usize,
     /// The turn whose events are the ones arriving.
@@ -124,13 +129,13 @@ pub(crate) struct App {
     pub(crate) quit: bool,
     /// How the last turn ended, which is what the process exits with.
     pub(crate) last: Option<TurnReason>,
-    /// Bumped whenever what the transcript shows changes.
+    /// The first block whose lines the view has to build again.
     ///
-    /// The view keeps the lines it built last and builds them again only when
-    /// this moved or the width did: the screen redraws on every tick, and a
-    /// Markdown parse and a highlight per block is too much to pay for a frame
-    /// that shows what the frame before it showed.
-    pub(crate) revision: u64,
+    /// The view keeps the lines it built for every block and builds again only
+    /// from here on: a turn streams into the last block, so a redraw during one
+    /// costs that block rather than a Markdown parse and a highlight for every
+    /// reply the session has ever shown.
+    pub(crate) dirty: usize,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     reply: Option<usize>,
@@ -148,19 +153,33 @@ impl App {
             usage: None,
             status: Status::Idle,
             scroll: 0,
+            follow: true,
             queued: 0,
             turn: None,
             quit: false,
             last: None,
-            revision: 0,
+            dirty: 0,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             reply: None,
         }
     }
 
-    /// Say that what the transcript shows has changed.
-    fn touch(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
+    /// Say that the transcript changed from `from` on.
+    fn mark(&mut self, from: usize) {
+        self.dirty = self.dirty.min(from);
+    }
+
+    /// Keep `block` at the end of the transcript.
+    fn push_block(&mut self, block: Block) {
+        self.mark(self.blocks.len());
+        self.blocks.push(block);
+    }
+
+    /// Where the draw left the transcript, and that the lines it shows are current.
+    pub(crate) fn settle(&mut self, settled: crate::view::Settled) {
+        self.scroll = settled.top;
+        self.follow = settled.follow;
+        self.dirty = self.blocks.len();
     }
 
     /// The warnings a resumed session brings with it, and the settled state the
@@ -178,27 +197,25 @@ impl App {
             self.apply(item);
         }
         for warning in warnings {
-            self.blocks.push(Block::Note(warning.clone()));
+            self.push_block(Block::Note(warning.clone()));
         }
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
         if !self.status.busy() || matches!(self.status, Status::Writing) {
             self.status = Status::Idle;
         }
-        self.touch();
+        self.mark(0);
     }
 
     /// Fold one stream item in.
     pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
-        let asked = self.fold(item);
-        self.touch();
-        asked
+        self.fold(item)
     }
 
     fn fold(&mut self, item: StreamItem) -> bool {
         match item {
             StreamItem::Lagged { dropped } => {
-                self.blocks.push(Block::Note(format!(
+                self.push_block(Block::Note(format!(
                     "{dropped} events were dropped: this surface could not keep up"
                 )));
                 true
@@ -237,7 +254,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(" ");
                 if !text.trim().is_empty() {
-                    self.blocks.push(Block::User(text));
+                    self.push_block(Block::User(text));
                 }
                 self.reply = None;
                 true
@@ -249,6 +266,10 @@ impl App {
                 true
             }
             EventPayload::ModelRetry { attempt, .. } => {
+                // Each attempt starts from nothing, the way the core resets its
+                // own partial reply: what the attempt before this one streamed is
+                // not part of the answer, so it goes with the block that held it.
+                self.restart_reply();
                 self.status = Status::Retrying(attempt);
                 true
             }
@@ -258,9 +279,9 @@ impl App {
                 };
                 self.reply_text().push_str(&text);
                 self.status = Status::Writing;
-                // The scroll is left alone: it is a distance from the newest
-                // line, so a reader who paged up mid-stream keeps reading there
-                // instead of being pulled back to the bottom by every delta.
+                // The scroll is left alone: a reader who paged up is anchored to
+                // the row they are on, so a delta does not pull them back to the
+                // bottom of the reply they are not reading.
                 true
             }
             EventPayload::ModelResponse { text, usage, .. } => {
@@ -269,6 +290,7 @@ impl App {
                 // what the response says the message was, and a retry that ends
                 // with no text at all replaces what the attempt before it streamed.
                 let at = self.reply_slot();
+                self.mark(at);
                 if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at) {
                     *said = text;
                 }
@@ -276,8 +298,7 @@ impl App {
                 true
             }
             EventPayload::ModelError { message, .. } => {
-                self.blocks
-                    .push(Block::Note(format!("the model failed: {message}")));
+                self.push_block(Block::Note(format!("the model failed: {message}")));
                 true
             }
             EventPayload::ToolStarted {
@@ -287,7 +308,7 @@ impl App {
                 ..
             } => {
                 self.status = Status::Running(description.clone());
-                self.blocks.push(Block::Tool(Tool {
+                self.push_block(Block::Tool(Tool {
                     call_id,
                     description,
                     command,
@@ -304,7 +325,10 @@ impl App {
                 true
             }
             EventPayload::ToolOutput { call_id, data } => {
-                let Some(Block::Tool(tool)) = self.tool(&call_id) else {
+                let Some(at) = self.tool(&call_id) else {
+                    return false;
+                };
+                let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
                     return false;
                 };
                 tool.output.push_str(&data);
@@ -338,12 +362,15 @@ impl App {
                 if self.tool(&call_id).is_none() {
                     let said = output_inline.trim();
                     if !said.is_empty() {
-                        self.blocks.push(Block::Note(said.to_owned()));
+                        self.push_block(Block::Note(said.to_owned()));
                     }
                     self.status = Status::Thinking;
                     return true;
                 }
-                let Some(Block::Tool(tool)) = self.tool(&call_id) else {
+                let Some(at) = self.tool(&call_id) else {
+                    return false;
+                };
+                let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
                     return false;
                 };
                 tool.exit = exit_code;
@@ -390,8 +417,7 @@ impl App {
                 plugin,
                 reason,
             } => {
-                self.blocks
-                    .push(Block::Note(format!("{plugin} refused a command: {reason}")));
+                self.push_block(Block::Note(format!("{plugin} refused a command: {reason}")));
                 let _ = call_id;
                 self.finish_reply();
                 true
@@ -399,13 +425,11 @@ impl App {
             EventPayload::PluginError {
                 plugin, message, ..
             } => {
-                self.blocks
-                    .push(Block::Note(format!("{plugin} failed: {message}")));
+                self.push_block(Block::Note(format!("{plugin} failed: {message}")));
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
-                self.blocks
-                    .push(Block::Note(format!("started session {child_id}")));
+                self.push_block(Block::Note(format!("started session {child_id}")));
                 true
             }
             EventPayload::TurnFinished {
@@ -430,13 +454,12 @@ impl App {
                     };
                 }
                 if let Some(stopped) = stopped_by {
-                    self.blocks
-                        .push(Block::Note(format!("the turn was stopped by {stopped:?}")));
+                    self.push_block(Block::Note(format!("the turn was stopped by {stopped:?}")));
                 }
                 true
             }
             EventPayload::Warning { message, .. } => {
-                self.blocks.push(Block::Note(message));
+                self.push_block(Block::Note(message));
                 true
             }
             _ => false,
@@ -446,6 +469,7 @@ impl App {
     /// The reply being written, started if the model has begun one.
     fn reply_text(&mut self) -> &mut String {
         let at = self.reply_slot();
+        self.mark(at);
         match &mut self.blocks[at] {
             Block::Reply { text, running } => {
                 *running = true;
@@ -457,12 +481,33 @@ impl App {
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
-        if let Some(Block::Reply { running, .. }) =
-            self.reply.and_then(|at| self.blocks.get_mut(at))
-        {
-            *running = false;
+        if let Some(at) = self.reply {
+            self.mark(at);
+            if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
+                *running = false;
+            }
         }
         self.reply = None;
+    }
+
+    /// Withdraw what an attempt streamed, so the next one starts from nothing.
+    fn restart_reply(&mut self) {
+        let Some(at) = self.reply.take() else {
+            return;
+        };
+        if !matches!(self.blocks.get(at), Some(Block::Reply { .. })) {
+            return;
+        }
+        self.mark(at);
+        if at + 1 == self.blocks.len() {
+            self.mark(at);
+            self.blocks.remove(at);
+        } else if let Some(Block::Reply { text, running }) = self.blocks.get_mut(at) {
+            // A command block was appended after the reply started, so the block
+            // keeps its place and loses its text.
+            text.clear();
+            *running = false;
+        }
     }
 
     /// Where the reply being written goes, appending one when it is not open.
@@ -472,6 +517,7 @@ impl App {
         {
             return at;
         }
+        self.mark(self.blocks.len());
         self.blocks.push(Block::Reply {
             text: String::new(),
             running: true,
@@ -487,12 +533,13 @@ impl App {
     /// that is not running is not a match: a finish for an id with nothing in
     /// flight is one that never started, and the block an earlier call with that id
     /// left behind is a finished command, not where its result belongs.
-    fn tool(&mut self, call_id: &CallId) -> Option<&mut Block> {
+    fn tool(&mut self, call_id: &CallId) -> Option<usize> {
         let at = self.blocks.iter().rposition(|block| {
             matches!(block, Block::Tool(tool)
                 if &tool.call_id == call_id && tool.state == ToolState::Running)
         })?;
-        self.blocks.get_mut(at)
+        self.mark(at);
+        Some(at)
     }
 
     /// Send what is in the line, if anything is.
@@ -509,7 +556,7 @@ impl App {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
-        self.scroll = 0;
+        self.follow = true;
     }
 
     /// The turn that is over, once it is.
@@ -600,11 +647,12 @@ impl App {
                 Action::None
             }
             KeyCode::Home if ctrl => {
-                self.scroll = usize::MAX;
+                self.follow = false;
+                self.scroll = 0;
                 Action::None
             }
             KeyCode::End if ctrl => {
-                self.scroll = 0;
+                self.follow = true;
                 Action::None
             }
             KeyCode::Home => {
@@ -636,11 +684,15 @@ impl App {
                 Action::None
             }
             KeyCode::PageUp => {
-                self.scroll = self.scroll.saturating_add(10);
+                // The draw leaves the row it settled on in `scroll`, so paging up
+                // counts from the row the reader is on: rows appended below do not
+                // move what they were reading.
+                self.follow = false;
+                self.scroll = self.scroll.saturating_sub(10);
                 Action::None
             }
             KeyCode::PageDown => {
-                self.scroll = self.scroll.saturating_sub(10);
+                self.scroll = self.scroll.saturating_add(10);
                 Action::None
             }
             KeyCode::Esc if self.status.busy() => self.interrupt(),
@@ -671,7 +723,7 @@ impl App {
 
     /// Open every command block.
     fn expand(&mut self) {
-        self.touch();
+        self.mark(0);
         for block in &mut self.blocks {
             let Block::Tool(tool) = block else { continue };
             tool.expanded = true;
@@ -688,7 +740,7 @@ impl App {
 
     /// Close every command block.
     fn collapse(&mut self) {
-        self.touch();
+        self.mark(0);
         for block in &mut self.blocks {
             if let Block::Tool(tool) = block {
                 tool.expanded = false;
@@ -776,7 +828,8 @@ mod tests {
     use super::*;
     use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
     use servo_protocol::{
-        BlobRef, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot, Sha256Hex, TurnId,
+        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot,
+        Sha256Hex, TurnId,
     };
 
     /// A handle nothing is asked of: the surface shapes events, and the frontend
@@ -1128,19 +1181,63 @@ mod tests {
         );
     }
 
-    /// A delta arrives mid-read: the reader stays where they paged to instead of
-    /// being pulled back down to the newest line by every chunk of the reply.
+    /// A delta arrives mid-read: the reader stays anchored to the row they paged
+    /// to instead of being pulled back down to the newest line by every chunk.
     #[test]
     fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
         let mut app = app();
         app.sent("a question".to_owned());
         app.apply(delta("the reply begins"));
-        app.scroll = 30;
+        app.settle(crate::view::Settled {
+            top: 30,
+            follow: false,
+        });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
-        app.scroll = 0;
+        assert!(
+            !app.follow,
+            "the view does not follow a reader who paged up"
+        );
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+        });
         app.apply(delta(" and on"));
-        assert_eq!(app.scroll, 0, "a reader at the bottom stays at the bottom");
+        assert!(app.follow, "a reader at the bottom follows the reply");
+    }
+
+    /// The attempt that failed is not part of the reply: a retry starts empty
+    /// instead of streaming onto what the attempt before it had written.
+    #[test]
+    fn a_retry_starts_the_reply_from_nothing() {
+        let mut app = app();
+        app.apply(delta("Hello"));
+        app.apply(event(EventPayload::ModelRetry {
+            req_id: ReqId::from("r1".to_owned()),
+            attempt: 2,
+            error_kind: ErrorKind::new(ErrorKind::CONNECT),
+            status: None,
+            retry_in_ms: 1,
+        }));
+        app.apply(delta("Hi"));
+        assert_eq!(replies(&app), ["Hi"]);
+    }
+
+    /// A redraw during a stream builds the block that changed, not the session.
+    #[test]
+    fn a_delta_marks_only_the_reply_it_streams_into() {
+        let mut app = app();
+        app.apply(delta("an older reply"));
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+        });
+        app.apply(delta("the new reply"));
+        assert_eq!(
+            app.dirty,
+            app.blocks.len() - 1,
+            "only the reply being written is built again"
+        );
     }
 
     /// What the block reports it wrote is the whole output, not the window that
@@ -1281,9 +1378,9 @@ mod tests {
     #[test]
     fn a_keypress_leaves_the_transcript_alone() {
         let mut app = app();
-        let before = app.revision;
+        let before = app.dirty;
         app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        assert_eq!(app.revision, before, "typing changes no block");
+        assert_eq!(app.dirty, before, "typing changes no block");
     }
 
     #[test]
