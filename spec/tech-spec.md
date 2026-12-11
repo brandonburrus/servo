@@ -119,7 +119,13 @@ flowchart TB
   end
 ```
 
-- Each session is a tokio task owning its state; the session actor. All mutation goes through its mailbox (`send`, `interrupt`, `context edit`). Events fan out on a `tokio::sync::broadcast` channel to frontends, plugins, and the tracing exporter.
+- Each session is a tokio task owning its state; the session actor (`core/src/actor.rs`). All mutation goes through its mailbox (`send`, `interrupt`, `set_model`, `end`). The task owns the `Session` for as long as any handle on it exists, which is what lets a handle be `Send + Sync` without a mutex over a session the running turn is inside of.
+  - A `send` while a turn runs queues and returns, so a person can type ahead; the queue drains one turn at a time.
+  - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
+  - `interrupt` cancels the turn in flight and is a no-op when nothing is running, so a cancel key lands the same way whatever the session was doing.
+  - `end` cancels the turn too: a frontend closing a session is not asking for its answer. Ending also shuts the children down first, because a child left behind is a `session_end` hook that never ran.
+  - `snapshot` folds the events already committed rather than reading the session, for the same reason: the session belongs to the turn.
+- Events fan out on a `tokio::sync::broadcast` channel to frontends, plugins, and the tracing exporter, and the log write comes first. A frontend therefore never sees an event the log does not have, and a subscriber that names the last `seq` it saw is replayed everything committed since before the live tail starts — so a surface that was away learns how much it missed instead of losing it. A subscriber that falls further behind than the buffer holds is replayed the committed events it lost and told only the remainder as dropped, because a delta has no log to come back from and saying nothing was lost when a delta was is the one answer that cannot be right.
 - Child sessions (subagents, `/btw`, forks) are more session actors in the **same** process. They have their own event logs under the parent's session directory (see Data).
 - The dispatcher server is one Unix socket per process. Each request names its session through the token, so child sessions get their own token.
 
@@ -379,22 +385,23 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, `serve` (M2), and plugins all use it ([ADR-0003](adr/0003-fixed-loop-drivable-sessions.md)).
 
-```rust
-#[async_trait]
-pub trait SessionHandle: Send + Sync {
-    fn id(&self) -> SessionId;
-    async fn send(&self, input: UserInput) -> Result<TurnId>;
-    fn subscribe(&self) -> EventStream;                     // live events incl. deltas
-    fn snapshot(&self) -> SessionSnapshot;                  // folded state
-    async fn interrupt(&self) -> Result<()>;
-    async fn wait_idle(&self) -> Result<TurnOutcome>;
-    async fn spawn_child(&self, spec: ChildSpec) -> Result<Arc<dyn SessionHandle>>;
-    async fn fork(&self, spec: ForkSpec) -> Result<Arc<dyn SessionHandle>>;
-    async fn request_approval(&self, req: ApprovalRequest) -> Result<ApprovalDecision>; // M1
-}
-```
+The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
+frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `set_model`).
+The signatures and the rules behind them are in
+[tech/plugin-system.md](tech/plugin-system.md#session-api); `fork` lands with `/btw` (M1) and
+`request_approval` with the escalation hook (M1).
 
-`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to plugins that need top-level sessions. A directory is what ties listing and resuming together: `list` filters by it before its limit, so a limit of one asks for the newest session *in that directory*, and `resume(Latest, cwd)` is that same session. A resume id whose prefix names more than one session is refused instead of resolved to the first match.
+`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
+plugins that need top-level sessions. `servo-cli` implements it once, over the same assembly
+`servo run` goes through, so a surface and a script cannot open a session differently.
+
+A directory is what ties listing and resuming together: `list` filters by it before its limit,
+so a limit of one asks for the newest session *in that directory*, and `resume(Latest, cwd)` is
+that same session. A resume id whose prefix names more than one session is refused instead of
+resolved to the first match. The manager records the directory it was given in the only spelling
+the store can match: the absolute, UTF-8 form `assemble` writes for `servo run`. A directory that
+cannot be read that way is an error and never a dropped filter, which would list every workspace
+instead of the one asked for.
 
 How later features map onto the API (validation of "zero loop changes"):
 
@@ -410,6 +417,13 @@ How later features map onto the API (validation of "zero loop changes"):
 
 ### Frontends
 
+A surface is chosen by id from the plugins the build links. `servo` asks for `tui`, and so does
+`servo session resume`; a build without that frontend exits 2 naming the surface and what would
+supply it rather than falling back to another one. The search reads the static plugin list, not
+the loaded settings, so a config that will not load is reported as a config problem and not as a
+missing surface. `servo run` is not a frontend: it is a command line with flags, JSONL output,
+and eval exit codes.
+
 - **headless** (in `servo-cli`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
@@ -418,6 +432,11 @@ How later features map onto the API (validation of "zero loop changes"):
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` cap reached (M1).
   - The task can be read from stdin with `-`.
+- **headless frontend** (also in `servo-cli`): what a build links when it has no terminal one.
+  It opens a session through the manager, sends the task it was given, prints the answer, and
+  closes with the reason the turn ended: the same exit codes as `servo run`, so a build without a
+  TUI is scriptable in the same way. A resumed session takes the model it was asked for, or the
+  one its log recorded.
 - **tui** (`servo-tui` plugin):
   - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
   - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.

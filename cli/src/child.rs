@@ -25,7 +25,7 @@ use servo_protocol::{Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
-use crate::run::{hook_timeouts, store_prompt};
+use crate::assemble::{hook_timeouts, store_prompt};
 use crate::sessions;
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");

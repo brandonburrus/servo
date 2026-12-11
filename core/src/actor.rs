@@ -1,0 +1,557 @@
+//! The handle a frontend drives a session with, and the task that owns it.
+//!
+//! A [`Session`] is `&mut` to send a turn, which is exactly what a surface must
+//! not be: it sends from a callback, cancels from another, and reads the log while
+//! a turn runs. So the session is owned by one task, and every frontend call is a
+//! message to it. The task runs one turn at a time and answers what it can while
+//! that turn runs: an interrupt cancels it, a send queues behind it, a snapshot
+//! comes from the events already written, and a model switch waits for it to end.
+//!
+//! Nothing here runs a loop of its own. The actor is a mailbox in front of
+//! [`Session::send_as`], which is the same loop the headless surface drives.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use async_trait::async_trait;
+use servo_plugin_api::{
+    ChildSpec, EndReason, Error, EventStream, ModelInfo, Result, SessionHandle, Spawned,
+    TurnOutcome,
+};
+use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
+use tokio::sync::{Notify, mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use crate::child::{Children, answer_since, end_reason};
+use crate::events::{Fanout, SinkError};
+use crate::fold::fold;
+use crate::session::{Ids, Session};
+
+/// What a frontend asks the task that owns the session.
+enum Call {
+    /// A turn, named before it runs so the caller can report it.
+    Send {
+        input: String,
+        reply: oneshot::Sender<Result<TurnId>>,
+    },
+    /// Cancel the turn that is running, if one is.
+    Interrupt { reply: oneshot::Sender<Result<()>> },
+    /// Ask another model, from the end of the turn that is running.
+    SetModel {
+        spec: String,
+        reply: oneshot::Sender<Result<ModelInfo>>,
+    },
+    /// End the session, and stop driving it.
+    End {
+        reason: EndReason,
+        reply: oneshot::Sender<Result<()>>,
+    },
+}
+
+/// The way the manager ends a session it opened.
+///
+/// Kept apart from the handle because ending a session is the manager's to do:
+/// a frontend shows a session, it does not decide when the conversation is over.
+#[derive(Clone)]
+pub struct Closer {
+    calls: mpsc::UnboundedSender<Call>,
+}
+
+impl fmt::Debug for Closer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Closer")
+            .field("open", &!self.calls.is_closed())
+            .finish()
+    }
+}
+
+impl Closer {
+    /// End the session with `reason` and wait for its `session.end` hooks.
+    pub async fn close(&self, reason: EndReason) -> Result<()> {
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::End { reason, reply }).is_err() {
+            return Err(Error::Other("the session is no longer running".to_owned()));
+        }
+        answer
+            .await
+            .map_err(|_| Error::Other("the session is no longer running".to_owned()))?
+    }
+}
+
+/// A session that was opened and is now driven by its own task.
+#[derive(Debug)]
+pub struct Started {
+    /// The handle a frontend drives it with.
+    pub session: Arc<dyn SessionHandle>,
+    /// The way its manager ends it.
+    pub closer: Closer,
+}
+
+/// Open `session` into a task of its own, and hand back the handle that drives it.
+///
+/// `hosted` is the same session as a command running inside it sees it, which can
+/// start children but cannot drive, and `children` is the process's registry so a
+/// shutdown ends them. The task ends the session when every handle on it is gone,
+/// which is the `session.end` hook's only chance.
+#[must_use]
+pub fn start(
+    session: Session,
+    hosted: Arc<dyn SessionHandle>,
+    children: Children,
+    fanout: Arc<Fanout>,
+) -> Started {
+    let ids = session.ids();
+    let (calls, mailbox) = mpsc::unbounded_channel();
+    let idle = Arc::new(Idle::default());
+    tokio::spawn(drive(
+        session,
+        ids,
+        children,
+        mailbox,
+        Arc::clone(&idle),
+        Arc::clone(&fanout),
+    ));
+    let closer = Closer {
+        calls: calls.clone(),
+    };
+    Started {
+        session: Arc::new(Driven {
+            hosted,
+            calls,
+            fanout,
+            idle,
+        }),
+        closer,
+    }
+}
+
+/// A session driven by a task, as the frontend sees it.
+struct Driven {
+    /// The same session seen by a command running inside it, which can start
+    /// children but cannot drive.
+    hosted: Arc<dyn SessionHandle>,
+    calls: mpsc::UnboundedSender<Call>,
+    fanout: Arc<Fanout>,
+    idle: Arc<Idle>,
+}
+
+impl fmt::Debug for Driven {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Driven")
+            .field("id", &self.hosted.id())
+            .field("busy", &self.idle.busy())
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl SessionHandle for Driven {
+    fn id(&self) -> SessionId {
+        self.hosted.id()
+    }
+
+    fn depth(&self) -> u8 {
+        self.hosted.depth()
+    }
+
+    async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
+        self.hosted.spawn(spec).await
+    }
+
+    async fn ask(&self, task: &str) -> Result<String> {
+        self.hosted.ask(task).await
+    }
+
+    async fn send(&self, input: &str) -> Result<TurnId> {
+        // Counted before the message is sent: a frontend that sends twice and then
+        // waits for idle is waiting for both turns, not just the one that started.
+        self.idle.begin();
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::Send {
+                input: input.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            self.idle.finish(None);
+            return Err(gone(&"the session"));
+        }
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => {
+                self.idle.finish(None);
+                Err(gone(&"the session"))
+            }
+        }
+    }
+
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream> {
+        Ok(self.fanout.subscribe(since))
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        // From the events already written rather than from the session itself,
+        // which the turn that is running owns for as long as it runs.
+        Ok(fold(self.fanout.committed()))
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        let (reply, answer) = oneshot::channel();
+        if self.calls.send(Call::Interrupt { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        self.idle.wait(&self.hosted.id()).await
+    }
+
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo> {
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::SetModel {
+                spec: spec.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+}
+
+fn gone(what: &impl fmt::Display) -> Error {
+    Error::Other(format!("{what} is no longer running"))
+}
+
+/// A turn waiting for the one before it.
+///
+/// The id was handed back when the turn was queued, so a frontend that sends
+/// while another turn runs is not held until its own turn starts.
+struct Pending {
+    turn: TurnId,
+    input: String,
+}
+
+/// Queue a turn and hand its id back at once.
+fn enqueue(
+    input: String,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    reply: oneshot::Sender<Result<TurnId>>,
+) {
+    let turn = TurnId::from(ids.next("turn"));
+    let _ = reply.send(Ok(turn.clone()));
+    queue.push_back(Pending { turn, input });
+}
+
+/// Whether a frontend is waiting on the session being idle.
+#[derive(Default)]
+struct IdleState {
+    /// Turns sent and not finished: one running, the rest queued behind it.
+    busy: u32,
+    /// The turn that ended last, which is what a waiting frontend is owed.
+    last: Option<TurnOutcome>,
+    /// The session has ended and will run no more turn.
+    ended: bool,
+}
+
+#[derive(Default)]
+struct Idle {
+    state: Mutex<IdleState>,
+    notify: Notify,
+}
+
+impl Idle {
+    fn begin(&self) {
+        self.state().busy += 1;
+    }
+
+    fn busy(&self) -> u32 {
+        self.state().busy
+    }
+
+    /// Nothing more will run, so a waiter is told rather than given the turn
+    /// that ended before it.
+    fn end(&self) {
+        self.state().ended = true;
+        self.notify.notify_waiters();
+    }
+
+    fn finish(&self, outcome: Option<TurnOutcome>) {
+        let idle = {
+            let mut state = self.state();
+            state.busy = state.busy.saturating_sub(1);
+            if let Some(outcome) = outcome {
+                state.last = Some(outcome);
+            }
+            state.busy == 0
+        };
+        if idle {
+            self.notify.notify_waiters();
+        }
+    }
+
+    async fn wait(&self, id: &SessionId) -> Result<TurnOutcome> {
+        loop {
+            // Enabled before the state is read: a turn that ends in between would
+            // otherwise wake nobody and the wait would never see it end.
+            let notified = self.notify.notified();
+            futures::pin_mut!(notified);
+            notified.as_mut().enable();
+            {
+                let state = self.state();
+                if state.ended {
+                    return Err(Error::Other(format!("{id} is no longer running")));
+                }
+                if state.busy == 0 {
+                    return state.last.clone().ok_or_else(|| {
+                        Error::Invalid(format!("session {id} has finished no turn to report"))
+                    });
+                }
+            }
+            notified.await;
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, IdleState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Take every turn the frontend sends, one at a time, until the session ends.
+async fn drive(
+    mut session: Session,
+    ids: Ids,
+    children: Children,
+    mut calls: mpsc::UnboundedReceiver<Call>,
+    idle: Arc<Idle>,
+    fanout: Arc<Fanout>,
+) {
+    let mut queue: VecDeque<Pending> = VecDeque::new();
+    let mut last = TurnReason::Completed;
+    loop {
+        while queue.is_empty() {
+            let Some(call) = calls.recv().await else {
+                // Every handle is gone: nothing is left to report an ending to.
+                let closing = Closing {
+                    reason: end_reason(last),
+                    ack: None,
+                };
+                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+            };
+            if let Served::End(closing) = serve(call, &mut session, &ids, &mut queue).await {
+                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+            }
+        }
+        // Idleness was counted when the turn was sent: this turn holds one count,
+        // and finishing it releases it.
+        let pending = queue.pop_front().expect("the queue is not empty");
+        match run(&mut session, pending, &ids, &mut calls, &mut queue, &idle).await {
+            Ran::Turn(reason) => last = reason,
+            Ran::End(closing) => {
+                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+            }
+        }
+    }
+}
+
+/// How a turn spent the calls that arrived while it ran.
+enum Ran {
+    /// It ended with its own reason, and the session is still open.
+    Turn(TurnReason),
+    /// A close arrived while it ran, so the session ends instead of running the
+    /// turn that follows.
+    End(Closing),
+}
+
+/// Run one turn, serving the frontend's calls for as long as it takes.
+async fn run(
+    session: &mut Session,
+    pending: Pending,
+    ids: &Ids,
+    calls: &mut mpsc::UnboundedReceiver<Call>,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+) -> Ran {
+    let Pending { turn, input } = pending;
+    let cancel = CancellationToken::new();
+    let before = session.messages().len();
+
+    let mut deferred: VecDeque<Call> = VecDeque::new();
+    let mut open = true;
+    let outcome = {
+        let sending = session.send_as(turn.clone(), &input, &cancel);
+        futures::pin_mut!(sending);
+        loop {
+            if !open {
+                break sending.await;
+            }
+            tokio::select! {
+                done = &mut sending => break done,
+                call = calls.recv() => match call {
+                    Some(call) => {
+                        // While this turn runs, only what needs nothing from the
+                        // session is answered: the rest waits its end, because a
+                        // model switch mid-turn would change the model under the
+                        // request already sent.
+                        if let Some(waiting) = serve_while_running(call, &cancel, ids, queue) {
+                            deferred.push_back(waiting);
+                        }
+                    }
+                    None => open = false,
+                },
+            }
+        }
+    };
+    let reason = match &outcome {
+        Ok(ran) => ran.reason,
+        Err(_) => TurnReason::Error,
+    };
+    idle.finish(Some(TurnOutcome {
+        turn_id: turn,
+        reason,
+        text: answer_since(&session.messages(), before).unwrap_or_default(),
+    }));
+    // The calls that had to wait are answered in the order they arrived.
+    while let Some(call) = deferred.pop_front() {
+        if let Served::End(closing) = serve(call, session, ids, queue).await {
+            return Ran::End(closing);
+        }
+    }
+    Ran::Turn(reason)
+}
+
+/// Answer a call that arrived while a turn was running, or hand it back to be
+/// answered once the turn is over.
+fn serve_while_running(
+    call: Call,
+    cancel: &CancellationToken,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+) -> Option<Call> {
+    match call {
+        Call::Interrupt { reply } => {
+            // Interrupting an idle turn is not an error, and this one is running.
+            cancel.cancel();
+            let _ = reply.send(Ok(()));
+            None
+        }
+        Call::Send { input, reply } => {
+            enqueue(input, ids, queue, reply);
+            None
+        }
+        // Ending the session also stops the turn it is in the middle of, because
+        // a frontend that is closing a session is not asking for the answer.
+        Call::End { .. } => {
+            cancel.cancel();
+            Some(call)
+        }
+        Call::SetModel { .. } => Some(call),
+    }
+}
+
+/// What serving a call did.
+enum Served {
+    /// The session carries on.
+    Continue,
+    /// The session ends, and the caller that asked for it is owed the result of
+    /// the teardown.
+    End(Closing),
+}
+
+/// Answer a call with the session idle, which is the only time it can be driven.
+async fn serve(
+    call: Call,
+    session: &mut Session,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+) -> Served {
+    match call {
+        Call::Send { input, reply } => {
+            enqueue(input, ids, queue, reply);
+            Served::Continue
+        }
+        // Nothing is running, so nothing is cancelled: a frontend's cancel button
+        // lands here without knowing what the session was doing.
+        Call::Interrupt { reply } => {
+            let _ = reply.send(Ok(()));
+            Served::Continue
+        }
+        Call::SetModel { spec, reply } => {
+            let _ = reply.send(session.set_model(&spec).map(|choice| ModelInfo {
+                provider: choice.provider,
+                model: choice.model,
+                api: choice.api,
+            }));
+            Served::Continue
+        }
+        // The end itself is run by `end`, which owns the child-first order and is
+        // also the path a dropped mailbox takes.
+        Call::End { reason, reply } => Served::End(Closing {
+            reason,
+            ack: Some(reply),
+        }),
+    }
+}
+
+/// The end of a session: why it ended, and who is owed the result of the teardown.
+struct Closing {
+    reason: EndReason,
+    /// `None` when the mailbox itself closed: the process is ending this session
+    /// because every handle on it is gone, so there is no one to report a short
+    /// log to.
+    ack: Option<oneshot::Sender<Result<()>>>,
+}
+
+/// End the session, let go of what it held, and tell the closer how it went.
+async fn end(
+    fanout: &Fanout,
+    mut session: Session,
+    closing: Closing,
+    children: &Children,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+) {
+    // A turn that was queued behind the one that ended never ran, so the id it
+    // was given when it was sent names a turn that will not happen: releasing the
+    // count is what a waiting frontend sees.
+    while queue.pop_front().is_some() {
+        idle.finish(None);
+    }
+    idle.end();
+    let ended = teardown(&mut session, closing.reason, children).await;
+    // The session is over, so what a frontend still holds of it -- its read
+    // history, and the writer behind the log -- must not outlive it: a retained
+    // handle that kept the log's lock would stop the session being resumed.
+    fanout.release();
+    if let Some(ack) = closing.ack {
+        let _ = ack.send(ended);
+    }
+}
+
+/// Shut the children down, run the session's end hooks, and report the first
+/// failure on the way out.
+async fn teardown(session: &mut Session, reason: EndReason, children: &Children) -> Result<()> {
+    // Children first: a child is the parent's to clean up, and a driver left
+    // behind is a `session.end` hook that never ran.
+    let mut failure = children.shutdown().await.map(unlogged);
+    session.end(reason).await;
+    if failure.is_none() {
+        failure = session.log_failure().map(unlogged);
+    }
+    failure.map_or(Ok(()), Err)
+}
+
+/// A sink's last failure, as the error a closer is owed.
+fn unlogged(error: SinkError) -> Error {
+    Error::Other(format!(
+        "the session ended but its log could not be written: {error}"
+    ))
+}

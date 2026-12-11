@@ -285,6 +285,24 @@ impl CurrentSession {
 }
 
 impl Hosting {
+    /// The session this is.
+    #[must_use]
+    pub fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    /// How deep it is: the session its frontend opened is 0.
+    #[must_use]
+    pub fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    /// The model it asks now, which a child started without one inherits.
+    #[must_use]
+    pub fn model(&self) -> &ModelSelector {
+        &self.model
+    }
+
     /// A session that hosts nothing and asks the default model, which a `Hosting`
     /// built from a live session never is.
     #[must_use]
@@ -642,7 +660,7 @@ async fn drive(
 }
 
 /// How a child that ended on `last` ended, for the hooks at its end.
-fn end_reason(last: TurnReason) -> EndReason {
+pub(crate) fn end_reason(last: TurnReason) -> EndReason {
     match last {
         TurnReason::Error => EndReason::Error,
         TurnReason::Interrupted => EndReason::Interrupted,
@@ -684,7 +702,7 @@ fn answered(id: &SessionId, answer: Option<String>, reason: TurnReason) -> Resul
 /// Sliced at the length the transcript had before the turn was sent, and then at
 /// the message the turn asked: a turn a hook stopped asked nothing, so it has no
 /// answer -- and one it does not have must not be taken from an earlier turn.
-fn answer_since(messages: &[Message], before: usize) -> Option<String> {
+pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String> {
     let asked = messages
         .get(before..)?
         .iter()
