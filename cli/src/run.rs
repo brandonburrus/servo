@@ -38,10 +38,12 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         model,
         resume,
     } = args;
-    // The built-in provider sends `stream: false` today, so this flag cannot
-    // change a request yet. It is accepted because the surface is fixed now and
-    // the evals already pass it.
-    let _ = no_stream;
+    // `--no-stream` is one request knob, so it travels as one: in `params`, where
+    // the encoder reads it and where the record of what was sent keeps it.
+    let mut params = serde_json::Map::new();
+    if no_stream {
+        params.insert("stream".to_owned(), serde_json::Value::Bool(false));
+    }
 
     let (store, cwd) = sessions::store()?;
 
@@ -201,7 +203,10 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // The children this run starts outlive the handles on them, so one registry
     // holds every driver: that is what lets them be ended before the process is.
     let started_children = Children::new();
-    let children: Arc<dyn ChildHost> = ChildSessions::new(store.clone(), started_children.clone());
+    // The knobs this run sends with its own prompt are the knobs its children send
+    // with theirs: a child asks the same endpoint.
+    let children: Arc<dyn ChildHost> =
+        ChildSessions::new(store.clone(), started_children.clone(), params.clone());
     let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
         Hosting::new(open.meta().id.clone(), open.meta().depth, &session_cwd)
             // What this session hosts and the model it asks: every child of it
@@ -248,7 +253,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         executor: prepared.config.sandbox.mode.clone(),
         servo_version: SERVO_VERSION.to_owned(),
         plugins: prepared.plugins.refs(),
-        params: serde_json::Map::new(),
+        params,
         retry: servo_core::RetryPolicy::default(),
         blobs: Some(blobs),
         dispatcher,

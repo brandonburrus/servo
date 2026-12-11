@@ -12,6 +12,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use serde_json::{Map, Value};
 use servo_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, NewSession, PluginSet, RetryPolicy, Session, SessionSettings, SessionStore,
@@ -40,12 +41,26 @@ pub(crate) struct ChildSessions {
     /// The children of this process, which outlive the handles on them so that
     /// their `session.end` hooks run before `servo` exits.
     children: Children,
+    /// What every request this process makes carries besides its prompt, such as
+    /// `--no-stream`. A child asks the same endpoint its parent asks, so a knob
+    /// that governs how the parent asks has to reach the children too: a delegated
+    /// request that streamed under `--no-stream` would answer in a shape the run
+    /// was told not to expect.
+    params: Map<String, Value>,
 }
 
 impl ChildSessions {
     /// The factory every session in this process builds its children with.
-    pub(crate) fn new(store: SessionStore, children: Children) -> Arc<Self> {
-        Arc::new(Self { store, children })
+    pub(crate) fn new(
+        store: SessionStore,
+        children: Children,
+        params: Map<String, Value>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            store,
+            children,
+            params,
+        })
     }
 }
 
@@ -176,7 +191,7 @@ impl ChildSessions {
             executor: prepared.config.sandbox.mode.clone(),
             servo_version: SERVO_VERSION.to_owned(),
             plugins: prepared.plugins.refs(),
-            params: serde_json::Map::new(),
+            params: self.params.clone(),
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,

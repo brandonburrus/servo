@@ -103,6 +103,9 @@ impl FinishReason {
     pub const STOP: &'static str = "stop";
     pub const LENGTH: &'static str = "length";
     pub const TOOL_CALLS: &'static str = "tool_calls";
+    /// The reply broke off and what arrived was recorded anyway, so a resume shows
+    /// what the model had said instead of a turn that produced nothing.
+    pub const ERROR: &'static str = "error";
 
     #[must_use]
     pub fn new(value: impl Into<String>) -> Self {

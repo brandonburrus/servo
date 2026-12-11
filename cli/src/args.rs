@@ -502,8 +502,8 @@ Options:
   --cmd <name> [args…]  Run an installed command the way the model would, with
                         no model in the loop
   --events jsonl        Write every event to stdout as JSON lines
-  --no-stream           Ask for the whole reply instead of a stream, which is
-                        already the only mode
+  --no-stream           Ask for the whole reply at once instead of the deltas as
+                        they arrive
   -q, --quiet           Suppress progress lines on stderr
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
   --resume[=<id>]       Continue a session: the id after `=`, or the latest one

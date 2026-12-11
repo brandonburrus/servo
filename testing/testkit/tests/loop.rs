@@ -498,6 +498,75 @@ async fn cancelling_between_the_reply_and_its_calls_leaves_a_valid_transcript() 
     assert_eq!(tool.text(), "interrupted by user");
 }
 
+/// A reply that breaks off keeps the text that arrived: a resume has to show what
+/// the model said, and a turn that recorded nothing would say it said nothing.
+#[tokio::test]
+async fn a_reply_that_breaks_off_keeps_the_text_it_had() {
+    let dir = tempdir();
+    let sink = RecordingSink::new();
+    let provider = ScriptedProvider::new([Script::DeltasThenFail(
+        vec![ModelDelta::Text {
+            text: "half a thought".to_owned(),
+        }],
+        // What a streamed provider reports once a delta has been handed out:
+        // a retry would repeat the text, so this is not retryable.
+        Error::Other("the reply broke off: the connection dropped".to_owned()),
+    )]);
+    let mut session = open(&dir, provider, &sink);
+
+    let error = session
+        .send("say hello", &CancellationToken::new())
+        .await
+        .expect_err("the reply broke off");
+
+    assert!(format!("{error}").contains("broke off"), "{error:?}");
+    assert_eq!(
+        sink.types(),
+        [
+            "session.created",
+            "user.message",
+            "turn.started",
+            "model.request",
+            "model.error",
+            "model.response",
+            "turn.finished",
+        ]
+    );
+    assert_eq!(
+        sink.payloads()
+            .into_iter()
+            .find_map(|payload| match payload {
+                EventPayload::TurnFinished { reason, .. } => Some(reason),
+                _ => None,
+            }),
+        Some(TurnReason::Error)
+    );
+    // The text is in the transcript, so a resume shows it, and the turn carries
+    // no tool call it could not have answered.
+    let snapshot = fold(sink.committed());
+    let said = snapshot
+        .messages
+        .iter()
+        .find(|message| matches!(message, Message::Assistant { .. }))
+        .expect("the text that arrived is recorded");
+    assert_eq!(said.text(), "half a thought");
+    // A reply that broke off did not stop, so the record does not say it did: the
+    // only thing it ended with is the failure.
+    assert_eq!(
+        sink.payloads()
+            .into_iter()
+            .find_map(|payload| match payload {
+                EventPayload::ModelResponse { finish_reason, .. } => Some(finish_reason),
+                _ => None,
+            }),
+        Some(FinishReason::new(FinishReason::ERROR))
+    );
+    assert!(
+        sink.types().iter().all(|kind| kind != "tool.finished"),
+        "an unfinished call is not run"
+    );
+}
+
 fn tempdir() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "servo-loop-{}-{:?}",

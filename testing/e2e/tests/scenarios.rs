@@ -12,6 +12,11 @@ fn a_prompt_goes_out_and_the_answer_comes_back() {
 }
 
 #[test]
+fn the_default_reply_is_streamed_and_reassembled() {
+    common::run("stream");
+}
+
+#[test]
 fn a_tool_call_runs_a_real_command_and_reports_back() {
     common::run("tool-call");
 }
