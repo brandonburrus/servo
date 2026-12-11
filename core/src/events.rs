@@ -429,16 +429,17 @@ impl Fanout {
 
 impl EventSink for Fanout {
     fn write(&self, event: Event) -> io::Result<()> {
-        // Cloned out of the lock rather than held under it, so a write in flight
-        // cannot be cut short by `release` taking the writer away.
-        let inner = self
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        // Held for the whole write, the history update and the broadcast, and it
+        // is the lock `release` takes: a close waits for the write that is in
+        // flight instead of letting go of the log underneath it. The same hold
+        // is what serializes two writers, so a transient event cannot overtake a
+        // committed one between its write and its publication.
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let inner = inner
+            .as_ref()
             .ok_or_else(|| io::Error::other("the session has ended"))?;
-        // Recorded first: a watcher that sees this event before the log has it
-        // could be told about an event whose write then failed.
+        // Written before it is recorded: a watcher that sees this event before
+        // the log has it could be told about an event whose write then failed.
         inner.write(event.clone())?;
         // The slot is assigned, the event recorded, and the broadcast made under
         // one hold, so a subscriber that starts in between is on one side of it
@@ -580,8 +581,9 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{Mutex, mpsc};
     use std::thread;
+    use std::time::Duration;
 
     use servo_protocol::TurnReason;
 
@@ -680,6 +682,24 @@ mod tests {
         }
     }
 
+    /// A sink whose write stays in flight until the test lets it finish, standing
+    /// in for a log write that a close arrives while it is running.
+    struct Gated {
+        started: mpsc::Sender<()>,
+        finish: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl EventSink for Gated {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            let _ = self.started.send(());
+            self.finish
+                .lock()
+                .expect("no test poisons the lock")
+                .recv()
+                .map_err(|_| io::Error::other("the test went away"))
+        }
+    }
+
     fn payload() -> EventPayload {
         EventPayload::Warning {
             code: "test".into(),
@@ -689,6 +709,41 @@ mod tests {
 
     fn recorder() -> Arc<Recorder> {
         Arc::new(Recorder::default())
+    }
+
+    #[test]
+    fn a_close_waits_for_the_write_that_is_in_flight() {
+        let (started, started_at) = mpsc::channel();
+        let (finish, finishing) = mpsc::channel();
+        let sink = Arc::new(Gated {
+            started,
+            finish: Mutex::new(finishing),
+        });
+        let fanout = Fanout::new(Arc::clone(&sink) as Arc<dyn EventSink>, 8, Vec::new());
+        let writing = Arc::clone(&fanout);
+        let writer = thread::spawn(move || {
+            writing
+                .write(Event::transient(payload()))
+                .expect("the write finishes")
+        });
+        started_at.recv().expect("the write started");
+        let (closed, close_finished) = mpsc::channel();
+        let closing = Arc::clone(&fanout);
+        thread::spawn(move || {
+            closing.release();
+            let _ = closed.send(());
+        });
+        assert!(
+            close_finished
+                .recv_timeout(Duration::from_millis(200))
+                .is_err(),
+            "the close waits for the write in flight instead of letting go of the log"
+        );
+        finish.send(()).expect("the write is waiting");
+        writer.join().expect("the writer finishes");
+        close_finished
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the close finishes once the write has");
     }
 
     #[test]
