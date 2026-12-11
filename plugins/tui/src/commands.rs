@@ -270,22 +270,18 @@ mod tests {
     use super::*;
     use crate::surface::named;
 
-    /// Every command this surface contributes is listed by the name it is reached
-    /// by, so `/help` and the routing are one list read twice.
+    /// Every name and alias this surface contributes is listed by the spelling it
+    /// is reached by, so `/help` and the routing are one list read twice.
     #[test]
     fn what_help_lists_is_what_can_be_asked_for() {
         let commands = builtins();
-        let said = listing(
-            commands
-                .iter()
-                .map(|command| (command.name().to_owned(), command.summary().to_owned()))
-                .collect(),
-        );
-        for command in &commands {
+        let said = listing(crate::surface::listed(&commands));
+        for name in commands.iter().flat_map(|command| {
+            std::iter::once(command.name()).chain(command.aliases().iter().copied())
+        }) {
             assert!(
-                said.contains(&format!("- `/{name}`", name = command.name())),
-                "`/{}` is not listed: {said}",
-                command.name()
+                said.contains(&format!("- `/{name}`")),
+                "`/{name}` is not listed: {said}"
             );
         }
         assert!(
