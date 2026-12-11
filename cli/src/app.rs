@@ -123,7 +123,17 @@ pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
 /// installs, and what each plugin registers, does not depend on which model
 /// serves it.
 pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
-    let sources = Sources::from_process().map_err(fail_from)?;
+    load_plugins_at(None)
+}
+
+/// [`load_plugins`], for a session that runs somewhere other than where the
+/// command was typed.
+///
+/// `cwd` is the directory the project layers are read from, as in [`prepare`]: a
+/// resumed session runs in the directory it was stored in, so the settings that
+/// decide which plugins this build has are that directory's and not the resume's.
+pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
+    let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     PluginSet::load(&plugins::builtins(), &setup.plugin, plugins::REQUIRED).map_err(fail_plugin)
 }
