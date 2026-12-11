@@ -343,23 +343,31 @@ impl FakeSession {
         first: u64,
         count: u64,
     ) -> (Vec<StreamItem>, u64) {
-        let taken = Self::lock(taken);
-        let mut records = Vec::new();
-        let mut lost = 0_u64;
-        for place in first.saturating_add(1)..=first.saturating_add(count) {
-            let record = usize::try_from(place)
-                .ok()
-                .and_then(|place| place.checked_sub(1))
-                .and_then(|place| taken.get(place))
-                .copied()
-                .flatten();
-            match record {
-                Some(seq) => records.push(seq),
-                // A place past the end of the stream was never broadcast: it is
-                // counted as lost rather than pretending something survives it.
-                None => lost += 1,
+        // The places are read and the log is locked as two steps, in that order:
+        // a commit holds the log while it takes its place, so a reader that held
+        // the places while waiting for the log would wait on a commit that is
+        // waiting on it.
+        let (records, lost) = {
+            let taken = Self::lock(taken);
+            let mut records = Vec::new();
+            let mut lost = 0_u64;
+            for place in first.saturating_add(1)..=first.saturating_add(count) {
+                let record = usize::try_from(place)
+                    .ok()
+                    .and_then(|place| place.checked_sub(1))
+                    .and_then(|place| taken.get(place))
+                    .copied()
+                    .flatten();
+                match record {
+                    Some(seq) => records.push(seq),
+                    // A place past the end of the stream was never broadcast: it
+                    // is counted as lost rather than pretending something
+                    // survives it.
+                    None => lost += 1,
+                }
             }
-        }
+            (records, lost)
+        };
         let log = Self::lock(events);
         let back = log
             .iter()
@@ -558,36 +566,36 @@ impl SessionHandle for FakeSession {
         // receiver: a broadcast between the two would take a place this reader's
         // cursor never accounted for, and the gap would then be read as output
         // that went to someone else.
-        let (joined, live) = {
+        // The log, the receiver, and the last place are one step, taken in the
+        // order a commit publishes them. A live-only stream starts at the log's
+        // boundary rather than at zero, and reading that boundary after joining
+        // would already have passed a commit whose item the receiver holds: the
+        // watermark would then discard it as delivered when it never was.
+        let (after, replay, joined, live) = {
+            let events = Self::lock(&self.events);
+            let after = since
+                .unwrap_or_else(|| events.iter().rev().find_map(|event| event.seq).unwrap_or(0));
+            // No `since` is a frontend that wants the stream from now on; what
+            // came before it is `snapshot`'s to tell it.
+            let replay: Vec<StreamItem> = if since.is_some() {
+                events
+                    .iter()
+                    .filter(|event| event.seq.is_some_and(|seq| seq > after))
+                    .cloned()
+                    .map(|event| StreamItem::Event(Box::new(event)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let _ordered = Self::lock(&self.order);
             (
+                after,
+                replay,
                 self.places.load(Ordering::Relaxed).saturating_sub(1),
                 self.live.subscribe(),
             )
         };
         let taken = Arc::clone(&self.taken);
-        // A live-only stream starts at the log's boundary, not at zero: a reader
-        // that lags and recovers replays from the log, and starting at zero would
-        // hand it the history it was never meant to receive again.
-        let after = since.unwrap_or_else(|| {
-            Self::lock(&self.events)
-                .iter()
-                .rev()
-                .find_map(|event| event.seq)
-                .unwrap_or(0)
-        });
-        // No `since` is a frontend that wants the stream from now on; what came
-        // before it is `snapshot`'s to tell it.
-        let replay: Vec<StreamItem> = if since.is_some() {
-            Self::lock(&self.events)
-                .iter()
-                .filter(|event| event.seq.is_some_and(|seq| seq > after))
-                .cloned()
-                .map(|event| StreamItem::Event(Box::new(event)))
-                .collect()
-        } else {
-            Vec::new()
-        };
         let delivered = last_sequence(&replay).unwrap_or(after);
         let events = Arc::clone(&self.events);
         let rest: BoxStream<'static, StreamItem> = stream::unfold(
@@ -605,6 +613,12 @@ impl SessionHandle for FakeSession {
                     let mut read = read;
                     loop {
                         if let Some(item) = backlog.pop_front() {
+                            // A recovered record is held to the same watermark as
+                            // a live one: an event handed on before this gap was
+                            // recovered would otherwise arrive twice.
+                            if sequence(&item).is_some_and(|seq| seq <= delivered) {
+                                continue;
+                            }
                             advance(&mut delivered, &item);
                             return Some((item, (live, delivered, backlog, read)));
                         }
