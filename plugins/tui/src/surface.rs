@@ -22,11 +22,6 @@ use servo_plugin_api::{
 use crate::app::App;
 use crate::view::{self, View};
 
-/// How many rows a picker draws before it stops listing. A list longer than the
-/// screen is not a list anyone picks from, and `/resume` in a busy directory is
-/// exactly that.
-const PICK_LIMIT: usize = 20;
-
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     app: Mutex<App>,
@@ -200,7 +195,10 @@ impl FrontendServices for Shared {
             return Ok(None);
         }
         let mut list = String::new();
-        for (at, item) in items.iter().take(PICK_LIMIT).enumerate() {
+        // Every row is drawn: a picker that stopped at the screen would leave the
+        // rest of what a command offered impossible to name, and `/resume` can
+        // supply more sessions than fit. The terminal scrolls; a choice does not.
+        for (at, item) in items.iter().enumerate() {
             let _ = write!(list, "{}. {}", at + 1, item.label);
             if let Some(detail) = &item.detail {
                 let _ = write!(list, " — {detail}");
@@ -261,7 +259,7 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)
 /// that was read off it, so anything past the end is no answer at all.
 fn picked(answer: &str, len: usize) -> Option<usize> {
     let named = answer.trim().parse::<usize>().ok()?;
-    named.checked_sub(1).filter(|at| *at < len.min(PICK_LIMIT))
+    named.checked_sub(1).filter(|at| *at < len)
 }
 
 /// A terminal that cannot be driven is a surface that cannot run.
@@ -286,14 +284,11 @@ mod tests {
         assert_eq!(picked("two", 3), None);
     }
 
-    /// A picker stops drawing at twenty, so the answer after that is not a row
-    /// that was ever shown.
+    /// Every row a command offered is drawn, so a long list is still a list where
+    /// the last row can be named.
     #[test]
-    fn an_answer_past_the_drawn_rows_is_no_answer() {
-        assert_eq!(
-            picked(&PICK_LIMIT.to_string(), PICK_LIMIT * 2),
-            Some(PICK_LIMIT - 1)
-        );
-        assert_eq!(picked(&(PICK_LIMIT + 1).to_string(), PICK_LIMIT * 2), None);
+    fn the_last_row_of_a_long_list_can_be_named() {
+        assert_eq!(picked("50", 50), Some(49));
+        assert_eq!(picked("51", 50), None, "there is no fifty-first row");
     }
 }

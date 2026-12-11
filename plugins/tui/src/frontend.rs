@@ -140,7 +140,7 @@ impl Interactive {
                 break;
             }
             if shared.app().status.busy() && monitor.watching.is_none() {
-                monitor.watch(Arc::clone(&session));
+                monitor.watch(Arc::clone(session));
             }
             if monitor.watching.is_some() {
                 let settled = monitor.settled();
@@ -174,7 +174,7 @@ impl Interactive {
                         Action::Send(line) => {
                             shared.app().sent(line.clone());
                             session.send(&line).await?;
-                            monitor.watch(Arc::clone(&session));
+                            monitor.watch(Arc::clone(session));
                             dirty = true;
                         }
                         Action::Slash(line) => {
@@ -317,12 +317,7 @@ impl Monitor {
     /// The turn's outcome if it is in hand, and the probe let go of either way: a
     /// turn that has ended has nothing left to watch.
     fn settled(&mut self) -> Option<Result<TurnOutcome>> {
-        let outcome = self
-            .watching
-            .as_mut()?
-            .as_mut()
-            .now_or_never()
-            .map(|outcome| outcome.map(|outcome| outcome));
+        let outcome = self.watching.as_mut()?.as_mut().now_or_never();
         if outcome.is_some() {
             self.watching = None;
         }
@@ -464,12 +459,23 @@ async fn ended_as(session: &dyn SessionHandle) -> EndReason {
         // A turn still going is abandoned by the switch, so it is not a completion.
         return EndReason::Interrupted;
     }
-    let reason = session
-        .snapshot()
-        .await
-        .ok()
-        .and_then(|snapshot| snapshot.turns.last().and_then(|turn| turn.reason));
-    reason.map_or(EndReason::Completed, end_reason)
+    // The turn that last ended is reported by the session that ran it, and that
+    // answer is the one to close on: a turn whose finish never reached the log (a
+    // write that failed) is still ended here, so closing on the folded log would
+    // call it a completion. The log answers only when the session has ended no
+    // turn yet, which is a resume that has not run one: its last turn is the one
+    // the log already had.
+    match session.wait_idle().await {
+        Ok(outcome) => end_reason(outcome.reason),
+        Err(_) => {
+            let reason = session
+                .snapshot()
+                .await
+                .ok()
+                .and_then(|snapshot| snapshot.turns.last().and_then(|turn| turn.reason));
+            reason.map_or(EndReason::Completed, end_reason)
+        }
+    }
 }
 
 /// How a turn ended, as the session it ended is closed.
@@ -536,7 +542,8 @@ pub(crate) fn here() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_protocol::{SessionId, TurnReason};
+    use servo_plugin_api::{ChildSpec, ModelInfo, Spawned};
+    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnRecord, TurnReason};
 
     /// The name is matched without the case it was typed in, so `/Help` finds
     /// `/help`, and the rest of the line arrives as an argument with its own
@@ -578,6 +585,101 @@ mod tests {
             last_turn(false, true, Some(TurnReason::Error)),
             TurnReason::Error
         );
+    }
+
+    /// A turn that ended is closed on the outcome the session reports, not on the
+    /// log: a finish that never reached the log leaves the folded log behind, and
+    /// a session switched away from after that is not a success. A session that
+    /// has ended no turn here answers with nothing to close on, so the log it was
+    /// resumed from answers instead.
+    #[tokio::test]
+    async fn a_switch_closes_on_the_turn_that_ended_not_the_log() {
+        let ended =
+            |outcome: Option<TurnReason>, logged: Option<TurnReason>| Finished { outcome, logged };
+        assert_eq!(
+            ended_as(&ended(Some(TurnReason::Error), Some(TurnReason::Completed))).await,
+            EndReason::Error,
+            "the log did not get the finish, and the turn still failed"
+        );
+        assert_eq!(
+            ended_as(&ended(None, Some(TurnReason::Stopped))).await,
+            EndReason::Completed,
+            "a resume that ran no turn closes on the last one it had"
+        );
+        assert_eq!(
+            ended_as(&ended(None, None)).await,
+            EndReason::Completed,
+            "a session with no turn at all has nothing to call a failure"
+        );
+    }
+
+    /// A session that answers about the last turn it ran and the last turn its log
+    /// records, which a real session keeps in step until a write fails.
+    struct Finished {
+        outcome: Option<TurnReason>,
+        logged: Option<TurnReason>,
+    }
+
+    #[async_trait]
+    impl SessionHandle for Finished {
+        fn id(&self) -> SessionId {
+            SessionId::new("finished")
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(Error::Other("this session starts no children".into()))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(Error::Other("this session takes no tasks".into()))
+        }
+
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(Error::Other("this session takes no input".into()))
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(Error::Other("this session streams nothing".into()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Ok(SessionSnapshot {
+                turns: self
+                    .logged
+                    .map(|reason| TurnRecord {
+                        turn_id: TurnId::new("turn"),
+                        reason: Some(reason),
+                    })
+                    .into_iter()
+                    .collect(),
+                ..SessionSnapshot::default()
+            })
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            self.outcome.map_or_else(
+                || Err(Error::Invalid("no turn has ended here".into())),
+                |reason| {
+                    Ok(TurnOutcome {
+                        turn_id: TurnId::new("turn"),
+                        reason,
+                        text: String::new(),
+                    })
+                },
+            )
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(Error::Other("this session stays on its model".into()))
+        }
     }
 
     /// The surface exits with what `servo run` exits with for the same turn, so a
