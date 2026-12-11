@@ -35,6 +35,16 @@ struct Surface {
 impl Surface {
     /// Start `servo` with no arguments, which is the interactive surface.
     fn start(home: &Path, mock: &Mock) -> Self {
+        Self::start_in(home, home, &[], mock)
+    }
+
+    /// [`Surface::start`], in a directory that is not the home and with arguments.
+    ///
+    /// A resume typed in one project continues a session stored in another, and
+    /// the settings that decide which surface starts are the ones where the
+    /// session runs, so the two directories have to be different to tell them
+    /// apart.
+    fn start_in(cwd: &Path, home: &Path, args: &[&str], mock: &Mock) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -45,7 +55,7 @@ impl Surface {
             .expect("a pty");
 
         let mut command = CommandBuilder::new(binary());
-        command.cwd(home);
+        command.cwd(cwd);
         command.env_clear();
         command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
         command.env("HOME", home);
@@ -54,6 +64,9 @@ impl Surface {
         command.env("SERVO_BASE_URL", mock.base_url());
         command.env("SERVO_API_KEY_ENV", "MOCK_API_KEY");
         command.env("MOCK_API_KEY", "scenario-key");
+        for arg in args {
+            command.arg(*arg);
+        }
 
         let child = pair
             .slave
@@ -192,6 +205,68 @@ fn slow_reply() -> Reply {
         retry_after_s: None,
         delay_ms: 5_000,
     }
+}
+
+/// The one session the store holds, by the name its directory has.
+fn only_session(home: &Path) -> String {
+    let root = home.join(".servo/sessions");
+    let mut found: Vec<String> = std::fs::read_dir(&root)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", root.display()))
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.join("meta.json").is_file())
+        .map(|path| {
+            path.file_name()
+                .expect("a directory has a name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    found.sort();
+    assert_eq!(found.len(), 1, "the store holds {} sessions", found.len());
+    found.remove(0)
+}
+
+/// A resume runs in the directory its session was stored in, so the settings its
+/// surface starts with are that directory's config and not the one where the
+/// resume was typed.
+#[test]
+fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let stored = scratch.path().join("stored");
+    let typed = scratch.path().join("typed");
+    for directory in [&home, &stored, &typed] {
+        std::fs::create_dir_all(directory).expect("a project directory");
+    }
+    // The project the resume is typed in has settings that do not load. Its
+    // neighbour's are fine, so a resume that reads the right one starts anyway.
+    std::fs::write(typed.join(".servo.json"), "{ this is not json").expect("a broken config");
+
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("the first answer".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut first = Surface::start_in(&stored, &home, &["run", "--events", "jsonl", "hi"], &mock);
+    assert_eq!(
+        first.wait_for_exit(),
+        0,
+        "the session ran where it was started"
+    );
+    drop(first);
+
+    let id = only_session(&home);
+    let mut surface = Surface::start_in(&typed, &home, &["session", "resume", &id], &mock);
+    surface.wait_for("ready");
+    surface.type_at("\u{3}");
+    assert_eq!(
+        surface.wait_for_exit(),
+        0,
+        "the resume read the settings of the directory its session runs in"
+    );
 }
 
 #[test]

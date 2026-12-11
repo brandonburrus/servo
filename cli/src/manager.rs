@@ -195,20 +195,27 @@ fn named(path: Option<&Path>) -> Result<Option<String>> {
 /// must not still be writing to the workspace when it does. Nothing is said about
 /// a failure of its own — a resume that cannot reach its session reports that
 /// itself, with more to say about it.
-pub(crate) fn settle_leftovers(target: &ResumeTarget) {
-    let Ok(cwd) = std::env::current_dir() else {
-        return;
-    };
-    let Ok(here) = workspace(&cwd) else {
-        return;
-    };
+///
+/// What it hands back is the workspace the session was stored in, because the
+/// surface that starts next reads its settings from the directory the session
+/// runs in: resuming project A from project B must load A's config, and by the
+/// time the resume itself has loaded it the plugin set is already built. `None`
+/// when the store cannot say — nothing stored yet, or a target that does not
+/// resolve — which leaves the settings the ones where the command was typed.
+pub(crate) fn settle_leftovers(target: &ResumeTarget) -> Option<String> {
+    let cwd = std::env::current_dir().ok()?;
+    let here = workspace(&cwd).ok()?;
     let request = match target {
         ResumeTarget::Latest => Resume::Latest,
         ResumeTarget::Id(id) => Resume::Id(id.clone()),
     };
     // The opening settles what is in the directory's `run/` and hands the lock
-    // back; it is dropped here, and the resume that follows takes it again.
-    let _ = assemble::opening(Some(&request), Some(&here));
+    // back; it is dropped here, and the resume that follows takes it again. The
+    // index it reads the workspace from is the one the store keeps beside the log,
+    // so this is a read of the meta and not a second pass over the history.
+    let opening = assemble::opening(Some(&request), Some(&here)).ok()?;
+    let opened = opening.locked?.into_session().ok()?;
+    Some(opened.meta().cwd)
 }
 
 fn workspace(path: &Path) -> Result<String> {

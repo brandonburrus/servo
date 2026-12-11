@@ -21,6 +21,7 @@ mod shim;
 mod sink;
 mod table;
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -177,10 +178,12 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits
     // the verdicts, so this pass only stops what is still running.
-    if let Some(target) = &start.resume {
-        manager::settle_leftovers(target);
-    }
-    let set = match app::load_plugins() {
+    //
+    // It also says where the session was stored, and that is where the settings
+    // come from: a resume runs in the directory the session was started in, so
+    // resuming project A from project B must read A's config and not B's.
+    let at = start.resume.as_ref().and_then(manager::settle_leftovers);
+    let set = match app::load_plugins_at(at.as_deref().map(Path::new)) {
         Ok(set) => set,
         Err(fail) => return usage(fail),
     };
