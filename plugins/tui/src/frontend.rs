@@ -173,13 +173,18 @@ impl Interactive {
         }
 
         // Only a turn still running has an outcome to wait for; waiting on an idle
-        // session would wait for a turn that nobody is going to start.
-        if shared.app().status.busy()
+        // session would wait for a turn that nobody is going to start. Leaving on
+        // `/quit` waits for nothing: closing the session cancels the turn, so
+        // waiting here would hold the screen for as long as the reply takes.
+        let left = shared.app().quit;
+        let busy = shared.app().status.busy();
+        if !left
+            && busy
             && let Ok(outcome) = session.wait_idle().await
         {
             shared.app().finished(&outcome);
         }
-        let reason = shared.app().last.unwrap_or(TurnReason::Completed);
+        let reason = last_turn(left, busy, shared.app().last);
         let id = session.id();
         manager.close(session, end_reason(reason)).await?;
         drop(_screen);
@@ -268,6 +273,19 @@ async fn model_of(session: &dyn SessionHandle) -> Option<String> {
         .map(|info| info.model)
 }
 
+/// The turn the surface exits on: the last one it saw, or the one it left running.
+///
+/// A `/quit` landing mid-turn abandons that turn, and the session is closed as
+/// interrupted rather than as completed, so the log does not claim a reply that
+/// never finished.
+fn last_turn(left: bool, busy: bool, last: Option<TurnReason>) -> TurnReason {
+    match last {
+        Some(reason) => reason,
+        None if left && busy => TurnReason::Interrupted,
+        None => TurnReason::Completed,
+    }
+}
+
 /// How a turn ended, as the session it ended is closed.
 fn end_reason(reason: TurnReason) -> EndReason {
     match reason {
@@ -343,6 +361,31 @@ mod tests {
         assert_eq!(route("/model gpt-5"), ("model".to_owned(), "gpt-5"));
         assert_eq!(route("/resume   abc  "), ("resume".to_owned(), "abc"));
         assert_eq!(route("/"), ("".to_owned(), ""));
+    }
+
+    /// Leaving mid-turn is leaving, not waiting: the turn is abandoned, and the
+    /// session is closed as interrupted rather than as completed.
+    #[test]
+    fn a_quit_mid_turn_is_an_interrupted_turn() {
+        assert_eq!(
+            last_turn(true, true, None),
+            TurnReason::Interrupted,
+            "the turn was abandoned"
+        );
+        assert_eq!(
+            last_turn(true, false, None),
+            TurnReason::Completed,
+            "an idle session has no turn to abandon"
+        );
+        assert_eq!(
+            last_turn(false, true, Some(TurnReason::Stopped)),
+            TurnReason::Stopped,
+            "a turn that ended says how"
+        );
+        assert_eq!(
+            last_turn(true, true, Some(TurnReason::Error)),
+            TurnReason::Error
+        );
     }
 
     /// The surface exits with what `servo run` exits with for the same turn, so a
