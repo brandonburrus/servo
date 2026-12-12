@@ -201,6 +201,15 @@ pub struct Session {
     /// abandonment reads them from here, so the results it synthesizes are the
     /// ones a later resume would otherwise have to invent.
     announcing: Option<Vec<ToolCall>>,
+    /// Whether those calls are the announced reply itself, rather than a reply
+    /// the transcript already holds.
+    ///
+    /// The results already in the transcript are then none of their business:
+    /// `results_after_current_reply` is scoped by the last assistant message, and
+    /// while the record is being handed over that is still the previous reply. A
+    /// reused call id would find the old result and count it, leaving a call the
+    /// log announces with no result at all.
+    just_announcing: bool,
 }
 
 impl fmt::Debug for Session {
@@ -254,6 +263,7 @@ impl Session {
             ids: Ids::new(),
             open: None,
             announcing: None,
+            just_announcing: false,
         }
     }
 
@@ -358,6 +368,7 @@ impl Session {
             ids: Ids::starting(recovery.last_counter + 1),
             open: None,
             announcing: None,
+            just_announcing: false,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -666,26 +677,35 @@ impl Session {
     }
 
     /// Commit a turn's start and remember it as the open turn.
+    ///
+    /// Opened before the record is made: a sink that records the start and then
+    /// unwinds leaves this session holding an open turn, which is what lets the
+    /// turn be finished where the unwind is caught rather than read back by the
+    /// next resume as an interruption.
     fn turn_started(&mut self, turn_id: &TurnId) {
+        self.open = Some(turn_id.clone());
         self.emitter.commit(EventPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
-        self.open = Some(turn_id.clone());
     }
 
     /// Commit a turn's ending, whatever the reason it ended for.
+    ///
+    /// Closed before the record is made: a sink that records the ending and then
+    /// unwinds must not leave the turn open, or the unwind that follows would end
+    /// a finished turn a second time and say it was an error.
     fn turn_finished(
         &mut self,
         turn_id: &TurnId,
         reason: TurnReason,
         stopped_by: Option<StoppedBy>,
     ) {
+        self.open = None;
         self.emitter.commit(EventPayload::TurnFinished {
             turn_id: turn_id.clone(),
             reason,
             stopped_by,
         });
-        self.open = None;
     }
 
     /// Finish the turn a panic left open, so the log says how it ended.
@@ -708,6 +728,7 @@ impl Session {
         // the log announces its calls, so they are the ones that need results even
         // though nothing in memory holds them yet.
         let announcing = self.announcing.take();
+        let just_announcing = std::mem::take(&mut self.just_announcing);
         let calls = announcing.unwrap_or_else(|| {
             self.transcript
                 .iter()
@@ -721,7 +742,7 @@ impl Session {
         // Both a call that never ran and one that was running when the provider
         // panicked produce nothing the log can vouch for, which is what the
         // synthesized result says.
-        self.answer_unrun_calls(&calls);
+        self.answer_unrun_calls(&calls, just_announcing);
         self.turn_finished(&turn_id, TurnReason::Error, None);
     }
 
@@ -817,7 +838,7 @@ impl Session {
                     }
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
-                    self.answer_unrun_calls(&calls);
+                    self.answer_unrun_calls(&calls, false);
                     self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                     return Ok(Turn {
                         reason: TurnReason::Interrupted,
@@ -865,7 +886,7 @@ impl Session {
             // with no calls has no call for the check below to stop in front of,
             // and finishing it as completed would lose the interrupt.
             if cancel.is_cancelled() {
-                self.answer_unrun_calls(&calls);
+                self.answer_unrun_calls(&calls, false);
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
@@ -892,7 +913,7 @@ impl Session {
                 self.run_call(call, cancel).await;
             }
             if cancel.is_cancelled() {
-                self.answer_unrun_calls(&calls);
+                self.answer_unrun_calls(&calls, false);
                 self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
@@ -1101,6 +1122,7 @@ impl Session {
         // these calls with no transcript behind them is what `abandon_turn` has to
         // answer for.
         self.announcing = Some(calls.clone());
+        self.just_announcing = true;
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
@@ -1120,6 +1142,7 @@ impl Session {
             },
         ));
         self.announcing = None;
+        self.just_announcing = false;
         Ok(())
     }
 
@@ -1338,8 +1361,12 @@ impl Session {
         output
     }
 
+    ///
+    /// The transcript takes the result before the record is made: a sink that
+    /// records it and then unwinds would otherwise leave the log with a result
+    /// the transcript never took, and the abandonment would synthesize a second
+    /// one for the same call.
     fn finish_tool(&mut self, call_id: &CallId, payload: EventPayload, content: String) {
-        self.emitter.commit(payload);
         self.transcript.push((
             MsgId::from(self.mint("msg")),
             Message::Tool {
@@ -1347,6 +1374,7 @@ impl Session {
                 content,
             },
         ));
+        self.emitter.commit(payload);
     }
 
     /// The turn was cancelled before every call ran: each call the assistant
@@ -1356,8 +1384,15 @@ impl Session {
     /// Results pair by occurrence, not by id: a provider may reuse a call id
     /// within one turn, so one stored result answers one call, and a second call
     /// with the same id still needs its own.
-    fn answer_unrun_calls(&mut self, calls: &[ToolCall]) {
-        let mut answered = self.results_after_current_reply();
+    ///
+    /// `whole_reply` says the calls are a reply the transcript does not hold yet,
+    /// so none of the results it does hold can answer them.
+    fn answer_unrun_calls(&mut self, calls: &[ToolCall], whole_reply: bool) {
+        let mut answered = if whole_reply {
+            Vec::new()
+        } else {
+            self.results_after_current_reply()
+        };
         let mut unrun: Vec<&CallId> = Vec::new();
         for call in calls {
             match answered
@@ -2489,7 +2524,7 @@ mod tests {
             },
         ));
 
-        session.answer_unrun_calls(&[call(), call()]);
+        session.answer_unrun_calls(&[call(), call()], false);
 
         let results: Vec<_> = session
             .transcript
@@ -2544,7 +2579,7 @@ mod tests {
             },
         ));
 
-        session.answer_unrun_calls(&[call()]);
+        session.answer_unrun_calls(&[call()], false);
 
         let results: Vec<_> = session
             .transcript
@@ -2769,23 +2804,74 @@ mod tests {
         }
     }
 
-    /// A sink that records what it is handed and then falls over on the reply: a
-    /// plugin bug that lands after the log has the event and before the caller
-    /// does.
+    /// A sink that records what it is handed and then falls over on the event
+    /// `dies_on` names: a plugin bug that lands after the log has the event and
+    /// before the caller does.
     struct DiesOn {
         keeps: Keeps,
+        dies_on: fn(&servo_protocol::EventPayload) -> bool,
+        /// How many events it falls over on after letting this many through, so a
+        /// test can pick which of several it unwinds on.
+        passes: std::sync::atomic::AtomicUsize,
     }
 
     impl crate::EventSink for DiesOn {
         fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
-            let reply = matches!(
-                event.payload,
-                servo_protocol::EventPayload::ModelResponse { .. }
-            );
+            let dies = (self.dies_on)(&event.payload)
+                && self
+                    .passes
+                    .fetch_update(
+                        std::sync::atomic::Ordering::SeqCst,
+                        std::sync::atomic::Ordering::SeqCst,
+                        |passes| passes.checked_sub(1),
+                    )
+                    .is_err();
             crate::EventSink::write(&self.keeps, event)?;
-            assert!(!reply, "the sink fell over");
+            assert!(!dies, "the sink fell over");
             Ok(())
         }
+    }
+
+    /// A sink that lets `passes` of the events `which` names through and then
+    /// falls over on the next one.
+    fn dying(
+        keeps: &Keeps,
+        which: fn(&servo_protocol::EventPayload) -> bool,
+        passes: usize,
+    ) -> Arc<DiesOn> {
+        Arc::new(DiesOn {
+            keeps: keeps.clone(),
+            dies_on: which,
+            passes: std::sync::atomic::AtomicUsize::new(passes),
+        })
+    }
+
+    fn on_reply(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::ModelResponse { .. })
+    }
+
+    fn on_opening(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::TurnStarted { .. })
+    }
+
+    fn on_closing(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::TurnFinished { .. })
+    }
+
+    fn on_result(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::ToolFinished { .. })
+    }
+
+    /// The committed events of one kind, in the order they were recorded.
+    fn committed_of(
+        keeps: &Keeps,
+        which: fn(&servo_protocol::EventPayload) -> bool,
+    ) -> Vec<servo_protocol::EventPayload> {
+        committed(keeps)
+            .into_iter()
+            .map(|event| event.payload)
+            .filter(which)
+            .collect()
     }
 
     /// The sink can unwind between the `model.response` it recorded and the
@@ -2806,9 +2892,7 @@ mod tests {
             ),
             Arc::new(CallsOut),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
-            Emitter::new(Arc::new(DiesOn {
-                keeps: keeps.clone(),
-            })),
+            Emitter::new(dying(&keeps, on_reply, 0) as Arc<dyn crate::EventSink>),
         );
         let cancel = CancellationToken::new();
         let unwound = {
@@ -2839,6 +2923,299 @@ mod tests {
             vec![CallId::from("call_a")],
             "the call the log announces is answered"
         );
+    }
+
+    /// A provider that asks for one command and then answers: the turn runs one
+    /// call, which is what a sink has to be able to fall over on.
+    #[derive(Default)]
+    struct CallsOnce {
+        asked: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl Provider for CallsOnce {
+        fn id(&self) -> &str {
+            "chat-completions"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let mut asked = self
+                .asked
+                .lock()
+                .expect("the test does not poison its own lock");
+            let first = *asked == 0;
+            *asked += 1;
+            Ok(Box::pin(futures::stream::iter(if first {
+                vec![
+                    Ok(ModelDelta::ToolCall {
+                        index: 0,
+                        id: Some(CallId::from("call_a")),
+                        name: Some("bash".to_owned()),
+                        arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                        usage: Usage::default(),
+                    }),
+                ]
+            } else {
+                vec![
+                    Ok(ModelDelta::Text {
+                        text: "done".to_owned(),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(FinishReason::STOP),
+                        usage: Usage::default(),
+                    }),
+                ]
+            })))
+        }
+    }
+
+    /// A provider that announces the same call id in both of its replies: the
+    /// id a result from the first reply already answers.
+    #[derive(Default)]
+    struct ReusesTheId {
+        asked: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl Provider for ReusesTheId {
+        fn id(&self) -> &str {
+            "chat-completions"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let mut asked = self
+                .asked
+                .lock()
+                .expect("the test does not poison its own lock");
+            let reply = *asked;
+            *asked += 1;
+            Ok(Box::pin(futures::stream::iter(if reply < 2 {
+                vec![
+                    Ok(ModelDelta::ToolCall {
+                        index: 0,
+                        id: Some(CallId::from("call_a")),
+                        name: Some("bash".to_owned()),
+                        arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                        usage: Usage::default(),
+                    }),
+                ]
+            } else {
+                vec![
+                    Ok(ModelDelta::Text {
+                        text: "done".to_owned(),
+                    }),
+                    Ok(ModelDelta::Finish {
+                        finish_reason: FinishReason::new(FinishReason::STOP),
+                        usage: Usage::default(),
+                    }),
+                ]
+            })))
+        }
+    }
+
+    /// A call id a provider uses again is a different call: the result the earlier
+    /// reply already has answers the earlier one, so a reply whose record was
+    /// handed over but never reached the transcript still needs its own.
+    #[tokio::test]
+    async fn a_reused_call_id_the_sink_refused_is_answered_again() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(ReusesTheId::default()),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            // The first reply is recorded and taken; the second is recorded and
+            // the sink falls over, so its call never reaches the transcript.
+            Emitter::new(dying(&keeps, on_reply, 1) as Arc<dyn crate::EventSink>),
+        );
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the sink panicked on the second reply");
+
+        session.abandon_turn();
+
+        let results = committed_of(&keeps, on_result);
+        assert_eq!(
+            results.len(),
+            2,
+            "the second reply's call is answered as well as the first's: {results:?}"
+        );
+    }
+
+    /// A sink that records a turn's opening and then unwinds leaves the session
+    /// holding an open turn, so the unwind that follows can close it. Held only in
+    /// the log, the turn would read back as an interruption.
+    #[tokio::test]
+    async fn a_turn_the_sink_refused_to_open_is_still_closed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(Answers::default()),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(dying(&keeps, on_opening, 0) as Arc<dyn crate::EventSink>),
+        );
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the sink panicked on the opening");
+        assert_eq!(committed_of(&keeps, on_opening).len(), 1);
+
+        session.abandon_turn();
+
+        let closes = committed_of(&keeps, on_closing);
+        assert_eq!(closes.len(), 1, "the turn is closed exactly once");
+        assert!(
+            matches!(
+                closes[0],
+                servo_protocol::EventPayload::TurnFinished {
+                    reason: servo_protocol::TurnReason::Error,
+                    ..
+                }
+            ),
+            "{:?}",
+            closes[0]
+        );
+    }
+
+    /// A sink that records a turn's ending and then unwinds must not leave the
+    /// turn open: closing it again would turn a finished turn into an error.
+    #[tokio::test]
+    async fn a_turn_the_sink_refused_to_close_is_not_closed_twice() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(Answers::default()),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(dying(&keeps, on_closing, 0) as Arc<dyn crate::EventSink>),
+        );
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the sink panicked on the ending");
+
+        session.abandon_turn();
+
+        let closes = committed_of(&keeps, on_closing);
+        assert_eq!(closes.len(), 1, "the turn is closed exactly once");
+        assert!(
+            !matches!(
+                closes[0],
+                servo_protocol::EventPayload::TurnFinished {
+                    reason: servo_protocol::TurnReason::Error,
+                    ..
+                }
+            ),
+            "the turn finished on its own: {:?}",
+            closes[0]
+        );
+    }
+
+    /// A sink that records a command's result and then unwinds must not cost the
+    /// call a second result: the abandonment answers what the log announces, and
+    /// this call already has one.
+    #[tokio::test]
+    async fn a_result_the_sink_refused_after_recording_it_is_not_answered_twice() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(CallsOnce::default()),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(dying(&keeps, on_result, 0) as Arc<dyn crate::EventSink>),
+        );
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the sink panicked on the result");
+
+        session.abandon_turn();
+
+        let results = committed_of(&keeps, on_result);
+        assert_eq!(results.len(), 1, "one result for the one call: {results:?}");
+        let held = session
+            .transcript
+            .iter()
+            .filter(|(_, message)| {
+                matches!(
+                    message,
+                    Message::Tool { tool_call_id, .. } if tool_call_id == &CallId::from("call_a")
+                )
+            })
+            .count();
+        assert_eq!(held, 1, "the transcript holds one result for the call");
     }
 
     /// A turn that unwinds takes its `bash` future with it, and dropping a child

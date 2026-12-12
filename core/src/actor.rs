@@ -928,7 +928,12 @@ mod tests {
         let driven = Driven {
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
-            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
             idle: Arc::clone(&idle),
         };
         let refused = crate::child::EXECUTING
@@ -1144,7 +1149,12 @@ mod tests {
         let id = SessionId::from("01J0000000000000000000000A");
         let idle = Arc::new(Idle::default());
         idle.begin();
-        let fanout = Arc::new(Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()));
+        let fanout = Arc::new(Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        ));
         let mut stream = fanout.subscribe(None);
         drop(LastWords {
             idle: Arc::clone(&idle),
@@ -1168,7 +1178,12 @@ mod tests {
         let driven = Driven {
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
-            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
             idle,
         };
         let refused = crate::child::EXECUTING
@@ -1187,7 +1202,12 @@ mod tests {
         let driven = Driven {
             hosted: Arc::new(Hosted(hosted.clone())),
             calls,
-            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
             idle,
         };
         let refused = crate::child::EXECUTING
@@ -1462,7 +1482,12 @@ mod tests {
             let keeps = Arc::new(Kept::default());
             // The session writes through the fanout the driver releases, so the
             // stream a test reads is the one a frontend would have read.
-            let fanout = Fanout::new(Arc::clone(&keeps) as Arc<dyn EventSink>, 8, Vec::new());
+            let fanout = Fanout::new(
+                Arc::clone(&keeps) as Arc<dyn EventSink>,
+                Arc::clone(&keeps) as Arc<dyn EventSink>,
+                8,
+                Vec::new(),
+            );
             let stream = fanout.subscribe(None);
             let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
             let session = Session::start(

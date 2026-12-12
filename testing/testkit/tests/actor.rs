@@ -80,7 +80,12 @@ impl Driven {
         // The log writes first and the broadcast second, as in a real session: the
         // recorder stands in for the store.
         let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
-        let fanout = Fanout::new(log, FANOUT_CAPACITY, Vec::new());
+        let fanout = Fanout::new(
+            log,
+            Arc::new(servo_core::DiscardEvents),
+            FANOUT_CAPACITY,
+            Vec::new(),
+        );
         let mut settings = settings(&cwd);
         settings.blobs = blobs;
         let session = Session::start(
