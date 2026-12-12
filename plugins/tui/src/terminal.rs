@@ -7,13 +7,22 @@
 //! on a screen nobody can read.
 
 use std::io::{self, stdout};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::cursor::{Hide, Show};
-use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
 };
+
+/// Whether this process pushed the keyboard flags, so the panic hook knows to pop
+/// them. The hook outlives the screen it was installed for.
+static ENHANCED: AtomicBool = AtomicBool::new(false);
 
 /// The terminal in raw mode on the alternate screen, restored when dropped.
 #[derive(Debug)]
@@ -33,6 +42,16 @@ impl Screen {
             let _ = disable_raw_mode();
             return Err(error);
         }
+        // Shift-Enter is the line break a prompt is written with, and without
+        // these flags a terminal sends it as a plain Enter: the prompt is sent
+        // instead of the line being continued. A terminal that does not offer
+        // them keeps Ctrl-J, which needs no flags to be told apart.
+        if supports_keyboard_enhancement().unwrap_or(false) {
+            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+            if execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok() {
+                ENHANCED.store(true, Ordering::Relaxed);
+            }
+        }
         install_hook();
         Ok(Self { restored: false })
     }
@@ -42,6 +61,7 @@ impl Screen {
             return;
         }
         self.restored = true;
+        pop_keyboard_flags();
         let _ = disable_raw_mode();
         let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
     }
@@ -57,8 +77,16 @@ impl Drop for Screen {
 fn install_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        pop_keyboard_flags();
         let _ = disable_raw_mode();
         let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
         previous(info);
     }));
+}
+
+/// Give the keyboard flags back, once, on whichever path reaches them first.
+fn pop_keyboard_flags() {
+    if ENHANCED.swap(false, Ordering::Relaxed) {
+        let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
 }
