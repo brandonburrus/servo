@@ -275,7 +275,13 @@ pub trait SessionHandle: Send + Sync {
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
 }
 
-pub enum StreamItem { Event(Event), Lagged { dropped: u64 } }
+pub enum StreamItem {
+    Event {
+        event: Event,
+        queued_at: Option<Instant>,        // when the session handed it over; None when replayed
+    },
+    Lagged { dropped: u64 },
+}
 pub type EventStream = BoxStream<'static, StreamItem>;
 pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String }
 pub struct ModelInfo { pub provider: String, pub model: String, pub api: String }
@@ -304,7 +310,7 @@ pub struct ForkSpec {
 - **The manager is one per process.** A frontend opens, resumes, lists, and closes sessions through it, and it is what makes "two sessions at once" two sessions rather than two harnesses. A frontend that wants to replace the session it is showing calls `close` on the old one after the new one is open, so a switch never leaves the owner with nothing.
 - **The manager keeps a closer, not a session.** A handle cannot end the session it names — that is what makes it safe to hand to a plugin — so `open` hands the manager the way to end it, keyed by the id the handle reports, and `close` is how a session ends. Closing one this manager did not open is an error rather than a silent success, and the same goes for a session that has already ended.
 - **`models()` names what the config resolves, not a catalogue.** No part of the config holds a switchable-model table, so the list is the one `-m` would resolve, and `/model` takes a `provider/model` a person types, resolved by `set_model` the same way. A config that will not load leaves the list empty: the failure belongs to whoever asks for a session, not to a listing nobody asked to run.
-- **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing.
+- **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing. Every event carries the moment the session handed it to the stream, because a surface that measures arrival-to-render would otherwise time its own queue as if it were the session's; an event read back out of the log carries none, because a replay never waited anywhere.
 - **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is servo's own.
