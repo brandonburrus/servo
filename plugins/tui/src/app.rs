@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use servo_plugin_api::{SessionHandle, StreamItem, TurnOutcome};
-use servo_protocol::{CallId, ContentPart, Event, EventPayload, TurnId, TurnReason, Usage};
+use servo_protocol::{
+    CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
+};
 
 use crate::history::History;
 use crate::input::Input;
@@ -412,6 +414,29 @@ impl App {
                 self.status = Status::Thinking;
                 true
             }
+            // A session that was closed mid-turn leaves a process group behind,
+            // and the next surface to open it either stopped it or could not say
+            // it did. Both are worth a line: the second one may still be changing
+            // the workspace, and nothing else in this transcript says so.
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            } => {
+                let text = match outcome {
+                    ReapOutcome::Stopped => format!(
+                        "stopped the command the last session left running (process group {pid})"
+                    ),
+                    ReapOutcome::Unverified => {
+                        let reason = reason.as_deref().unwrap_or("it could not be confirmed");
+                        format!(
+                            "could not confirm the command the last session left was stopped ({reason}): process group {pid} may still be running"
+                        )
+                    }
+                };
+                self.push_block(Block::Note(text));
+                true
+            }
             EventPayload::ToolVetoed {
                 call_id,
                 plugin,
@@ -564,6 +589,7 @@ impl App {
         self.last = Some(outcome.reason);
         self.turn = None;
         self.status = Status::Idle;
+        self.abandoned();
     }
 
     /// The turn is over, and the session could not say how it went.
@@ -575,6 +601,38 @@ impl App {
         self.last = Some(TurnReason::Error);
         self.turn = None;
         self.status = Status::Idle;
+        self.abandoned();
+    }
+
+    /// Settle what a turn that ended without saying so left in flight.
+    ///
+    /// An outcome from the session is not the same as the events of the turn: a
+    /// log write that failed is latched, and the finish events of the turn it
+    /// failed in never arrive. What they would have closed is still drawn as open
+    /// — a reply with a cursor still on it, a command still counted as running —
+    /// so the status line would read ready over a transcript that says otherwise.
+    /// Nothing here claims a command succeeded: a block whose end was never
+    /// reported shows as stopped, which is the one thing that is known.
+    fn abandoned(&mut self) {
+        if let Some(at) = self.reply.take() {
+            self.mark(at);
+            if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
+                *running = false;
+            }
+        }
+        let mut from = self.blocks.len();
+        for (at, block) in self.blocks.iter_mut().enumerate() {
+            if let Block::Tool(tool) = block
+                && tool.state == ToolState::Running
+            {
+                tool.state = ToolState::Stopped;
+                from = from.min(at);
+            }
+        }
+        self.mark(from);
+        // A turn nothing is going to start is not owed any more, and counting it
+        // would keep the status line saying a queue is waiting on the next frame.
+        self.queued = 0;
     }
 
     /// What a keypress does.
@@ -911,6 +969,16 @@ mod tests {
             .collect()
     }
 
+    fn notes(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Note(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn call(id: &str) -> CallId {
         CallId::from(id.to_owned())
     }
@@ -973,6 +1041,74 @@ mod tests {
             text: Some(text.to_owned()),
             tool_call_delta: None,
         })
+    }
+
+    /// A resumed surface is the only place the leftover process is mentioned: the
+    /// next turn reads the workspace it may still be changing, so what happened to
+    /// it belongs in the transcript rather than in a log nobody is reading.
+    #[test]
+    fn a_leftover_command_is_reported_with_what_happened_to_it() {
+        let mut app = app();
+        app.apply(event(EventPayload::CommandReaped {
+            pid: 4711,
+            outcome: ReapOutcome::Stopped,
+            reason: None,
+        }));
+        assert!(
+            notes(&app).iter().any(|note| note.contains("4711")
+                && note.contains("stopped the command the last session left running")),
+            "a stopped leftover is said: {:?}",
+            notes(&app)
+        );
+        app.apply(event(EventPayload::CommandReaped {
+            pid: 4712,
+            outcome: ReapOutcome::Unverified,
+            reason: Some("the group leader is not this pid".to_owned()),
+        }));
+        let said = notes(&app).join("\n");
+        assert!(
+            said.contains("4712") && said.contains("may still be running"),
+            "an unverified stop says the process may still be there: {said}"
+        );
+        assert!(
+            said.contains("the group leader is not this pid"),
+            "the reason the stop could not be confirmed is kept: {said}"
+        );
+    }
+
+    /// A log write that failed is latched, so the turn's finish events never
+    /// arrive. The status line reads ready on the session's word, and the
+    /// transcript has to agree: a reply with a cursor still on it or a command
+    /// still marked running would contradict it, and nothing may read as a
+    /// success the surface was never told about.
+    #[test]
+    fn a_turn_that_ended_without_saying_so_settles_what_it_left_open() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(delta("half a reply"));
+        app.sent("a queued line".to_owned());
+        app.unreported();
+        assert!(
+            matches!(app.status, Status::Idle),
+            "the surface leaves explaining a turn it could not report"
+        );
+        assert_eq!(app.queued, 0, "a turn nothing will start is not owed");
+        let tool = &tools(&app)[0];
+        assert!(
+            matches!(tool.state, ToolState::Stopped),
+            "a command nothing called back is not left running"
+        );
+        assert!(
+            !app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Reply { running: true, .. })),
+            "no cursor is left on a reply nothing is going to finish"
+        );
+        assert!(
+            app.reply.is_none(),
+            "the next reply gets a block of its own"
+        );
+        assert_eq!(app.dirty, 0, "every block is drawn again");
     }
 
     #[test]
