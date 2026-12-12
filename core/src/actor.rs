@@ -768,10 +768,14 @@ mod tests {
     };
     use tokio::sync::{mpsc, oneshot};
 
+    use tokio_util::sync::CancellationToken;
+
     use super::{
         Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, closing, reached_itself,
+        serve_while_running,
     };
     use crate::events::DiscardEvents;
+    use crate::session::Ids;
 
     /// A command that waits on the session it runs inside waits forever, so the
     /// call is refused rather than left to hang.
@@ -907,6 +911,36 @@ mod tests {
             .expect("the mailbox is open");
         assert!(!closing(&mut held, &mut mailbox));
         assert_eq!(held.len(), 1, "an interrupt is held rather than answered");
+    }
+
+    /// A switch asked for in the middle of a turn is not the running turn's to
+    /// take: the turn that is going is the one the model was chosen for, and
+    /// changing it under that turn would leave the log naming a model that
+    /// produced none of it. It is held like a send, un-cancelled and unanswered,
+    /// and the loop serves it once the turn is over -- which is the turn that
+    /// then runs on the replacement.
+    #[test]
+    fn a_model_switch_asked_for_during_a_turn_waits_for_the_next_one() {
+        let mut queue = std::collections::VecDeque::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::SetModel {
+                spec: "beta/other".to_owned(),
+                reply,
+            },
+            &CancellationToken::new(),
+            &Ids::new(),
+            &mut queue,
+        );
+        assert!(
+            matches!(held, Some(Call::SetModel { .. })),
+            "the switch is handed back to be served after the turn"
+        );
+        assert!(queue.is_empty(), "a switch is not a turn waiting to be run");
+        assert!(
+            answered.try_recv().is_err(),
+            "nothing is told the switch happened while the turn is still running"
+        );
     }
 
     /// A session that only has to exist for a handle to be built on it.
