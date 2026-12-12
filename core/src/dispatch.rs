@@ -121,6 +121,14 @@ impl fmt::Debug for CallScope {
 }
 
 /// The session's hosted commands, reachable one invocation at a time.
+/// Where a dispatcher listens, and which runtime reads the socket.
+struct Place {
+    socket: PathBuf,
+    /// The runtime a session owns, when the caller knows it: see
+    /// [`Dispatcher::start_on`].
+    spawn: Option<tokio::runtime::Handle>,
+}
+
 pub struct Dispatcher {
     socket: PathBuf,
     token: String,
@@ -164,6 +172,33 @@ impl Dispatcher {
         Self::start_at(socket_path(), session_id, bin, commands, emitter, session)
     }
 
+    /// [`Dispatcher::start`] for a session built in the course of a command.
+    ///
+    /// Accepting is a task of the session's, not of whoever started it: a child
+    /// is built inside a plugin's invocation, on a runtime whose workers that
+    /// invocation holds. Left there, an accepting task is queued behind exactly
+    /// the commands it exists to read from.
+    pub fn start_on(
+        spawn: Option<tokio::runtime::Handle>,
+        session_id: Option<SessionId>,
+        bin: Option<PathBuf>,
+        commands: &[RegisteredCommand],
+        emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Result<Self, DispatchError> {
+        Self::start_where(
+            Place {
+                socket: socket_path(),
+                spawn,
+            },
+            session_id,
+            bin,
+            commands,
+            emitter,
+            session,
+        )
+    }
+
     /// [`Dispatcher::start`], with the socket's path chosen by the caller.
     ///
     /// A test passes a path it can look at, so what a failed start leaves behind
@@ -176,6 +211,32 @@ impl Dispatcher {
         emitter: Emitter,
         session: Option<Arc<dyn SessionHandle>>,
     ) -> Result<Self, DispatchError> {
+        Self::start_where(
+            Place {
+                socket,
+                spawn: None,
+            },
+            session_id,
+            bin,
+            commands,
+            emitter,
+            session,
+        )
+    }
+
+    fn start_where(
+        place: Place,
+        session_id: Option<SessionId>,
+        bin: Option<PathBuf>,
+        commands: &[RegisteredCommand],
+        emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Result<Self, DispatchError> {
+        let Place { socket, spawn } = place;
+        // A listener is registered with the reactor of the runtime that will poll
+        // it, so the bind below has to happen inside that runtime rather than in
+        // whichever one the caller happens to be on.
+        let _entered = spawn.as_ref().map(tokio::runtime::Handle::enter);
         let table = command_table(commands);
         // Read off the table rather than kept from the caller's list: what a session
         // can start is what it installed a shim for, and the two cannot disagree.
@@ -248,7 +309,10 @@ impl Dispatcher {
             session,
             running: Arc::clone(&running),
         });
-        let listener = tokio::spawn(accept(listener, state.clone()));
+        let listener = match spawn {
+            Some(handle) => handle.spawn(accept(listener, state.clone())),
+            None => tokio::spawn(accept(listener, state.clone())),
+        };
 
         Ok(Self {
             socket,
@@ -1966,6 +2030,59 @@ mod tests {
         let mut text = String::new();
         read.read_to_string(&mut text).await.unwrap();
         assert!(text.is_empty(), "{text}");
+    }
+
+    /// A child is built inside a command, so the runtime that is ambient while it
+    /// is built is the invocation's: four workers a command that blocks its thread
+    /// can hold. The socket has to be read by the runtime the session handed over
+    /// instead, so a dispatcher built while that other runtime is stalled is still
+    /// answered.
+    #[test]
+    fn a_dispatcher_is_read_by_the_runtime_it_was_given() {
+        // Never driven once the build returns: a task spawned here makes no
+        // progress, which is the blocked invocation runtime.
+        let stalled = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let session = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let dispatcher = stalled
+            .block_on(async {
+                Dispatcher::start_on(
+                    Some(session.handle().clone()),
+                    None,
+                    None,
+                    &registered(vec![Arc::new(Echo)]),
+                    Emitter::new(Arc::new(DiscardEvents)),
+                    None,
+                )
+            })
+            .expect("a dispatcher starts");
+
+        let answered = session.block_on(async {
+            let stream = UnixStream::connect(dispatcher.socket()).await.unwrap();
+            let (mut read, mut write) = stream.into_split();
+            let mut line = serde_json::json!({
+                "jsonrpc": VERSION,
+                "id": 4,
+                "method": "command.list",
+                "params": {},
+            })
+            .to_string();
+            line.push('\n');
+            write.write_all(line.as_bytes()).await.unwrap();
+            let mut text = String::new();
+            tokio::time::timeout(Duration::from_secs(10), read.read_to_string(&mut text))
+                .await
+                .expect("the socket is served")
+                .unwrap();
+            text
+        });
+        assert!(answered.contains("-32600"), "{answered}");
     }
 
     #[tokio::test]

@@ -148,6 +148,17 @@ impl Children {
         }
     }
 
+    /// Where a task that belongs to this process's sessions has to be spawned.
+    ///
+    /// See [`Children::driver`]. A build that starts something of its own -- a
+    /// child's dispatcher, say -- asks here rather than letting the ambient
+    /// runtime decide, because the ambient one while a command runs is the
+    /// invocation's.
+    #[must_use]
+    pub fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.driver.clone()
+    }
+
     /// End every child this process started, and wait for each to finish.
     ///
     /// Between turns, so a turn in flight is not cut in half: what the child was
