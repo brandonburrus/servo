@@ -849,27 +849,46 @@ fn read_tail(path: &str, max: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let from = len.saturating_sub(max);
+    // A read that starts mid-file usually starts mid-line, but a window that
+    // happens to begin right after a break starts on a whole one, and that line is
+    // the oldest one there is room for.
+    let whole = from == 0 || starts_a_line(&mut file, from);
     file.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::new();
     file.take(max).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    // A read that starts mid-file starts mid-line; the rest of the buffer is what
-    // expansion is for and must not be cut back to a preview.
+    // The rest of the buffer is what expansion is for and must not be cut back to
+    // a preview.
     Some(if from == 0 {
         text
     } else {
-        whole_lines(&text, max as usize)
+        whole_lines(&text, max as usize, whole)
     })
+}
+
+/// Whether the byte before `at` ends a line, so a read that starts at `at` starts
+/// on a whole one.
+///
+/// Best effort like the read itself: a byte that cannot be looked at is treated as
+/// a partial line, which is what the read would have assumed anyway.
+fn starts_a_line(file: &mut std::fs::File, at: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut byte = [0u8; 1];
+    if file.seek(SeekFrom::Start(at - 1)).is_err() || file.read_exact(&mut byte).is_err() {
+        return false;
+    }
+    byte[0] == b'\n'
 }
 
 /// `text` from its first whole line, keeping at most `max` bytes.
 ///
-/// The read this finishes started mid-file, so its first line is a partial one:
-/// it is dropped, unless dropping it would leave nothing, which is what a read of
-/// one long line looks like.
-fn whole_lines(text: &str, max: usize) -> String {
+/// The read this finishes started mid-file, so its first line is a partial one and
+/// is dropped — unless the read happened to start on a line break, or dropping it
+/// would leave nothing, which is what a read of one long line looks like.
+fn whole_lines(text: &str, max: usize, starts_whole: bool) -> String {
     let body = match text.split_once('\n') {
-        Some((_, rest)) if !rest.is_empty() => rest,
+        Some((_, rest)) if !rest.is_empty() && !starts_whole => rest,
         _ => text,
     };
     let cut = boundary(body, body.len().saturating_sub(max));
@@ -882,6 +901,11 @@ fn tail(text: &str) -> String {
         return text.to_owned();
     }
     let cut = boundary(text, text.len() - TAIL);
+    // A window that begins right after a line break already begins on a whole
+    // line: skipping to the next one would drop a line it had room for.
+    if text[..cut].ends_with('\n') {
+        return text[cut..].to_owned();
+    }
     let ahead = text[cut..].find('\n').map_or(cut, |at| cut + at + 1);
     // Only once past the break when something follows it: a window that ends on
     // its own last line break would otherwise show nothing at all.
@@ -1132,6 +1156,44 @@ mod tests {
             "the next reply gets a block of its own"
         );
         assert_eq!(app.dirty, 0, "every block is drawn again");
+    }
+
+    /// A window that happens to begin right after a break begins on a whole line,
+    /// and that line is the oldest one it has room for. Dropping it anyway lost the
+    /// first line of every preview that landed on a boundary.
+    #[test]
+    fn a_tail_that_begins_after_a_break_keeps_the_line_it_begins_with() {
+        let text = format!("{}\nsecond\nthird\n", "x".repeat(TAIL * 2));
+        let kept = tail(&text);
+        assert!(kept.starts_with("second\n"), "{kept:?}");
+    }
+
+    /// The same boundary one step earlier: the read starts mid-line, so the line it
+    /// starts in is partial and the whole one after it is the first that is kept.
+    #[test]
+    fn a_read_that_starts_mid_line_drops_the_line_it_starts_in() {
+        let path = std::env::temp_dir().join(format!("servo-tui-whole-{}", std::process::id()));
+        let body = format!("first\n{}\nlast\n", "x".repeat(64));
+        std::fs::write(&path, &body).expect("the output file is written");
+        // A window that begins inside `first` keeps nothing of it.
+        let more = read_tail(path.to_str().unwrap(), (body.len() - 3) as u64).expect("read");
+        std::fs::remove_file(&path).ok();
+        assert!(!more.starts_with("first"), "{more:?}");
+        assert!(more.ends_with("last\n"), "{more:?}");
+    }
+
+    /// A window that begins exactly after `first`'s break keeps the whole line,
+    /// which is what the missing check cost.
+    #[test]
+    fn a_read_that_starts_after_a_break_keeps_the_line_after_it() {
+        let path = std::env::temp_dir().join(format!("servo-tui-whole-{}", std::process::id()));
+        let body = format!("first\n{}\nlast\n", "x".repeat(64));
+        std::fs::write(&path, &body).expect("the output file is written");
+        let max = (body.len() - "first\n".len()) as u64;
+        let more = read_tail(path.to_str().unwrap(), max).expect("read");
+        std::fs::remove_file(&path).ok();
+        assert!(more.starts_with(&"x".repeat(64)), "{more:?}");
+        assert!(more.ends_with("last\n"), "{more:?}");
     }
 
     #[test]
