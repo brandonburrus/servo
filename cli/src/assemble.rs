@@ -26,6 +26,7 @@ use servo_protocol::SessionId;
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions};
+use crate::manager::NO_SESSION;
 use crate::sessions;
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -57,6 +58,9 @@ pub(crate) struct Opening {
 pub(crate) enum OpenError {
     /// Another process holds it, and only that one may write its log.
     Locked(Fail),
+    /// Nothing was there to open: an id that names no session, a directory the
+    /// store never started, or a workspace with no session in it.
+    Absent(Fail),
     /// Anything else, as a person reads it.
     Other(Fail),
 }
@@ -65,7 +69,7 @@ impl OpenError {
     /// The failure as the command line prints it.
     pub(crate) fn into_fail(self) -> Fail {
         match self {
-            Self::Locked(fail) | Self::Other(fail) => fail,
+            Self::Locked(fail) | Self::Absent(fail) | Self::Other(fail) => fail,
         }
     }
 }
@@ -76,6 +80,9 @@ impl From<OpenError> for servo_plugin_api::Error {
     fn from(error: OpenError) -> Self {
         match error {
             OpenError::Locked(fail) => Self::Locked(fail.message().to_owned()),
+            // The one absence is spelled so a frontend can tell it from a resume
+            // that failed for a reason of its own, such as a lock or a config.
+            OpenError::Absent(_) => Self::Invalid(NO_SESSION.to_owned()),
             OpenError::Other(fail) => Self::Other(fail.message().to_owned()),
         }
     }
@@ -131,13 +138,9 @@ fn lock(
         // A prefix is resolved to the one id it names before anything is locked,
         // so the lock and the reconciliation after it are the resume's own and
         // not a directory joined onto the store root.
-        Resume::Id(id) => store
-            .resolve(id)
-            .map_err(|error| OpenError::Other(sessions::fail(error)))?,
+        Resume::Id(id) => store.resolve(id).map_err(missing)?,
         Resume::Latest => {
-            let (id, bypassed) = store
-                .latest_in(here)
-                .map_err(|error| OpenError::Other(sessions::fail(error)))?;
+            let (id, bypassed) = store.latest_in(here).map_err(missing)?;
             skipped.extend(bypassed.iter().map(sessions::skipped_line));
             id
         }
@@ -148,15 +151,39 @@ fn lock(
     })
 }
 
+/// The store's refusal, keeping an absent session apart from a failed open.
+///
+/// A resume that found nothing has to say so, and the frontends phrase that in
+/// their own words; every other refusal -- a lock another process holds, a log
+/// that would not read -- is already the answer, and burying it under "no
+/// session to resume" would point at the wrong problem.
+fn missing(error: StoreError) -> OpenError {
+    let absent = matches!(
+        &error,
+        StoreError::NotFound(_) | StoreError::NotInitialized(_) | StoreError::NothingToResume(_)
+    );
+    let locked = matches!(&error, StoreError::SessionLocked { .. });
+    match (absent, locked) {
+        (true, _) => OpenError::Absent(sessions::fail(error)),
+        (false, true) => OpenError::Locked(sessions::fail(error)),
+        (false, false) => OpenError::Other(sessions::fail(error)),
+    }
+}
+
 /// Read the log a resume is picking back up, and drop a half-written last record.
 ///
 /// A torn final record cannot be appended to, so it is dropped as part of the
 /// read rather than guessed at. The warning is returned instead of printed: a
 /// session that quietly lost its last command is worse than a noisy one, and the
 /// frontend it belongs to decides where noisy goes.
-pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<String>), Fail> {
-    let open = locked.into_session().map_err(sessions::fail)?;
-    let open = open.scan().map_err(sessions::fail)?;
+///
+/// The store's refusals keep the classification `opening` gives them.
+pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<String>), OpenError> {
+    // Classified here too: a directory the store never started is an absence, and
+    // a frontend that was told "no session to resume" for the lock cannot be told
+    // something else for the same absence a step later.
+    let open = locked.into_session().map_err(missing)?;
+    let open = open.scan().map_err(missing)?;
     let warning = crate::run::torn_log_warning(open.dropped_bytes());
     Ok((open, warning))
 }
@@ -445,4 +472,48 @@ pub(crate) fn start_dispatcher(
     Dispatcher::start(session, bin, commands, emitter, handle)
         .map(|dispatcher| Some(Arc::new(dispatcher)))
         .map_err(|error| Fail::new(error.problem(), error.hint()))
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_core::StoreError;
+    use servo_plugin_api::Error;
+    use servo_protocol::SessionId;
+
+    use super::{NO_SESSION, missing};
+
+    fn id() -> SessionId {
+        SessionId::from("20260101-120000-dead".to_owned())
+    }
+
+    #[test]
+    fn a_session_the_store_does_not_have_is_an_absence() {
+        let errors = [
+            StoreError::NotFound(id()),
+            StoreError::NotInitialized(id()),
+            StoreError::NothingToResume("/work".to_owned()),
+        ];
+        for error in errors {
+            let refused: Error = missing(error).into();
+            // The spelling `refused` in the headless frontend compares against, so
+            // a resume of an empty workspace is not reported as some failure.
+            assert_eq!(refused.to_string(), format!("invalid: {NO_SESSION}"));
+        }
+    }
+
+    #[test]
+    fn a_resume_that_failed_for_another_reason_is_not_an_absence() {
+        let locked: Error = missing(StoreError::SessionLocked {
+            id: id(),
+            pid: Some(4242),
+        })
+        .into();
+        assert!(matches!(locked, Error::Locked(_)), "{locked}");
+        let corrupt: Error = missing(StoreError::Corrupt {
+            path: "/store/session.log".into(),
+            reason: "not json".to_owned(),
+        })
+        .into();
+        assert!(matches!(corrupt, Error::Other(_)), "{corrupt}");
+    }
 }

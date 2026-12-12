@@ -125,6 +125,14 @@ impl Interactive {
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(Arc::clone(session), model, History::load());
         app.replay(drain(&mut stream), &warnings);
+        // A task the command line named is the session's first turn, sent the way a
+        // typed prompt is, so the surface opens on a turn already running rather than
+        // on an empty transcript nobody asked it to wait for. It is sent before the
+        // terminal is taken so the model starts working while it is being set up.
+        if let Some(task) = start.task.as_deref() {
+            app.sent(task.to_owned());
+            session.send(task).await?;
+        }
 
         let _screen = Screen::enter().map_err(terminal_error)?;
         let terminal =
@@ -155,7 +163,13 @@ impl Interactive {
             if monitor.watching.is_some() {
                 match monitor.settled() {
                     Some(Ok(outcome)) => {
-                        absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
+                        // A turn whose closing event has already been folded is
+                        // over: the surface saw it go idle, and draining for the
+                        // quiet gap would hold the frame open for events it
+                        // already has.
+                        if shared.app().status.busy() {
+                            absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
+                        }
                         shared.app().finished(&outcome);
                     }
                     Some(Err(_)) => {

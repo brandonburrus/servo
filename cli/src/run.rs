@@ -73,7 +73,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // the log says was left behind.
     let (stored, torn) = match locked {
         Some(locked) => {
-            let (open, warning) = assemble::scan(locked)?;
+            let (open, warning) =
+                assemble::scan(locked).map_err(crate::assemble::OpenError::into_fail)?;
             (Some(open), warning)
         }
         None => (None, None),

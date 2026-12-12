@@ -28,6 +28,13 @@ const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How many stored sessions a listing returns without a limit of its own.
 const LIST_LIMIT: usize = 50;
 
+/// What a resume says when the target names no session it could open.
+///
+/// Spelled once because a frontend has to tell it apart from every other reason a
+/// resume failed: a lock another process holds and a config that would not load
+/// are answers the caller needs, and "no session to resume" is not one of them.
+pub(crate) const NO_SESSION: &str = "no session to resume";
+
 /// The process's one manager.
 ///
 /// Two sessions open at once are two sessions, not two harnesses, so a frontend
@@ -284,11 +291,11 @@ impl SessionManager for Sessions {
             skipped,
         } = assemble::opening(Some(&request), Some(&here))?;
         let Some(locked) = locked else {
-            return Err(Error::Invalid("a resume opened no session".to_owned()));
+            return Err(Error::Invalid(NO_SESSION.to_owned()));
         };
         // The index is read and the log repaired on the same lock, which is where
         // an unreadable log or an unidentified directory fails the resume.
-        let (stored, torn) = assemble::scan(locked).map_err(failed)?;
+        let (stored, torn) = assemble::scan(locked)?;
         let mut warnings = skipped;
         // A torn record is dropped rather than guessed at, but the frontend is
         // told: a conversation that quietly lost its last command is worse.
