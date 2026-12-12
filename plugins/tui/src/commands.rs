@@ -143,12 +143,16 @@ async fn choose(
     services: &dyn FrontendServices,
     here: &std::path::Path,
 ) -> Result<Option<ResumeTarget>> {
-    let sessions = services.manager().list(ListFilter::in_dir(here)).await?;
-    if sessions.is_empty() {
+    let listed = services.manager().list(ListFilter::in_dir(here)).await?;
+    // A session the walk had to leave out is named before the list is shown: the
+    // one the person is looking for may be the one that could not be read.
+    say_warnings(services, &listed.warnings);
+    if listed.entries.is_empty() {
         services.print("there is no session in this directory to resume");
         return Ok(None);
     }
-    let items = sessions
+    let items = listed
+        .entries
         .iter()
         .map(|meta| {
             let label = meta.title.clone().unwrap_or_else(|| meta.id.to_string());
@@ -158,7 +162,8 @@ async fn choose(
     let Some(at) = services.pick("Resume which session?", items).await? else {
         return Ok(None);
     };
-    Ok(sessions
+    Ok(listed
+        .entries
         .get(at)
         .map(|meta| ResumeTarget::Id(meta.id.to_string())))
 }
@@ -392,8 +397,8 @@ mod tests {
             Err(Error::Other("this manager resumes nothing".into()))
         }
 
-        async fn list(&self, _filter: ListFilter) -> Result<Vec<servo_protocol::SessionMeta>> {
-            Ok(Vec::new())
+        async fn list(&self, _filter: ListFilter) -> Result<servo_plugin_api::Listing> {
+            Ok(servo_plugin_api::Listing::default())
         }
 
         fn models(&self) -> Vec<String> {
