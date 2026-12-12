@@ -1646,7 +1646,7 @@ mod tests {
             assert!(
                 after.iter().any(|item| matches!(
                     item,
-                    StreamItem::Event(event)
+                    StreamItem::Event { event, .. }
                         if matches!(
                             event.payload,
                             EventPayload::TurnFinished {
