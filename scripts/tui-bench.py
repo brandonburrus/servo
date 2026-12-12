@@ -22,6 +22,7 @@ import fcntl
 import os
 import pty
 import select
+import shutil
 import re
 import statistics
 import struct
@@ -50,6 +51,17 @@ def lines(path):
         return []
 
 
+def locate(binary):
+    """The binary as an absolute path, or None when there is no such program.
+
+    A name without a path separator is looked up on `PATH` first, which is where
+    the child would have found it; the result is what it is executed as, so the
+    file checked below is the file that runs.
+    """
+    found = shutil.which(binary)
+    return os.path.abspath(found) if found else None
+
+
 def run(binary, trace):
     """One cold start and one keystroke, both measured from their trace lines."""
     env = dict(os.environ)
@@ -62,7 +74,7 @@ def run(binary, trace):
     if pid == 0:
         # The geometry the backend reads, set before the surface is entered.
         fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-        os.execvpe(binary, [binary], env)
+        os.execve(binary, [binary], env)
     box = Box(pid, fd, trace)
     try:
         first = box.wait(1, time.monotonic() + 10)
@@ -195,15 +207,18 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--binary", default="target/release/servo")
     args = parser.parse_args()
-    if not os.path.exists(args.binary):
-        raise SystemExit(f"{args.binary} is not built: task build:release")
+    binary = locate(args.binary)
+    if binary is None:
+        raise SystemExit(
+            f"{args.binary} is not a program: build it with `task build:release`, "
+            "or point --binary at the one to measure")
 
     cold, keys, rss = [], [], []
     for _ in range(args.runs):
         handle, path = tempfile.mkstemp(prefix="servo-tui-", suffix=".trace")
         os.close(handle)
         try:
-            first, pressed, resident = run(args.binary, path)
+            first, pressed, resident = run(binary, path)
         finally:
             os.unlink(path)
         cold.append(first * 1000)
