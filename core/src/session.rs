@@ -315,20 +315,7 @@ impl Session {
         // A record can only belong to the call the log says was running, and the
         // group it named is a fact the transcript would otherwise lose: the
         // interrupted result claims nothing about the shell.
-        for reaped in &left_behind {
-            let (pid, outcome, reason) = match reaped {
-                Reaped::Stopped { pid } => (*pid, ReapOutcome::Stopped, None),
-                Reaped::Unverified { pid, reason } => {
-                    (*pid, ReapOutcome::Unverified, Some(reason.clone()))
-                }
-                Reaped::Gone => continue,
-            };
-            emitter.commit(EventPayload::CommandReaped {
-                pid,
-                outcome,
-                reason,
-            });
-        }
+        record_reaped(&emitter, &left_behind);
 
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
         // through a second clock read to stamp them.
@@ -641,6 +628,33 @@ impl Session {
         }
     }
 
+    /// Stop the commands a turn that unwound was running.
+    ///
+    /// A turn that panics -- a provider, or a sink handed the output it forwards --
+    /// drops the `bash` future it was awaiting, and dropping a child handle does
+    /// not stop the group it started: the group goes on writing to the workspace
+    /// while the session says the turn is over. What still names it is the record
+    /// the call wrote before it read its first byte, so the records are settled
+    /// here, the way a resume settles a servo that was killed, rather than by a
+    /// resume that only comes after this session already reported it closed.
+    ///
+    /// A record that would not settle is not a detail: it is a command that may
+    /// still be running, and the warning is what keeps a close from passing for
+    /// quiet.
+    fn stop_stray_commands(&mut self) {
+        let settled = self.shell.reconcile();
+        record_reaped(&self.emitter, &settled.reaped);
+        if !settled.failed.is_empty() {
+            self.emitter.commit(EventPayload::Warning {
+                code: "commands.left-running".to_owned(),
+                message: format!(
+                    "a command the turn left running could not be stopped: {}",
+                    settled.failed.join("; ")
+                ),
+            });
+        }
+    }
+
     /// Commit a turn's start and remember it as the open turn.
     fn turn_started(&mut self, turn_id: &TurnId) {
         self.emitter.commit(EventPayload::TurnStarted {
@@ -673,6 +687,10 @@ impl Session {
     /// panicking would look the same — and its unanswered calls would be repaired
     /// then instead of now, by a process that has to guess what the panic meant.
     pub(crate) fn abandon_turn(&mut self) {
+        // Before the results are synthesized, because they say the call produced
+        // nothing: until its group is stopped that is a claim the workspace can
+        // contradict.
+        self.stop_stray_commands();
         let Some(turn_id) = self.open.take() else {
             return;
         };
@@ -1427,6 +1445,28 @@ fn hook_output(call_id: &CallId, outcome: &Outcome) -> BashOutput {
         output_bytes: outcome.output_bytes,
         output_lines: outcome.output_lines,
         binary: outcome.binary,
+    }
+}
+
+/// Commit what became of the groups a set of records named.
+///
+/// Both a resume and a turn that unwound settle records, and both owe the log the
+/// same verdicts: a `Gone` record names no process, so it has nothing to say and
+/// is dropped here rather than committed as a verdict about nothing.
+fn record_reaped(emitter: &Emitter, reaped: &[Reaped]) {
+    for reaped in reaped {
+        let (pid, outcome, reason) = match reaped {
+            Reaped::Stopped { pid } => (*pid, ReapOutcome::Stopped, None),
+            Reaped::Unverified { pid, reason } => {
+                (*pid, ReapOutcome::Unverified, Some(reason.clone()))
+            }
+            Reaped::Gone => continue,
+        };
+        emitter.commit(EventPayload::CommandReaped {
+            pid,
+            outcome,
+            reason,
+        });
     }
 }
 
@@ -2665,6 +2705,62 @@ mod tests {
             repaired.repair.is_empty(),
             "a turn that was finished needs no repair: {:?}",
             repaired.repair
+        );
+    }
+
+    /// A turn that unwinds takes its `bash` future with it, and dropping a child
+    /// handle does not stop the group: a sink panicking on the output it forwards
+    /// leaves the command writing to the workspace while the session reports the
+    /// turn abandoned and closes. The record the call wrote is all that still
+    /// names the group, so abandoning the turn settles it, here and not at a
+    /// resume that comes after the close said everything was over.
+    #[tokio::test]
+    async fn an_abandoned_turn_stops_the_command_it_was_running() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let records = tempfile::tempdir().expect("a temporary directory");
+        let executor: Arc<dyn servo_plugin_api::Executor> = Arc::new(LocalExecutor::new());
+        // What a call leaves behind when its future is dropped mid-await: the
+        // group is still running and only its record says so.
+        let mut running = executor
+            .spawn(servo_plugin_api::SpawnSpec {
+                program: "bash".to_owned(),
+                args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+                cwd: cwd.clone(),
+                env: Vec::new(),
+                stdin: servo_plugin_api::Stdin::Null,
+            })
+            .expect("the command starts");
+        let record = records
+            .path()
+            .join(format!("{}-0.guard", std::process::id()));
+        running.guard(&record).expect("the record is written");
+
+        let mut shell_settings = ShellSettings::new(&cwd);
+        shell_settings.guard_dir = Some(records.path().to_path_buf());
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::clone(&executor), shell_settings),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+
+        session.abandon_turn();
+
+        let status = tokio::time::timeout(std::time::Duration::from_secs(10), running.wait())
+            .await
+            .expect("the abandoned turn stopped the command it was running")
+            .expect("the command is waited for");
+        assert_eq!(status.signal, Some(9), "the group is killed, not left");
+        assert!(
+            !record.exists(),
+            "a settled record is deleted, so a resume has nothing to reconcile"
         );
     }
 
