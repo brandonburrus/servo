@@ -4,10 +4,11 @@
 //! owners is one, and the alternative to giving them back is a shell that echoes
 //! nothing after servo exits. Both the ordinary path and the panicking one restore:
 //! a panic while the alternate screen is up would otherwise leave the reason for it
-//! on a screen nobody can read.
+//! on a screen nobody can read. A panic that is caught upstream and survived leaves
+//! the screen to be taken back, which is what `Screen::reclaim` is for.
 
 use std::io::{self, stdout};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
@@ -24,6 +25,16 @@ use crossterm::terminal::{
 /// them. The hook outlives the screen it was installed for.
 static ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// How many times the panic hook has given the terminal back.
+///
+/// A hook runs for every panic, and not every panic is the end of the process: one
+/// a plugin's hook raises is caught at the loop boundary and the turn goes on
+/// (`core/src/hooks.rs`). Restoring is still what the hook must do — nothing else
+/// knows a panic on another thread happened — so the count is how a surface that
+/// survived one finds that it is drawing on the shell's screen in cooked mode and
+/// takes the terminal back.
+static RESTORED: AtomicU64 = AtomicU64::new(0);
+
 /// How far taking the terminal got, so giving it back undoes what was taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Taken {
@@ -39,6 +50,9 @@ enum Taken {
 #[derive(Debug)]
 pub(crate) struct Screen {
     taken: Taken,
+    /// The count of panic-hook restores that had happened when the terminal was
+    /// last taken, so one that happened since is one to take it back from.
+    epoch: u64,
 }
 
 impl Screen {
@@ -56,6 +70,7 @@ impl Screen {
     pub(crate) fn enter() -> io::Result<Self> {
         let mut screen = Self {
             taken: Taken::Nothing,
+            epoch: RESTORED.load(Ordering::SeqCst),
         };
         match screen.take() {
             Ok(()) => {
@@ -88,7 +103,25 @@ impl Screen {
                 ENHANCED.store(true, Ordering::Relaxed);
             }
         }
+        self.epoch = RESTORED.load(Ordering::SeqCst);
         Ok(())
+    }
+
+    /// Take the terminal back after a panic gave it away, answering whether it did.
+    ///
+    /// A panic that was caught upstream — a plugin's hook panicking is one the turn
+    /// survives — leaves the surface drawing on the shell's screen, in cooked mode,
+    /// with nothing hidden. Nothing about the frame that was half drawn when it
+    /// happened survives either, so the caller draws in full rather than asking a
+    /// terminal whose alternate screen is empty to keep what it had.
+    pub(crate) fn reclaim(&mut self) -> bool {
+        if self.taken == Taken::Nothing || self.epoch == RESTORED.load(Ordering::SeqCst) {
+            return false;
+        }
+        // A re-take that fails leaves the terminal as the panic left it, which is
+        // the cooked shell the surface was already drawing on: the next draw is
+        // wrong, and crashing the surface over it is worse.
+        self.take().is_ok()
     }
 
     fn restore(&mut self) {
@@ -114,6 +147,7 @@ impl Drop for Screen {
 fn install_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        RESTORED.fetch_add(1, Ordering::SeqCst);
         pop_keyboard_flags();
         let _ = disable_raw_mode();
         let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
