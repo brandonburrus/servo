@@ -19,8 +19,8 @@ use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
-    CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    ResumeTarget, SessionManager, TurnOutcome,
+    CreateOpts, EndReason, Error, EventStream as Items, Frontend, FrontendStart, Opened, Result,
+    ResumeOpts, ResumeTarget, SessionManager, TurnOutcome,
 };
 use servo_protocol::TurnReason;
 
@@ -119,10 +119,13 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         if monitor.is_some() {
             // A monitor whose session is no longer busy has an outcome in hand:
             // take it, and drop the probe so the next turn gets its own.
-            match monitor
+            let settled = monitor
                 .as_mut()
-                .map(|future| future.as_mut().now_or_never())
-            {
+                .map(|future| future.as_mut().now_or_never());
+            if settled.is_some() {
+                absorb(&mut stream, &mut app);
+            }
+            match settled {
                 Some(Some(Ok(outcome))) => {
                     app.finished(&outcome);
                     monitor = None;
@@ -188,8 +191,24 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     // went well: the surface is about to exit on that answer.
     if app.status.busy() {
         let outcome = match monitor {
-            Some(future) => future.await,
-            None => session.wait_idle().await,
+            Some(mut future) => match future.as_mut().now_or_never() {
+                // The session answers with the moment it is asked, so the turn
+                // that ended while this was being decided is read first.
+                Some(outcome) => {
+                    absorb(&mut stream, &mut app);
+                    outcome
+                }
+                None => {
+                    let outcome = future.await;
+                    absorb(&mut stream, &mut app);
+                    outcome
+                }
+            },
+            None => {
+                let outcome = session.wait_idle().await;
+                absorb(&mut stream, &mut app);
+                outcome
+            }
         };
         match outcome {
             Ok(outcome) => app.finished(&outcome),
@@ -207,6 +226,19 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     drop(_screen);
     eprintln!("resume with: servo session resume {id}");
     Ok(exit_code(reason))
+}
+
+/// Fold what the stream already holds, without drawing.
+///
+/// The turn's own events can still be waiting to be read: a turn that finishes
+/// before they are folded leaves a `TurnStarted` behind the outcome, and
+/// applying the outcome first would have that event make the surface busy again
+/// for a turn that is over — the probe re-arms and the surface settles once per
+/// outcome instead of once per tick.
+fn absorb(stream: &mut Items, app: &mut App) {
+    while let Some(item) = stream.next().now_or_never().flatten() {
+        app.apply(item);
+    }
 }
 
 /// How a turn ended, as the session it ended is closed.
