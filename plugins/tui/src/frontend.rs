@@ -118,8 +118,10 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     // polled rather than awaited so that the fold keeps draining while a turn runs.
     // A task sent before the loop started is already running, so its monitor is
     // armed here rather than waiting for the first frame to notice it is busy.
-    let mut monitor: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send + '_>>> =
-        app.status.busy().then(|| Box::pin(session.wait_idle()) as _);
+    let mut monitor: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send + '_>>> = app
+        .status
+        .busy()
+        .then(|| Box::pin(session.wait_idle()) as _);
 
     loop {
         if dirty {
