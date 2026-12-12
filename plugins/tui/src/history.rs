@@ -167,9 +167,37 @@ impl History {
         // Still locked, or still unwritable, leaves the prompt owed for the next
         // flush rather than blocking this one.
         if let Ok(Some(merged)) = self.save(path, &sent) {
+            let selected = self.cursor.and_then(|at| self.entries.get(at).cloned());
             self.entries = merged;
+            self.reseat(selected);
             self.unsaved.clear();
         }
+    }
+
+    /// Give up a walk, so the prompt it started from is not recalled again.
+    ///
+    /// The cursor is what arms a walk: left set, Up recalls from a prompt the line
+    /// no longer starts at and Down puts back the draft that was just discarded.
+    /// The draft is only read while a walk is armed, and the next one captures its
+    /// own, so dropping the cursor is the whole of it.
+    pub(crate) fn reset(&mut self) {
+        self.cursor = None;
+    }
+
+    /// Put the walk back on the prompt it had recalled, after a merge reordered it.
+    ///
+    /// A merge moves what this session typed to the end, and can evict the oldest
+    /// prompt in the file, so the index a walk is on says nothing about which
+    /// prompt it recalls. The prompt does. One that is gone was the oldest thing
+    /// in the file — the only thing a merge drops — so the walk restarts at the
+    /// oldest prompt still held, leaving the draft still ahead of it.
+    fn reseat(&mut self, selected: Option<String>) {
+        self.cursor = selected.and_then(|entry| {
+            self.entries
+                .iter()
+                .rposition(|kept| *kept == entry)
+                .or_else(|| (!self.entries.is_empty()).then_some(0))
+        });
     }
 
     /// The prompt before the one being typed, or `None` at the oldest.
@@ -412,6 +440,54 @@ mod tests {
         assert_eq!(history.next().as_deref(), Some("two"));
         assert_eq!(history.next().as_deref(), Some("half"));
         assert_eq!(history.next(), None);
+    }
+
+    /// A merge moves what this session typed to the end and can drop the oldest
+    /// prompt in the file, so the index a walk is on stops meaning what it meant:
+    /// the walk has to follow the prompt it had recalled, not the row it was on.
+    #[test]
+    fn a_flush_keeps_a_walk_on_the_prompt_it_had_recalled() {
+        let path = temporary().join("history");
+        write(&path, &["a".to_owned()]).unwrap();
+        let mut history = History::at(Some(path.clone()));
+        let elsewhere = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .unwrap();
+        elsewhere.lock().unwrap();
+        history.push("owed").unwrap();
+        elsewhere.unlock().unwrap();
+        // Another session saved a prompt since this one loaded the file.
+        write(&path, &["a".to_owned(), "b".to_owned()]).unwrap();
+        assert_eq!(history.previous("draft").as_deref(), Some("owed"));
+        history.flush();
+        assert_eq!(
+            history.next().as_deref(),
+            Some("draft"),
+            "the prompt recalled is still the one below the draft"
+        );
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    /// A walk that is given up on is given up on whole: the draft it was started
+    /// from is the text that just got thrown away, so putting it back is putting
+    /// back what the user discarded.
+    #[test]
+    fn a_walk_that_is_given_up_forgets_the_prompt_it_started_from() {
+        let mut history = History::at(None);
+        history.push("one").unwrap();
+        history.push("two").unwrap();
+        assert_eq!(history.previous("half").as_deref(), Some("two"));
+        history.reset();
+        assert_eq!(history.next(), None, "there is no walk to move on");
+        assert_eq!(history.previous("plain").as_deref(), Some("two"));
+        assert_eq!(
+            history.next().as_deref(),
+            Some("plain"),
+            "a new walk starts from the line typed into, not the one given up on"
+        );
     }
 
     #[test]
