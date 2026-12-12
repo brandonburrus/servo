@@ -148,15 +148,20 @@ enum Ask {
 ///
 /// The first one a turn is sent stops that turn; a second is a turn that will not
 /// stop, and the surface leaves rather than waiting on it. The count belongs to
-/// one turn: a prompt sent after one was stopped starts the count again, or the
-/// first signal of the next turn would quit instead of stopping it.
+/// one turn: it starts again where a turn does, or the first signal of the next
+/// turn would quit instead of stopping it.
 #[derive(Default)]
 struct Stops(u8);
 
 impl Stops {
-    /// A prompt was sent, so the next signal is the first of a new turn.
-    fn sent(&mut self) {
-        self.0 = 0;
+    /// The turn the surface is showing, before and after an event was folded: a
+    /// turn the surface has moved on to is where the count starts again. A prompt
+    /// typed while a turn runs only queues, so it is that turn's own start and not
+    /// the keypress that puts it in line.
+    fn reached(&mut self, was: Option<&TurnId>, now: Option<&TurnId>) {
+        if was != now {
+            self.0 = 0;
+        }
     }
 
     /// What the signal that just arrived asks for.
@@ -281,14 +286,20 @@ impl Interactive {
                     // Folded without a draw: a burst of deltas is one redraw on the
                     // next tick, not one redraw each.
                     item = stream.next() => match item {
-                        Some(item) => shared.fold(item),
+                        Some(item) => {
+                            // Read either side of the fold: a prompt typed while a
+                            // turn runs queues, so only the turn the surface moved
+                            // on to starts the signals over.
+                            let was = shared.app().turn();
+                            shared.fold(item);
+                            stops.reached(was.as_ref(), shared.app().turn().as_ref());
+                        }
                         None => break,
                     },
                     event = shared.next_key() => match event {
                         Some(Input::Key(key)) => match pressed(&shared, key) {
                             Action::None => dirty = true,
                             Action::Send(line) => {
-                                stops.sent();
                                 shared.app().sent(line.clone());
                                 session.send(&line).await?;
                                 monitor.watch(Arc::clone(session));
@@ -503,8 +514,8 @@ async fn slash(
         return None;
     };
     let before = shared.app().blocks.len();
-    if let Err(error) = command.run(args, shared, Arc::clone(session)).await {
-        shared.app().note(error.to_string());
+    if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
+        shared.app().note(said);
     }
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
@@ -512,6 +523,33 @@ async fn slash(
     let said = switched.map(|next| (next, shared.take_since(before)));
     let _ = shared.draw();
     said
+}
+
+/// A command a plugin supplied, run with a panic caught rather than unwound.
+///
+/// A panic would unwind through the surface's own loop, which is where the session
+/// is closed and its end hooks awaited: it is caught here and answered with what it
+/// said, so the transcript carries the failure and the surface carries on. The
+/// frame after it takes the terminal back from the hook that gave it away.
+async fn caught(
+    name: &str,
+    ran: impl std::future::Future<Output = servo_plugin_api::Result<()>>,
+) -> Option<String> {
+    match std::panic::AssertUnwindSafe(ran).catch_unwind().await {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(error.to_string()),
+        Err(payload) => Some(format!("`/{name}` panicked: {}", panicked(&*payload))),
+    }
+}
+
+/// What a panic payload said, for the line the surface shows in place of
+/// unwinding with the plugin that panicked.
+fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("it gave no reason")
 }
 
 /// Put `next` up in place of the session the surface was showing, and give back
@@ -732,14 +770,31 @@ pub(crate) fn here() -> Result<PathBuf> {
 mod tests {
     use super::*;
 
+    /// A command that panics is a line in the transcript, not an unwind through
+    /// the loop that closes the session: the surface is still there to say so.
+    #[tokio::test]
+    async fn a_command_that_panics_is_said_rather_than_unwound() {
+        let said = caught("boom", async { panic!("it fell over") }).await;
+        assert_eq!(
+            said.as_deref(),
+            Some("`/boom` panicked: it fell over"),
+            "the surface says what the command did"
+        );
+        let said = caught("quiet", async { Ok(()) }).await;
+        assert_eq!(said, None, "a command that worked says nothing of its own");
+    }
+
     /// A signal stops the turn it lands in, and only a second one in the same turn
     /// quits: a prompt sent after one was stopped gets its own first signal.
     #[test]
     fn a_signal_stops_the_turn_it_lands_in_and_not_the_next() {
         let mut stops = Stops::default();
+        let first = TurnId::from("t1".to_owned());
+        let next = TurnId::from("t2".to_owned());
+        stops.reached(None, Some(&first));
         assert_eq!(stops.asked(), Ask::Interrupt);
         assert_eq!(stops.asked(), Ask::Quit);
-        stops.sent();
+        stops.reached(Some(&first), Some(&next));
         assert_eq!(stops.asked(), Ask::Interrupt);
     }
     use servo_plugin_api::{ChildSpec, ModelInfo, Spawned};
@@ -755,6 +810,25 @@ mod tests {
         assert_eq!(route("/model gpt-5"), ("model".to_owned(), "gpt-5"));
         assert_eq!(route("/resume   abc  "), ("resume".to_owned(), "abc"));
         assert_eq!(route("/"), ("".to_owned(), ""));
+    }
+
+    /// A prompt typed while a turn runs is queued, not started: folding events of
+    /// the turn already running keeps its count, and only the queued prompt's own
+    /// turn starts it again. Otherwise its first signal would quit the surface.
+    #[test]
+    fn a_queued_prompt_starts_the_count_at_its_own_turn() {
+        let mut stops = Stops::default();
+        let running = TurnId::from("t1".to_owned());
+        let queued = TurnId::from("t2".to_owned());
+        stops.reached(None, Some(&running));
+        assert_eq!(stops.asked(), Ask::Interrupt);
+        // The prompt was typed here, and the running turn goes on saying things.
+        stops.reached(Some(&running), Some(&running));
+        assert_eq!(stops.asked(), Ask::Quit);
+        // The queued turn's own start is where a signal stops it instead.
+        stops.reached(Some(&running), Some(&queued));
+        assert_eq!(stops.asked(), Ask::Interrupt);
+        assert_eq!(stops.asked(), Ask::Quit);
     }
 
     /// Leaving mid-turn is leaving, not waiting: the turn is abandoned, and the
