@@ -301,23 +301,35 @@ const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 /// reader's problem, the way the stream sink treats it, so the run carries on to
 /// the close and says what could not be written.
 ///
-/// Written from a blocking task rather than on this runtime's only thread: a pipe
-/// whose reader stopped reading fills and blocks the write, and a surface that
-/// blocked on it here would be one whose close, whose deadline, and whose ctrl-c
-/// watcher are no longer polled. The wait for it is bounded for the same reason:
-/// a reader that never drains is given up on, and the run closes the session it
-/// has rather than being held by output nobody is reading.
+/// Written on a thread of its own rather than on this runtime's only thread: a
+/// pipe whose reader stopped reading fills and blocks the write, and a surface
+/// that blocked on it here would be one whose close, whose deadline, and whose
+/// ctrl-c watcher are no longer polled. The wait for it is bounded for the same
+/// reason: a reader that never drains is given up on, and the run closes the
+/// session it has rather than being held by output nobody is reading.
+///
+/// A thread and not a blocking task: a blocking task is still the runtime's to
+/// wait for when the runtime is dropped, so a write stuck on a stalled reader
+/// would outlast the run even after the deadline above. A thread the run does not
+/// join is the process's, and the process ends it on the way out.
 async fn write_answer(text: &str) {
     let answer = text.to_owned();
-    let writing = tokio::task::spawn_blocking(move || write_answer_blocking(&answer));
+    let (wrote, writing) = tokio::sync::oneshot::channel();
+    let started = std::thread::Builder::new()
+        .name("answer".to_owned())
+        .spawn(move || {
+            let _ = wrote.send(write_answer_blocking(&answer));
+        });
+    if let Err(error) = started {
+        eprintln!("warning: the answer could not be written to stdout: {error}");
+        return;
+    }
     match tokio::time::timeout(ANSWER_DEADLINE, writing).await {
-        Ok(Ok(written)) => {
-            if written.is_err() {
-                eprintln!("warning: the answer could not be written to stdout");
-            }
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(_)) | Err(_)) => {
+            eprintln!("warning: the answer could not be written to stdout");
         }
-        Ok(Err(_)) => eprintln!("warning: the answer could not be written to stdout"),
-        // The write is left where it is, holding stdout until it returns: nothing
+        // The thread is left where it is, holding stdout until it returns: nothing
         // this run does can take it back, and the session's close does not need it.
         Err(_) => eprintln!("warning: the answer was not written to stdout in time"),
     }
