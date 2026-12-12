@@ -39,7 +39,7 @@ use crate::trace;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
-const TICK: Duration = Duration::from_millis(60);
+pub(crate) const TICK: Duration = Duration::from_millis(60);
 
 /// How long the events of a finished turn are still collected before the outcome
 /// settles what the turn did. The stream can answer that nothing is ready while
@@ -207,11 +207,11 @@ impl Interactive {
         }
 
         trace::install();
-        let mut screen = Screen::enter().map_err(terminal_error)?;
+        let screen = Screen::enter().map_err(terminal_error)?;
         let terminal =
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
         let commands = self.commands.get().cloned().unwrap_or_default();
-        let shared = Shared::new(app, terminal, commands, Arc::clone(&manager));
+        let shared = Shared::new(app, screen, terminal, commands, Arc::clone(&manager));
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
@@ -234,14 +234,10 @@ impl Interactive {
         let failure = async {
             loop {
                 if dirty {
-                    // A panic a plugin's hook raised was caught by the loop, and the hook
-                    // it ran gave the terminal back while it was at it: the surface is
-                    // still here, drawing on the shell's screen in cooked mode. Taking it
-                    // back starts on an empty alternate screen, so the frame is drawn in
-                    // full rather than inked over what is not there.
-                    if screen.reclaim() {
-                        shared.clear()?;
-                    }
+                    // Taking the terminal back from a hook that panicked belongs to
+                    // the draw rather than to the loop: a command prints and asks on
+                    // its own, and those frames would otherwise land on the shell's
+                    // screen in cooked mode.
                     shared.draw()?;
                     dirty = false;
                 }
@@ -430,7 +426,7 @@ impl Interactive {
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
         // while the alternate screen is up is drawn over and then wiped by the drop.
-        drop(screen);
+        drop(shared);
         if let Some(error) = &failure {
             eprintln!("error: {error}");
         }

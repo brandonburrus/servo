@@ -24,11 +24,14 @@ use servo_plugin_api::{
 };
 
 use crate::app::{App, Block};
+use crate::frontend::TICK;
+use crate::terminal::Screen;
 use crate::view::{self, View};
 
 /// The terminal, the app, and the keys, as a command sees them.
 pub(crate) struct Shared {
     app: Mutex<App>,
+    screen: Mutex<Screen>,
     terminal: Mutex<Terminal<CrosstermBackend<io::Stdout>>>,
     keys: tokio::sync::Mutex<EventStream>,
     commands: Vec<Arc<dyn SlashCommand>>,
@@ -43,12 +46,14 @@ impl Shared {
     /// The surface, before the first frame is drawn.
     pub(crate) fn new(
         app: App,
+        screen: Screen,
         terminal: Terminal<CrosstermBackend<io::Stdout>>,
         commands: Vec<Arc<dyn SlashCommand>>,
         manager: Arc<dyn SessionManager>,
     ) -> Self {
         Self {
             app: Mutex::new(app),
+            screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(EventStream::new()),
             commands,
@@ -63,24 +68,30 @@ impl Shared {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Empty the screen, after the terminal was taken back from a hook that gave it
-    /// away: the alternate screen that came back is blank, so a frame that inked
-    /// over what it found there would be drawing on nothing.
-    pub(crate) fn clear(&self) -> Result<()> {
-        self.terminal
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear()
-            .map_err(terminal_error)
-    }
-
-    /// Show what the app now holds.
+    /// Show what the app now holds, taking the terminal back first if it was given
+    /// away.
+    ///
+    /// Every frame this surface draws comes through here — the loop's own, and the
+    /// ones a command's printing and asking make — so this is the one place that
+    /// has to know the terminal may not be this surface's any more. A panic a hook
+    /// raised is caught upstream and the hook it ran gave the terminal back on its
+    /// way, which leaves the surface drawing on the shell's screen in cooked mode;
+    /// a command's own line would otherwise be inked there with no frame behind it.
+    /// The alternate screen that comes back is blank, so the frame is drawn in full
+    /// rather than over what is not there.
     pub(crate) fn draw(&self) -> Result<()> {
         let mut app = self.app();
+        let mut screen = self
+            .screen
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         let mut terminal = self
             .terminal
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+        if screen.reclaim() {
+            terminal.clear().map_err(terminal_error)?;
+        }
         let mut settled = view::Settled {
             top: app.scroll,
             follow: app.follow,
@@ -218,8 +229,20 @@ impl FrontendServices for Shared {
         }
         self.draw()?;
         loop {
-            let Some(event) = self.next_key().await else {
-                return Err(Error::Other("the terminal was closed".to_owned()));
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                // Nothing was typed, and an answer is still wanted: the wait is
+                // resumed rather than ended. A panic elsewhere in the process can
+                // have given the terminal away while this waited, and a terminal in
+                // cooked mode sends ctrl-c to the process rather than to the keys —
+                // the wait would never end with the cancellation the prompt offers.
+                // Drawing takes the terminal back, which is what lets the next
+                // ctrl-c arrive here to be read as no answer at all.
+                Err(_) => {
+                    self.draw()?;
+                    continue;
+                }
             };
             match event {
                 Input::Key(key) => {
