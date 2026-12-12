@@ -453,7 +453,10 @@ async fn absorb(stream: &mut EventStream, shared: &Shared, turn: Option<&TurnId>
     let deadline = tokio::time::Instant::now() + SETTLE;
     while let Some(item) = next_before(stream, deadline).await {
         let closes = closes_turn(&item, turn);
-        shared.app().apply(item);
+        // Folded the way every other item is: an event that queued while a
+        // command was awaited was handed over long before this read, and the
+        // frame that draws it says so.
+        shared.fold(item);
         if closes {
             break;
         }
@@ -479,13 +482,13 @@ async fn next_before(
 
 /// Whether `item` is the event that closes the turn being drained.
 fn closes_turn(item: &StreamItem, turn: Option<&TurnId>) -> bool {
-    let StreamItem::Event(event) = item else {
+    let StreamItem::Event { event, .. } = item else {
         return false;
     };
     let EventPayload::TurnFinished { turn_id, .. } = &event.payload else {
         return false;
     };
-    turn.is_some_and(|turn| turn == turn_id)
+    turn.is_some_and(|turn| *turn == *turn_id)
 }
 
 /// What a fresh subscription already has in hand.
@@ -799,15 +802,19 @@ mod tests {
 
     /// The end of a turn, as the stream writes it.
     fn closing(id: &str) -> StreamItem {
-        StreamItem::Event(Box::new(servo_protocol::Event::committed(
-            1,
-            "1970-01-01T00:00:00.000Z",
-            EventPayload::TurnFinished {
-                turn_id: turn(id),
-                reason: TurnReason::Completed,
-                stopped_by: None,
-            },
-        )))
+        StreamItem::Event {
+            event: Box::new(servo_protocol::Event::committed(
+                1,
+                "1970-01-01T00:00:00.000Z",
+                EventPayload::TurnFinished {
+                    turn_id: turn(id),
+                    reason: TurnReason::Completed,
+                    stopped_by: None,
+                },
+            )),
+            // The time it was handed over does not change where the drain stops.
+            queued_at: None,
+        }
     }
 
     /// A turn, named the way the events name it.
