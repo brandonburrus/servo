@@ -330,9 +330,18 @@ impl Record {
     /// The committed events in the slots `(first, last]`, which are the ones a
     /// lag can supply from the log instead of losing.
     fn committed_between(&self, first: u64, last: u64) -> Vec<Event> {
-        self.committed
+        // The slots only go up as events arrive, so the two ends are found by
+        // search: a lag recovery that copied every event of a long session while
+        // holding the record would block publication on the same lock, and a
+        // subscriber that keeps lagging would pay for the whole log each time.
+        let from = self
+            .committed
+            .partition_point(|recorded| recorded.at <= first);
+        let to = self
+            .committed
+            .partition_point(|recorded| recorded.at <= last);
+        self.committed[from..to]
             .iter()
-            .filter(|recorded| recorded.at > first && recorded.at <= last)
             .map(|recorded| recorded.event.clone())
             .collect()
     }

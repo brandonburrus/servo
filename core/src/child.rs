@@ -757,7 +757,11 @@ async fn turn(
     }
 }
 
-fn answered(id: &SessionId, answer: Option<String>, reason: TurnReason) -> Result<String> {
+pub(crate) fn answered(
+    id: &SessionId,
+    answer: Option<String>,
+    reason: TurnReason,
+) -> Result<String> {
     answer.ok_or_else(|| {
         Error::Other(format!(
             "session {id} finished the turn ({reason:?}) without a reply"
