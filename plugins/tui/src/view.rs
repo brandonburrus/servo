@@ -238,17 +238,27 @@ fn elapsed(ms: u64) -> String {
 /// How few cells the model may be cut down to before the counts go without.
 const MODEL_FLOOR: usize = 8;
 
+/// How much of the row the state keeps, whatever else is on it.
+const STATE_FLOOR: usize = 24;
+
 fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let dim = Style::new().add_modifier(Modifier::DIM);
-    let id = view.session.as_str();
-    let hint = id.get(..8).unwrap_or(id);
-    let session = format!("session {hint}");
+    // The whole id, never a prefix: the first characters of a ULID are the
+    // milliseconds it was made in, so two sessions started in the same second
+    // share them and the prefix none of them owns resolves to both. A label that
+    // could not be typed to resume anything is worth less than the state and the
+    // counts it would crowd out, so it is drawn whole or not at all — the row it
+    // does not fit on still ends with the id in the resume line, in full.
+    let width = area.width as usize;
+    let label = format!("session {}", view.session.as_str());
+    let named = 3 + cells(&label) + STATE_FLOOR <= width;
+    let session = if named { label } else { String::new() };
 
     // What the row is for, in the order it is served: the id a person types to
     // resume this conversation, then the state that says why the surface is
     // waiting. The model and the counts share what those two leave, because a row
     // that lost the state or the id would say nothing at all.
-    let mut room = (area.width as usize).saturating_sub(3 + cells(&session));
+    let mut room = width.saturating_sub(if named { 3 + cells(&session) } else { 0 });
     let status = clip(view.status.text().as_str(), room);
     room = room.saturating_sub(cells(&status) + 3);
 
@@ -272,23 +282,34 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         },
     );
 
+    // Joined rather than separated as each is written, because what the row can
+    // hold is decided before any of it is drawn: a separator with nothing after
+    // it would be the row saying a part it had to drop is there.
     let mut parts: Vec<Span<'static>> = Vec::new();
     if !model.is_empty() {
         parts.push(Span::styled(model, Style::new().fg(Color::Cyan)));
-        parts.push(Span::styled(" · ", dim));
     }
     if !status.is_empty() {
         parts.push(Span::styled(status, Style::new()));
-        parts.push(Span::styled(" · ", dim));
     }
     if keep_detail {
         for line in detail {
-            parts.push(Span::styled(format!("{line} · "), dim));
+            parts.push(Span::styled(line, dim));
         }
     }
-    parts.push(Span::styled(session, dim));
+    if !session.is_empty() {
+        parts.push(Span::styled(session, dim));
+    }
+
+    let mut line: Vec<Span<'static>> = Vec::new();
+    for (drawn, part) in parts.into_iter().enumerate() {
+        if drawn > 0 {
+            line.push(Span::styled(" · ", dim));
+        }
+        line.push(part);
+    }
     frame.render_widget(
-        Paragraph::new(Line::from(parts)).style(Style::new().add_modifier(Modifier::DIM)),
+        Paragraph::new(Line::from(line)).style(Style::new().add_modifier(Modifier::DIM)),
         area,
     );
 }
@@ -838,7 +859,10 @@ mod tests {
         let row = drawn.lines().last().unwrap_or_default();
         assert!(row.chars().count() <= 40, "{row:?} is past the row");
         assert!(row.contains("cargo"), "the state is drawn: {row:?}");
-        assert!(row.contains("session 0197c3a4"), "{row:?}");
+        assert!(
+            !row.contains("session"),
+            "the id is dropped whole rather than clipped: {row:?}"
+        );
     }
 
     /// The status is the part that gives way: what follows it names the session,
@@ -977,8 +1001,14 @@ mod tests {
     #[test]
     fn the_status_line_names_the_model_the_session_and_the_last_reply() {
         let view = view(&[], &Status::Idle);
-        let line = drawn_at(&view, 80, 8);
-        assert!(line.contains("claude-sonnet-5 · ready · 1.2k in · 340 out · session 0197c3a4"));
+        let line = drawn_at(&view, 120, 8);
+        assert!(
+            line.contains(
+                "claude-sonnet-5 · ready · 1.2k in · 340 out \
+                 · session 0197c3a4-9f2b-7d3e-8a11-4c5e6f7a8b9c"
+            ),
+            "{line}"
+        );
     }
 
     #[test]
