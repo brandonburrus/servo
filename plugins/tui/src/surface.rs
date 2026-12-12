@@ -19,7 +19,7 @@ use servo_plugin_api::{
     Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager, SlashCommand,
 };
 
-use crate::app::App;
+use crate::app::{App, Block};
 use crate::view::{self, View};
 
 /// The terminal, the app, and the keys, as a command sees them.
