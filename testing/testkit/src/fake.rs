@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use servo_plugin_api::{
-    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, ModelInfo, Opened, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem, TurnOutcome,
+    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
+    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem,
+    TurnOutcome,
 };
 use servo_protocol::{
     BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
@@ -946,9 +947,9 @@ impl SessionManager for FakeManager {
         })
     }
 
-    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>> {
+    async fn list(&self, filter: ListFilter) -> Result<Listing> {
         let limit = filter.limit.unwrap_or(usize::MAX);
-        Ok(self
+        let entries = self
             .opened()
             .iter()
             .rev()
@@ -981,7 +982,11 @@ impl SessionManager for FakeManager {
                     servo_version: "fake".to_owned(),
                 }
             })
-            .collect())
+            .collect();
+        Ok(Listing {
+            entries,
+            warnings: Vec::new(),
+        })
     }
 
     fn models(&self) -> Vec<String> {
@@ -1240,7 +1245,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), opened.session.id());
-        assert_eq!(manager.list(ListFilter::all()).await.unwrap().len(), 1);
+        assert_eq!(
+            manager.list(ListFilter::all()).await.unwrap().entries.len(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -1716,11 +1724,11 @@ mod tests {
         let session = manager.opened().remove(0);
         session.set_model("fake/fast").await.unwrap();
         session.send("hi").await.unwrap();
-        let listed = manager.list(ListFilter::default()).await.unwrap();
+        let listed = manager.list(ListFilter::default()).await.unwrap().entries;
         assert_eq!(listed[0].model, "fast");
         assert_eq!(listed[0].status, SessionStatus::Active);
         session.finish_turn();
-        let listed = manager.list(ListFilter::default()).await.unwrap();
+        let listed = manager.list(ListFilter::default()).await.unwrap().entries;
         assert_eq!(listed[0].status, SessionStatus::Idle);
     }
 
@@ -1840,7 +1848,8 @@ mod tests {
         let listed = manager
             .list(ListFilter::in_dir("/one").with_limit(1))
             .await
-            .unwrap();
+            .unwrap()
+            .entries;
         assert_eq!(listed.len(), 1, "the limit is per directory");
         assert_eq!(listed[0].id, first.session.id());
         assert_eq!(listed[0].cwd, "/one");

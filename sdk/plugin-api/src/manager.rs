@@ -38,6 +38,19 @@ impl fmt::Debug for Opened {
     }
 }
 
+/// What a listing found, and anything that had to be left out of it.
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    /// The sessions that could be read, newest activity first.
+    pub entries: Vec<SessionMeta>,
+    /// Problems that did not stop the listing.
+    ///
+    /// A stored session that cannot be read is one line here, naming it, rather
+    /// than a failed listing or a session that silently disappeared from the
+    /// frontend's history. Shown the same way as [`Opened::warnings`].
+    pub warnings: Vec<String>,
+}
+
 /// What a caller wants a new session to be.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CreateOpts {
@@ -185,7 +198,11 @@ pub trait SessionManager: Send + Sync + 'static {
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
 
     /// The stored sessions that match, newest first.
-    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
+    ///
+    /// A session whose log cannot be read is named in [`Listing::warnings`] and
+    /// left out of the entries, because one unreadable session is not a reason to
+    /// withhold the others or to fail the listing.
+    async fn list(&self, filter: ListFilter) -> Result<Listing>;
 
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
