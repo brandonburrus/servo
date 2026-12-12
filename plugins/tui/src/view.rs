@@ -236,45 +236,82 @@ fn elapsed(ms: u64) -> String {
 }
 
 fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let mut parts = vec![
-        Span::styled(view.model.to_owned(), Style::new().fg(Color::Cyan)),
-        Span::styled(" · ", Style::new().add_modifier(Modifier::DIM)),
-        Span::styled(view.status.text(), Style::new()),
-    ];
+    // What follows the status names the session and what it has cost, and the
+    // session id is the one thing a person reads to resume what they were doing.
+    // A long running-command description would push all of it off the edge, so the
+    // status is the part that is cut to what the row has left.
+    let mut tail: Vec<Span<'static>> = Vec::new();
     if let Some(usage) = view.usage {
-        parts.push(Span::styled(
+        tail.push(Span::styled(
             " · ",
             Style::new().add_modifier(Modifier::DIM),
         ));
-        parts.push(Span::styled(
+        tail.push(Span::styled(
             tokens(usage),
             Style::new().add_modifier(Modifier::DIM),
         ));
     }
     if let Some(queue) = &view.queue {
-        parts.push(Span::styled(
+        tail.push(Span::styled(
             " · ",
             Style::new().add_modifier(Modifier::DIM),
         ));
-        parts.push(Span::styled(
+        tail.push(Span::styled(
             queue.clone(),
             Style::new().add_modifier(Modifier::DIM),
         ));
     }
     let id = view.session.as_str();
     let hint = id.get(..8).unwrap_or(id);
-    parts.push(Span::styled(
+    tail.push(Span::styled(
         " · ",
         Style::new().add_modifier(Modifier::DIM),
     ));
-    parts.push(Span::styled(
+    tail.push(Span::styled(
         format!("session {hint}"),
         Style::new().add_modifier(Modifier::DIM),
     ));
+
+    let tail_width: usize = tail.iter().map(Span::width).sum();
+    let head = Span::raw(view.model.to_owned()).width() + 3;
+    let room = (area.width as usize).saturating_sub(head + tail_width);
+    let mut parts = vec![
+        Span::styled(view.model.to_owned(), Style::new().fg(Color::Cyan)),
+        Span::styled(" · ", Style::new().add_modifier(Modifier::DIM)),
+        Span::styled(clip(&view.status.text(), room), Style::new()),
+    ];
+    parts.extend(tail);
     frame.render_widget(
         Paragraph::new(Line::from(parts)).style(Style::new().add_modifier(Modifier::DIM)),
         area,
     );
+}
+
+/// `text` in at most `room` cells, ended with an ellipsis when it does not fit.
+///
+/// Counted the way the terminal counts, one character at a time, so the result is
+/// never wider than the room it was given and never splits a character in half.
+fn clip(text: &str, room: usize) -> String {
+    if Span::raw(text).width() <= room {
+        return text.to_owned();
+    }
+    if room == 0 {
+        return String::new();
+    }
+    // The ellipsis is a cell of its own, so the text keeps `room - 1`.
+    let mut out = String::new();
+    let mut used = 0;
+    for character in text.chars() {
+        let mut buffer = [0u8; 4];
+        let width = Span::raw(character.encode_utf8(&mut buffer).to_owned()).width();
+        if used + width > room - 1 {
+            break;
+        }
+        used += width;
+        out.push(character);
+    }
+    out.push('…');
+    out
 }
 
 /// One block's lines, appended to `out`.
@@ -753,6 +790,16 @@ mod tests {
             Block::Tool(finished("all tests passed\n")),
         ];
         insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 20));
+    }
+
+    /// The status is the part that gives way: what follows it names the session,
+    /// and a command description long enough to reach the edge used to clip it.
+    #[test]
+    fn a_status_too_long_for_the_row_is_cut_rather_than_pushing_the_rest_off() {
+        assert_eq!(clip("running cargo", 40), "running cargo");
+        assert_eq!(clip("running cargo", 8), "running…");
+        assert_eq!(clip("running cargo", 1), "…");
+        assert_eq!(clip("running cargo", 0), "");
     }
 
     #[test]
