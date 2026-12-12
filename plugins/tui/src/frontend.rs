@@ -22,7 +22,7 @@ use servo_plugin_api::{
     CreateOpts, EndReason, Error, EventStream as Items, Frontend, FrontendStart, Opened, Result,
     ResumeOpts, ResumeTarget, SessionManager, TurnOutcome,
 };
-use servo_protocol::TurnReason;
+use servo_protocol::{EventPayload, TurnId, TurnReason};
 
 use crate::app::{Action, App};
 use crate::history::History;
@@ -32,6 +32,16 @@ use crate::view::{self, View};
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
 const TICK: Duration = Duration::from_millis(60);
+
+/// How long the events of a finished turn are still collected before the outcome
+/// settles what the turn did. The stream can answer that nothing is ready while
+/// events are still queued, so a drain that stops at the first quiet read would
+/// leave the turn's last events behind the outcome.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// How long a read waits for the next event of a finished turn. The turn is over,
+/// so this is not a wait for work: it is how long the queue is given to be read.
+const QUIET: Duration = Duration::from_millis(250);
 
 /// The terminal frontend.
 #[derive(Debug)]
@@ -122,16 +132,15 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
             let settled = monitor
                 .as_mut()
                 .map(|future| future.as_mut().now_or_never());
-            if settled.is_some() {
-                absorb(&mut stream, &mut app);
-            }
             match settled {
                 Some(Some(Ok(outcome))) => {
+                    absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
                     app.finished(&outcome);
                     monitor = None;
                     dirty = true;
                 }
                 Some(Some(Err(_))) => {
+                    absorb(&mut stream, &mut app, None).await;
                     app.unreported();
                     monitor = None;
                     dirty = true;
@@ -190,29 +199,26 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     // cannot be asked leaves the turn unreported rather than reading as one that
     // went well: the surface is about to exit on that answer.
     if app.status.busy() {
+        // The session answers with the moment it is asked, so the turn that ended
+        // while this was being decided is read first.
         let outcome = match monitor {
             Some(mut future) => match future.as_mut().now_or_never() {
-                // The session answers with the moment it is asked, so the turn
-                // that ended while this was being decided is read first.
-                Some(outcome) => {
-                    absorb(&mut stream, &mut app);
-                    outcome
-                }
-                None => {
-                    let outcome = future.await;
-                    absorb(&mut stream, &mut app);
-                    outcome
-                }
+                Some(outcome) => outcome,
+                None => future.await,
             },
-            None => {
-                let outcome = session.wait_idle().await;
-                absorb(&mut stream, &mut app);
-                outcome
-            }
+            None => session.wait_idle().await,
         };
         match outcome {
-            Ok(outcome) => app.finished(&outcome),
-            Err(_) => app.unreported(),
+            Ok(outcome) => {
+                absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
+                app.finished(&outcome);
+            }
+            Err(_) => {
+                // A turn the session cannot report an outcome for names no turn to
+                // stop at, so only what has already arrived is folded.
+                absorb(&mut stream, &mut app, None).await;
+                app.unreported();
+            }
         }
     }
     // The prompt a locked send left owed is stored now if it can be: this is the
@@ -228,17 +234,57 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     Ok(exit_code(reason))
 }
 
-/// Fold what the stream already holds, without drawing.
+/// Fold the events of the turn that just ended, without drawing.
 ///
-/// The turn's own events can still be waiting to be read: a turn that finishes
-/// before they are folded leaves a `TurnStarted` behind the outcome, and
-/// applying the outcome first would have that event make the surface busy again
-/// for a turn that is over — the probe re-arms and the surface settles once per
-/// outcome instead of once per tick.
-fn absorb(stream: &mut Items, app: &mut App) {
-    while let Some(item) = stream.next().now_or_never().flatten() {
+/// The turn's own events are still on their way when the outcome arrives: a turn
+/// that finishes before they are folded leaves a `TurnStarted` behind the outcome,
+/// and applying the outcome first would have that event make the surface busy
+/// again for a turn that is over — the probe re-arms and the surface settles once
+/// per outcome instead of once per tick.
+///
+/// The drain ends at the event that closes the turn, which is written after
+/// everything the turn did: folding only what a stream happens to answer with
+/// would leave a `ToolFinished` behind, and the outcome settles that command as
+/// stopped though it succeeded. A turn whose closing event never arrives — a
+/// latched log write drops the rest of its events — is bounded by [`SETTLE`], so
+/// the surface still leaves.
+async fn absorb(stream: &mut Items, app: &mut App, turn: Option<&TurnId>) {
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    while let Some(item) = next_before(stream, deadline).await {
+        let closes = closes_turn(&item, turn);
         app.apply(item);
+        if closes {
+            break;
+        }
     }
+}
+
+/// The next event of a turn that is over, or nothing once they stop arriving.
+///
+/// One read is not enough to say the turn said everything it will: a stream
+/// answers that nothing is ready while its queue is not empty, so the wait is per
+/// read and the turn is only quiet when a read waited [`QUIET`] and got nothing,
+/// or [`SETTLE`] ran out.
+async fn next_before(
+    stream: &mut Items,
+    deadline: tokio::time::Instant,
+) -> Option<servo_plugin_api::StreamItem> {
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    match tokio::time::timeout(left.min(QUIET), stream.next()).await {
+        Ok(Some(item)) => Some(item),
+        _ => None,
+    }
+}
+
+/// Whether `item` is the event that closes the turn being drained.
+fn closes_turn(item: &servo_plugin_api::StreamItem, turn: Option<&TurnId>) -> bool {
+    let servo_plugin_api::StreamItem::Event(event) = item else {
+        return false;
+    };
+    let EventPayload::TurnFinished { turn_id, .. } = &event.payload else {
+        return false;
+    };
+    turn.is_some_and(|turn| turn == turn_id)
 }
 
 /// How a turn ended, as the session it ended is closed.
@@ -304,4 +350,65 @@ fn here() -> Result<PathBuf> {
 /// A terminal that cannot be driven is a surface that cannot run.
 fn terminal_error(error: io::Error) -> Error {
     Error::Other(format!("the terminal could not be driven: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+    use servo_plugin_api::{EventStream as Items, StreamItem};
+    use servo_protocol::{Event, EventPayload, TurnId, TurnReason};
+
+    use super::{SETTLE, closes_turn, next_before};
+
+    fn turn(id: &str) -> TurnId {
+        TurnId::from(id.to_owned())
+    }
+
+    fn closing(id: &str) -> StreamItem {
+        StreamItem::Event(Box::new(Event::committed(
+            1,
+            "1970-01-01T00:00:00.000Z",
+            EventPayload::TurnFinished {
+                turn_id: turn(id),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            },
+        )))
+    }
+
+    /// A stream answers that nothing is ready between its own events, so a drain
+    /// that reads once, or stops at the first read that had to wait, leaves the
+    /// rest of the turn behind — and the outcome settles what those events said.
+    #[tokio::test]
+    async fn a_turn_is_drained_past_the_reads_that_had_to_wait() {
+        let items = vec![closing("t1"), closing("t2")];
+        let mut stream: Items = Box::pin(futures::stream::iter(items).then(|item| async move {
+            tokio::task::yield_now().await;
+            item
+        }));
+        let deadline = tokio::time::Instant::now() + SETTLE;
+        let mut read = 0;
+        while next_before(&mut stream, deadline).await.is_some() {
+            read += 1;
+        }
+        assert_eq!(read, 2, "both events were read, each one wait later");
+    }
+
+    /// The end of a drain is the event that closes the turn being settled: another
+    /// turn's end, and anything else, is not the boundary.
+    #[test]
+    fn only_the_turn_that_ended_closes_the_drain() {
+        assert!(closes_turn(&closing("t1"), Some(&turn("t1"))));
+        assert!(!closes_turn(&closing("t2"), Some(&turn("t1"))));
+        assert!(!closes_turn(&closing("t1"), None), "no turn to stop at");
+    }
+
+    /// A turn whose last events never arrive is given up on, so the surface
+    /// leaves instead of waiting on a writer that cannot finish the turn.
+    #[tokio::test]
+    async fn a_turn_with_no_events_left_stops_the_drain() {
+        let mut stream: Items = Box::pin(futures::stream::pending());
+        let deadline = tokio::time::Instant::now() + SETTLE;
+        assert!(next_before(&mut stream, deadline).await.is_none());
+    }
 }
