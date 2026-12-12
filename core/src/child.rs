@@ -65,6 +65,14 @@ pub trait ChildHost: Send + Sync {
     async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> Result<Session>;
 }
 
+/// A child's driver, and the token that cuts short the turn it is running.
+struct Running {
+    driver: JoinHandle<Option<Error>>,
+    /// Cancelled by [`Children::shutdown`] so a turn waiting on its provider ends
+    /// with the process rather than holding it open.
+    interrupt: CancellationToken,
+}
+
 /// The child sessions this process started, so they can be ended before it exits.
 ///
 /// A child's driver task ends the session when the last handle on it drops, which
@@ -73,7 +81,7 @@ pub trait ChildHost: Send + Sync {
 /// Cloned into every handle that can start a child, at any depth.
 #[derive(Clone)]
 pub struct Children {
-    started: Arc<Mutex<Vec<JoinHandle<Option<Error>>>>>,
+    started: Arc<Mutex<Vec<Running>>>,
     /// Tells a driver to stop between turns, whatever handles it still has.
     stopping: watch::Sender<bool>,
     /// How many children are being built right now. A build registers a driver
@@ -148,6 +156,9 @@ impl Children {
     /// A child whose own teardown could not be recorded says so here: its log is
     /// short and only the frontend can report it, because the plugin that started
     /// it already had its answer.
+    ///
+    /// A turn in flight is cut short rather than waited for: a child waiting on a
+    /// provider that never answers would hold the process open past its own end.
     pub async fn shutdown(&self) -> Option<Error> {
         self.stopping.send_replace(true);
         let mut failure = None;
@@ -159,10 +170,16 @@ impl Children {
             // before it registers anything. The other order read a list that could
             // miss a driver pushed between the take and the count.
             let building = self.building.load(Ordering::SeqCst);
-            let drivers: Vec<JoinHandle<Option<Error>>> = {
+            let drivers: Vec<Running> = {
                 let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
                 std::mem::take(&mut *started)
             };
+            // Every one of them before any is awaited: the driver that is running a
+            // turn only ends once its token is cancelled, so cancelling them one at
+            // a time would leave the others running for as long as the first takes.
+            for running in &drivers {
+                running.interrupt.cancel();
+            }
             if drivers.is_empty() {
                 if building == 0 {
                     break;
@@ -172,8 +189,8 @@ impl Children {
                 self.built.notified().await;
                 continue;
             }
-            for driver in drivers {
-                if let Some(error) = driver.await.unwrap_or_default() {
+            for running in drivers {
+                if let Some(error) = running.driver.await.unwrap_or_default() {
                     failure.get_or_insert(error);
                 }
             }
@@ -183,11 +200,11 @@ impl Children {
 
     /// Watch a driver until it ends, so a child a driver started while shutting
     /// down is waited for too.
-    fn started(&self, driver: JoinHandle<Option<Error>>) {
+    fn started(&self, driver: JoinHandle<Option<Error>>, interrupt: CancellationToken) {
         self.started
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(driver);
+            .push(Running { driver, interrupt });
     }
 
     /// Begin building a child. A shutdown that started first is a refusal, and one
@@ -606,14 +623,18 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // through its own channel: `spawn` reports it, no `ask` does.
     let (asks, rx) = mpsc::unbounded_channel();
     let (opening, started) = oneshot::channel();
+    // A shutdown cancels this, so the turn the child is running -- the opening one
+    // included -- is interrupted rather than waited for.
+    let interrupt = CancellationToken::new();
     let driver = lineage.children.spawn_driver(drive(
         session,
         spec.task.clone(),
         opening,
         rx,
         lineage.children.clone(),
+        interrupt.clone(),
     ));
-    lineage.children.started(driver);
+    lineage.children.started(driver, interrupt);
     drop(building);
     let reply = started
         .await
@@ -652,10 +673,11 @@ async fn drive(
     started: oneshot::Sender<Result<String>>,
     mut asks: mpsc::UnboundedReceiver<Ask>,
     children: Children,
+    interrupt: CancellationToken,
 ) -> Option<Error> {
     let mut last;
     {
-        let cancel = CancellationToken::new();
+        let cancel = interrupt.child_token();
         let (outcome, reason) = turn(&mut session, &opening, &cancel).await;
         last = reason;
         let _ = started.send(outcome);
@@ -676,7 +698,7 @@ async fn drive(
                 None => break,
             },
         };
-        let cancel = CancellationToken::new();
+        let cancel = interrupt.child_token();
         let (outcome, reason) = turn(&mut session, &task, &cancel).await;
         last = reason;
         // The caller may have given up; the turn still ran and is in the log.
@@ -1457,10 +1479,13 @@ mod tests {
         tokio::task::yield_now().await;
 
         let flag = Arc::clone(&ended);
-        children.started(tokio::spawn(async move {
-            flag.store(true, Ordering::SeqCst);
-            None
-        }));
+        children.started(
+            tokio::spawn(async move {
+                flag.store(true, Ordering::SeqCst);
+                None
+            }),
+            CancellationToken::new(),
+        );
         drop(building);
 
         let failure = tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
@@ -1472,6 +1497,30 @@ mod tests {
             ended.load(Ordering::SeqCst),
             "the driver the build registered was awaited"
         );
+    }
+
+    /// A turn is cut short by a shutdown instead of waited for: a child waiting on
+    /// a provider that never answers would otherwise keep the process open past the
+    /// end it was asked for.
+    #[tokio::test]
+    async fn a_shutdown_interrupts_the_turn_a_child_is_running() {
+        let children = Children::new();
+        let interrupt = CancellationToken::new();
+        let turn = interrupt.child_token();
+        let driver = children.spawn_driver(async move {
+            turn.cancelled().await;
+            None
+        });
+        children.started(driver, interrupt.clone());
+
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(10), children.shutdown())
+            .await
+            .expect("the shutdown interrupts the turn rather than waiting for it");
+        assert!(
+            failure.is_none(),
+            "a turn that was interrupted is not a failure"
+        );
+        assert!(interrupt.is_cancelled(), "the child was told to stop");
     }
 
     /// A child a shutdown has already ended must not be started after it: the driver
