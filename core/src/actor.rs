@@ -681,9 +681,15 @@ async fn run(
     }));
     // Answered whatever the turn made of itself, and answered after the count was
     // released: a caller that asked is told the turn's answer the same way the
-    // event log tells it, with a failure said as the error it is.
+    // event log tells it, with a failure said as the error it is. A turn that
+    // failed says so even when the model had already said something, because the
+    // text it stopped at is not an answer to the task it was given.
     if let Some(reply) = answer {
-        let _ = reply.send(answered(session.id(), said, reason));
+        let answer = match outcome {
+            Ok(_) => answered(session.id(), said, reason),
+            Err(error) => Err(error),
+        };
+        let _ = reply.send(answer);
     }
     if left {
         return Ran::Gone(reason);
@@ -1235,6 +1241,9 @@ mod tests {
             Unwinds(Arc<Notify>),
             /// Answers in one delta, so the turn completes.
             Answers,
+            /// Says something and then fails, the way a stream that dies part way
+            /// through does.
+            SaysThenFails,
         }
 
         /// A provider that plays the script and tells the test when a turn got as
@@ -1307,6 +1316,14 @@ mod tests {
                             usage: Usage::default(),
                         }),
                     ]))),
+                    Some(Reply::SaysThenFails) => Ok(Box::pin(futures::stream::iter(vec![
+                        Ok(ModelDelta::Text {
+                            text: "half an answer".to_owned(),
+                        }),
+                        Err(servo_plugin_api::Error::Other(
+                            "the stream broke".to_owned(),
+                        )),
+                    ]))),
                 }
             }
         }
@@ -1323,6 +1340,28 @@ mod tests {
                 .await
                 .expect("the driver answers what it was asked");
             assert_eq!(said, "ok");
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                driven.closer.close(EndReason::Completed),
+            )
+            .await
+            .expect("the driver closes")
+            .expect("nothing failed on the way out");
+        }
+
+        /// A turn that said something and then failed is a failed turn. The
+        /// asker is told the failure: handed the text it stopped at, it would
+        /// take a half answer for the whole one and never learn the turn ended
+        /// badly.
+        #[tokio::test]
+        async fn an_ask_is_told_the_failure_the_turn_ended_on() {
+            let driven = driven(
+                Scripted::new([Reply::SaysThenFails]),
+                Arc::new(Ended::default()),
+            );
+
+            let said = driven.session.ask("hello").await;
+            assert!(said.is_err(), "{said:?}");
             tokio::time::timeout(
                 Duration::from_secs(5),
                 driven.closer.close(EndReason::Completed),
