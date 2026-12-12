@@ -322,9 +322,10 @@ fn write(path: &Path, entries: &[String]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let stem = path
-        .file_name()
-        .map_or_else(|| "history".to_owned(), |name| name.to_string_lossy().into_owned());
+    let stem = path.file_name().map_or_else(
+        || "history".to_owned(),
+        |name| name.to_string_lossy().into_owned(),
+    );
     let (temporary, mut file) = create_temporary(path, &stem)?;
     let written = (|| -> std::io::Result<()> {
         for entry in entries {
@@ -449,7 +450,10 @@ mod tests {
         history
             .push("third")
             .expect("the owed prompt is written now");
-        assert_eq!(read(&path).expect("the history reads"), ["first", "second", "third"]);
+        assert_eq!(
+            read(&path).expect("the history reads"),
+            ["first", "second", "third"]
+        );
     }
 
     /// A prompt re-sent while the lock was held was typed again, so it is newer
@@ -522,7 +526,8 @@ mod tests {
         let path = temporary().join("history");
         fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
         let mut file = fs::File::create(&path).expect("the history is made");
-        file.write_all(&[0xff, 0xfe, b'\n']).expect("bytes are written");
+        file.write_all(&[0xff, 0xfe, b'\n'])
+            .expect("bytes are written");
         drop(file);
         let kept = fs::read(&path).expect("the history is read");
         let mut history = History::at(Some(path.clone()));

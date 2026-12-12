@@ -13,4 +13,4 @@ expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
 
 
 › run the tests
-claude-sonnet-5 · running cargo · 1.2k in · 340 out · session 01
+claude-sonnet-5 · runnin… · 1.2k in · 340 out · session 0197c3a4
