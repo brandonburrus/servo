@@ -187,6 +187,12 @@ pub struct Session {
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
+    /// The turn that started and has not finished, when one is open.
+    ///
+    /// Kept here because the task that drives the turns can unwind inside one: a
+    /// provider that panics leaves the log with a `turn.started` and no ending
+    /// unless something outside the turn knows which turn it was.
+    open: Option<TurnId>,
 }
 
 impl fmt::Debug for Session {
@@ -238,6 +244,7 @@ impl Session {
             ended: false,
             selector: None,
             ids: Ids::new(),
+            open: None,
         }
     }
 
@@ -353,6 +360,7 @@ impl Session {
             ended: false,
             selector: None,
             ids: Ids::starting(recovery.last_counter + 1),
+            open: None,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -633,17 +641,62 @@ impl Session {
         }
     }
 
-    /// The record of a turn a plugin ended before the model was asked: it started,
-    /// and who ended it is on the turn.
-    fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+    /// Commit a turn's start and remember it as the open turn.
+    fn turn_started(&mut self, turn_id: &TurnId) {
         self.emitter.commit(EventPayload::TurnStarted {
             turn_id: turn_id.clone(),
         });
+        self.open = Some(turn_id.clone());
+    }
+
+    /// Commit a turn's ending, whatever the reason it ended for.
+    fn turn_finished(
+        &mut self,
+        turn_id: &TurnId,
+        reason: TurnReason,
+        stopped_by: Option<StoppedBy>,
+    ) {
         self.emitter.commit(EventPayload::TurnFinished {
             turn_id: turn_id.clone(),
-            reason: TurnReason::Stopped,
-            stopped_by: stopped_by(verdict),
+            reason,
+            stopped_by,
         });
+        self.open = None;
+    }
+
+    /// Finish the turn a panic left open, so the log says how it ended.
+    ///
+    /// The unwind is caught outside the turn, which is also outside everything
+    /// the turn knows: the calls its last reply announced, and which of them have
+    /// results. Both are in the transcript. A turn left open is read back by the
+    /// next resume as `interrupted` — a person stopping the session and a plugin
+    /// panicking would look the same — and its unanswered calls would be repaired
+    /// then instead of now, by a process that has to guess what the panic meant.
+    pub(crate) fn abandon_turn(&mut self) {
+        let Some(turn_id) = self.open.take() else {
+            return;
+        };
+        let calls = self
+            .transcript
+            .iter()
+            .rev()
+            .find_map(|(_, message)| match message {
+                Message::Assistant { tool_calls, .. } => Some(tool_calls.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        // Both a call that never ran and one that was running when the provider
+        // panicked produce nothing the log can vouch for, which is what the
+        // synthesized result says.
+        self.answer_unrun_calls(&calls);
+        self.turn_finished(&turn_id, TurnReason::Error, None);
+    }
+
+    /// The record of a turn a plugin ended before the model was asked: it started,
+    /// and who ended it is on the turn.
+    fn stop_turn(&mut self, turn_id: &TurnId, verdict: &Verdict) -> Turn {
+        self.turn_started(turn_id);
+        self.turn_finished(turn_id, TurnReason::Stopped, stopped_by(verdict));
         Turn {
             reason: TurnReason::Stopped,
         }
@@ -710,9 +763,7 @@ impl Session {
         self.logged.push(msg_id.clone());
         self.transcript.push((msg_id, Message::user(&text)));
 
-        self.emitter.commit(EventPayload::TurnStarted {
-            turn_id: turn_id.clone(),
-        });
+        self.turn_started(&turn_id);
 
         loop {
             // Before the model is asked again, not after: a log with a hole in it
@@ -734,11 +785,7 @@ impl Session {
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
                     self.answer_unrun_calls(&calls);
-                    self.emitter.commit(EventPayload::TurnFinished {
-                        turn_id,
-                        reason: TurnReason::Interrupted,
-                        stopped_by: None,
-                    });
+                    self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                     return Ok(Turn {
                         reason: TurnReason::Interrupted,
                     });
@@ -762,22 +809,14 @@ impl Session {
                         self.record_response(text_only, true, &turn_id, cancel)
                             .await?;
                     }
-                    self.emitter.commit(EventPayload::TurnFinished {
-                        turn_id,
-                        reason: TurnReason::Error,
-                        stopped_by: None,
-                    });
+                    self.turn_finished(&turn_id, TurnReason::Error, None);
                     return Err(error);
                 }
                 Round::Stopped(verdict) => {
                     // The input is already in the log, so the turn ends with a
                     // reason rather than vanishing: a plugin that caps requests says
                     // so on the turn whose request it refused.
-                    self.emitter.commit(EventPayload::TurnFinished {
-                        turn_id,
-                        reason: TurnReason::Stopped,
-                        stopped_by: stopped_by(&verdict),
-                    });
+                    self.turn_finished(&turn_id, TurnReason::Stopped, stopped_by(&verdict));
                     return Ok(Turn {
                         reason: TurnReason::Stopped,
                     });
@@ -794,11 +833,7 @@ impl Session {
             // and finishing it as completed would lose the interrupt.
             if cancel.is_cancelled() {
                 self.answer_unrun_calls(&calls);
-                self.emitter.commit(EventPayload::TurnFinished {
-                    turn_id,
-                    reason: TurnReason::Interrupted,
-                    stopped_by: None,
-                });
+                self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
                 });
@@ -811,11 +846,7 @@ impl Session {
                         message: "the reply hit the output token limit".to_owned(),
                     });
                 }
-                self.emitter.commit(EventPayload::TurnFinished {
-                    turn_id,
-                    reason: TurnReason::Completed,
-                    stopped_by: None,
-                });
+                self.turn_finished(&turn_id, TurnReason::Completed, None);
                 return Ok(Turn {
                     reason: TurnReason::Completed,
                 });
@@ -829,11 +860,7 @@ impl Session {
             }
             if cancel.is_cancelled() {
                 self.answer_unrun_calls(&calls);
-                self.emitter.commit(EventPayload::TurnFinished {
-                    turn_id,
-                    reason: TurnReason::Interrupted,
-                    stopped_by: None,
-                });
+                self.turn_finished(&turn_id, TurnReason::Interrupted, None);
                 return Ok(Turn {
                     reason: TurnReason::Interrupted,
                 });
@@ -1015,11 +1042,7 @@ impl Session {
         let raw_blob = match self.raw_blob_for(&reply) {
             Ok(blob) => blob,
             Err(error) => {
-                self.emitter.commit(EventPayload::TurnFinished {
-                    turn_id: turn_id.clone(),
-                    reason: TurnReason::Error,
-                    stopped_by: None,
-                });
+                self.turn_finished(turn_id, TurnReason::Error, None);
                 return Err(error);
             }
         };
@@ -2553,5 +2576,156 @@ mod tests {
             Some(Leftover::Ended),
             "a stop is never claimed when another record says the group was gone"
         );
+    }
+
+    /// A provider that falls over the way a plugin bug does: inside the turn it
+    /// is serving, after that turn is already in the log.
+    struct FallsOver;
+
+    #[async_trait]
+    impl Provider for FallsOver {
+        fn id(&self) -> &str {
+            "chat-completions"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            panic!("the provider fell over");
+        }
+    }
+
+    fn session_with(cwd: &Path, keeps: &Keeps, provider: Arc<dyn Provider>) -> Session {
+        Session::start(
+            settings(cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            provider,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        )
+    }
+
+    fn committed(keeps: &Keeps) -> Vec<servo_protocol::Event> {
+        keeps
+            .events()
+            .into_iter()
+            .filter(|event| event.seq.is_some())
+            .collect()
+    }
+
+    /// An unwind is caught outside the turn, so the turn it was inside is closed
+    /// where the log can see it. Left open, the next resume reads it as a person
+    /// interrupting the session, which is not what a plugin panicking means.
+    #[tokio::test]
+    async fn a_panic_inside_a_turn_is_recorded_as_an_error_not_an_interruption() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with(&cwd, &keeps, Arc::new(FallsOver));
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the provider panicked");
+        session.abandon_turn();
+
+        let events = committed(&keeps);
+        let last = events.last().expect("the turn is in the log");
+        assert!(
+            matches!(
+                &last.payload,
+                servo_protocol::EventPayload::TurnFinished {
+                    reason: servo_protocol::TurnReason::Error,
+                    stopped_by: None,
+                    ..
+                }
+            ),
+            "{last:?}"
+        );
+        let repaired = crate::recover::recovery(&events);
+        assert!(
+            repaired.repair.is_empty(),
+            "a turn that was finished needs no repair: {:?}",
+            repaired.repair
+        );
+    }
+
+    /// The calls a reply announced are the panic's leftovers: nothing in the log
+    /// vouches for them, and a resume would have to guess. Finishing the turn here
+    /// answers them, once, however often the abandonment runs.
+    #[tokio::test]
+    async fn an_abandoned_turn_answers_the_calls_nobody_reached() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with(&cwd, &keeps, Arc::new(UnusedProvider));
+        let turn = servo_protocol::TurnId::from("01J0000000000000000000000T");
+        session.turn_started(&turn);
+        let calls: Vec<ToolCall> = ["call_a", "call_b"]
+            .into_iter()
+            .map(|call_id| ToolCall {
+                call_id: CallId::from(call_id),
+                name: "bash".to_owned(),
+                arguments_raw: "{}".to_owned(),
+            })
+            .collect();
+        let id = MsgId::from(session.mint("msg"));
+        session.transcript.push((
+            id,
+            Message::Assistant {
+                content: String::new(),
+                tool_calls: calls,
+            },
+        ));
+
+        session.abandon_turn();
+        session.abandon_turn();
+
+        let mut answered: Vec<(CallId, bool)> = committed(&keeps)
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_protocol::EventPayload::ToolFinished {
+                    call_id,
+                    interrupted,
+                    ..
+                } => Some((call_id, interrupted)),
+                _ => None,
+            })
+            .collect();
+        answered.sort_by(|left, right| left.0.cmp(&right.0));
+        assert_eq!(
+            answered,
+            vec![
+                (CallId::from("call_a"), true),
+                (CallId::from("call_b"), true)
+            ]
+        );
+        let finished = committed(&keeps)
+            .into_iter()
+            .filter(|event| {
+                matches!(
+                    event.payload,
+                    servo_protocol::EventPayload::TurnFinished { .. }
+                )
+            })
+            .count();
+        assert_eq!(finished, 1, "the turn is finished once");
     }
 }

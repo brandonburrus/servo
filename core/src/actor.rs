@@ -402,15 +402,26 @@ async fn drive(
     // the task with it: the children it spawned would go on working and the
     // session's own hooks would never run. The unwind is caught so the ending
     // below runs either way, and it becomes the reason the session ended.
-    let closing = {
+    let closed = {
         let serving = turns(&mut session, &ids, &mut calls, &mut queue, &idle);
         futures::pin_mut!(serving);
-        match futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(serving)).await {
-            Ok(closing) => closing,
-            Err(_) => Closing {
+        futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(serving))
+            .await
+            .ok()
+    };
+    let closing = match closed {
+        Some(closing) => closing,
+        None => {
+            // The unwind happened inside a turn, which is the one thing that
+            // knows which turn it was: finishing it here keeps the log's account
+            // of why it ended -- a panic is not a person stopping the session --
+            // and gives the calls it announced the results a resume would
+            // otherwise have to invent.
+            session.abandon_turn();
+            Closing {
                 reason: EndReason::Error,
                 ack: None,
-            },
+            }
         }
     };
     end(&fanout, session, closing, &children, &mut queue, &idle).await;
