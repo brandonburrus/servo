@@ -283,7 +283,7 @@ impl Interactive {
         let reason = last_turn(left, busy, shared.app().last);
         let id = session.id();
         let closed = manager
-            .close(Arc::clone(&session), end_reason(reason))
+            .close(Arc::clone(session), end_reason(reason))
             .await
             .err();
         // The terminal is the user's again before anything is said, because what is

@@ -11,7 +11,9 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use async_trait::async_trait;
-use crossterm::event::{Event as Input, EventStream, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    Event as Input, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -171,7 +173,7 @@ impl FrontendServices for Shared {
                     match key.code {
                         KeyCode::Esc => return Ok(self.unanswered()),
                         KeyCode::Char('c') if ctrl => return Ok(self.unanswered()),
-                        KeyCode::Enter => return Ok(self.app().input.take()),
+                        KeyCode::Enter if submits(&key) => return Ok(self.app().input.take()),
                         _ => {
                             // Every other key edits the line the way it would edit
                             // a turn being typed: the prompt is one prompt.
@@ -267,6 +269,18 @@ pub(crate) fn terminal_error(error: io::Error) -> Error {
     Error::Other(format!("the terminal could not be driven: {error}"))
 }
 
+/// Whether a key is the one that submits an answer.
+///
+/// A modified Enter is how a prompt that takes more than a line says one: the
+/// prompt a turn is typed in inserts a newline on shift-enter and alt-enter, so
+/// the answer gets the same keys and only a plain Enter ends it.
+fn submits(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Enter
+        && !key
+            .modifiers
+            .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +296,28 @@ mod tests {
         assert_eq!(picked("4", 3), None, "there is no fourth row");
         assert_eq!(picked("", 3), None);
         assert_eq!(picked("two", 3), None);
+    }
+
+    /// An answer is submitted on a plain Enter: the modified Enter that inserts a
+    /// newline in a turn's prompt is a newline in an answer too, so a command
+    /// asking for several lines is not handed half of one.
+    #[test]
+    fn only_a_plain_enter_submits_an_answer() {
+        assert!(submits(&KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)));
+        for modifiers in [
+            KeyModifiers::SHIFT,
+            KeyModifiers::ALT,
+            KeyModifiers::SHIFT | KeyModifiers::ALT,
+        ] {
+            assert!(
+                !submits(&KeyEvent::new(KeyCode::Enter, modifiers)),
+                "{modifiers:?} is a newline, not an answer"
+            );
+        }
+        assert!(!submits(&KeyEvent::new(
+            KeyCode::Char('a'),
+            KeyModifiers::NONE
+        )));
     }
 
     /// Every row a command offered is drawn, so a long list is still a list where
