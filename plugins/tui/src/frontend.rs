@@ -70,6 +70,36 @@ impl Frontend for Interactive {
     }
 }
 
+/// The Ctrl-Cs the process is sent, one message per signal.
+///
+/// A typed Ctrl-C is a keypress here, so what arrives on this channel is a signal:
+/// without a handler for it the process would end by the default one, with the
+/// terminal in raw mode and the session still open. A process that cannot watch
+/// for the signal is one the default handler already ends, which is where it was.
+fn watch_interrupt() -> tokio::sync::mpsc::UnboundedReceiver<()> {
+    let (sent, received) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        let mut signals = {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::interrupt()) {
+                Ok(signals) => signals,
+                Err(_) => return,
+            }
+        };
+        loop {
+            #[cfg(unix)]
+            let arrived = signals.recv().await.is_some();
+            #[cfg(not(unix))]
+            let arrived = tokio::signal::ctrl_c().await.is_ok();
+            if !arrived || sent.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    received
+}
+
 /// Draw, fold, and answer keys until the surface quits.
 async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Opened) -> Result<u8> {
     let Opened { session, warnings } = opened;
@@ -109,6 +139,8 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     let mut terminal =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
     let mut keys = EventStream::new();
+    let mut signals = watch_interrupt();
+    let mut stopping = 0u8;
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
@@ -226,6 +258,23 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                     Some(Ok(_)) | Some(Err(_)) => dirty = true,
                     None => break,
                 },
+                // A Ctrl-C the process was sent rather than typed: raw mode turns a
+                // typed one into a keypress, so this is a supervisor's or a `kill`.
+                // Stopping the turn is what a typed one does; a second one ends the
+                // surface on the ordinary path, so a turn that will not stop is
+                // still something the user can leave with the terminal restored.
+                arrived = signals.recv() => {
+                    if arrived.is_none() {
+                        break;
+                    }
+                    if stopping == 0 {
+                        stopping = 1;
+                        session.interrupt().await?;
+                        dirty = true;
+                    } else {
+                        app.quit = true;
+                    }
+                }
                 _ = tick.tick() => dirty = true,
             }
         }
