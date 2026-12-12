@@ -1212,7 +1212,7 @@ mod tests {
         use async_trait::async_trait;
         use futures::StreamExt;
         use futures::stream::BoxStream;
-        use servo_plugin_api::{Hook, Provider, SessionHandle};
+        use servo_plugin_api::{Hook, Provider, SessionHandle, StreamItem};
         use servo_protocol::{
             Event, EventPayload, FinishReason, HookPoint, ModelDelta, ModelRequest, PromptEnv,
             TurnReason, Usage, WireRequest,
@@ -1421,8 +1421,9 @@ mod tests {
         fn driven(provider: Arc<Scripted>, ended: Arc<Ended>) -> Driven {
             let cwd = std::env::temp_dir();
             let keeps = Arc::new(Kept::default());
-            let sink: Arc<dyn EventSink> = Arc::clone(&keeps) as Arc<dyn EventSink>;
-            let fanout = Fanout::new(sink, 8, Vec::new());
+            // The session writes through the fanout the driver releases, so the
+            // stream a test reads is the one a frontend would have read.
+            let fanout = Fanout::new(Arc::clone(&keeps) as Arc<dyn EventSink>, 8, Vec::new());
             let stream = fanout.subscribe(None);
             let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
             let session = Session::start(
@@ -1435,7 +1436,7 @@ mod tests {
                 ),
                 as_provider,
                 Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
-                Emitter::new(Arc::clone(&keeps) as Arc<dyn EventSink>),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
             );
             let hosted = Arc::new(Unused(provider.id().to_owned()));
             let started = start(session, hosted, Children::new(), fanout);
@@ -1593,13 +1594,29 @@ mod tests {
                 waited.is_err(),
                 "the turn a panic ended says so: {waited:?}"
             );
+            // The reader a frontend would have had is told how the turn ended
+            // before the stream ends, not left with an unexplained silence.
             let mut stream = driven.stream;
+            let mut after = Vec::new();
+            while let Some(item) = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("the stream ends rather than hanging")
+            {
+                after.push(item);
+            }
             assert!(
-                tokio::time::timeout(Duration::from_secs(5), stream.next())
-                    .await
-                    .expect("the stream ends rather than hanging")
-                    .is_none(),
-                "nothing follows the session"
+                after.iter().any(|item| matches!(
+                    item,
+                    StreamItem::Event(event)
+                        if matches!(
+                            event.payload,
+                            EventPayload::TurnFinished {
+                                reason: TurnReason::Error,
+                                ..
+                            }
+                        )
+                )),
+                "the reader is told the turn the panic ended: {after:?}"
             );
             assert!(
                 driven.keeps.events().iter().any(|event| matches!(
