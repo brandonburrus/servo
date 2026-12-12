@@ -1756,7 +1756,12 @@ mod tests {
     /// `command.finished` written then would be rejected.
     #[tokio::test]
     async fn a_close_stops_the_commands_that_are_still_running_and_records_them() {
-        let fanout = Fanout::new(Arc::new(DiscardEvents), 8, Vec::new());
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
         let entered = Arc::new(Notify::new());
         let dir = tempfile::tempdir().expect("temp dir");
         let dispatcher = Arc::new(
@@ -1820,7 +1825,12 @@ mod tests {
     /// a command parked on it would make both unreachable.
     #[tokio::test]
     async fn a_command_that_blocks_its_thread_leaves_the_session_runtime_running() {
-        let fanout = Fanout::new(Arc::new(DiscardEvents), 8, Vec::new());
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
         let dir = tempfile::tempdir().expect("temp dir");
         let dispatcher = Arc::new(
             Dispatcher::start(
