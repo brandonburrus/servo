@@ -109,10 +109,19 @@ impl Input {
 
     /// Delete from the cursor back to the start of the word before it.
     pub(crate) fn delete_word(&mut self) -> bool {
-        let start = self.text[..self.cursor]
-            .trim_end_matches(' ')
-            .rfind([' ', '\n'])
-            .map_or(0, |at| at + 1);
+        // The whitespace the cursor sits after is not a word of its own: a line
+        // break at the end of the line before, or a tab, would be the whole of
+        // what one press deletes and the word behind it would stay. Skipped
+        // first, and taken with the word, which is what a shell does with it.
+        let before = self.text[..self.cursor].trim_end();
+        let start = match before
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| ch.is_whitespace())
+        {
+            Some((at, ch)) => at + ch.len_utf8(),
+            None => 0,
+        };
         if start == self.cursor {
             return false;
         }
@@ -251,6 +260,23 @@ mod tests {
         assert_eq!(input.text(), "run the ");
         input.delete_word();
         assert_eq!(input.text(), "run ");
+    }
+
+    /// The whitespace at the cursor is not a word of its own: one press takes it
+    /// with the word behind it, whether it is a line break or a tab, and a press
+    /// that has nothing to take leaves the text alone.
+    #[test]
+    fn a_word_is_deleted_across_the_whitespace_after_it() {
+        let mut input = Input::default();
+        input.insert("one\n");
+        assert!(input.delete_word());
+        assert_eq!(input.text(), "");
+        let mut input = Input::default();
+        input.insert("one\ttwo");
+        assert!(input.delete_word());
+        assert_eq!(input.text(), "one\t");
+        let mut input = Input::default();
+        assert!(!input.delete_word());
     }
 
     #[test]
