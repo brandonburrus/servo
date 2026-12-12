@@ -309,7 +309,7 @@ impl Dispatcher {
             session,
             running: Arc::clone(&running),
         });
-        let listener = match spawn {
+        let listener = match spawn.as_ref() {
             Some(handle) => handle.spawn(accept(listener, state.clone())),
             None => tokio::spawn(accept(listener, state.clone())),
         };
