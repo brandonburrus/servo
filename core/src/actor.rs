@@ -621,13 +621,16 @@ async fn end(
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
 ) {
+    // The session is marked over before the queued counts are released: a waiter
+    // woken by the last count would otherwise be handed the turn that ended
+    // before it, rather than told that the turn it waited for was discarded.
+    idle.end();
     // A turn that was queued behind the one that ended never ran, so the id it
     // was given when it was sent names a turn that will not happen: releasing the
     // count is what a waiting frontend sees.
     while queue.pop_front().is_some() {
         idle.finish(None);
     }
-    idle.end();
     let ended = teardown(&mut session, closing.reason, children).await;
     // The session is over, so what a frontend still holds of it -- its read
     // history, and the writer behind the log -- must not outlive it: a retained
@@ -672,7 +675,7 @@ mod tests {
 
     use async_trait::async_trait;
     use servo_plugin_api::Error;
-    use servo_protocol::{SessionId, SessionSnapshot, TurnId};
+    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
 
     use servo_plugin_api::{
         ChildSpec, EventStream, ModelInfo, Result, SessionHandle, Spawned, TurnOutcome,
@@ -724,6 +727,35 @@ mod tests {
             .await;
         assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
         assert_eq!(idle.busy(), 0, "the refused turn was not counted");
+    }
+
+    /// A turn queued behind the one that ended never runs, so a frontend waiting
+    /// on it is told the session is over rather than handed the previous turn's
+    /// outcome: the ending is published before the queued counts are released.
+    #[tokio::test]
+    async fn a_waiter_is_told_the_session_ended_rather_than_given_the_previous_turn() {
+        let id = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        idle.begin();
+        idle.begin();
+        let waiting = tokio::spawn({
+            let idle = Arc::clone(&idle);
+            let id = id.clone();
+            async move { idle.wait(&id).await }
+        });
+        tokio::task::yield_now().await;
+        idle.finish(Some(TurnOutcome {
+            turn_id: TurnId::from("01J0000000000000000000001A"),
+            reason: TurnReason::Completed,
+            text: String::new(),
+        }));
+        idle.end();
+        idle.finish(None);
+        let outcome = waiting.await.expect("the waiter task");
+        assert!(
+            matches!(outcome, Err(Error::Other(_))),
+            "the discarded turn read as {outcome:?}"
+        );
     }
 
     /// A session that only has to exist for a handle to be built on it.
