@@ -438,36 +438,19 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
             });
             continue;
         }
-        let literal = line.literal;
         // An indent wider than the row leaves no cell for the text, and a row
         // with nothing but spaces in it is a row nobody can read: the indent
         // gives way, and the nesting it lost is still the marker's.
         let indent_at = line.indent.min(width.saturating_sub(1));
-        let room = width - indent_at;
-        let indent = " ".repeat(indent_at);
-        let mut current: Vec<Span<'static>> = Vec::new();
-        // The first row is indented like the ones after it: without it a nested
-        // item starts at the column its parent's marker does.
-        if !indent.is_empty() {
-            current.push(Span::raw(indent.clone()));
-        }
-        let mut used = 0usize;
+        let mut row = Row::new(&mut out, indent_at, line.indent, width, line.literal);
         // The spaces after a word are the gap to the next one, drawn only where
         // there is a next one on the row: spaces left at the end of a row are
         // not a gap, and spaces carried to the start of one push the text off it.
         let mut gap: Vec<Span<'static>> = Vec::new();
         for span in line.spans {
             let style = span.style;
-            if literal {
-                cell_wrap(
-                    &mut out,
-                    &mut current,
-                    &indent,
-                    line.indent,
-                    &mut used,
-                    room,
-                    &span,
-                );
+            if row.literal {
+                row.cell(&span);
                 continue;
             }
             for word in words(&span.content) {
@@ -482,91 +465,121 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
                     .iter()
                     .map(|span| display_width(&span.content))
                     .sum::<usize>();
-                if used > 0 && used + gap_width + text_width > room {
-                    out.push(Logical {
-                        indent: line.indent,
-                        spans: std::mem::take(&mut current),
-                        literal: false,
-                    });
-                    // The continuation line is indented, so the next line of a
-                    // list item starts where its text does.
-                    current.push(Span::raw(indent.clone()));
-                    used = 0;
+                if row.used > 0 && row.used + gap_width + text_width > row.room {
+                    row.break_row();
                 } else {
-                    used += gap_width;
-                    current.append(&mut gap);
+                    row.used += gap_width;
+                    row.current.append(&mut gap);
                 }
                 gap.clear();
-                let left = room.saturating_sub(used);
+                let left = row.room.saturating_sub(row.used);
                 if text_width > left {
                     for (piece, piece_width) in split(text, left.max(1)) {
-                        if used > 0 && used + piece_width > room {
-                            out.push(Logical {
-                                indent: line.indent,
-                                spans: std::mem::take(&mut current),
-                                literal: false,
-                            });
-                            current.push(Span::raw(indent.clone()));
-                            used = 0;
+                        if row.used > 0 && row.used + piece_width > row.room {
+                            row.break_row();
                         }
-                        current.push(Span::styled(piece, style));
-                        used += piece_width;
+                        row.current.push(Span::styled(piece, style));
+                        row.used += piece_width;
                     }
                 } else {
-                    current.push(Span::styled(text.to_owned(), style));
-                    used += text_width;
+                    row.current.push(Span::styled(text.to_owned(), style));
+                    row.used += text_width;
                 }
                 if !trail.is_empty() {
                     gap.push(Span::styled(trail.to_owned(), style));
                 }
             }
         }
-        out.push(Logical {
-            indent: line.indent,
-            spans: current,
-            literal,
-        });
+        let broken = row.into_line();
+        out.push(broken);
     }
     out
 }
 
-/// Fill rows with `span`'s cells, keeping every one of them.
-///
-/// Code is not prose. A run of spaces in it is the text, so a row that ends where
-/// one starts does not keep it as a gap to drop; and a row that wraps carries the
-/// block's indent, which is why the indent is the line's rather than part of its
-/// text. Nothing is trimmed and nothing is reordered: what a reader sees is what
-/// the code says, broken where the row ran out.
-fn cell_wrap(
-    out: &mut Vec<Logical>,
-    current: &mut Vec<Span<'static>>,
-    indent: &str,
+/// The row being filled, and the rows it follows on the same logical line.
+struct Row<'a> {
+    out: &'a mut Vec<Logical>,
+    current: Vec<Span<'static>>,
+    indent: String,
     line_indent: usize,
-    used: &mut usize,
+    /// Cells on this row beside the indent.
+    used: usize,
+    /// Cells a row has beside its indent.
     room: usize,
-    span: &Span<'static>,
-) {
-    let style = span.style;
-    let mut piece = String::new();
-    for ch in span.content.chars() {
-        let width = ch.width().unwrap_or(0);
-        if *used > 0 && *used + width > room {
-            if !piece.is_empty() {
-                current.push(Span::styled(std::mem::take(&mut piece), style));
-            }
-            out.push(Logical {
-                indent: line_indent,
-                spans: std::mem::take(current),
-                literal: true,
-            });
-            current.push(Span::raw(indent.to_owned()));
-            *used = 0;
+    literal: bool,
+}
+
+impl Row<'_> {
+    /// A row starts where the rows after it do: without the indent on the first
+    /// one, a nested item begins at the column its parent's marker does.
+    fn new(
+        out: &mut Vec<Logical>,
+        indent_at: usize,
+        line_indent: usize,
+        width: usize,
+        literal: bool,
+    ) -> Row<'_> {
+        let indent = " ".repeat(indent_at);
+        let mut current: Vec<Span<'static>> = Vec::new();
+        if !indent.is_empty() {
+            current.push(Span::raw(indent.clone()));
         }
-        piece.push(ch);
-        *used += width;
+        Row {
+            out,
+            current,
+            indent,
+            line_indent,
+            used: 0,
+            room: width - indent_at,
+            literal,
+        }
     }
-    if !piece.is_empty() {
-        current.push(Span::styled(piece, style));
+
+    /// Start the next row where this one started, so the indent is repeated
+    /// rather than lost.
+    fn break_row(&mut self) {
+        self.out.push(Logical {
+            indent: self.line_indent,
+            spans: std::mem::take(&mut self.current),
+            literal: self.literal,
+        });
+        self.current.push(Span::raw(self.indent.clone()));
+        self.used = 0;
+    }
+
+    /// Fill this row with `span`'s cells, keeping every one of them.
+    ///
+    /// Code is not prose. A run of spaces in it is the text, so a row that ends
+    /// where one starts does not keep it as a gap to drop; and a row that wraps
+    /// carries the block's indent, which is why the indent is the line's rather
+    /// than part of its text. Nothing is trimmed and nothing is reordered: what a
+    /// reader sees is what the code says, broken where the row ran out.
+    fn cell(&mut self, span: &Span<'static>) {
+        let style = span.style;
+        let mut piece = String::new();
+        for ch in span.content.chars() {
+            let width = ch.width().unwrap_or(0);
+            if self.used > 0 && self.used + width > self.room {
+                if !piece.is_empty() {
+                    self.current
+                        .push(Span::styled(std::mem::take(&mut piece), style));
+                }
+                self.break_row();
+            }
+            piece.push(ch);
+            self.used += width;
+        }
+        if !piece.is_empty() {
+            self.current.push(Span::styled(piece, style));
+        }
+    }
+
+    fn into_line(self) -> Logical {
+        Logical {
+            indent: self.line_indent,
+            spans: self.current,
+            literal: self.literal,
+        }
     }
 }
 
