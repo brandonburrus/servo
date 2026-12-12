@@ -184,21 +184,25 @@ impl Interactive {
                                 absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
                             }
                             shared.app().finished(&outcome);
+                            dirty = true;
                         }
                         Some(Err(_)) => {
                             // A turn the session cannot report an outcome for names no
                             // turn to stop at, so only what has already arrived is read.
                             absorb(&mut stream, &shared, None).await;
                             shared.app().unreported();
+                            dirty = true;
                         }
                         None => {}
                     }
-                    if !shared.app().status.busy() {
-                        // The turn is over, and so is any reason to make the surface
-                        // wait before it may store the prompt a locked send left owed.
-                        shared.app().history.flush();
-                        dirty = true;
-                    }
+                }
+                // A prompt a locked send left owed is stored on any pass that finds
+                // the surface idle, not only the pass that saw a turn end: the flush
+                // takes the lock without waiting, so a send that met another
+                // session's write has to be tried again, and a command that ran
+                // with no turn behind it has no turn ending to be tried on.
+                if !shared.app().status.busy() {
+                    shared.app().history.flush();
                 }
                 tokio::select! {
                     // Folded without a draw: a burst of deltas is one redraw on the

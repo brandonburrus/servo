@@ -164,10 +164,10 @@ impl History {
     ///
     /// A send that found the file locked keeps its prompt in hand and never tries
     /// again, so a prompt typed into a session that then closed was recalled by
-    /// nothing. This is only called where a wait costs nothing — the surface going
-    /// idle and the surface shutting down — and it takes the lock without waiting,
-    /// so a session that is still contending leaves the entry owed rather than
-    /// stalling a frame.
+    /// nothing. This is only called where a wait costs nothing — every pass of the
+    /// surface that finds it idle, and the surface shutting down — and it takes the
+    /// lock without waiting, so a session that is still contending leaves the entry
+    /// owed rather than stalling a frame.
     pub(crate) fn flush(&mut self) {
         if self.unsaved.is_empty() {
             return;
