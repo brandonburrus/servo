@@ -452,7 +452,9 @@ and eval exit codes.
   that ends in an error says why before the resume line, since the exit code alone leaves nothing
   to read. A resume that found no session says so; every other reason it failed — a session
   another process holds, a config that would not load — is reported as it is, because
-  "nothing to resume" would point at the wrong problem.
+  "nothing to resume" would point at the wrong problem. The store's own refusals are where that
+  distinction is drawn: an id that names no session, a directory that was made and never started,
+  and a workspace with nothing in it are absences, and every other refusal keeps its own reason.
   - A wait that fails after the turn was sent, which is what a session ended under a provider
     panic looks like, is this run's failure and not a missing surface: it exits 1 with the
     reason and the log's own account of it, rather than exiting 2 with a startup hint.
