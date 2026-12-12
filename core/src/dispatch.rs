@@ -1833,6 +1833,73 @@ mod tests {
         assert_eq!(exit_of(&frames), 0, "{frames:?}");
     }
 
+    /// A command that ignores its cancellation is waited on for the grace period
+    /// and no longer: the close reports how many invocations it left without a
+    /// completion, and refuses the next one rather than admitting a command into
+    /// a session that is going away.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shutdown_that_cannot_stop_a_command_says_so_and_takes_no_more() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000E")),
+                Some(dir.path().join("bin")),
+                &registered(vec![Arc::new(Sleeps(
+                    SHUTDOWN_GRACE + Duration::from_secs(1),
+                ))]),
+                Emitter::new(Arc::new(DiscardEvents)),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "sleeps", &[], &token).await })
+        };
+        // The place is claimed before the command is spawned, so this is the
+        // invocation being in flight rather than the command being reached.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while dispatcher.running.unrecorded() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the invocation is admitted");
+        assert!(
+            !dispatcher.closed.load(Ordering::SeqCst),
+            "the dispatcher is open before the shutdown begins"
+        );
+
+        let began = Instant::now();
+        let closing = tokio::time::timeout(
+            SHUTDOWN_GRACE + Duration::from_secs(3),
+            dispatcher.shutdown(),
+        )
+        .await
+        .expect("the close returns on its own deadline, not when the command does");
+        let waited = began.elapsed();
+        assert!(
+            waited >= SHUTDOWN_GRACE,
+            "a command that would not stop is given its grace: {waited:?}"
+        );
+        assert!(
+            waited < SHUTDOWN_GRACE + Duration::from_secs(2),
+            "and no longer than that: {waited:?}"
+        );
+        let error = closing.expect_err("a log cut short is reported, not passed over");
+        let message = error.to_string();
+        assert!(
+            message.contains("1 command(s) were still running"),
+            "the close says how many it left: {message}"
+        );
+        assert!(
+            dispatcher.running.enter().is_none(),
+            "a session that is closing admits nothing more"
+        );
+        calling.abort();
+    }
+
     /// The check against a closed dispatcher and the record of what is running
     /// are one decision, not two: an invocation admitted after a shutdown had
     /// taken the map for empty would run on with its completion rejected.
