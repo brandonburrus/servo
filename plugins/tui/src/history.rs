@@ -54,7 +54,10 @@ impl History {
     /// convenience, and a surface that refuses to start because its history file is
     /// unreadable is a surface that cannot be used to fix the reason.
     pub(crate) fn at(path: Option<PathBuf>) -> Self {
-        let entries = path.as_deref().map(read).unwrap_or_default();
+        let entries = path
+            .as_deref()
+            .and_then(|path| read(path).ok())
+            .unwrap_or_default();
         Self {
             path,
             entries,
@@ -122,7 +125,7 @@ impl History {
         // an entry the file already has in its old place. Keeping the file's copy
         // of an owed prompt would leave it recalling from where it was first typed
         // rather than from the send that actually reached the file.
-        let mut entries = read(path);
+        let mut entries = read(path)?;
         let mut typed: Vec<String> = self
             .unsaved
             .iter()
@@ -219,15 +222,21 @@ fn remember(entries: &mut Vec<String>, entry: &str) {
 /// A file that cannot be read is empty rather than fatal: recall is a convenience,
 /// and a surface that refuses to start because its history is unreadable is a
 /// surface that cannot be used to fix the reason.
-fn read(path: &Path) -> Vec<String> {
-    fs::read_to_string(path)
-        .map(|text| {
-            text.lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(unescape)
-                .collect()
-        })
-        .unwrap_or_default()
+/// What the file holds, or nothing when it holds nothing.
+///
+/// Only a missing file is empty: every other failure is returned, because a caller
+/// that is about to write over the file would otherwise replace a history it could
+/// not read with the handful of prompts it happens to have.
+fn read(path: &Path) -> std::io::Result<Vec<String>> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(unescape)
+            .collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
 }
 
 /// One prompt as one line: a newline in a prompt would otherwise end its entry.
@@ -296,27 +305,73 @@ impl Lock {
     }
 }
 
+/// How many suffixed names a write tries before giving up.
+///
+/// Each attempt costs one `open`, so this only bounds a directory already full of
+/// leftovers from killed writers; it is far above what one session writes.
+const TEMP_ATTEMPTS: u32 = 100;
+
 /// Write the history whole, through a temporary file next to it.
+///
+/// `create_new` makes choosing the temporary and creating it one step, so a name
+/// that already exists is skipped rather than opened: a leftover from a killed
+/// writer, or a link somebody put in the way, is never followed and truncated. The
+/// rename is atomic, so a reader sees the old file or the new one, and the
+/// temporary is removed on the way out of a failure so it is not left behind.
 fn write(path: &Path, entries: &[String]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let temporary = path.with_extension(format!("tmp{}", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Recall is private: what a person typed is not the next user's to read.
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temporary)?;
-    for entry in entries {
-        writeln!(file, "{}", escape(entry))?;
-    }
-    file.flush()?;
+    let stem = path
+        .file_name()
+        .map_or_else(|| "history".to_owned(), |name| name.to_string_lossy().into_owned());
+    let (temporary, mut file) = create_temporary(path, &stem)?;
+    let written = (|| -> std::io::Result<()> {
+        for entry in entries {
+            writeln!(file, "{}", escape(entry))?;
+        }
+        file.flush()
+    })();
     drop(file);
-    fs::rename(&temporary, path)
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+        return written;
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Create the first free temporary next to `path`, readable only by its owner.
+fn create_temporary(path: &Path, stem: &str) -> std::io::Result<(PathBuf, fs::File)> {
+    let pid = std::process::id();
+    let mut taken = None;
+    for attempt in 0..TEMP_ATTEMPTS {
+        let name = if attempt == 0 {
+            format!("{stem}.tmp{pid}")
+        } else {
+            format!("{stem}.tmp{pid}-{attempt}")
+        };
+        let temporary = path.with_file_name(name);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // Recall is private: what a person typed is not the next user's to
+            // read. `mode` applies only when the file is created, which
+            // `create_new` makes true for every handle that succeeds.
+            options.mode(0o600);
+        }
+        match options.open(&temporary) {
+            Ok(file) => return Ok((temporary, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => taken = Some(error),
+            Err(error) => return Err(error),
+        }
+    }
+    Err(taken.unwrap_or_else(|| std::io::Error::other("no free temporary name for the history")))
 }
 
 /// The directory servo keeps its own state in.
@@ -386,7 +441,7 @@ mod tests {
             .push("second")
             .expect("a held lock is not a failure");
         assert_eq!(
-            read(&path),
+            read(&path).expect("the history reads"),
             ["first"],
             "the held file is left as the other session has it"
         );
@@ -394,7 +449,7 @@ mod tests {
         history
             .push("third")
             .expect("the owed prompt is written now");
-        assert_eq!(read(&path), ["first", "second", "third"]);
+        assert_eq!(read(&path).expect("the history reads"), ["first", "second", "third"]);
     }
 
     /// A prompt re-sent while the lock was held was typed again, so it is newer
@@ -415,7 +470,10 @@ mod tests {
         history.push("build").unwrap();
         elsewhere.unlock().unwrap();
         history.push("deploy").unwrap();
-        assert_eq!(read(&path), ["test", "build", "deploy"]);
+        assert_eq!(
+            read(&path).expect("the history reads"),
+            ["test", "build", "deploy"]
+        );
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
@@ -437,18 +495,73 @@ mod tests {
         history.push("owed").expect("a held lock is not a failure");
         history.flush();
         assert!(
-            read(&path).is_empty(),
+            read(&path).expect("the history reads").is_empty(),
             "a flush that meets the lock leaves the prompt owed"
         );
         elsewhere.unlock().expect("the other session lets go");
         history.flush();
-        assert_eq!(read(&path), ["owed"], "the owed prompt is stored now");
+        assert_eq!(
+            read(&path).expect("the history reads"),
+            ["owed"],
+            "the owed prompt is stored now"
+        );
         history.flush();
         assert_eq!(
-            read(&path),
+            read(&path).expect("the history reads"),
             ["owed"],
             "a flush with nothing owed writes nothing"
         );
+    }
+
+    /// Recall is a convenience, so a history that cannot be read is empty — but a
+    /// save must not treat what it could not read as nothing and write over it.
+    #[test]
+    fn a_history_that_cannot_be_read_is_not_written_over() {
+        use std::io::Write as _;
+
+        let path = temporary().join("history");
+        fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
+        let mut file = fs::File::create(&path).expect("the history is made");
+        file.write_all(&[0xff, 0xfe, b'\n']).expect("bytes are written");
+        drop(file);
+        let kept = fs::read(&path).expect("the history is read");
+        let mut history = History::at(Some(path.clone()));
+        let error = history
+            .push("replacement")
+            .expect_err("a history that cannot be read is not replaced");
+        assert!(error.to_string().contains("was not saved"), "{error}");
+        assert_eq!(
+            fs::read(&path).expect("the history is read"),
+            kept,
+            "the unreadable history is left as it was"
+        );
+        fs::remove_dir_all(path.parent().expect("a directory")).ok();
+    }
+
+    /// The temporary is chosen with `create_new`, so a name already taken is
+    /// skipped rather than opened: a link there would otherwise be followed and the
+    /// file behind it truncated.
+    #[cfg(unix)]
+    #[test]
+    fn a_write_never_follows_a_link_left_where_a_temporary_goes() {
+        use std::os::unix::fs::symlink;
+
+        let path = temporary().join("history");
+        let dir = path.parent().expect("a directory").to_owned();
+        fs::create_dir_all(&dir).expect("the directory is made");
+        let sentinel = dir.join("sentinel");
+        fs::write(&sentinel, "keep me").expect("the sentinel is written");
+        let decoy = dir.join(format!("history.tmp{}", std::process::id()));
+        symlink(&sentinel, &decoy).expect("the link is made where the temporary goes");
+        write(&path, &["first".to_owned()]).expect("the history is written");
+        assert_eq!(
+            fs::read_to_string(&sentinel).expect("the sentinel is read"),
+            "keep me",
+            "the file behind the link is untouched"
+        );
+        assert_eq!(read(&path).expect("the history reads"), ["first"]);
+        assert!(decoy.is_symlink(), "the link is left for its owner");
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
