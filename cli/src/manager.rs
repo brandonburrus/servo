@@ -13,10 +13,10 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use async_trait::async_trait;
 use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 use servo_plugin_api::{
-    CreateOpts, EndReason, Error, ListFilter, Opened, Reaped, Result, ResumeOpts, ResumeTarget,
-    SessionHandle, SessionManager,
+    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Reaped, Result, ResumeOpts,
+    ResumeTarget, SessionHandle, SessionManager,
 };
-use servo_protocol::{SessionId, SessionMeta};
+use servo_protocol::SessionId;
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -77,6 +77,20 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
     opened
         .upgrade()
         .is_some_and(|open| Arc::ptr_eq(&open, session))
+}
+
+/// What a listing hands a frontend.
+///
+/// Ordered by the log's own activity before the limit is applied, which is the
+/// order `resume(Latest)` chooses in: a limit of one names the session a resume
+/// would continue, not the one the cache happens to sort first. A session that
+/// could not be read is named in the warnings rather than dropped, because the
+/// frontends show those and the manager writes to no terminal of its own.
+fn listing(store: &SessionStore, listed: servo_core::Listed, limit: usize) -> Listing {
+    let mut entries = store.ordered_by_activity(listed.entries);
+    entries.truncate(limit);
+    let warnings = listed.skipped.iter().map(sessions::skipped_line).collect();
+    Listing { entries, warnings }
 }
 
 /// What an opener settled before the session itself is built.
@@ -285,18 +299,13 @@ impl SessionManager for Sessions {
         self.build(settled, prepared, Arc::new(stored), workspace, true)
     }
 
-    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>> {
+    async fn list(&self, filter: ListFilter) -> Result<Listing> {
         let (store, _) = sessions::store().map_err(failed)?;
         let cwd = named(filter.cwd.as_deref())?;
         let listed = store
             .list(cwd.as_deref())
             .map_err(|error| failed(sessions::fail(error)))?;
-        // Ordered by the log's own activity before the limit is applied, which is
-        // the order `resume(Latest)` chooses in: a limit of one names the session
-        // a resume would continue, not the one the cache happens to sort first.
-        let mut entries = store.ordered_by_activity(listed.entries);
-        entries.truncate(filter.limit.unwrap_or(LIST_LIMIT));
-        Ok(entries)
+        Ok(listing(&store, listed, filter.limit.unwrap_or(LIST_LIMIT)))
     }
 
     fn models(&self) -> Vec<String> {
@@ -435,6 +444,32 @@ mod tests {
                 .canonicalize()
                 .expect("a usable directory"),
             "it names the directory it was asked about"
+        );
+    }
+
+    /// One session that cannot be read is one diagnostic the frontend can show,
+    /// not a session that quietly left the history while the listing succeeded.
+    #[test]
+    fn a_listing_names_the_session_it_could_not_read() {
+        let store = SessionStore::new(tempdir());
+        let id = SessionId::from("01JR000000000000000000SKIP".to_owned());
+        let listed = servo_core::Listed {
+            entries: Vec::new(),
+            skipped: vec![servo_core::Skipped {
+                id: id.clone(),
+                error: servo_core::StoreError::NotInitialized(id.clone()),
+            }],
+        };
+        let listing = listing(&store, listed, LIST_LIMIT);
+        assert!(
+            listing.entries.is_empty(),
+            "a skipped session is not an entry"
+        );
+        assert_eq!(listing.warnings.len(), 1, "one line per skipped session");
+        assert!(
+            listing.warnings[0].contains(id.as_str()),
+            "the diagnostic names it: {}",
+            listing.warnings[0]
         );
     }
 
