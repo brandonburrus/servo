@@ -135,6 +135,41 @@ fn watch_interrupt() -> tokio::sync::mpsc::UnboundedReceiver<()> {
     received
 }
 
+/// What a signal the process was sent asks the surface to do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ask {
+    /// Stop the turn it landed in.
+    Interrupt,
+    /// Leave, because the turn did not stop.
+    Quit,
+}
+
+/// The signals sent to stop a turn, counted within the turn they land in.
+///
+/// The first one a turn is sent stops that turn; a second is a turn that will not
+/// stop, and the surface leaves rather than waiting on it. The count belongs to
+/// one turn: a prompt sent after one was stopped starts the count again, or the
+/// first signal of the next turn would quit instead of stopping it.
+#[derive(Default)]
+struct Stops(u8);
+
+impl Stops {
+    /// A prompt was sent, so the next signal is the first of a new turn.
+    fn sent(&mut self) {
+        self.0 = 0;
+    }
+
+    /// What the signal that just arrived asks for.
+    fn asked(&mut self) -> Ask {
+        if self.0 == 0 {
+            self.0 = 1;
+            Ask::Interrupt
+        } else {
+            Ask::Quit
+        }
+    }
+}
+
 impl Interactive {
     /// Draw, fold, and answer keys until the surface quits.
     async fn attend(
@@ -177,7 +212,7 @@ impl Interactive {
         shared.folded_at(folded);
 
         let mut signals = watch_interrupt();
-        let mut stopping = 0u8;
+        let mut stops = Stops::default();
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = true;
@@ -253,6 +288,7 @@ impl Interactive {
                         Some(Input::Key(key)) => match pressed(&shared, key) {
                             Action::None => dirty = true,
                             Action::Send(line) => {
+                                stops.sent();
                                 shared.app().sent(line.clone());
                                 session.send(&line).await?;
                                 monitor.watch(Arc::clone(session));
@@ -299,8 +335,7 @@ impl Interactive {
                         if arrived.is_none() {
                             break;
                         }
-                        if stopping == 0 {
-                            stopping = 1;
+                        if stops.asked() == Ask::Interrupt {
                             session.interrupt().await?;
                             dirty = true;
                         } else {
@@ -704,6 +739,17 @@ pub(crate) fn here() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A signal stops the turn it lands in, and only a second one in the same turn
+    /// quits: a prompt sent after one was stopped gets its own first signal.
+    #[test]
+    fn a_signal_stops_the_turn_it_lands_in_and_not_the_next() {
+        let mut stops = Stops::default();
+        assert_eq!(stops.asked(), Ask::Interrupt);
+        assert_eq!(stops.asked(), Ask::Quit);
+        stops.sent();
+        assert_eq!(stops.asked(), Ask::Interrupt);
+    }
     use servo_plugin_api::{ChildSpec, ModelInfo, Spawned};
     use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason, TurnRecord};
 
