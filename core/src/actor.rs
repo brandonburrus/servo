@@ -401,13 +401,23 @@ async fn drive(
         fanout: Arc::clone(&fanout),
     };
     let mut queue: VecDeque<Pending> = VecDeque::new();
+    // The calls a running turn has to answer after it, held here rather than in
+    // the turn: a turn that unwinds would take its own queue with it, and a close
+    // waiting in it would be dropped before `end` could answer it. Its caller
+    // would hear "no longer running" and go on as though the teardown it asked
+    // for had already finished.
+    let mut deferred: VecDeque<Call> = VecDeque::new();
     // A provider that panics -- or anything else on the way through a turn --
     // unwinds the body rather than returning from it, and an unwind would take
     // the task with it: the children it spawned would go on working and the
     // session's own hooks would never run. The unwind is caught so the ending
     // below runs either way, and it becomes the reason the session ended.
     let closed = {
-        let serving = turns(&mut session, &ids, &mut calls, &mut queue, &idle);
+        let mut mailbox = Mailbox {
+            deferred: &mut deferred,
+            calls: &mut calls,
+        };
+        let serving = turns(&mut session, &ids, &mut mailbox, &mut queue, &idle);
         futures::pin_mut!(serving);
         futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(serving))
             .await
@@ -424,11 +434,36 @@ async fn drive(
             session.abandon_turn();
             Closing {
                 reason: EndReason::Error,
-                ack: None,
+                // The close that was waiting for the turn went with the unwind,
+                // so it is answered from where it was kept instead: the frontend
+                // that ended the session hears how the teardown went, and does
+                // not go on to resume a log this session still holds.
+                ack: owed(&mut deferred),
             }
         }
     };
     end(&fanout, session, closing, &children, &mut queue, &idle).await;
+}
+
+/// The close a turn was holding when it unwound, taken out of the queue it was
+/// waiting in, along with everything else that was waiting with it.
+///
+/// The calls behind the close are waiting for a turn this session will not run,
+/// so they are dropped here: their answers are the ones a turn that never ran
+/// would have given them.
+fn owed(deferred: &mut VecDeque<Call>) -> Option<oneshot::Sender<Result<()>>> {
+    deferred.drain(..).find_map(|call| match call {
+        Call::End { reply, .. } => Some(reply),
+        _ => None,
+    })
+}
+
+/// The calls a frontend has sent: those already held back for the turn in flight
+/// to end, and those still in the mailbox. A deferred call keeps the order it
+/// arrived in, so the two are read as the one stream they are.
+struct Mailbox<'a> {
+    deferred: &'a mut VecDeque<Call>,
+    calls: &'a mut mpsc::UnboundedReceiver<Call>,
 }
 
 /// Run the turns until one of them ends the session, and report why it ended.
@@ -439,14 +474,14 @@ async fn drive(
 async fn turns(
     session: &mut Session,
     ids: &Ids,
-    calls: &mut mpsc::UnboundedReceiver<Call>,
+    mailbox: &mut Mailbox<'_>,
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
 ) -> Closing {
     let mut last = TurnReason::Completed;
     loop {
         while queue.is_empty() {
-            let Some(call) = calls.recv().await else {
+            let Some(call) = mailbox.calls.recv().await else {
                 // Every handle is gone: nothing is left to report an ending to.
                 return Closing {
                     reason: end_reason(last),
@@ -460,7 +495,7 @@ async fn turns(
         // Idleness was counted when the turn was sent: this turn holds one count,
         // and finishing it releases it.
         let pending = queue.pop_front().expect("the queue is not empty");
-        match run(session, pending, ids, calls, queue, idle).await {
+        match run(session, pending, ids, mailbox, queue, idle).await {
             Ran::Turn(reason) => {
                 last = reason;
                 // What is already waiting is answered before the turn that
@@ -469,7 +504,7 @@ async fn turns(
                 // not asking to start another, and reading the queue first would
                 // start one anyway.
                 loop {
-                    match calls.try_recv() {
+                    match mailbox.calls.try_recv() {
                         Ok(call) => {
                             if let Served::End(closing) = serve(call, session, ids, queue).await {
                                 return closing;
@@ -521,7 +556,7 @@ async fn run(
     session: &mut Session,
     pending: Pending,
     ids: &Ids,
-    calls: &mut mpsc::UnboundedReceiver<Call>,
+    mailbox: &mut Mailbox<'_>,
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
 ) -> Ran {
@@ -529,7 +564,6 @@ async fn run(
     let cancel = CancellationToken::new();
     let before = session.messages().len();
 
-    let mut deferred: VecDeque<Call> = VecDeque::new();
     let mut left = false;
     let outcome = {
         let sending = session.send_as(turn.clone(), &input, &cancel);
@@ -540,14 +574,14 @@ async fn run(
             }
             tokio::select! {
                 done = &mut sending => break done,
-                call = calls.recv() => match call {
+                call = mailbox.calls.recv() => match call {
                     Some(call) => {
                         // While this turn runs, only what needs nothing from the
                         // session is answered: the rest waits its end, because a
                         // model switch mid-turn would change the model under the
                         // request already sent.
                         if let Some(waiting) = serve_while_running(call, &cancel, ids, queue) {
-                            deferred.push_back(waiting);
+                            mailbox.deferred.push_back(waiting);
                         }
                     }
                     // The last handle is gone, so nobody will read the answer
@@ -583,7 +617,7 @@ async fn run(
     // woken by the release would see it still open and be handed this turn.
     // `closing` says where such a close can be waiting, which is not `deferred`
     // alone.
-    if closing(&mut deferred, calls) {
+    if closing(mailbox) {
         idle.end();
     }
     idle.finish(Some(TurnOutcome {
@@ -595,7 +629,7 @@ async fn run(
         return Ran::Gone(reason);
     }
     // The calls that had to wait are answered in the order they arrived.
-    while let Some(call) = deferred.pop_front() {
+    while let Some(call) = mailbox.deferred.pop_front() {
         if let Served::End(closing) = serve(call, session, ids, queue).await {
             return Ran::End(closing);
         }
@@ -612,11 +646,14 @@ async fn run(
 /// this turn instead of hearing that the session is over. What is found is held
 /// with the rest, in the order it arrived, so it is answered the way this turn
 /// would have answered it.
-fn closing(deferred: &mut VecDeque<Call>, calls: &mut mpsc::UnboundedReceiver<Call>) -> bool {
-    while let Ok(call) = calls.try_recv() {
-        deferred.push_back(call);
+fn closing(mailbox: &mut Mailbox<'_>) -> bool {
+    while let Ok(call) = mailbox.calls.try_recv() {
+        mailbox.deferred.push_back(call);
     }
-    deferred.iter().any(|call| matches!(call, Call::End { .. }))
+    mailbox
+        .deferred
+        .iter()
+        .any(|call| matches!(call, Call::End { .. }))
 }
 
 /// Answer a call that arrived while a turn was running, or hand it back to be
@@ -775,7 +812,7 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     use super::{
-        Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, closing, reached_itself,
+        Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, Mailbox, closing, reached_itself,
         serve_while_running,
     };
     use crate::events::DiscardEvents;
@@ -888,7 +925,10 @@ mod tests {
     fn a_close_left_in_the_mailbox_is_a_close_the_turn_holds() {
         let mut held = std::collections::VecDeque::new();
         let (calls, mut mailbox) = mpsc::unbounded_channel();
-        assert!(!closing(&mut held, &mut mailbox));
+        assert!(!closing(&mut Mailbox {
+            deferred: &mut held,
+            calls: &mut mailbox,
+        }));
         let (reply, _answered) = oneshot::channel();
         calls
             .send(Call::End {
@@ -896,12 +936,18 @@ mod tests {
                 reply,
             })
             .expect("the mailbox is open");
-        assert!(closing(&mut held, &mut mailbox));
+        assert!(closing(&mut Mailbox {
+            deferred: &mut held,
+            calls: &mut mailbox,
+        }));
         assert_eq!(held.len(), 1, "the close is held for the end of this turn");
         drop(calls);
         // Nothing is left behind on a second look: a drained mailbox is not a
         // second close.
-        assert!(closing(&mut held, &mut mailbox));
+        assert!(closing(&mut Mailbox {
+            deferred: &mut held,
+            calls: &mut mailbox,
+        }));
         assert_eq!(held.len(), 1, "the call is only ever held once");
     }
 
@@ -913,7 +959,10 @@ mod tests {
         calls
             .send(Call::Interrupt { reply })
             .expect("the mailbox is open");
-        assert!(!closing(&mut held, &mut mailbox));
+        assert!(!closing(&mut Mailbox {
+            deferred: &mut held,
+            calls: &mut mailbox,
+        }));
         assert_eq!(held.len(), 1, "an interrupt is held rather than answered");
     }
 
@@ -1057,5 +1106,441 @@ mod tests {
     async fn a_frontend_between_turns_is_allowed_to_wait() {
         let hosted = SessionId::from("01J0000000000000000000000A");
         assert!(reached_itself(&hosted).is_ok());
+    }
+
+    /// What a turn does, and what it says while doing it.
+    ///
+    /// The shape a test needs is the shape a real provider can take: one that
+    /// answers, one that never does until it is cancelled, and one that unwinds
+    /// the way a plugin bug does.
+    mod through_a_driver {
+        use std::collections::VecDeque;
+        use std::io;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use async_trait::async_trait;
+        use futures::StreamExt;
+        use futures::stream::BoxStream;
+        use servo_plugin_api::{Hook, Provider, SessionHandle};
+        use servo_protocol::{
+            Event, EventPayload, FinishReason, HookPoint, ModelDelta, ModelRequest, PromptEnv,
+            TurnReason, Usage, WireRequest,
+        };
+        use tokio::sync::Notify;
+        use tokio_util::sync::CancellationToken;
+
+        use super::super::{Children, Closer, EndReason, Fanout, start};
+        use crate::session::{Session, SessionSettings};
+        use crate::{
+            Emitter, EventSink, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Shell,
+            ShellSettings,
+        };
+
+        /// What one attempt does.
+        enum Reply {
+            /// Never answers, so the turn can only end by being cancelled.
+            Silence,
+            /// Waits for the gate, then unwinds the way a plugin bug does.
+            Unwinds(Arc<Notify>),
+            /// Answers in one delta, so the turn completes.
+            Answers,
+        }
+
+        /// A provider that plays the script and tells the test when a turn got as
+        /// far as asking the model.
+        struct Scripted {
+            script: Mutex<VecDeque<Reply>>,
+            entered: Arc<Notify>,
+        }
+
+        impl Scripted {
+            fn new(script: impl IntoIterator<Item = Reply>) -> Arc<Self> {
+                Arc::new(Self {
+                    script: Mutex::new(script.into_iter().collect()),
+                    entered: Arc::new(Notify::new()),
+                })
+            }
+
+            /// The gate a test waits on to know the turn is running rather than
+            /// queued: a turn that has not asked the model has not started.
+            fn entered(&self) -> Arc<Notify> {
+                Arc::clone(&self.entered)
+            }
+        }
+
+        #[async_trait]
+        impl Provider for Scripted {
+            fn id(&self) -> &str {
+                "test"
+            }
+
+            fn encode(&self, _req: &ModelRequest) -> servo_plugin_api::Result<WireRequest> {
+                Ok(WireRequest {
+                    body: b"{}".to_vec(),
+                })
+            }
+
+            fn encoder_version(&self) -> u32 {
+                0
+            }
+
+            async fn send(
+                &self,
+                _wire: WireRequest,
+                _cancel: CancellationToken,
+            ) -> servo_plugin_api::Result<BoxStream<'static, servo_plugin_api::Result<ModelDelta>>>
+            {
+                self.entered.notify_one();
+                let next = self
+                    .script
+                    .lock()
+                    .expect("the test does not poison its own lock")
+                    .pop_front();
+                match next {
+                    Some(Reply::Silence) => Ok(Box::pin(futures::stream::pending())),
+                    Some(Reply::Unwinds(gate)) => {
+                        gate.notified().await;
+                        panic!("the provider fell over");
+                    }
+                    // Running out of script fails the turn: a loop that asks the
+                    // model one time too many is a test failure, not a hang.
+                    None => Err(servo_plugin_api::Error::Other(
+                        "the script ran out".to_owned(),
+                    )),
+                    Some(Reply::Answers) => Ok(Box::pin(futures::stream::iter(vec![
+                        Ok(ModelDelta::Text {
+                            text: "ok".to_owned(),
+                        }),
+                        Ok(ModelDelta::Finish {
+                            finish_reason: FinishReason::new(FinishReason::STOP),
+                            usage: Usage::default(),
+                        }),
+                    ]))),
+                }
+            }
+        }
+
+        /// A sink that keeps the events, and that can be told to fall over the
+        /// way a frontend bug does — once, after the event it died on, so the
+        /// session's teardown can still write the end of the log.
+        #[derive(Default)]
+        struct Kept {
+            events: Mutex<Vec<Event>>,
+            falls_over: AtomicBool,
+        }
+
+        impl Kept {
+            fn events(&self) -> Vec<Event> {
+                self.events
+                    .lock()
+                    .expect("the test does not poison its own lock")
+                    .clone()
+            }
+        }
+
+        impl EventSink for Kept {
+            fn write(&self, event: Event) -> io::Result<()> {
+                self.events
+                    .lock()
+                    .expect("the test does not poison its own lock")
+                    .push(event);
+                if self.falls_over.swap(false, Ordering::SeqCst) {
+                    panic!("the sink fell over");
+                }
+                Ok(())
+            }
+        }
+
+        /// A hook that says whether the session's end ran, standing in for the
+        /// child teardown that runs beside it.
+        #[derive(Default)]
+        struct Ended(AtomicBool);
+
+        #[async_trait]
+        impl Hook for Ended {
+            fn point(&self) -> HookPoint {
+                HookPoint::SessionEnd
+            }
+
+            async fn call(
+                &self,
+                _event: &mut servo_plugin_api::HookEvent<'_>,
+                _ctx: &servo_plugin_api::SessionCtx,
+            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+                self.0.store(true, Ordering::SeqCst);
+                Ok(servo_plugin_api::HookOutcome::Continue)
+            }
+        }
+
+        fn settings(cwd: &std::path::Path, ended: &Arc<Ended>) -> SessionSettings {
+            SessionSettings {
+                session_id: "sess_1".into(),
+                parent_id: None,
+                depth: 0,
+                cwd: cwd.display().to_string(),
+                model: "test".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat-completions".to_owned(),
+                executor: "none".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+                plugins: Vec::new(),
+                params: serde_json::Map::new(),
+                retry: RetryPolicy::immediate(),
+                blobs: None,
+                providers: None,
+                dispatcher: None,
+                hooks: vec![servo_plugin_api::RegisteredHook::new(
+                    "test",
+                    Arc::clone(ended) as Arc<dyn Hook>,
+                )],
+                hook_timeouts: std::collections::BTreeMap::new(),
+            }
+        }
+
+        /// A driven session, with what a test needs to watch it.
+        struct Driven {
+            session: Arc<dyn SessionHandle>,
+            closer: Closer,
+            stream: servo_plugin_api::EventStream,
+            keeps: Arc<Kept>,
+            ended: Arc<Ended>,
+        }
+
+        fn driven(provider: Arc<Scripted>, ended: Arc<Ended>) -> Driven {
+            let cwd = std::env::temp_dir();
+            let keeps = Arc::new(Kept::default());
+            let sink: Arc<dyn EventSink> = Arc::clone(&keeps) as Arc<dyn EventSink>;
+            let fanout = Fanout::new(sink, 8, Vec::new());
+            let stream = fanout.subscribe(None);
+            let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
+            let session = Session::start(
+                settings(&cwd, &ended),
+                crate::prompt::render(
+                    &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                    &servo_plugin_api::Contributions::default(),
+                    &[],
+                    SOFT_BUDGET_TOKENS,
+                ),
+                as_provider,
+                Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+                Emitter::new(Arc::clone(&keeps) as Arc<dyn EventSink>),
+            );
+            let hosted = Arc::new(Unused(provider.id().to_owned()));
+            let started = start(session, hosted, Children::new(), fanout);
+            Driven {
+                session: started.session,
+                closer: started.closer,
+                stream,
+                keeps,
+                ended,
+            }
+        }
+
+        /// Enough of a handle for `start` to have something to give a command,
+        /// which none of these turns runs.
+        struct Unused(String);
+
+        #[async_trait]
+        impl SessionHandle for Unused {
+            fn id(&self) -> servo_protocol::SessionId {
+                servo_protocol::SessionId::from(&*self.0)
+            }
+
+            fn depth(&self) -> u8 {
+                0
+            }
+
+            async fn spawn(
+                &self,
+                _spec: servo_plugin_api::ChildSpec,
+            ) -> servo_plugin_api::Result<servo_plugin_api::Spawned> {
+                Err(servo_plugin_api::Error::Other(
+                    "nothing to spawn".to_owned(),
+                ))
+            }
+
+            async fn ask(&self, _task: &str) -> servo_plugin_api::Result<String> {
+                Err(servo_plugin_api::Error::Other("nothing to ask".to_owned()))
+            }
+
+            async fn send(&self, _input: &str) -> servo_plugin_api::Result<servo_protocol::TurnId> {
+                Err(servo_plugin_api::Error::Other("nothing to send".to_owned()))
+            }
+
+            async fn subscribe(
+                &self,
+                _since: Option<u64>,
+            ) -> servo_plugin_api::Result<servo_plugin_api::EventStream> {
+                Err(servo_plugin_api::Error::Other("nothing to read".to_owned()))
+            }
+
+            async fn snapshot(&self) -> servo_plugin_api::Result<servo_protocol::SessionSnapshot> {
+                Err(servo_plugin_api::Error::Other("nothing to read".to_owned()))
+            }
+
+            async fn interrupt(&self) -> servo_plugin_api::Result<()> {
+                Ok(())
+            }
+
+            async fn wait_idle(&self) -> servo_plugin_api::Result<servo_plugin_api::TurnOutcome> {
+                Err(servo_plugin_api::Error::Other(
+                    "no turn to report".to_owned(),
+                ))
+            }
+
+            async fn set_model(
+                &self,
+                _spec: &str,
+            ) -> servo_plugin_api::Result<servo_plugin_api::ModelInfo> {
+                Err(servo_plugin_api::Error::Other(
+                    "nothing to switch".to_owned(),
+                ))
+            }
+        }
+
+        /// An interrupt that lands on a turn that is running cancels that turn: the
+        /// session is told to stop, not to close, so the next turn runs.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn interrupting_a_running_turn_leaves_the_session_open() {
+            let ended = Arc::new(Ended::default());
+            let provider = Scripted::new([Reply::Silence, Reply::Answers]);
+            let entered = provider.entered();
+            let driven = driven(Arc::clone(&provider), Arc::clone(&ended));
+
+            driven
+                .session
+                .send("hello")
+                .await
+                .expect("the turn is queued");
+            // The turn has asked the model, so it is running rather than queued.
+            entered.notified().await;
+            driven
+                .session
+                .interrupt()
+                .await
+                .expect("the ask is answered");
+            let stopped = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the cancelled turn ends")
+                .expect("a turn ended");
+            assert_eq!(
+                stopped.reason,
+                TurnReason::Interrupted,
+                "the handle's interrupt is what stopped it"
+            );
+
+            // The session is still open: the turn after the one an interrupt ended
+            // runs, and the close it did not ask for does not happen.
+            driven
+                .session
+                .send("again")
+                .await
+                .expect("the session takes it");
+            let ran = tokio::time::timeout(Duration::from_secs(5), driven.session.wait_idle())
+                .await
+                .expect("the second turn ends")
+                .expect("a turn ended");
+            assert_eq!(ran.reason, TurnReason::Completed);
+            assert!(
+                driven.closer.close(EndReason::Completed).await.is_ok(),
+                "closing the session it never asked to end still works"
+            );
+        }
+
+        /// A provider that unwinds ends the session through the driver: the turn
+        /// it was in is closed as an error, the frontend waiting on the session is
+        /// released, the stream it is reading ends, and the end hooks run.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_panic_in_a_turn_is_recorded_and_torn_down_by_the_driver() {
+            let ended = Arc::new(Ended::default());
+            let gate = Arc::new(Notify::new());
+            let provider = Scripted::new([Reply::Unwinds(Arc::clone(&gate))]);
+            let entered = provider.entered();
+            let driven = driven(Arc::clone(&provider), Arc::clone(&ended));
+
+            driven
+                .session
+                .send("hello")
+                .await
+                .expect("the turn is queued");
+            entered.notified().await;
+            let waiting = {
+                let session = Arc::clone(&driven.session);
+                tokio::spawn(async move { session.wait_idle().await })
+            };
+            // The gate lets the provider unwind now that someone is waiting on the
+            // turn the unwind will end.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            gate.notify_one();
+
+            let waited = tokio::time::timeout(Duration::from_secs(5), waiting)
+                .await
+                .expect("the waiter is released")
+                .expect("the waiting task did not panic");
+            assert!(
+                waited.is_err(),
+                "the turn a panic ended says so: {waited:?}"
+            );
+            let mut stream = driven.stream;
+            assert!(
+                tokio::time::timeout(Duration::from_secs(5), stream.next())
+                    .await
+                    .expect("the stream ends rather than hanging")
+                    .is_none(),
+                "nothing follows the session"
+            );
+            assert!(
+                driven.keeps.events().iter().any(|event| matches!(
+                    event.payload,
+                    EventPayload::TurnFinished {
+                        reason: TurnReason::Error,
+                        ..
+                    }
+                )),
+                "the turn the panic left open is recorded as an error"
+            );
+            assert!(
+                driven.ended.0.load(Ordering::SeqCst),
+                "the session's end ran, which is where the children are torn down"
+            );
+        }
+
+        /// A close that arrived while a turn ran is answered even when that turn
+        /// unwinds: the frontend that ended the session has to hear that the
+        /// teardown finished, or it goes on to resume a log the session still
+        /// holds. The sink falls over on the turn's last event, which is after
+        /// the close was taken out of the mailbox and before it was served.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_close_deferred_behind_a_turn_that_unwinds_is_still_answered() {
+            let ended = Arc::new(Ended::default());
+            let provider = Scripted::new([Reply::Silence]);
+            let entered = provider.entered();
+            let driven = driven(Arc::clone(&provider), Arc::clone(&ended));
+
+            driven
+                .session
+                .send("hello")
+                .await
+                .expect("the turn is queued");
+            entered.notified().await;
+            driven.keeps.falls_over.store(true, Ordering::SeqCst);
+            let closer = driven.closer.clone();
+            let closing = tokio::spawn(async move { closer.close(EndReason::Completed).await });
+
+            let answered = tokio::time::timeout(Duration::from_secs(5), closing)
+                .await
+                .expect("the close is answered rather than left hanging")
+                .expect("the closing task did not panic");
+            assert!(
+                answered.is_ok(),
+                "the teardown it asked for finished: {answered:?}"
+            );
+            assert!(
+                driven.ended.0.load(Ordering::SeqCst),
+                "the session's end ran, which is where the children are torn down"
+            );
+        }
     }
 }
