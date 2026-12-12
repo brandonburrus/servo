@@ -499,8 +499,8 @@ async fn slash(
         return None;
     };
     let before = shared.app().blocks.len();
-    if let Err(error) = command.run(args, shared, Arc::clone(session)).await {
-        shared.app().note(error.to_string());
+    if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
+        shared.app().note(said);
     }
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
@@ -508,6 +508,33 @@ async fn slash(
     let said = switched.map(|next| (next, shared.take_since(before)));
     let _ = shared.draw();
     said
+}
+
+/// A command a plugin supplied, run with a panic caught rather than unwound.
+///
+/// A panic would unwind through the surface's own loop, which is where the session
+/// is closed and its end hooks awaited: it is caught here and answered with what it
+/// said, so the transcript carries the failure and the surface carries on. The
+/// frame after it takes the terminal back from the hook that gave it away.
+async fn caught(
+    name: &str,
+    ran: impl std::future::Future<Output = servo_plugin_api::Result<()>>,
+) -> Option<String> {
+    match std::panic::AssertUnwindSafe(ran).catch_unwind().await {
+        Ok(Ok(())) => None,
+        Ok(Err(error)) => Some(error.to_string()),
+        Err(payload) => Some(format!("`/{name}` panicked: {}", panicked(&*payload))),
+    }
+}
+
+/// What a panic payload said, for the line the surface shows in place of
+/// unwinding with the plugin that panicked.
+fn panicked(payload: &(dyn std::any::Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("it gave no reason")
 }
 
 /// Put `next` up in place of the session the surface was showing, and give back
@@ -735,6 +762,20 @@ pub(crate) fn here() -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A command that panics is a line in the transcript, not an unwind through
+    /// the loop that closes the session: the surface is still there to say so.
+    #[tokio::test]
+    async fn a_command_that_panics_is_said_rather_than_unwound() {
+        let said = caught("boom", async { panic!("it fell over") }).await;
+        assert_eq!(
+            said.as_deref(),
+            Some("`/boom` panicked: it fell over"),
+            "the surface says what the command did"
+        );
+        let said = caught("quiet", async { Ok(()) }).await;
+        assert_eq!(said, None, "a command that worked says nothing of its own");
+    }
 
     /// A signal stops the turn it lands in, and only a second one in the same turn
     /// quits: a prompt sent after one was stopped gets its own first signal.
