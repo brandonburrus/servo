@@ -30,6 +30,8 @@ const ACCENT: Color = Color::Cyan;
 struct Logical {
     indent: usize,
     spans: Vec<Span<'static>>,
+    /// Whether the line is code, which wraps its cells rather than its words.
+    literal: bool,
 }
 
 /// A reply as lines that fit in `width` cells.
@@ -159,8 +161,8 @@ fn logical(text: &str) -> Vec<Logical> {
                 }
                 TagEnd::CodeBlock => {
                     let language = code.take().unwrap_or_default();
-                    for line in highlight(&code_text, &language, quote) {
-                        out.code_line(line);
+                    for line in highlight(&code_text, &language) {
+                        out.code_line(quote * 2 + 2, line);
                     }
                     out.blank();
                 }
@@ -257,15 +259,10 @@ fn style_of(level: HeadingLevel) -> Style {
 /// The syntax and theme sets are loaded once per process: they are a few
 /// milliseconds and a few hundred kilobytes, and a session with no fenced code in
 /// it should not pay for them at all.
-fn highlight(code: &str, language: &str, quote: usize) -> Vec<Vec<Span<'static>>> {
-    let indent = quote * 2 + 2;
+fn highlight(code: &str, language: &str) -> Vec<Vec<Span<'static>>> {
     let plain = || {
         code.lines()
-            .map(|line| {
-                let mut spans = vec![Span::raw(" ".repeat(indent))];
-                spans.push(Span::styled(line.to_owned(), Style::new()));
-                spans
-            })
+            .map(|line| vec![Span::styled(line.to_owned(), Style::new())])
             .collect::<Vec<_>>()
     };
     let syntaxes = syntaxes();
@@ -284,7 +281,7 @@ fn highlight(code: &str, language: &str, quote: usize) -> Vec<Vec<Span<'static>>
             Ok(ranges) => ranges,
             Err(_) => return plain(),
         };
-        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        let mut spans = Vec::new();
         for (style, text) in ranges {
             let color = style.foreground;
             spans.push(Span::styled(
@@ -349,13 +346,13 @@ impl Lines {
     ///
     /// A blank line inside Markdown is spacing; a blank line inside code is one of
     /// its lines, and dropping it changes what the code says.
-    fn code_line(&mut self, spans: Vec<Span<'static>>) {
-        if !self.open {
-            self.indent = 0;
-            self.open = true;
-        }
+    fn code_line(&mut self, indent: usize, spans: Vec<Span<'static>>) {
+        // The indent is the line's rather than its text's, so a row that wraps
+        // keeps the block's margin instead of starting at the edge of the screen.
+        self.indent = indent;
+        self.open = true;
         self.spans.extend(spans);
-        self.finish_line();
+        self.finish_line(true);
     }
 
     /// Break the line and start the next one where this one was.
@@ -379,7 +376,7 @@ impl Lines {
             .iter()
             .any(|span| !span.content.trim().is_empty())
         {
-            self.finish_line();
+            self.finish_line(false);
             return;
         }
         self.spans.clear();
@@ -388,10 +385,11 @@ impl Lines {
     }
 
     /// Push the spans collected so far as one line, whatever they say.
-    fn finish_line(&mut self) {
+    fn finish_line(&mut self, literal: bool) {
         self.out.push(Logical {
             indent: self.indent.min(MAX_INDENT),
             spans: std::mem::take(&mut self.spans),
+            literal,
         });
         self.last_blank = false;
         self.indent = 0;
@@ -404,6 +402,7 @@ impl Lines {
             self.out.push(Logical {
                 indent: 0,
                 spans: Vec::new(),
+                literal: false,
             });
             self.last_blank = true;
         }
@@ -435,9 +434,11 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
             out.push(Logical {
                 indent: 0,
                 spans: Vec::new(),
+                literal: false,
             });
             continue;
         }
+        let literal = line.literal;
         // An indent wider than the row leaves no cell for the text, and a row
         // with nothing but spaces in it is a row nobody can read: the indent
         // gives way, and the nesting it lost is still the marker's.
@@ -457,6 +458,18 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
         let mut gap: Vec<Span<'static>> = Vec::new();
         for span in line.spans {
             let style = span.style;
+            if literal {
+                cell_wrap(
+                    &mut out,
+                    &mut current,
+                    &indent,
+                    line.indent,
+                    &mut used,
+                    room,
+                    &span,
+                );
+                continue;
+            }
             for word in words(&span.content) {
                 let text = word.trim_end();
                 let trail = &word[text.len()..];
@@ -473,6 +486,7 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
                     out.push(Logical {
                         indent: line.indent,
                         spans: std::mem::take(&mut current),
+                        literal: false,
                     });
                     // The continuation line is indented, so the next line of a
                     // list item starts where its text does.
@@ -490,6 +504,7 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
                             out.push(Logical {
                                 indent: line.indent,
                                 spans: std::mem::take(&mut current),
+                                literal: false,
                             });
                             current.push(Span::raw(indent.clone()));
                             used = 0;
@@ -509,9 +524,50 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
         out.push(Logical {
             indent: line.indent,
             spans: current,
+            literal,
         });
     }
     out
+}
+
+/// Fill rows with `span`'s cells, keeping every one of them.
+///
+/// Code is not prose. A run of spaces in it is the text, so a row that ends where
+/// one starts does not keep it as a gap to drop; and a row that wraps carries the
+/// block's indent, which is why the indent is the line's rather than part of its
+/// text. Nothing is trimmed and nothing is reordered: what a reader sees is what
+/// the code says, broken where the row ran out.
+fn cell_wrap(
+    out: &mut Vec<Logical>,
+    current: &mut Vec<Span<'static>>,
+    indent: &str,
+    line_indent: usize,
+    used: &mut usize,
+    room: usize,
+    span: &Span<'static>,
+) {
+    let style = span.style;
+    let mut piece = String::new();
+    for ch in span.content.chars() {
+        let width = ch.width().unwrap_or(0);
+        if *used > 0 && *used + width > room {
+            if !piece.is_empty() {
+                current.push(Span::styled(std::mem::take(&mut piece), style));
+            }
+            out.push(Logical {
+                indent: line_indent,
+                spans: std::mem::take(current),
+                literal: true,
+            });
+            current.push(Span::raw(indent.to_owned()));
+            *used = 0;
+        }
+        piece.push(ch);
+        *used += width;
+    }
+    if !piece.is_empty() {
+        current.push(Span::styled(piece, style));
+    }
 }
 
 /// A line's text, cut into runs a wrap may break between: a word keeps the spaces
@@ -586,7 +642,7 @@ mod tests {
     /// the code under it.
     #[test]
     fn a_line_comment_does_not_colour_the_line_after_it() {
-        let lines = highlight("// note\nlet x = 1;", "javascript", 0);
+        let lines = highlight("// note\nlet x = 1;", "javascript");
         let colour = |line: &Vec<Span<'static>>, of: &str| {
             line.iter()
                 .find(|span| span.content.contains(of))
@@ -648,6 +704,35 @@ mod tests {
         );
     }
 
+    /// Code is cells, not words: a run of spaces in it is the text, so a wrap
+    /// neither drops one nor turns one into a gap, and the rows after the first
+    /// keep the block's margin -- the indent is the line's, not its text's.
+    #[test]
+    fn a_fenced_block_wraps_its_cells_and_keeps_its_margin() {
+        assert_eq!(
+            text(&render("```\nabcdefghij\n```\n", 10)),
+            ["  abcdefgh", "  ij"]
+        );
+        let rows: Vec<String> = render("```\na  b\n```\n", 4)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect()
+            })
+            .collect();
+        assert!(
+            rows.iter().all(|row| display_width(row) <= 4),
+            "no row is drawn past its width: {rows:?}"
+        );
+        let said: String = rows
+            .iter()
+            .map(|row| row.chars().skip(2).collect::<String>())
+            .collect();
+        assert_eq!(said, "a  b", "no space is dropped at a wrap: {rows:?}");
+    }
+
     /// An indent wider than the row leaves no cell for the text, so the indent
     /// gives way: a nested item a reader can read beats a nesting they cannot.
     #[test]
@@ -656,6 +741,7 @@ mod tests {
             vec![Logical {
                 indent: MAX_INDENT,
                 spans: vec![Span::raw("a b")],
+                literal: false,
             }],
             10,
         );
