@@ -54,12 +54,21 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         left_behind,
         rewrite,
         unsettled,
+        recovery,
         skipped,
-    } = assemble::opening(resume.as_ref(), None).map_err(crate::assemble::OpenError::into_fail)?;
+    } = assemble::opening_without_blocking(resume, None)
+        .await
+        .map_err(crate::assemble::OpenError::into_fail)?;
     // The newest session may be one the store could not read, and continuing an
     // older conversation without a word would look like the newest one resumed.
     for line in &skipped {
         eprintln!("{line}");
+    }
+    // What the reconciliation could not settle is a command that may still be
+    // writing to this workspace. It is said here rather than inside the pass so a
+    // frontend that draws its own screen can put it where it belongs.
+    for line in &recovery {
+        eprintln!("warning: {line}");
     }
     let resuming = locked.is_some();
     let task = read_task(task)?;
@@ -212,10 +221,11 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
 /// must not be left running.
 ///
 /// Returns the verdicts `Session::resume` has to report, whether this run may
-/// rewrite the file an earlier one wrote them to, and whether this pass left a
-/// record it could not settle.
-pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
-    let (mut left_behind, rewrite) = pending_outcomes(locked.pending_reaped());
+/// rewrite the file an earlier one wrote them to, whether this pass left a record
+/// it could not settle, and what could not be done about any of it.
+pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool, Vec<String>) {
+    let mut recovery = Vec::new();
+    let (mut left_behind, rewrite) = pending_outcomes(locked.pending_reaped(), &mut recovery);
     // Each verdict is stored as the executor reaches it, before the next record is
     // touched. The executor deletes the record it settled, so the file is the only
     // account of that command until `Session::resume` commits it, and a crash
@@ -235,10 +245,10 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
             // The pass stops here so the records it has not reached are left on
             // disk for the next resume, instead of being settled into nothing.
             unstoreable = true;
-            eprintln!(
-                "warning: what the resume found running could not be stored: {error}; \
+            recovery.push(format!(
+                "what the resume found running could not be stored: {error}; \
                  the records not yet reached were left for the next resume"
-            );
+            ));
             return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
@@ -246,9 +256,7 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
     // A record that could not be reconciled names a command that may still be
     // running. The resume goes on, but the person is told rather than left with a
     // workspace something might still be writing to.
-    for line in &found.failed {
-        eprintln!("warning: {line}");
-    }
+    recovery.extend(found.failed.iter().cloned());
     // A record this pass could not settle, a pass that could not read what an
     // earlier one found, and a pass that stopped because it could not store a
     // verdict all leave a command that may still be running. Nothing here can say
@@ -265,6 +273,7 @@ pub(crate) fn reconcile(locked: &LockedDir) -> (Vec<Reaped>, bool, bool) {
         left_behind.into_iter().map(|(reaped, _)| reaped).collect(),
         rewrite,
         unsettled,
+        recovery,
     )
 }
 
@@ -297,11 +306,16 @@ fn merge_verdict(merged: &mut Vec<Pending>, record: Option<&str>, outcome: &Reap
 /// still running, so it is left exactly as it is rather than replaced: the warning
 /// is the only trace until someone looks at it. The verdicts this run reaches are
 /// still applied, they only have nowhere durable to go.
-fn pending_outcomes(pending: Result<Vec<Pending>, StoreError>) -> (Vec<Pending>, bool) {
+fn pending_outcomes(
+    pending: Result<Vec<Pending>, StoreError>,
+    recovery: &mut Vec<String>,
+) -> (Vec<Pending>, bool) {
     match pending {
         Ok(outcomes) => (outcomes, true),
         Err(error) => {
-            eprintln!("warning: what an earlier resume found running could not be read: {error}");
+            recovery.push(format!(
+                "what an earlier resume found running could not be read: {error}"
+            ));
             (Vec::new(), false)
         }
     }
@@ -869,13 +883,35 @@ mod tests {
             Some("5000-0.guard".to_owned()),
         )];
         open.remember_reaped(&reaped).expect("remember");
-        assert_eq!(pending_outcomes(open.pending_reaped()), (reaped, true));
+        let mut recovery = Vec::new();
+        assert_eq!(
+            pending_outcomes(open.pending_reaped(), &mut recovery),
+            (reaped, true)
+        );
+        assert!(
+            recovery.is_empty(),
+            "a file that was read has nothing to report"
+        );
 
         let corrupt = StoreError::Corrupt {
             path: open.dir().join("reaped"),
             reason: "a torn array".to_owned(),
         };
-        assert_eq!(pending_outcomes(Err(corrupt)), (Vec::new(), false));
+        // The message is the frontend's to print, not this pass's: a resume that
+        // found a group it cannot read has to be able to say so on the screen it
+        // owns, and a line already on stderr is one it cannot place.
+        let unreadable = corrupt.to_string();
+        let mut recovery = Vec::new();
+        assert_eq!(
+            pending_outcomes(Err(corrupt), &mut recovery),
+            (Vec::new(), false)
+        );
+        assert_eq!(
+            recovery,
+            vec![format!(
+                "what an earlier resume found running could not be read: {unreadable}"
+            )]
+        );
     }
 
     /// An `Unverified` record is kept by the executor and reported again on every

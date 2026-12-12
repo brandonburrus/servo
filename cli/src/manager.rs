@@ -270,8 +270,9 @@ impl SessionManager for Sessions {
             left_behind,
             rewrite,
             unsettled,
+            recovery,
             skipped,
-        } = assemble::opening(Some(&request), Some(&here))?;
+        } = assemble::opening_without_blocking(Some(request), Some(here)).await?;
         let Some(locked) = locked else {
             return Err(Error::Invalid(NO_SESSION.to_owned()));
         };
@@ -279,9 +280,13 @@ impl SessionManager for Sessions {
         // an unreadable log or an unidentified directory fails the resume.
         let (stored, torn) = assemble::scan(locked)?;
         let mut warnings = skipped;
+        // A command the reconciliation could not settle may still be writing to
+        // the workspace, so the frontend is told before it draws anything.
+        warnings.extend(recovery);
         // A torn record is dropped rather than guessed at, but the frontend is
-        // told: a conversation that quietly lost its last command is worse.
-        warnings.extend(torn.map(|warning| format!("warning: {warning}")));
+        // told: a conversation that quietly lost its last command is worse. The
+        // message is kept bare, because every frontend adds its own `warning:`.
+        warnings.extend(torn);
         // The stored provider is what the session resumes on, and a provider that
         // has since been removed or lost its key would fail here: the override is
         // read into the spec so the replacement is chosen before setup.
