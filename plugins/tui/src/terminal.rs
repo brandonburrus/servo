@@ -88,7 +88,22 @@ impl Screen {
         // Read before anything is taken: a restore that lands while this runs has
         // to leave the count ahead of the epoch, so the surface takes the terminal
         // back again rather than recording a restore that undid its own take.
+        let previous = self.epoch;
         self.epoch = RESTORED.load(Ordering::SeqCst);
+        let taken = self.mark();
+        if taken.is_err() {
+            // A take that failed restored nothing, so the count now says the
+            // restore was dealt with when it was not: every later frame would see
+            // matching epochs and the surface would go on drawing in cooked mode.
+            // Keeping the epoch it had leaves the next frame a reason to retry.
+            self.epoch = previous;
+        }
+        taken
+    }
+
+    /// The terminal itself: raw mode, the alternate screen, and the flags a
+    /// shift-enter needs.
+    fn mark(&mut self) -> io::Result<()> {
         enable_raw_mode()?;
         self.taken = Taken::Raw;
         // Marked taken before the escapes are written, not after: a write that
