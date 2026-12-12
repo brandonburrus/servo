@@ -207,6 +207,10 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--binary", default="target/release/servo")
     args = parser.parse_args()
+    if args.runs < 1:
+        # The median below has no answer for an empty sample, and no run is no
+        # number of runs to report one for.
+        parser.error(f"--runs takes at least one run, not {args.runs}")
     binary = locate(args.binary)
     if binary is None:
         raise SystemExit(
