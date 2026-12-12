@@ -53,15 +53,23 @@ enum Call {
 ///
 /// Kept apart from the handle because ending a session is the manager's to do:
 /// a frontend shows a session, it does not decide when the conversation is over.
+///
+/// It holds the mailbox weakly, because a manager keeps the closer for as long
+/// as it keeps the session: a strong sender here would outlive every driving
+/// handle, and the task would never learn that the last one went — the turn
+/// would run on and the directory would stay locked for the manager's lifetime.
 #[derive(Clone)]
 pub struct Closer {
-    calls: mpsc::UnboundedSender<Call>,
+    calls: mpsc::WeakUnboundedSender<Call>,
 }
 
 impl fmt::Debug for Closer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Closer")
-            .field("open", &!self.calls.is_closed())
+            .field(
+                "open",
+                &self.calls.upgrade().is_some_and(|calls| !calls.is_closed()),
+            )
             .finish()
     }
 }
@@ -70,7 +78,10 @@ impl Closer {
     /// End the session with `reason` and wait for its `session.end` hooks.
     pub async fn close(&self, reason: EndReason) -> Result<()> {
         let (reply, answer) = oneshot::channel();
-        if self.calls.send(Call::End { reason, reply }).is_err() {
+        let Some(calls) = self.calls.upgrade() else {
+            return Err(Error::Other("the session is no longer running".to_owned()));
+        };
+        if calls.send(Call::End { reason, reply }).is_err() {
             return Err(Error::Other("the session is no longer running".to_owned()));
         }
         answer
@@ -113,7 +124,7 @@ pub fn start(
         Arc::clone(&fanout),
     ));
     let closer = Closer {
-        calls: calls.clone(),
+        calls: calls.downgrade(),
     };
     Started {
         session: Arc::new(Driven {
@@ -670,7 +681,7 @@ mod tests {
     };
     use tokio::sync::mpsc;
 
-    use super::{Driven, Fanout, Idle, reached_itself};
+    use super::{Closer, Driven, EndReason, Fanout, Idle, reached_itself};
     use crate::events::DiscardEvents;
 
     /// A command that waits on the session it runs inside waits forever, so the
@@ -761,6 +772,24 @@ mod tests {
         async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
             Err(Error::Other("nothing to switch".to_owned()))
         }
+    }
+
+    /// A manager keeps the closer for as long as it keeps the session, so the
+    /// closer cannot be what keeps the mailbox open: a session whose last driving
+    /// handle went has to learn that rather than wait for its manager to end it.
+    #[tokio::test]
+    async fn a_closer_does_not_keep_a_session_whose_handles_went_alive() {
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        let closer = Closer {
+            calls: calls.downgrade(),
+        };
+        drop(calls);
+        assert!(
+            mailbox.recv().await.is_none(),
+            "the mailbox closes with the last handle"
+        );
+        let refused = closer.close(EndReason::Completed).await;
+        assert!(refused.is_err(), "there is no session left to close");
     }
 
     /// Outside a turn nothing is executing, so every wait is allowed.
