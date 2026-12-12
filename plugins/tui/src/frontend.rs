@@ -96,6 +96,14 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         replayed.push(item);
     }
     app.replay(replayed, &warnings);
+    // A task the command line named is the session's first turn, sent the way a
+    // typed prompt is, so the surface opens on a turn already running rather than
+    // on an empty transcript nobody asked it to wait for. It is sent before the
+    // terminal is taken so the model starts working while it is being set up.
+    if let Some(task) = start.task.as_deref() {
+        app.sent(task.to_owned());
+        session.send(task).await?;
+    }
 
     let _screen = Screen::enter().map_err(terminal_error)?;
     let mut terminal =
@@ -108,7 +116,10 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     // finish event it will never see: a log write that fails once is latched, and
     // the actor stays silent about the turn it could not record. The monitor is
     // polled rather than awaited so that the fold keeps draining while a turn runs.
-    let mut monitor: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send + '_>>> = None;
+    // A task sent before the loop started is already running, so its monitor is
+    // armed here rather than waiting for the first frame to notice it is busy.
+    let mut monitor: Option<Pin<Box<dyn Future<Output = Result<TurnOutcome>> + Send + '_>>> =
+        app.status.busy().then(|| Box::pin(session.wait_idle()) as _);
 
     loop {
         if dirty {
@@ -139,7 +150,12 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                 .map(|future| future.as_mut().now_or_never());
             match settled {
                 Some(Some(Ok(outcome))) => {
-                    absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
+                    // A turn whose closing event has already been folded is over:
+                    // the surface saw it go idle, and draining for the quiet gap
+                    // would hold the frame open for events it already has.
+                    if app.status.busy() {
+                        absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
+                    }
                     app.finished(&outcome);
                     monitor = None;
                     dirty = true;
