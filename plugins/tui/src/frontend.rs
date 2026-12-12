@@ -26,7 +26,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
+    SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
 };
 use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
 
@@ -704,10 +704,13 @@ async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) 
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }
-            manager
-                .resume(opts)
-                .await
-                .map_err(|error| refused(target, here, error))
+            // The manager's own answer goes on unchanged: a resume that found
+            // nothing says so, and a session another process holds or a stored
+            // provider that will not load is a different problem that calling
+            // either of them "no session to resume" would point away from. The
+            // phrase itself lives in the manager, which this crate cannot name
+            // across the plugin boundary, so nothing here may reword it.
+            manager.resume(opts).await
         }
         None => {
             let mut opts = CreateOpts::none().with_cwd(here);
@@ -716,17 +719,6 @@ async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) 
             }
             manager.create(opts).await
         }
-    }
-}
-
-/// A resume that found nothing to resume, said the way the target reads.
-fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
-    match target {
-        ResumeTarget::Latest => Error::Invalid(format!(
-            "no session to resume in {}: {error}",
-            here.display()
-        )),
-        ResumeTarget::Id(_) => error,
     }
 }
 
