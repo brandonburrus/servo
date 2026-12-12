@@ -106,7 +106,12 @@ impl Frontend for Headless {
                 return Ok(1);
             }
         };
-        write_answer(&outcome.text).await;
+        // Attempted before the close and reported after it: a reader that stopped
+        // reading holds the answer's thread on stdout, so the failure comes back
+        // here instead of being printed — printed there, it would go into the same
+        // full pipe and the close would never be reached. The answer is owed the
+        // close, not the other way round.
+        let unwritten = write_answer(&outcome.text).await;
         // The turn decides how the session is closed and what the build exits
         // with: a session closed `Completed` over a failed turn tells its
         // `session.end` hooks and the next resume that nothing went wrong.
@@ -114,6 +119,9 @@ impl Frontend for Headless {
             .close(Arc::clone(&session), end_reason(outcome.reason))
             .await;
         watcher.abort();
+        if let Some(unwritten) = unwritten {
+            eprintln!("warning: {unwritten}");
+        }
         // A provider failure ends the turn `Error` and says why only in the log, so
         // one-shot output that stopped at the exit code would leave a caller with
         // nothing to read. Printed before the resume line, which stays last.
@@ -325,7 +333,12 @@ fn unclosed(error: &Error) {
     eprintln!("  hint: check that the session directory is writable, then run it again");
 }
 
-async fn write_answer(text: &str) {
+/// Write the answer to stdout, and say what to tell the caller when it did not.
+///
+/// Handed back rather than printed here: the caller closes the session before it
+/// says anything, and a warning printed from inside this function would be
+/// printed first — onto the very pipe the write could not finish through.
+async fn write_answer(text: &str) -> Option<String> {
     let answer = text.to_owned();
     let (wrote, writing) = tokio::sync::oneshot::channel();
     let started = std::thread::Builder::new()
@@ -334,17 +347,16 @@ async fn write_answer(text: &str) {
             let _ = wrote.send(write_answer_blocking(&answer));
         });
     if let Err(error) = started {
-        eprintln!("warning: the answer could not be written to stdout: {error}");
-        return;
+        return Some(format!(
+            "the answer could not be written to stdout: {error}"
+        ));
     }
     match tokio::time::timeout(ANSWER_DEADLINE, writing).await {
-        Ok(Ok(Ok(()))) => {}
-        Ok(Ok(Err(_)) | Err(_)) => {
-            eprintln!("warning: the answer could not be written to stdout");
-        }
+        Ok(Ok(Ok(()))) => None,
+        Ok(Ok(Err(_)) | Err(_)) => Some("the answer could not be written to stdout".to_owned()),
         // The thread is left where it is, holding stdout until it returns: nothing
         // this run does can take it back, and the session's close does not need it.
-        Err(_) => eprintln!("warning: the answer was not written to stdout in time"),
+        Err(_) => Some("the answer was not written to stdout in time".to_owned()),
     }
 }
 

@@ -681,9 +681,15 @@ async fn run(
     }));
     // Answered whatever the turn made of itself, and answered after the count was
     // released: a caller that asked is told the turn's answer the same way the
-    // event log tells it, with a failure said as the error it is.
+    // event log tells it, with a failure said as the error it is. A turn that
+    // failed says so even when the model had already said something, because the
+    // text it stopped at is not an answer to the task it was given.
     if let Some(reply) = answer {
-        let _ = reply.send(answered(session.id(), said, reason));
+        let answer = match outcome {
+            Ok(_) => answered(session.id(), said, reason),
+            Err(error) => Err(error),
+        };
+        let _ = reply.send(answer);
     }
     if left {
         return Ran::Gone(reason);
@@ -1212,7 +1218,7 @@ mod tests {
         use async_trait::async_trait;
         use futures::StreamExt;
         use futures::stream::BoxStream;
-        use servo_plugin_api::{Hook, Provider, SessionHandle};
+        use servo_plugin_api::{Hook, Provider, SessionHandle, StreamItem};
         use servo_protocol::{
             Event, EventPayload, FinishReason, HookPoint, ModelDelta, ModelRequest, PromptEnv,
             TurnReason, Usage, WireRequest,
@@ -1235,6 +1241,9 @@ mod tests {
             Unwinds(Arc<Notify>),
             /// Answers in one delta, so the turn completes.
             Answers,
+            /// Says something and then fails, the way a stream that dies part way
+            /// through does.
+            SaysThenFails,
         }
 
         /// A provider that plays the script and tells the test when a turn got as
@@ -1307,8 +1316,59 @@ mod tests {
                             usage: Usage::default(),
                         }),
                     ]))),
+                    Some(Reply::SaysThenFails) => Ok(Box::pin(futures::stream::iter(vec![
+                        Ok(ModelDelta::Text {
+                            text: "half an answer".to_owned(),
+                        }),
+                        Err(servo_plugin_api::Error::Other(
+                            "the stream broke".to_owned(),
+                        )),
+                    ]))),
                 }
             }
+        }
+
+        /// An ask that arrives at the driver is run as a turn, and the answer that
+        /// turn gave goes back to the caller rather than being dropped with it.
+        #[tokio::test]
+        async fn an_ask_is_answered_by_the_turn_the_driver_runs() {
+            let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
+
+            let said = driven
+                .session
+                .ask("hello")
+                .await
+                .expect("the driver answers what it was asked");
+            assert_eq!(said, "ok");
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                driven.closer.close(EndReason::Completed),
+            )
+            .await
+            .expect("the driver closes")
+            .expect("nothing failed on the way out");
+        }
+
+        /// A turn that said something and then failed is a failed turn. The
+        /// asker is told the failure: handed the text it stopped at, it would
+        /// take a half answer for the whole one and never learn the turn ended
+        /// badly.
+        #[tokio::test]
+        async fn an_ask_is_told_the_failure_the_turn_ended_on() {
+            let driven = driven(
+                Scripted::new([Reply::SaysThenFails]),
+                Arc::new(Ended::default()),
+            );
+
+            let said = driven.session.ask("hello").await;
+            assert!(said.is_err(), "{said:?}");
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                driven.closer.close(EndReason::Completed),
+            )
+            .await
+            .expect("the driver closes")
+            .expect("nothing failed on the way out");
         }
 
         /// A sink that keeps the events, and that can be told to fall over the
@@ -1400,8 +1460,9 @@ mod tests {
         fn driven(provider: Arc<Scripted>, ended: Arc<Ended>) -> Driven {
             let cwd = std::env::temp_dir();
             let keeps = Arc::new(Kept::default());
-            let sink: Arc<dyn EventSink> = Arc::clone(&keeps) as Arc<dyn EventSink>;
-            let fanout = Fanout::new(sink, 8, Vec::new());
+            // The session writes through the fanout the driver releases, so the
+            // stream a test reads is the one a frontend would have read.
+            let fanout = Fanout::new(Arc::clone(&keeps) as Arc<dyn EventSink>, 8, Vec::new());
             let stream = fanout.subscribe(None);
             let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
             let session = Session::start(
@@ -1414,7 +1475,7 @@ mod tests {
                 ),
                 as_provider,
                 Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
-                Emitter::new(Arc::clone(&keeps) as Arc<dyn EventSink>),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
             );
             let hosted = Arc::new(Unused(provider.id().to_owned()));
             let started = start(session, hosted, Children::new(), fanout);
@@ -1572,13 +1633,29 @@ mod tests {
                 waited.is_err(),
                 "the turn a panic ended says so: {waited:?}"
             );
+            // The reader a frontend would have had is told how the turn ended
+            // before the stream ends, not left with an unexplained silence.
             let mut stream = driven.stream;
+            let mut after = Vec::new();
+            while let Some(item) = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("the stream ends rather than hanging")
+            {
+                after.push(item);
+            }
             assert!(
-                tokio::time::timeout(Duration::from_secs(5), stream.next())
-                    .await
-                    .expect("the stream ends rather than hanging")
-                    .is_none(),
-                "nothing follows the session"
+                after.iter().any(|item| matches!(
+                    item,
+                    StreamItem::Event(event)
+                        if matches!(
+                            event.payload,
+                            EventPayload::TurnFinished {
+                                reason: TurnReason::Error,
+                                ..
+                            }
+                        )
+                )),
+                "the reader is told the turn the panic ended: {after:?}"
             );
             assert!(
                 driven.keeps.events().iter().any(|event| matches!(
