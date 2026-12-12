@@ -560,17 +560,26 @@ impl Session {
             .await;
     }
 
-    /// End the session, asking the `session.end` hooks.
+    /// End the session: stop the commands it hosts, ask its `session.end` hooks,
+    /// and let go of the writer.
     ///
     /// Only the frontend knows when it is finished with a session and why, so this
     /// is the caller's to do rather than the loop's; a session that is dropped
     /// without it gets no `session.end` hooks, which is what a killed process does
     /// too. A session that never started announces nothing, so no hook tears down
     /// something that was never set up.
-    pub async fn end(&mut self, reason: EndReason) {
+    ///
+    /// Everything a session has to do on the way out happens here rather than at
+    /// any one caller, so a frontend that ends a session by driving one turn and a
+    /// driver that ends a child both leave the same record behind.
+    pub async fn end(&mut self, reason: EndReason) -> Result<()> {
         if !self.announced || std::mem::replace(&mut self.ended, true) {
-            return;
+            return Ok(());
         }
+        // Before the hooks, because this is the expensive one: a shim outlives the
+        // `bash` call that started it, and a command still running is waited for
+        // while the writer is still here to record its `command.finished`.
+        let stopped = self.stop_commands().await;
         let info = self.info();
         self.hooks
             .run(
@@ -581,13 +590,18 @@ impl Session {
                 None,
             )
             .await;
+        // The session is over, so the writer must not outlive it: a handle on the
+        // emitter that a plugin kept would otherwise hold the log's lock, and the
+        // session could not be resumed in this process.
+        self.emitter.release();
+        stopped
     }
 
     /// Stop the plugin commands this session hosts and wait for the ones still
     /// running to record their completion.
     ///
     /// A shim outlives the `bash` call that started it, so an invocation can
-    /// still be going when the turn that opened it has finished. The teardown
+    /// still be going when the turn that opened it has finished. [`Session::end`]
     /// calls this while the log is still writable: a `command.finished` written
     /// after the writer is released is rejected, which would leave the log with
     /// an invocation that never ended.
@@ -595,7 +609,7 @@ impl Session {
     /// A command that would not stop is a failure, not a detail: the writer goes
     /// on to be released, so the close reports an invocation that never ended
     /// rather than closing as though the log were whole.
-    pub(crate) async fn stop_commands(&self) -> Result<()> {
+    async fn stop_commands(&self) -> Result<()> {
         match self.settings.dispatcher.as_ref() {
             Some(dispatcher) => dispatcher.shutdown().await,
             None => Ok(()),

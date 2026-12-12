@@ -815,19 +815,19 @@ async fn a_session_that_never_started_tears_down_nothing() {
 
     // Nothing began, so nothing ends: the pair stays honest without the session
     // having to remember whether it was ever told to start.
-    session.end(EndReason::Completed).await;
+    let _ = session.end(EndReason::Completed).await;
     assert_eq!(*calls.lock().unwrap(), 0);
 
     session
         .send("say something", &CancellationToken::new())
         .await
         .expect_err("the scripted model has nothing to say");
-    session.end(EndReason::Error).await;
+    let _ = session.end(EndReason::Error).await;
     assert_eq!(*calls.lock().unwrap(), 1);
 
     // Ending twice asks once: a frontend that reports a cancel and then an error
     // does not tear its plugin's state down twice.
-    session.end(EndReason::Completed).await;
+    let _ = session.end(EndReason::Completed).await;
     assert_eq!(*calls.lock().unwrap(), 1);
 }
 

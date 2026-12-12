@@ -179,7 +179,10 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // process exited before was a `session.end` hook that never ran. A child whose
     // own teardown could not be recorded is the run's record being short too.
     let child_failure = started_children.shutdown().await;
-    session.end(reason).await;
+    // Ending the session stops the commands it hosts before it lets go of the
+    // writer, so a command still running gets to record its `finished`; one that
+    // would not stop is this run's record being short too.
+    let stopping = session.end(reason).await.err().or(child_failure);
     // `end` writes too — a hook that fails while tearing down appends
     // `plugin.error` — so a sink that took everything until now can fail here,
     // after the lines above were already decided. The exit code is the last
@@ -188,7 +191,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // Only the parent's own failure can have been named above: a child's teardown
     // runs after the branch that reports the turn.
     Ok(report_teardown_failure(
-        parent_failure.as_ref().or(child_failure.as_ref()),
+        parent_failure.as_ref(),
+        stopping.as_ref(),
         named && parent_failure.is_some(),
         code,
     ))
@@ -508,16 +512,29 @@ fn log_failure_lines(failure: &SinkError) -> Vec<String> {
 /// reported by the branch that saw it fail. A run whose turn succeeded still has
 /// to say its last events were lost, because otherwise it exits 0 over a log
 /// missing the `session.ended` a resume reads.
-fn report_teardown_failure(failure: Option<&SinkError>, named: bool, code: u8) -> u8 {
-    match failure {
-        Some(failure) if !named => {
-            for line in log_failure_lines(failure) {
-                eprintln!("{line}");
-            }
-            code.max(1)
+fn report_teardown_failure(
+    log_failure: Option<&SinkError>,
+    stopping: Option<&Error>,
+    named: bool,
+    code: u8,
+) -> u8 {
+    if let Some(failure) = log_failure
+        && !named
+    {
+        for line in log_failure_lines(failure) {
+            eprintln!("{line}");
         }
-        _ => code,
     }
+    // A command that would not stop is the log missing a `command.finished`, and
+    // it is said whether or not a write was already named: it is the other way a
+    // run can end with a record that is short.
+    if let Some(error) = stopping {
+        eprintln!("error: {error}");
+    }
+    if log_failure.is_some_and(|_| !named) || stopping.is_some() {
+        return code.max(1);
+    }
+    code
 }
 
 fn exit_code(turn: Turn) -> u8 {
@@ -671,17 +688,36 @@ mod tests {
     #[test]
     fn a_log_failure_only_teardown_hit_still_fails_the_run() {
         let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        assert_eq!(report_teardown_failure(Some(&failure), false, 0), 1);
+        assert_eq!(report_teardown_failure(Some(&failure), None, false, 0), 1);
         // A run that was interrupted for another reason keeps its own code: the
         // record being short does not turn a signal into an error.
-        assert_eq!(report_teardown_failure(Some(&failure), false, 3), 3);
+        assert_eq!(report_teardown_failure(Some(&failure), None, false, 3), 3);
+    }
+
+    /// A command still running when the session ends is the log missing a
+    /// `command.finished`, which is a short record whichever way the run ended.
+    #[test]
+    fn a_command_that_would_not_stop_fails_the_run() {
+        let stopping = Error::Other("2 commands would not stop".to_owned());
+        assert_eq!(report_teardown_failure(None, Some(&stopping), false, 0), 1);
+        assert_eq!(
+            report_teardown_failure(None, Some(&stopping), false, 3),
+            3,
+            "an interrupted run keeps its own code"
+        );
+        // Named either way: the write and the command are separate costs.
+        let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
+        assert_eq!(
+            report_teardown_failure(Some(&failure), Some(&stopping), true, 0),
+            1
+        );
     }
 
     #[test]
     fn a_log_failure_the_run_already_named_is_not_reported_twice() {
         let failure = SinkError::new(io::ErrorKind::StorageFull, "no space left on device");
-        assert_eq!(report_teardown_failure(Some(&failure), true, 1), 1);
-        assert_eq!(report_teardown_failure(None, false, 0), 0);
+        assert_eq!(report_teardown_failure(Some(&failure), None, true, 1), 1);
+        assert_eq!(report_teardown_failure(None, None, false, 0), 0);
     }
 
     #[test]

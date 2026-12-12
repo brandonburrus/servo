@@ -648,13 +648,11 @@ async fn end(
 async fn teardown(session: &mut Session, reason: EndReason, children: &Children) -> Result<()> {
     // Children first: a child is the parent's to clean up, and a driver left
     // behind is a `session.end` hook that never ran.
-    let mut failure = children.shutdown().await.map(unlogged);
-    // A shim outlives the `bash` call that started it, so a command can still be
-    // running when the turn that opened it is over. Stopping it here is what lets
-    // it record its completion: the writer goes just below, and a `finished`
-    // event written after that is rejected as a write to a session that ended.
-    failure = failure.or(session.stop_commands().await.err());
-    session.end(reason).await;
+    let mut failure = children.shutdown().await;
+    // The session stops the commands it hosts itself, before it releases the
+    // writer: a command still running when the turn that opened it is over gets
+    // to record its `finished`, and one that will not stop is a failure here.
+    failure = failure.or(session.end(reason).await.err());
     if failure.is_none() {
         failure = session.log_failure().map(unlogged);
     }
@@ -662,7 +660,7 @@ async fn teardown(session: &mut Session, reason: EndReason, children: &Children)
 }
 
 /// A sink's last failure, as the error a closer is owed.
-fn unlogged(error: SinkError) -> Error {
+pub(crate) fn unlogged(error: SinkError) -> Error {
     Error::Other(format!(
         "the session ended but its log could not be written: {error}"
     ))

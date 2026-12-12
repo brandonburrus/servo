@@ -25,7 +25,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{Emitter, SinkError};
+use crate::events::Emitter;
 use crate::session::Session;
 
 /// What a host needs to know to build a session for a plugin.
@@ -73,7 +73,7 @@ pub trait ChildHost: Send + Sync {
 /// Cloned into every handle that can start a child, at any depth.
 #[derive(Clone)]
 pub struct Children {
-    started: Arc<Mutex<Vec<JoinHandle<Option<SinkError>>>>>,
+    started: Arc<Mutex<Vec<JoinHandle<Option<Error>>>>>,
     /// Tells a driver to stop between turns, whatever handles it still has.
     stopping: watch::Sender<bool>,
     /// How many children are being built right now. A build registers a driver
@@ -117,7 +117,7 @@ impl Children {
     /// A child whose own teardown could not be recorded says so here: its log is
     /// short and only the frontend can report it, because the plugin that started
     /// it already had its answer.
-    pub async fn shutdown(&self) -> Option<SinkError> {
+    pub async fn shutdown(&self) -> Option<Error> {
         self.stopping.send_replace(true);
         let mut failure = None;
         loop {
@@ -128,7 +128,7 @@ impl Children {
             // before it registers anything. The other order read a list that could
             // miss a driver pushed between the take and the count.
             let building = self.building.load(Ordering::SeqCst);
-            let drivers: Vec<JoinHandle<Option<SinkError>>> = {
+            let drivers: Vec<JoinHandle<Option<Error>>> = {
                 let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
                 std::mem::take(&mut *started)
             };
@@ -152,7 +152,7 @@ impl Children {
 
     /// Watch a driver until it ends, so a child a driver started while shutting
     /// down is waited for too.
-    fn started(&self, driver: JoinHandle<Option<SinkError>>) {
+    fn started(&self, driver: JoinHandle<Option<Error>>) {
         self.started
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -556,7 +556,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         spec: spec_json(&spec, &commands),
     });
     if let Some(error) = lineage.emitter.failure() {
-        session.end(EndReason::Interrupted).await;
+        let _ = session.end(EndReason::Interrupted).await;
         return Err(Error::Other(format!(
             "session {id} was built but not started: the session log could not be written: {error}"
         )));
@@ -564,7 +564,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A shutdown that began while this child was being built ends it here, before
     // its driver is registered and the shutdown has stopped looking.
     if lineage.children.is_stopping() {
-        session.end(EndReason::Interrupted).await;
+        let _ = session.end(EndReason::Interrupted).await;
         return Err(Error::Other(format!(
             "session {id} was not started: the process is shutting down"
         )));
@@ -621,7 +621,7 @@ async fn drive(
     started: oneshot::Sender<Result<String>>,
     mut asks: mpsc::UnboundedReceiver<Ask>,
     children: Children,
-) -> Option<SinkError> {
+) -> Option<Error> {
     let mut last;
     {
         let cancel = CancellationToken::new();
@@ -653,10 +653,15 @@ async fn drive(
     }
     // A child whose last turn failed ended on an error, and its `session.end` hooks
     // are the one place that can see it: the plugin that asked already got the error.
-    session.end(end_reason(last)).await;
+    // Ending the session stops the commands it hosts and lets go of its writer, so
+    // a handle the plugin still holds does not keep the log locked.
+    let stopped = session.end(end_reason(last)).await;
     // A hook at that end that could not be written leaves the child's log short,
     // and only the frontend can report it: the answer to the plugin is already sent.
-    session.log_failure()
+    match session.log_failure() {
+        Some(error) => Some(crate::actor::unlogged(error)),
+        None => stopped.err(),
+    }
 }
 
 /// How a child that ended on `last` ended, for the hooks at its end.
@@ -831,7 +836,7 @@ mod tests {
     use async_trait::async_trait;
     use futures::StreamExt;
     use futures::stream::BoxStream;
-    use servo_plugin_api::{Contributions, Provider};
+    use servo_plugin_api::{Contributions, EndReason, Provider};
     use servo_protocol::{
         ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
     };
@@ -930,6 +935,17 @@ mod tests {
                 ended.push(session.session_id.to_string());
             }
             Ok(servo_plugin_api::HookOutcome::Continue)
+        }
+    }
+
+    /// Tells a test whether it still exists, through the channel it holds open
+    /// the way the log sink holds the session's log lock.
+    struct Holds(std::sync::mpsc::Sender<()>);
+
+    impl EventSink for Holds {
+        fn write(&self, _event: servo_protocol::Event) -> std::io::Result<()> {
+            let _ = self.0.send(());
+            Ok(())
         }
     }
 
@@ -1137,6 +1153,44 @@ mod tests {
         assert_eq!(asked[0].parent.as_str(), "sess_parent");
         assert_eq!(asked[0].parent_cwd, dir);
         assert_eq!(asked[0].depth, 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A plugin keeps the handle on the child it started, so the child's own
+    /// writer has to be let go on the way out: a log held open would make the
+    /// session impossible to resume in this process, and the parent cannot close
+    /// what the handle holds.
+    #[tokio::test]
+    async fn an_ended_session_lets_go_of_its_writer() {
+        let dir = tempdir("child-release");
+        let (alive, held) = std::sync::mpsc::channel::<()>();
+        let mut session = session_with(&dir, Vec::new(), std::sync::Arc::new(Holds(alive)));
+        // A session ends after it has been used, which is when it has a log worth
+        // holding open.
+        let cancel = CancellationToken::new();
+        session
+            .send("read the tests", &cancel)
+            .await
+            .expect("the turn is answered");
+        while held.try_recv().is_ok() {}
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("a session with no commands ends cleanly");
+
+        assert!(
+            matches!(
+                held.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ),
+            "an ended session holds nothing open"
+        );
+        // Ending twice is what a parent and a driver can both do.
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("ending an ended session is not a failure");
         std::fs::remove_dir_all(&dir).ok();
     }
 

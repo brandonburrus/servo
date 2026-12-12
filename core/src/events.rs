@@ -98,7 +98,12 @@ pub struct Emitter {
 }
 
 struct EmitterInner {
-    sink: Arc<dyn EventSink>,
+    /// The sink the events go to, until [`Emitter::release`] lets go of it.
+    ///
+    /// Held behind a lock so that a clone which outlives the session can be
+    /// denied: a child handle a plugin still holds would otherwise keep the
+    /// closed session's log locked against the resume that follows.
+    sink: Mutex<Option<Arc<dyn EventSink>>>,
     next_seq: AtomicU64,
     clock: Arc<dyn Fn() -> String + Send + Sync>,
     /// Held for the whole of a [`Emitter::commit`]: the failure check, the
@@ -132,7 +137,7 @@ impl Emitter {
     ) -> Self {
         Self {
             inner: Arc::new(EmitterInner {
-                sink,
+                sink: Mutex::new(Some(sink)),
                 next_seq: AtomicU64::new(1),
                 clock: Arc::new(clock),
                 commit_gate: Mutex::new(()),
@@ -188,11 +193,19 @@ impl Emitter {
         // what orders commits; the counter is atomic only so `next_seq` and
         // `adopt_seq` can stay lock-free.
         let seq = self.inner.next_seq.fetch_add(1, Ordering::Relaxed);
-        if let Err(error) =
-            self.inner
-                .sink
-                .write(Event::committed(seq, (self.inner.clock)(), payload))
-        {
+        // Cloned out from under the lock: a `release` that lands while this
+        // write is in flight lets go of the sink, not of the write itself.
+        let sink = self
+            .inner
+            .sink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let written = sink.map_or_else(
+            || Err(io::Error::other("the session has ended")),
+            |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
+        );
+        if let Err(error) = written {
             self.latch(SinkError::from(error));
         }
     }
@@ -203,7 +216,30 @@ impl Emitter {
     /// watching live, and it is not part of the record, so losing one is not a
     /// reason to stop the session.
     pub fn transient(&self, payload: EventPayload) {
-        let _ = self.inner.sink.write(Event::transient(payload));
+        let sink = self
+            .inner
+            .sink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(sink) = sink {
+            let _ = sink.write(Event::transient(payload));
+        }
+    }
+
+    /// Let go of the sink, and with it whatever the sink holds open.
+    ///
+    /// Called when the session has ended. A clone that outlives it -- the handle
+    /// a plugin still holds on a child it started -- would otherwise keep the
+    /// log's lock through the sink, and the session could not be resumed in this
+    /// process. A commit after this latches the same `the session has ended` a
+    /// write through a released [`Fanout`] does, so a late writer still hears it.
+    pub fn release(&self) {
+        self.inner
+            .sink
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
     }
 
     /// The sink's first failure, if it has had one.
@@ -919,6 +955,42 @@ mod tests {
             [false, false]
         );
         assert_eq!(emitter.next_seq(), 3);
+    }
+
+    /// A sink that tells a test whether it still exists, through the channel it
+    /// holds open the way the log sink holds the session's log lock.
+    struct Holds(mpsc::Sender<()>);
+
+    impl EventSink for Holds {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+    }
+
+    /// A handle a plugin still holds on a child it started must not keep the
+    /// child's log open after the child ended, or the child could not be
+    /// resumed in this process.
+    #[test]
+    fn a_released_emitter_lets_go_of_what_it_wrote_to() {
+        let (alive, held) = mpsc::channel();
+        let emitter = Emitter::new(Arc::new(Holds(alive)));
+        emitter.commit(payload());
+        assert!(held.recv().is_ok(), "the sink is there to be written to");
+
+        emitter.release();
+
+        assert!(
+            matches!(held.recv(), Err(mpsc::RecvError)),
+            "a released emitter holds nothing open"
+        );
+        emitter.commit(payload());
+        let failure = emitter.failure().expect("a commit after release latches");
+        assert_eq!(failure.kind(), io::ErrorKind::Other);
+        assert!(
+            failure.to_string().contains("the session has ended"),
+            "{failure}"
+        );
     }
 
     /// A fanout over a recorder, with room for `capacity` live events.
