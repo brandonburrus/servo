@@ -577,23 +577,26 @@ impl Session {
         // before its first turn can still be used afterwards, and its single
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
-        let announced = self.announced;
-        if announced && std::mem::replace(&mut self.ended, true) {
+        if !self.announced {
+            // Nothing began, so there is nothing to stop: a command is invoked by a
+            // turn, and no turn has run.
+            //
+            // The dispatcher is left running rather than stopped, because it is this
+            // session's only one. Stopping it unlinks its socket and refuses
+            // admission for good, and the session is still usable -- the pair is
+            // unspent, so a later turn announces itself normally -- but every `bash`
+            // that turn ran would reach a shim that cannot connect. It is stopped by
+            // the close that follows the first turn, and its socket is unlinked when
+            // it is dropped.
+            return Ok(());
+        }
+        if std::mem::replace(&mut self.ended, true) {
             return Ok(());
         }
         // Before the hooks, because this is the expensive one: a shim outlives the
         // `bash` call that started it, and a command still running is waited for
         // while the writer is still here to record its `command.finished`.
-        //
-        // The dispatcher is assembled with the session rather than started by the
-        // first turn, so it is stopped either way: a session closed before it ran
-        // one still has a shim whose `command.finished` would be rejected once the
-        // writer is released. Only the end hooks stay conditional, because a
-        // session that never announced itself set nothing up to tear down.
         let stopped = self.stop_commands().await;
-        if !announced {
-            return stopped;
-        }
         let info = self.info();
         self.hooks
             .run(
@@ -1645,7 +1648,7 @@ mod tests {
         DiscardEvents, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Shell, ShellSettings,
     };
 
-    use super::{CallId, Emitter, Message, MsgId, Session, SessionSettings, ToolCall};
+    use super::{CallId, Emitter, EndReason, Message, MsgId, Session, SessionSettings, ToolCall};
 
     /// A spill that could not be written leaves `output_path` empty while the text
     /// the hooks are handed is still a shortened view. The flag has to follow the
@@ -1751,6 +1754,59 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
             Emitter::new(Arc::new(DiscardEvents)),
         )
+    }
+
+    /// A session closed before its first turn is still usable, so its commands
+    /// have to still be reachable: the dispatcher is the session's only one, and
+    /// stopping it refuses admission for good, leaving every `bash` a later turn
+    /// runs pointed at a shim that cannot connect.
+    #[tokio::test]
+    async fn a_close_before_the_first_turn_leaves_the_commands_where_they_were() {
+        let home = tempfile::tempdir().expect("temp dir");
+        // A runtime directory has to be one only this user can write to.
+        let private = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(home.path(), private).expect("the directory is made private");
+        let socket = home.path().join("dispatch.sock");
+        let dispatcher = crate::dispatch::Dispatcher::start_at(
+            socket.clone(),
+            None,
+            None,
+            &[],
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        assert!(socket.exists());
+
+        let cwd = std::env::temp_dir();
+        let mut settings = settings(&cwd);
+        settings.dispatcher = Some(Arc::new(dispatcher));
+        let mut session = Session::start(
+            settings,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("a close before anything began");
+        assert!(
+            socket.exists(),
+            "a close before the first turn took the session's commands away"
+        );
+
+        // The socket still goes when the session does: the close left it for the
+        // turns that may follow, not for the process to keep.
+        drop(session);
+        assert!(!socket.exists(), "{}", socket.display());
     }
 
     /// A sink whose every write fails, so the latch has something to hold.
