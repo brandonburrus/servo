@@ -183,7 +183,7 @@ impl Shared {
     /// Leave an ask with no answer, and take back the half-typed one: the prompt is
     /// the next turn's, so an abandoned answer left in it would go off on Enter.
     fn unanswered(&self) -> String {
-        self.app().input.clear();
+        self.app().drop_answer();
         String::new()
     }
 }
@@ -230,7 +230,7 @@ impl FrontendServices for Shared {
                     match key.code {
                         KeyCode::Esc => return Ok(self.unanswered()),
                         KeyCode::Char('c') if ctrl => return Ok(self.unanswered()),
-                        KeyCode::Enter if submits(&key) => return Ok(self.app().input.take()),
+                        KeyCode::Enter if submits(&key) => return Ok(self.app().take_answer()),
                         _ => {
                             // Every other key edits the line the way it would edit
                             // a turn being typed: the prompt is one prompt.

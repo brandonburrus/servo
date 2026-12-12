@@ -105,6 +105,36 @@ impl Frontend for Interactive {
     }
 }
 
+/// The Ctrl-Cs the process is sent, one message per signal.
+///
+/// A typed Ctrl-C is a keypress here, so what arrives on this channel is a signal:
+/// without a handler for it the process would end by the default one, with the
+/// terminal in raw mode and the session still open. A process that cannot watch
+/// for the signal is one the default handler already ends, which is where it was.
+fn watch_interrupt() -> tokio::sync::mpsc::UnboundedReceiver<()> {
+    let (sent, received) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        #[cfg(unix)]
+        let mut signals = {
+            use tokio::signal::unix::{SignalKind, signal};
+            match signal(SignalKind::interrupt()) {
+                Ok(signals) => signals,
+                Err(_) => return,
+            }
+        };
+        loop {
+            #[cfg(unix)]
+            let arrived = signals.recv().await.is_some();
+            #[cfg(not(unix))]
+            let arrived = tokio::signal::ctrl_c().await.is_ok();
+            if !arrived || sent.send(()).is_err() {
+                return;
+            }
+        }
+    });
+    received
+}
+
 impl Interactive {
     /// Draw, fold, and answer keys until the surface quits.
     async fn attend(
@@ -146,6 +176,8 @@ impl Interactive {
         // says how long that batch waited for a terminal to draw it in.
         shared.folded_at(folded);
 
+        let mut signals = watch_interrupt();
+        let mut stopping = 0u8;
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut dirty = true;
@@ -257,6 +289,24 @@ impl Interactive {
                         None => break,
                         Some(_) => dirty = true,
                     },
+                    // A Ctrl-C the process was sent rather than typed: raw mode
+                    // turns a typed one into a keypress, so this is a supervisor's or
+                    // a `kill`. Stopping the turn is what a typed one does; a second
+                    // ends the surface on the ordinary path, so a turn that will not
+                    // stop is still something the user can leave with the terminal
+                    // given back.
+                    arrived = signals.recv() => {
+                        if arrived.is_none() {
+                            break;
+                        }
+                        if stopping == 0 {
+                            stopping = 1;
+                            session.interrupt().await?;
+                            dirty = true;
+                        } else {
+                            shared.app().quit = true;
+                        }
+                    }
                     _ = tick.tick() => dirty = true,
                 }
             }
@@ -264,9 +314,6 @@ impl Interactive {
         }
         .await
         .err();
-        if let Some(error) = &failure {
-            eprintln!("error: {error}");
-        }
 
         // A turn that ended while the loop was busy elsewhere — a command being
         // awaited, a `/resume` picker open — landed in the stream and not in the
@@ -335,8 +382,12 @@ impl Interactive {
             .await
             .err();
         // The terminal is the user's again before anything is said, because what is
-        // said is printed under the surface rather than into it.
+        // said is printed under the surface rather than into it: a diagnostic printed
+        // while the alternate screen is up is drawn over and then wiped by the drop.
         drop(screen);
+        if let Some(error) = &failure {
+            eprintln!("error: {error}");
+        }
         Ok(finish(&id, reason, closed.as_ref()))
     }
 }

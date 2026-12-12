@@ -1,5 +1,6 @@
 ---
 source: plugins/tui/src/view.rs
+assertion_line: 821
 expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 ---
 ›
@@ -21,4 +22,4 @@ Running them now.
 
 
 › run the tests
-claude-sonnet-5 · ready · 1.2k in · 340 out · session 0197c3a4
+claude-sonnet-5 · ready · 1.2k in · 340 out

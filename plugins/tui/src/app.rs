@@ -626,6 +626,24 @@ impl App {
         self.follow = true;
     }
 
+    /// The answer an ask was given, and the walk that recalled it.
+    ///
+    /// An ask leaves the prompt as a prompt. A walk still armed on the answer
+    /// would hand it back at the next Down, which Enter then sends as a turn.
+    pub(crate) fn take_answer(&mut self) -> String {
+        let answer = self.input.take();
+        self.history.reset();
+        answer
+    }
+
+    /// Leave an ask with no answer, and take back the half-typed one: the prompt
+    /// is the next turn's, so an abandoned answer left in it would go off on
+    /// Enter. The walk goes with it, for the same reason ctrl-c drops one.
+    pub(crate) fn drop_answer(&mut self) {
+        self.input.clear();
+        self.history.reset();
+    }
+
     /// The line that ran a command, echoed where a typed line goes.
     ///
     /// It is remembered for recall and counted as nothing else: a command is not a
@@ -1849,6 +1867,44 @@ last line\n",
             "two",
             "the newest prompt is recalled again"
         );
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            app.input.is_empty(),
+            "the discarded line does not come back"
+        );
+    }
+
+    /// An ask is not a prompt: what it leaves behind must not come back at the
+    /// prompt the next turn is typed at.
+    #[test]
+    fn an_answer_taken_out_of_an_ask_takes_the_walk_with_it() {
+        let mut app = app();
+        app.history.push("one").unwrap();
+        app.history.push("two").unwrap();
+        app.input.insert("half");
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "two");
+        assert_eq!(app.take_answer(), "two");
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            app.input.is_empty(),
+            "the answer is not put back into the prompt"
+        );
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "two", "the newest prompt is recalled");
+    }
+
+    /// The same for an ask nobody answered: the walk it was typed during is the
+    /// one that would recall the abandoned line.
+    #[test]
+    fn an_abandoned_ask_forgets_the_walk_that_filled_it() {
+        let mut app = app();
+        app.history.push("one").unwrap();
+        app.history.push("two").unwrap();
+        app.input.insert("half");
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.drop_answer();
+        assert!(app.input.is_empty());
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(
             app.input.is_empty(),

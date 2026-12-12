@@ -85,6 +85,10 @@ impl Screen {
     }
 
     fn take(&mut self) -> io::Result<()> {
+        // Read before anything is taken: a restore that lands while this runs has
+        // to leave the count ahead of the epoch, so the surface takes the terminal
+        // back again rather than recording a restore that undid its own take.
+        self.epoch = RESTORED.load(Ordering::SeqCst);
         enable_raw_mode()?;
         self.taken = Taken::Raw;
         // Marked taken before the escapes are written, not after: a write that
@@ -103,7 +107,6 @@ impl Screen {
                 ENHANCED.store(true, Ordering::Relaxed);
             }
         }
-        self.epoch = RESTORED.load(Ordering::SeqCst);
         Ok(())
     }
 
@@ -115,7 +118,10 @@ impl Screen {
     /// happened survives either, so the caller draws in full rather than asking a
     /// terminal whose alternate screen is empty to keep what it had.
     pub(crate) fn reclaim(&mut self) -> bool {
-        if self.taken == Taken::Nothing || self.epoch == RESTORED.load(Ordering::SeqCst) {
+        // Read once, so a restore that completes between this and the re-take
+        // leaves the count ahead of the epoch and the next frame reclaims again.
+        let restored = RESTORED.load(Ordering::SeqCst);
+        if self.taken == Taken::Nothing || self.epoch == restored {
             return false;
         }
         // A re-take that fails leaves the terminal as the panic left it, which is
@@ -147,10 +153,14 @@ impl Drop for Screen {
 fn install_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        RESTORED.fetch_add(1, Ordering::SeqCst);
         pop_keyboard_flags();
         let _ = disable_raw_mode();
         let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+        // Counted once the terminal is the shell's again, not before: the count is
+        // what a surface compares to decide whether it has to take the terminal
+        // back, and one published at the start of a restore would let a surface
+        // that retook it in the meantime record the restore as dealt with.
+        RESTORED.fetch_add(1, Ordering::SeqCst);
         previous(info);
     }));
 }
