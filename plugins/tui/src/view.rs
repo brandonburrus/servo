@@ -235,52 +235,58 @@ fn elapsed(ms: u64) -> String {
     }
 }
 
+/// How few cells the model may be cut down to before the counts go without.
+const MODEL_FLOOR: usize = 8;
+
 fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    // What follows the status names the session and what it has cost, and the
-    // session id is the one thing a person reads to resume what they were doing.
-    // A long running-command description would push all of it off the edge, so the
-    // status is the part that is cut to what the row has left.
-    let mut tail: Vec<Span<'static>> = Vec::new();
-    if let Some(usage) = view.usage {
-        tail.push(Span::styled(
-            " · ",
-            Style::new().add_modifier(Modifier::DIM),
-        ));
-        tail.push(Span::styled(
-            tokens(usage),
-            Style::new().add_modifier(Modifier::DIM),
-        ));
-    }
-    if let Some(queue) = &view.queue {
-        tail.push(Span::styled(
-            " · ",
-            Style::new().add_modifier(Modifier::DIM),
-        ));
-        tail.push(Span::styled(
-            queue.clone(),
-            Style::new().add_modifier(Modifier::DIM),
-        ));
-    }
+    let dim = Style::new().add_modifier(Modifier::DIM);
     let id = view.session.as_str();
     let hint = id.get(..8).unwrap_or(id);
-    tail.push(Span::styled(
-        " · ",
-        Style::new().add_modifier(Modifier::DIM),
-    ));
-    tail.push(Span::styled(
-        format!("session {hint}"),
-        Style::new().add_modifier(Modifier::DIM),
-    ));
+    let session = format!("session {hint}");
 
-    let tail_width: usize = tail.iter().map(Span::width).sum();
-    let head = Span::raw(view.model.to_owned()).width() + 3;
-    let room = (area.width as usize).saturating_sub(head + tail_width);
-    let mut parts = vec![
-        Span::styled(view.model.to_owned(), Style::new().fg(Color::Cyan)),
-        Span::styled(" · ", Style::new().add_modifier(Modifier::DIM)),
-        Span::styled(clip(&view.status.text(), room), Style::new()),
-    ];
-    parts.extend(tail);
+    // What the row is for, in the order it is served: the id a person types to
+    // resume this conversation, then the state that says why the surface is
+    // waiting. The model and the counts share what those two leave, because a row
+    // that lost the state or the id would say nothing at all.
+    let mut room = (area.width as usize).saturating_sub(3 + cells(&session));
+    let status = clip(view.status.text().as_str(), room);
+    room = room.saturating_sub(cells(&status) + 3);
+
+    // The counts are detail: half a number reads as the wrong number, so each is
+    // kept whole or dropped, and the model keeps a few cells regardless.
+    let mut detail: Vec<String> = Vec::new();
+    if let Some(usage) = view.usage {
+        detail.push(tokens(usage));
+    }
+    if let Some(queue) = &view.queue {
+        detail.push(queue.clone());
+    }
+    let detail_room: usize = detail.iter().map(|line| 3 + cells(line)).sum();
+    let keep_detail = detail_room <= room.saturating_sub(MODEL_FLOOR);
+    let model = clip(
+        view.model,
+        if keep_detail {
+            room - detail_room
+        } else {
+            room
+        },
+    );
+
+    let mut parts: Vec<Span<'static>> = Vec::new();
+    if !model.is_empty() {
+        parts.push(Span::styled(model, Style::new().fg(Color::Cyan)));
+        parts.push(Span::styled(" · ", dim));
+    }
+    if !status.is_empty() {
+        parts.push(Span::styled(status, Style::new()));
+        parts.push(Span::styled(" · ", dim));
+    }
+    if keep_detail {
+        for line in detail {
+            parts.push(Span::styled(format!("{line} · "), dim));
+        }
+    }
+    parts.push(Span::styled(session, dim));
     frame.render_widget(
         Paragraph::new(Line::from(parts)).style(Style::new().add_modifier(Modifier::DIM)),
         area,
@@ -563,10 +569,11 @@ impl Tool {
         if let Some(bytes) = self.output_bytes {
             parts.push(format!("{bytes}b"));
         }
+        // The path says where the rest of the output is, so it is shown when
+        // there is a rest: what the block holds is a preview, not the number of
+        // bytes it happens to be long.
         if let Some(path) = &self.output_path
-            && self
-                .output_bytes
-                .is_some_and(|bytes| bytes as usize > self.output.len())
+            && !self.output_whole
         {
             parts.push(path.clone());
         }
@@ -641,6 +648,7 @@ mod tests {
             duration_ms: Some(1_400),
             output_bytes: Some(output.len() as u64),
             output_path: Some("/tmp/servo/call_1.log".to_owned()),
+            output_whole: true,
             binary: false,
             expanded: false,
         }
@@ -790,6 +798,43 @@ mod tests {
             Block::Tool(finished("all tests passed\n")),
         ];
         insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 20));
+    }
+
+    /// A preview longer than the output it previews still cost the collapsed
+    /// summary its path: the two lengths were compared, and a notice such as
+    /// `[… 3 lines omitted]` is longer than the little output it stands for.
+    #[test]
+    fn a_captured_output_keeps_its_path_however_long_the_preview_is() {
+        let mut tool = finished("[… 3 lines / 40b omitted]\n");
+        tool.output_whole = false;
+        tool.output_bytes = Some(12);
+        let summary = tool.summary();
+        assert!(summary.contains("/tmp/servo/call_1.log"), "{summary:?}");
+
+        // The whole output is inline, so there is nothing at the path to point at.
+        let inline = finished("17b\n");
+        assert!(!inline.summary().contains("/tmp/servo"), "no path");
+    }
+
+    /// A long model name and its counts can fill the row before the state and the
+    /// session id are written, and the terminal then cut off exactly those two.
+    #[test]
+    fn a_full_row_keeps_the_state_and_the_session_id() {
+        let blocks: Vec<Block> = Vec::new();
+        let status = Status::Running("cargo".to_owned());
+        let mut view = view(&blocks, &status);
+        view.model = "claude-sonnet-5";
+        view.usage = Some(Usage {
+            input_tokens: 1_240,
+            output_tokens: 340,
+            cached_tokens: None,
+        });
+        view.queue = Some("1 queued".to_owned());
+        let drawn = drawn_at(&view, 40, 8);
+        let row = drawn.lines().last().unwrap_or_default();
+        assert!(row.chars().count() <= 40, "{row:?} is past the row");
+        assert!(row.contains("cargo"), "the state is drawn: {row:?}");
+        assert!(row.contains("session 0197c3a4"), "{row:?}");
     }
 
     /// The status is the part that gives way: what follows it names the session,
