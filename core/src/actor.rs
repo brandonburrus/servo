@@ -389,32 +389,63 @@ async fn drive(
     idle: Arc<Idle>,
     fanout: Arc<Fanout>,
 ) {
-    // Dropped however this task leaves: `return` here is the ordinary ending, but
-    // an unwind skips every one of them.
+    // Dropped however this task leaves: the body below catches an unwind, but the
+    // teardown that follows it can unwind too, and a frontend still holding a
+    // handle must not be left waiting on a session that will never end.
     let _last_words = LastWords {
         idle: Arc::clone(&idle),
         fanout: Arc::clone(&fanout),
     };
     let mut queue: VecDeque<Pending> = VecDeque::new();
+    // A provider that panics -- or anything else on the way through a turn --
+    // unwinds the body rather than returning from it, and an unwind would take
+    // the task with it: the children it spawned would go on working and the
+    // session's own hooks would never run. The unwind is caught so the ending
+    // below runs either way, and it becomes the reason the session ended.
+    let closing = {
+        let serving = turns(&mut session, &ids, &mut calls, &mut queue, &idle);
+        futures::pin_mut!(serving);
+        match futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(serving)).await {
+            Ok(closing) => closing,
+            Err(_) => Closing {
+                reason: EndReason::Error,
+                ack: None,
+            },
+        }
+    };
+    end(&fanout, session, closing, &children, &mut queue, &idle).await;
+}
+
+/// Run the turns until one of them ends the session, and report why it ended.
+///
+/// Every way out of the turn loop is this value: the teardown belongs to
+/// [`drive`], which is the one place that can promise it runs even when the loop
+/// itself unwinds.
+async fn turns(
+    session: &mut Session,
+    ids: &Ids,
+    calls: &mut mpsc::UnboundedReceiver<Call>,
+    queue: &mut VecDeque<Pending>,
+    idle: &Idle,
+) -> Closing {
     let mut last = TurnReason::Completed;
     loop {
         while queue.is_empty() {
             let Some(call) = calls.recv().await else {
                 // Every handle is gone: nothing is left to report an ending to.
-                let closing = Closing {
+                return Closing {
                     reason: end_reason(last),
                     ack: None,
                 };
-                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
             };
-            if let Served::End(closing) = serve(call, &mut session, &ids, &mut queue).await {
-                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
+            if let Served::End(closing) = serve(call, session, ids, queue).await {
+                return closing;
             }
         }
         // Idleness was counted when the turn was sent: this turn holds one count,
         // and finishing it releases it.
         let pending = queue.pop_front().expect("the queue is not empty");
-        match run(&mut session, pending, &ids, &mut calls, &mut queue, &idle).await {
+        match run(session, pending, ids, calls, queue, idle).await {
             Ran::Turn(reason) => {
                 last = reason;
                 // What is already waiting is answered before the turn that
@@ -425,43 +456,33 @@ async fn drive(
                 loop {
                     match calls.try_recv() {
                         Ok(call) => {
-                            if let Served::End(closing) =
-                                serve(call, &mut session, &ids, &mut queue).await
-                            {
-                                return end(
-                                    &fanout, session, closing, &children, &mut queue, &idle,
-                                )
-                                .await;
+                            if let Served::End(closing) = serve(call, session, ids, queue).await {
+                                return closing;
                             }
                         }
                         // Every handle went as this turn finished, so the turn a
                         // frontend queued behind it is one nobody will read: it is
                         // dropped with the session rather than started for no one.
                         Err(mpsc::error::TryRecvError::Disconnected) => {
-                            let closing = Closing {
+                            return Closing {
                                 reason: end_reason(last),
                                 ack: None,
                             };
-                            return end(&fanout, session, closing, &children, &mut queue, &idle)
-                                .await;
                         }
                         Err(mpsc::error::TryRecvError::Empty) => break,
                     }
                 }
             }
-            Ran::End(closing) => {
-                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
-            }
+            Ran::End(closing) => return closing,
             Ran::Gone(reason) => {
                 // Every handle went while the turn ran, so there is no one to
                 // report the ending to and nothing to run next. The reason is the
                 // cancelled turn's own: `last` still holds the one before it.
                 last = reason;
-                let closing = Closing {
+                return Closing {
                     reason: end_reason(last),
                     ack: None,
                 };
-                return end(&fanout, session, closing, &children, &mut queue, &idle).await;
             }
         }
     }
@@ -541,6 +562,13 @@ async fn run(
             TurnReason::Error
         }
     };
+    // A close that arrived while this turn ran ends the session instead of running
+    // the turn that follows, and a frontend waiting on it has to hear that: the
+    // session is marked over before the last count is released, or a `wait_idle`
+    // woken by the release would see it still open and be handed this turn.
+    if deferred.iter().any(|call| matches!(call, Call::End { .. })) {
+        idle.end();
+    }
     idle.finish(Some(TurnOutcome {
         turn_id: turn,
         reason,
@@ -784,6 +812,34 @@ mod tests {
         assert!(
             matches!(outcome, Err(Error::Other(_))),
             "the discarded turn read as {outcome:?}"
+        );
+    }
+
+    /// A close that arrived while the only turn was running is deferred behind
+    /// it, so the session is marked over before that turn's last count is
+    /// released: a waiter woken by the release hears the ending rather than
+    /// being handed the turn the close was waiting for.
+    #[tokio::test]
+    async fn a_close_deferred_behind_the_only_turn_is_what_a_waiter_hears() {
+        let id = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        idle.begin();
+        let waiting = tokio::spawn({
+            let idle = Arc::clone(&idle);
+            let id = id.clone();
+            async move { idle.wait(&id).await }
+        });
+        tokio::task::yield_now().await;
+        idle.end();
+        idle.finish(Some(TurnOutcome {
+            turn_id: TurnId::from("01J0000000000000000000001A"),
+            reason: TurnReason::Completed,
+            text: String::new(),
+        }));
+        let outcome = waiting.await.expect("the waiter task");
+        assert!(
+            matches!(outcome, Err(Error::Other(_))),
+            "the deferred close read as {outcome:?}"
         );
     }
 
