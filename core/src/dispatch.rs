@@ -409,8 +409,33 @@ impl Drop for Dispatcher {
 /// completion before it gives up on it.
 ///
 /// A command is cancelled at an await, so this is spent only by one that never
-/// yields: a plugin blocking its own thread cannot be stopped from here.
+/// yields: a plugin blocking its own thread cannot be stopped from here. It can
+/// be given up on, though, which is what running invocations elsewhere buys.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Where the commands run.
+///
+/// The session's own runtime is the one supervising its close: this deadline and
+/// the watcher that answers ctrl-c are futures on it, and a plugin command that
+/// blocks its thread — which no encoding of the contract can forbid — would stop
+/// them being polled at all. A close that cannot reach its deadline is one that
+/// hangs, so commands run on a runtime of their own: a blocking command then
+/// costs a worker here instead of the session's ability to say it closed short.
+fn invocations() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(INVOCATION_WORKERS)
+            .thread_name("servo-invocation")
+            .enable_all()
+            .build()
+            .expect("the invocation runtime starts")
+    })
+}
+
+/// Enough workers that two blocking commands do not hold the queue: a plugin
+/// that blocks is not one this can help, but it is rarely the only one running.
+const INVOCATION_WORKERS: usize = 4;
 
 /// The invocations this dispatcher has started and not yet seen finish.
 ///
@@ -923,8 +948,11 @@ impl Server {
             // The session the command runs inside is in scope for its task, so a
             // handle on that same session refuses to be asked from in here rather
             // than queueing a turn behind the command that is waiting for it.
+            //
+            // It runs on the invocation runtime rather than this one, so a command
+            // that blocks its thread leaves the deadline above pollable.
             let running_in = self.session.as_ref().map(|session| session.id());
-            let mut ran = tokio::spawn(async move {
+            let mut ran = invocations().spawn(async move {
                 let invoke = command.invoke(invocation, io);
                 match running_in {
                     Some(session) => crate::child::EXECUTING.scope(session, invoke).await,
@@ -1388,6 +1416,23 @@ mod tests {
         }
     }
 
+    /// A command that blocks its own thread, which no encoding of the contract
+    /// forbids and no runtime can stop: the only thing that can be asked of one
+    /// is that it does not take the session's runtime with it.
+    struct Sleeps(Duration);
+
+    #[async_trait::async_trait]
+    impl Command for Sleeps {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("sleeps", "blocks its own thread", "sleeps")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            std::thread::sleep(self.0);
+            Ok(0)
+        }
+    }
+
     /// A sink that cannot write, which is the one thing a call must not paper
     /// over: the record is how the invocation is known to have happened.
     struct Failing;
@@ -1682,6 +1727,46 @@ mod tests {
                 .is_some_and(|message| message.contains("cancelled"))),
             "the shim is told the invocation was stopped: {frames:?}"
         );
+    }
+
+    /// A command that blocks its thread cannot be stopped, but it must not stop
+    /// the runtime supervising the session either: the deadline a close runs
+    /// under and the watcher that answers ctrl-c are futures on that runtime, and
+    /// a command parked on it would make both unreachable.
+    #[tokio::test]
+    async fn a_command_that_blocks_its_thread_leaves_the_session_runtime_running() {
+        let fanout = Fanout::new(Arc::new(DiscardEvents), 8, Vec::new());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000D")),
+                Some(dir.path().join("bin")),
+                &registered(vec![Arc::new(Sleeps(Duration::from_secs(1)))]),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        // Started from before the call so the measurement spans the moment the
+        // command begins blocking, whichever turn it reaches that on.
+        let began = Instant::now();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "sleeps", &[], &token).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            began.elapsed() < Duration::from_millis(500),
+            "a blocked command parked this runtime: {:?}",
+            began.elapsed()
+        );
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the connection is answered")
+            .expect("the shim task did not panic");
+        assert_eq!(exit_of(&frames), 0, "{frames:?}");
     }
 
     /// The check against a closed dispatcher and the record of what is running
