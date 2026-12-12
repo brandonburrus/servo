@@ -234,7 +234,7 @@ pub struct FrontendStart {
 pub trait SessionManager: Send + Sync + 'static {
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
-    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
+    async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
@@ -242,6 +242,11 @@ pub trait SessionManager: Send + Sync + 'static {
 pub struct Opened {
     pub session: Arc<dyn SessionHandle>,
     pub warnings: Vec<String>,             // startup warnings, for the surface to show
+}
+
+pub struct Listing {
+    pub entries: Vec<SessionMeta>,          // newest activity first, after the limit
+    pub warnings: Vec<String>,              // stored sessions the walk had to leave out
 }
 
 pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
