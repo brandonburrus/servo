@@ -193,6 +193,14 @@ pub struct Session {
     /// provider that panics leaves the log with a `turn.started` and no ending
     /// unless something outside the turn knows which turn it was.
     open: Option<TurnId>,
+    /// The calls the reply whose record is being committed announced, from just
+    /// before that commit until the transcript holds the reply.
+    ///
+    /// A sink that panics on the `model.response` it is handed unwinds between
+    /// the two, and the log then names calls the transcript does not hold. The
+    /// abandonment reads them from here, so the results it synthesizes are the
+    /// ones a later resume would otherwise have to invent.
+    announcing: Option<Vec<ToolCall>>,
 }
 
 impl fmt::Debug for Session {
@@ -245,6 +253,7 @@ impl Session {
             selector: None,
             ids: Ids::new(),
             open: None,
+            announcing: None,
         }
     }
 
@@ -348,6 +357,7 @@ impl Session {
             selector: None,
             ids: Ids::starting(recovery.last_counter + 1),
             open: None,
+            announcing: None,
         };
         for (id, message) in snapshot.ids.into_iter().zip(snapshot.messages) {
             match id {
@@ -694,15 +704,20 @@ impl Session {
         let Some(turn_id) = self.open.take() else {
             return;
         };
-        let calls = self
-            .transcript
-            .iter()
-            .rev()
-            .find_map(|(_, message)| match message {
-                Message::Assistant { tool_calls, .. } => Some(tool_calls.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
+        // A reply whose record reached the sink and whose transcript entry did not:
+        // the log announces its calls, so they are the ones that need results even
+        // though nothing in memory holds them yet.
+        let announcing = self.announcing.take();
+        let calls = announcing.unwrap_or_else(|| {
+            self.transcript
+                .iter()
+                .rev()
+                .find_map(|(_, message)| match message {
+                    Message::Assistant { tool_calls, .. } => Some(tool_calls.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default()
+        });
         // Both a call that never ran and one that was running when the provider
         // panicked produce nothing the log can vouch for, which is what the
         // synthesized result says.
@@ -1081,6 +1096,11 @@ impl Session {
         }
         let msg_id = MsgId::from(self.mint("msg"));
         self.logged.push(msg_id.clone());
+        // Set before the commit and cleared once the transcript holds the reply:
+        // the sink the commit hands the event to can panic, and a log that names
+        // these calls with no transcript behind them is what `abandon_turn` has to
+        // answer for.
+        self.announcing = Some(calls.clone());
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
@@ -1099,6 +1119,7 @@ impl Session {
                 tool_calls: calls,
             },
         ));
+        self.announcing = None;
         Ok(())
     }
 
@@ -2705,6 +2726,118 @@ mod tests {
             repaired.repair.is_empty(),
             "a turn that was finished needs no repair: {:?}",
             repaired.repair
+        );
+    }
+
+    /// A provider that announces one call and stops: the reply a sink is handed
+    /// just before the transcript would hold it.
+    struct CallsOut;
+
+    #[async_trait]
+    impl Provider for CallsOut {
+        fn id(&self) -> &str {
+            "chat-completions"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            Ok(Box::pin(futures::stream::iter(vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_a")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some(r#"{"command":"true"}"#.to_owned()),
+                }),
+                Ok(ModelDelta::Finish {
+                    finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                    usage: Usage::default(),
+                }),
+            ])))
+        }
+    }
+
+    /// A sink that records what it is handed and then falls over on the reply: a
+    /// plugin bug that lands after the log has the event and before the caller
+    /// does.
+    struct DiesOn {
+        keeps: Keeps,
+    }
+
+    impl crate::EventSink for DiesOn {
+        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+            let reply = matches!(
+                event.payload,
+                servo_protocol::EventPayload::ModelResponse { .. }
+            );
+            crate::EventSink::write(&self.keeps, event)?;
+            assert!(!reply, "the sink fell over");
+            Ok(())
+        }
+    }
+
+    /// The sink can unwind between the `model.response` it recorded and the
+    /// transcript entry that would have held the reply. The log announces the
+    /// reply's calls either way, so abandoning the turn has to answer them: the
+    /// calls are named there, and resume reads that name as a call nothing ran.
+    #[tokio::test]
+    async fn a_reply_the_sink_refused_after_recording_it_is_still_answered() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(CallsOut),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(DiesOn {
+                keeps: keeps.clone(),
+            })),
+        );
+        let cancel = CancellationToken::new();
+        let unwound = {
+            let sending = session.send("hello", &cancel);
+            futures::pin_mut!(sending);
+            futures::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(sending)).await
+        };
+        assert!(unwound.is_err(), "the sink panicked on the reply");
+        assert!(
+            !session
+                .transcript
+                .iter()
+                .any(|(_, message)| matches!(message, Message::Assistant { .. })),
+            "the reply never reached the transcript"
+        );
+
+        session.abandon_turn();
+
+        let answered: Vec<CallId> = committed(&keeps)
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_protocol::EventPayload::ToolFinished { call_id, .. } => Some(call_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            answered,
+            vec![CallId::from("call_a")],
+            "the call the log announces is answered"
         );
     }
 
