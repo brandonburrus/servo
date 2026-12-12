@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
 use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
@@ -33,14 +33,43 @@ const LIST_LIMIT: usize = 50;
 /// Two sessions open at once are two sessions, not two harnesses, so a frontend
 /// shares this rather than building one per surface.
 pub(crate) struct Sessions {
-    /// The way to end each session this manager opened and has not closed.
+    /// What closing each session this manager opened and has not closed takes.
     ///
     /// A `SessionHandle` cannot be ended from the outside — that is the point of
     /// the handle being read-and-send-only — so the closer that came back with
     /// it is kept here, keyed by the id its handle reports.
-    open: Mutex<BTreeMap<SessionId, Closer>>,
+    open: Mutex<BTreeMap<SessionId, Registered>>,
     /// What config names as switchable, read once because `models` cannot await.
     catalogue: Vec<String>,
+}
+
+/// One session this manager opened, and the handle it was opened for.
+///
+/// The id alone is not an identity: a resume reuses the id of the session it
+/// continues, so a handle kept from the session that ended and a handle on the
+/// one that replaced it report the same name. Closing by name would end the
+/// session a caller never opened.
+struct Registered {
+    /// Weak, because the manager is not a way to keep a closed session alive.
+    session: Weak<dyn SessionHandle>,
+    closer: Closer,
+}
+
+impl Registered {
+    /// Whether `session` is the instance this entry was opened for.
+    fn holds(&self, session: &Arc<dyn SessionHandle>) -> bool {
+        holds(&self.session, session)
+    }
+}
+
+/// Whether the instance `opened` names is the one `session` drives.
+///
+/// A weak reference compared as an allocation rather than as an id: two handles
+/// that outlive each other under the same name are still two sessions.
+fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> bool {
+    opened
+        .upgrade()
+        .is_some_and(|open| Arc::ptr_eq(&open, session))
 }
 
 /// What an opener settled before the session itself is built.
@@ -118,12 +147,18 @@ impl Sessions {
         warnings.extend(reported);
         warnings.extend(shadowed);
         let Started { session, closer } = servo_core::start(session, hosted, children, fanout);
-        self.registry()?.insert(session.id(), closer);
+        self.registry()?.insert(
+            session.id(),
+            Registered {
+                session: Arc::downgrade(&session),
+                closer,
+            },
+        );
         Ok(Opened { session, warnings })
     }
 
     /// The sessions this manager is driving, or the reason it stopped.
-    fn registry(&self) -> Result<MutexGuard<'_, BTreeMap<SessionId, Closer>>> {
+    fn registry(&self) -> Result<MutexGuard<'_, BTreeMap<SessionId, Registered>>> {
         self.open
             .lock()
             .map_err(|_| Error::Other("the session registry was poisoned".to_owned()))
@@ -263,9 +298,18 @@ impl SessionManager for Sessions {
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
         let id = session.id();
-        let closer = self.registry()?.remove(&id);
-        match closer {
-            Some(closer) => closer.close(reason).await,
+        // Removed only for the instance this handle names. The lock is released
+        // before the close is awaited: teardown reads the store, and holding the
+        // registry across it would stop every other session being opened.
+        let mine = {
+            let mut open = self.registry()?;
+            match open.get(&id) {
+                Some(registered) if registered.holds(&session) => open.remove(&id),
+                _ => None,
+            }
+        };
+        match mine {
+            Some(registered) => registered.closer.close(reason).await,
             None => Err(Error::Invalid(format!(
                 "session {id} is not one this manager opened"
             ))),
@@ -293,6 +337,77 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).expect("a temporary directory");
         path
+    }
+
+    /// A handle that names a session, and nothing else: the identity a close is
+    /// decided on is the allocation, so the rest of the trait is not reached.
+    struct Named(SessionId);
+
+    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Spawned, TurnOutcome};
+    use servo_protocol::{SessionSnapshot, TurnId};
+
+    #[async_trait]
+    impl SessionHandle for Named {
+        fn id(&self) -> SessionId {
+            self.0.clone()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(Error::Invalid(
+                "a named session starts no children".to_owned(),
+            ))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(Error::Invalid("a named session answers nothing".to_owned()))
+        }
+
+        async fn send(&self, _input: &str) -> Result<TurnId> {
+            Err(Error::Invalid("a named session takes no turns".to_owned()))
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(Error::Invalid("a named session has no events".to_owned()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Err(Error::Invalid("a named session has no log".to_owned()))
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Err(Error::Invalid("a named session runs nothing".to_owned()))
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(Error::Invalid("a named session ends no turn".to_owned()))
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(Error::Invalid("a named session has no model".to_owned()))
+        }
+    }
+
+    /// A resume reuses the id of the session it continues, so the handle a
+    /// caller kept from the session that ended reports the same name as the one
+    /// that replaced it. Closing by name would end a session nobody opened.
+    #[test]
+    fn a_handle_from_an_ended_session_does_not_close_its_replacement() {
+        let id = SessionId::from("01JR0000000000000000000TEST".to_owned());
+        let before: Arc<dyn SessionHandle> = Arc::new(Named(id.clone()));
+        let after: Arc<dyn SessionHandle> = Arc::new(Named(id));
+        let opened = Arc::downgrade(&after);
+        assert!(
+            holds(&opened, &after),
+            "the handle the entry was opened for is the one it closes"
+        );
+        assert!(
+            !holds(&opened, &before),
+            "a handle from the session that ended names the one that replaced it only by id"
+        );
     }
 
     /// The store records the directory it was handed, so a listing filtered by a
