@@ -24,10 +24,21 @@ use crossterm::terminal::{
 /// them. The hook outlives the screen it was installed for.
 static ENHANCED: AtomicBool = AtomicBool::new(false);
 
+/// How far taking the terminal got, so giving it back undoes what was taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taken {
+    /// Nothing, which is also what a screen already given back is.
+    Nothing,
+    /// Raw mode, and nothing on the screen yet.
+    Raw,
+    /// Raw mode and the alternate screen, with pastes as pastes.
+    Screen,
+}
+
 /// The terminal in raw mode on the alternate screen, restored when dropped.
 #[derive(Debug)]
 pub(crate) struct Screen {
-    restored: bool,
+    taken: Taken,
 }
 
 impl Screen {
@@ -36,12 +47,33 @@ impl Screen {
     /// Bracketed paste matters more than it looks: without it a pasted multi-line
     /// block arrives as keystrokes, and the newline in the middle of it sends the
     /// first line before the rest has been drawn.
+    ///
+    /// The guard exists before the terminal is taken, so a failure half way through
+    /// taking it is undone by the same restore an ordinary session ends with: raw
+    /// mode that was entered, and escapes that landed before a write after them
+    /// failed, are the terminal's state whatever the call answered, and only the
+    /// guard knows to give them back.
     pub(crate) fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        if let Err(error) = execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide) {
-            let _ = disable_raw_mode();
-            return Err(error);
+        let mut screen = Self {
+            taken: Taken::Nothing,
+        };
+        match screen.take() {
+            Ok(()) => {
+                install_hook();
+                Ok(screen)
+            }
+            Err(error) => {
+                screen.restore();
+                Err(error)
+            }
         }
+    }
+
+    fn take(&mut self) -> io::Result<()> {
+        enable_raw_mode()?;
+        self.taken = Taken::Raw;
+        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
+        self.taken = Taken::Screen;
         // Shift-Enter is the line break a prompt is written with, and without
         // these flags a terminal sends it as a plain Enter: the prompt is sent
         // instead of the line being continued. A terminal that does not offer
@@ -52,18 +84,19 @@ impl Screen {
                 ENHANCED.store(true, Ordering::Relaxed);
             }
         }
-        install_hook();
-        Ok(Self { restored: false })
+        Ok(())
     }
 
     fn restore(&mut self) {
-        if self.restored {
+        let taken = std::mem::replace(&mut self.taken, Taken::Nothing);
+        if taken == Taken::Nothing {
             return;
         }
-        self.restored = true;
         pop_keyboard_flags();
         let _ = disable_raw_mode();
-        let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+        if taken == Taken::Screen {
+            let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+        }
     }
 }
 
