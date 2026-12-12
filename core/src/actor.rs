@@ -566,7 +566,9 @@ async fn run(
     // the turn that follows, and a frontend waiting on it has to hear that: the
     // session is marked over before the last count is released, or a `wait_idle`
     // woken by the release would see it still open and be handed this turn.
-    if deferred.iter().any(|call| matches!(call, Call::End { .. })) {
+    // `closing` says where such a close can be waiting, which is not `deferred`
+    // alone.
+    if closing(&mut deferred, calls) {
         idle.end();
     }
     idle.finish(Some(TurnOutcome {
@@ -584,6 +586,22 @@ async fn run(
         }
     }
     Ran::Turn(reason)
+}
+
+/// Whether a close is waiting for this turn to end, or for the loop after it.
+///
+/// The mailbox is read for one instead of only the calls already held: both the
+/// turn's completion and a queued close are ready at the same moment, and
+/// `select!` is free to take the turn, leaving the close where the loop that has
+/// not run yet would find it. A close left there would let a `wait_idle` be handed
+/// this turn instead of hearing that the session is over. What is found is held
+/// with the rest, in the order it arrived, so it is answered the way this turn
+/// would have answered it.
+fn closing(deferred: &mut VecDeque<Call>, calls: &mut mpsc::UnboundedReceiver<Call>) -> bool {
+    while let Ok(call) = calls.try_recv() {
+        deferred.push_back(call);
+    }
+    deferred.iter().any(|call| matches!(call, Call::End { .. }))
 }
 
 /// Answer a call that arrived while a turn was running, or hand it back to be
@@ -737,9 +755,11 @@ mod tests {
     use servo_plugin_api::{
         ChildSpec, EventStream, ModelInfo, Result, SessionHandle, Spawned, TurnOutcome,
     };
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, oneshot};
 
-    use super::{Closer, Driven, EndReason, Fanout, Idle, LastWords, reached_itself};
+    use super::{
+        Call, Closer, Driven, EndReason, Fanout, Idle, LastWords, closing, reached_itself,
+    };
     use crate::events::DiscardEvents;
 
     /// A command that waits on the session it runs inside waits forever, so the
@@ -841,6 +861,41 @@ mod tests {
             matches!(outcome, Err(Error::Other(_))),
             "the deferred close read as {outcome:?}"
         );
+    }
+
+    /// A close the turn never saw still counts, because the loop after it is what
+    /// would have answered it -- and by then the last idle count is gone.
+    #[test]
+    fn a_close_left_in_the_mailbox_is_a_close_the_turn_holds() {
+        let mut held = std::collections::VecDeque::new();
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        assert!(!closing(&mut held, &mut mailbox));
+        let (reply, _answered) = oneshot::channel();
+        calls
+            .send(Call::End {
+                reason: EndReason::Completed,
+                reply,
+            })
+            .expect("the mailbox is open");
+        assert!(closing(&mut held, &mut mailbox));
+        assert_eq!(held.len(), 1, "the close is held for the end of this turn");
+        drop(calls);
+        // Nothing is left behind on a second look: a drained mailbox is not a
+        // second close.
+        assert!(closing(&mut held, &mut mailbox));
+        assert_eq!(held.len(), 1, "the call is only ever held once");
+    }
+
+    #[test]
+    fn a_turn_with_nothing_waiting_on_it_ends_open() {
+        let mut held = std::collections::VecDeque::new();
+        let (calls, mut mailbox) = mpsc::unbounded_channel();
+        let (reply, _answered) = oneshot::channel();
+        calls
+            .send(Call::Interrupt { reply })
+            .expect("the mailbox is open");
+        assert!(!closing(&mut held, &mut mailbox));
+        assert_eq!(held.len(), 1, "an interrupt is held rather than answered");
     }
 
     /// A session that only has to exist for a handle to be built on it.

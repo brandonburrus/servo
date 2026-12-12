@@ -124,7 +124,7 @@ flowchart TB
   - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
   - `interrupt` cancels the turn in flight and is a no-op when nothing is running, so a cancel key lands the same way whatever the session was doing.
   - `end` cancels the turn too: a frontend closing a session is not asking for its answer. Ending also stops the plugin commands still running and shuts the children down first, because a child left behind is a `session_end` hook that never ran, and a command left behind outlives the log its result would be written to.
-  - An `end` that arrives while a turn is finishing is answered before the turns already queued: a frontend that closed the session is not asking to start another one, so the queue is dropped rather than run. A close deferred behind the turn that is running marks the session over before that turn's last idle count is released, so a `wait_idle` woken by the release is told the session ended instead of being handed the turn the close was waiting for.
+  - An `end` that arrives while a turn is finishing is answered before the turns already queued: a frontend that closed the session is not asking to start another one, so the queue is dropped rather than run. A close deferred behind the turn that is running marks the session over before that turn's last idle count is released, so a `wait_idle` woken by the release is told the session ended instead of being handed the turn the close was waiting for. A close still in the mailbox when the turn finishes counts the same way: the turn's completion and the close can be ready at the same moment, and the one that ends the session is not whichever the loop happened to read first.
   - An unwind on the way through a turn — a plugin's provider panicking, say — is caught at the loop boundary and ends the session as `error`, so the teardown below runs rather than the task dying with its children still working. A panic that escapes the teardown itself is still covered by the guard that releases the frontend's stream and its waiters.
   - A close before the first turn has nothing to tear down: no `session_end` hook ran, and the dispatcher the session's commands run on is left listening, so a session that was closed before it started can still be used.
   - The task ends when the last handle goes. A turn still running at that moment is cancelled instead of run to completion: nobody is left to read the answer, and the alternative is a session that outlives every reference to it.
@@ -450,8 +450,7 @@ and eval exit codes.
   switched after it, because the stored provider is chosen during the resume: a provider that has
   since been removed or lost its key would fail before a later switch could replace it. A turn
   that ends in an error says why before the resume line, since the exit code alone leaves nothing
-  to read.
-- **tui** (`servo-tui` plugin):
+  to read.- **tui** (`servo-tui` plugin):
   - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
   - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.
   - Enter sends the turn and Shift-Enter starts a new line; Up and Down walk `~/.servo/history` at the input's first and last line.
