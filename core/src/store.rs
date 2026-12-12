@@ -433,23 +433,37 @@ impl SessionStore {
         let Listed { entries, skipped } = self.list(Some(cwd))?;
         // The listing's order is the cache's, so it is not the answer; only the
         // ordering is redone here, and the entries themselves are already the
-        // ones this `cwd` may resume. The id breaks a tie the way the listing
-        // does, since a ULID is monotonic in time.
-        let newest = entries
-            .into_iter()
-            .map(|meta| {
-                let dir = self.root.join(meta.id.as_str());
-                let activity = last_activity(&dir).unwrap_or(meta.updated_at);
-                (activity, meta.id)
-            })
-            .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        if let Some((_, id)) = newest {
-            return Ok((id, skipped));
+        // ones this `cwd` may resume.
+        if let Some(newest) = self.ordered_by_activity(entries).into_iter().next() {
+            return Ok((newest.id, skipped));
         }
         match skipped.into_iter().next() {
             Some(skipped) => Err(skipped.error),
             None => Err(StoreError::NothingToResume(cwd.to_owned())),
         }
+    }
+
+    /// The entries ordered the way a resume chooses: the newest activity first,
+    /// with the id breaking a tie because a ULID is monotonic in time.
+    ///
+    /// [`SessionStore::list`] sorts by the cached `updated_at`, which is only as
+    /// current as the last lock holder left it: a session whose `meta.json` went
+    /// stale sorts below one it outranks. A listing and the resume that follows
+    /// it must name the same newest session, so both are ordered here, out of the
+    /// log's own last timestamp, and a listing is ordered before its limit is
+    /// applied rather than after.
+    #[must_use]
+    pub fn ordered_by_activity(&self, entries: Vec<SessionMeta>) -> Vec<SessionMeta> {
+        let mut ordered: Vec<(String, SessionMeta)> = entries
+            .into_iter()
+            .map(|meta| {
+                let dir = self.root.join(meta.id.as_str());
+                let activity = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
+                (activity, meta)
+            })
+            .collect();
+        ordered.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.id.cmp(&a.1.id)));
+        ordered.into_iter().map(|(_, meta)| meta).collect()
     }
 
     /// Every session, newest activity first.
@@ -2506,6 +2520,12 @@ mod tests {
             read_meta(&used_last_dir).expect("index").updated_at,
             "2026-12-09T09:00:00.000Z"
         );
+
+        // A listing orders by the same activity, so a caller that takes a limit
+        // of one and a caller that resumes name the same session: the cache's
+        // first entry is not the answer.
+        let ordered = store.ordered_by_activity(listed.entries);
+        assert_eq!(ordered[0].id, used_last_id);
     }
 
     #[cfg(unix)]

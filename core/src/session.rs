@@ -591,9 +591,14 @@ impl Session {
     /// calls this while the log is still writable: a `command.finished` written
     /// after the writer is released is rejected, which would leave the log with
     /// an invocation that never ended.
-    pub(crate) async fn stop_commands(&self) {
-        if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
-            dispatcher.shutdown().await;
+    ///
+    /// A command that would not stop is a failure, not a detail: the writer goes
+    /// on to be released, so the close reports an invocation that never ended
+    /// rather than closing as though the log were whole.
+    pub(crate) async fn stop_commands(&self) -> Result<()> {
+        match self.settings.dispatcher.as_ref() {
+            Some(dispatcher) => dispatcher.shutdown().await,
+            None => Ok(()),
         }
     }
 

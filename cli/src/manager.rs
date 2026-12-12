@@ -249,7 +249,10 @@ impl SessionManager for Sessions {
         let listed = store
             .list(cwd.as_deref())
             .map_err(|error| failed(sessions::fail(error)))?;
-        let mut entries = listed.entries;
+        // Ordered by the log's own activity before the limit is applied, which is
+        // the order `resume(Latest)` chooses in: a limit of one names the session
+        // a resume would continue, not the one the cache happens to sort first.
+        let mut entries = store.ordered_by_activity(listed.entries);
         entries.truncate(filter.limit.unwrap_or(LIST_LIMIT));
         Ok(entries)
     }

@@ -130,6 +130,8 @@ flowchart TB
 - Events fan out on a `tokio::sync::broadcast` channel to frontends, plugins, and the tracing exporter, and the log write comes first. A frontend therefore never sees an event the log does not have, and a subscriber that names the last `seq` it saw is replayed everything committed since before the live tail starts — so a surface that was away learns how much it missed instead of losing it. A subscriber that falls further behind than the buffer holds is replayed the committed events it lost — never one at or before the cursor it named, which the replay already answered — and told only the remainder as dropped, because a delta has no log to come back from and saying nothing was lost when a delta was is the one answer that cannot be right.
 - Child sessions (subagents, `/btw`, forks) are more session actors in the **same** process. They have their own event logs under the parent's session directory (see Data).
 - The dispatcher server is one Unix socket per process. Each request names its session through the token, so child sessions get their own token. Shutting it down stops the listener first, then the commands it started, and removes the socket only once they are quiet, so a command a frontend asked for is never killed after the log it reports to has gone.
+  - Admission and the record of what is running are one decision: an invocation claims its place before its `command.invoked` is written and before its task is spawned, under the same lock a shutdown closes the door with. An invocation that arrives after the door has closed is refused rather than admitted, so a wait that finds nothing running is not one an invocation can slip in behind and outlive the session.
+  - A command that will not stop is reported, not passed over: the wait has a 5s grace period for a plugin blocking its own thread, and a shutdown that outlasts it returns the count of invocations that never recorded a completion. The session's teardown carries that failure to `close()`, so a session whose log was cut short does not close as though it were whole.
 
 ### Agent loop
 
@@ -168,6 +170,7 @@ on user input:
     goto turn
 on session end (the frontend's call, once, only if the session started):
   children.shutdown()   (each child's session_end hooks, between turns)
+  stop_commands()       (plugin invocations still open record command.finished)
   hooks.session_end(reason)
 on interrupt (Ctrl-C / SessionHandle::interrupt):
   cancel token fires: HTTP stream aborted, running command's process group signalled
@@ -399,7 +402,10 @@ plugins that need top-level sessions. `servo-cli` implements it once, over the s
 
 A directory is what ties listing and resuming together: `list` filters by it before its limit,
 so a limit of one asks for the newest session *in that directory*, and `resume(Latest, cwd)` is
-that same session. A resume id whose prefix names more than one session is refused instead of
+that same session. Both are ordered by the same thing, the last timestamp in each session's own
+log, which is applied before the limit rather than after: a stale `meta.json` sorts its session
+below one it outranks, so ordering by the cache and truncating would name a different session than
+the resume that follows. A resume id whose prefix names more than one session is refused instead of
 resolved to the first match. The manager records the directory it was given in the only spelling
 the store can match: the absolute, UTF-8 form `assemble` writes for `servo run`. A directory that
 cannot be read that way is an error and never a dropped filter, which would list every workspace

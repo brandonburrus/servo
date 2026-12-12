@@ -642,7 +642,7 @@ async fn teardown(session: &mut Session, reason: EndReason, children: &Children)
     // running when the turn that opened it is over. Stopping it here is what lets
     // it record its completion: the writer goes just below, and a `finished`
     // event written after that is rejected as a write to a session that ended.
-    session.stop_commands().await;
+    failure = failure.or(session.stop_commands().await.err());
     session.end(reason).await;
     if failure.is_none() {
         failure = session.log_failure().map(unlogged);
