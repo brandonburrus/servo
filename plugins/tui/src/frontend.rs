@@ -105,7 +105,7 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         session.send(task).await?;
     }
 
-    let _screen = Screen::enter().map_err(terminal_error)?;
+    let mut screen = Screen::enter().map_err(terminal_error)?;
     let mut terminal =
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
     let mut keys = EventStream::new();
@@ -123,105 +123,127 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         .busy()
         .then(|| Box::pin(session.wait_idle()) as _);
 
-    loop {
-        if dirty {
-            let mut settled = view::Settled {
-                top: app.scroll,
-                follow: app.follow,
-            };
-            terminal
-                .draw(|frame| settled = view::draw(frame, &View::from(&app)))
-                .map_err(terminal_error)?;
-            // The draw is the only place that measures the transcript, so the
-            // row it settled on and whether it stayed at the bottom come back
-            // here rather than being guessed at from a keypress.
-            app.settle(settled);
-            dirty = false;
-        }
-        if app.quit {
-            break;
-        }
-        if app.status.busy() && monitor.is_none() {
-            monitor = Some(Box::pin(session.wait_idle()));
-        }
-        if monitor.is_some() {
-            // A monitor whose session is no longer busy has an outcome in hand:
-            // take it, and drop the probe so the next turn gets its own.
-            let settled = monitor
-                .as_mut()
-                .map(|future| future.as_mut().now_or_never());
-            match settled {
-                Some(Some(Ok(outcome))) => {
-                    // A turn whose closing event has already been folded is over:
-                    // the surface saw it go idle, and draining for the quiet gap
-                    // would hold the frame open for events it already has.
-                    if app.status.busy() {
-                        absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
-                    }
-                    app.finished(&outcome);
-                    monitor = None;
-                    dirty = true;
-                }
-                Some(Some(Err(_))) => {
-                    absorb(&mut stream, &mut app, None).await;
-                    app.unreported();
-                    monitor = None;
-                    dirty = true;
-                }
-                _ => {}
-            }
-            if !app.status.busy() {
-                // The turn is over, and so is any reason to make the surface wait
-                // before it may store the prompt a locked send left owed.
-                app.history.flush();
-            }
-        }
-        tokio::select! {
-            // Folded without a draw: a burst of deltas is one redraw on the
-            // next tick, not one redraw each.
-            item = stream.next() => match item {
-                Some(item) => {
-                    app.apply(item);
-                }
-                None => break,
-            },
-            event = keys.next() => match event {
-                Some(Ok(Input::Key(key))) => match app.key(key) {
-                    Action::None => dirty = true,
-                    Action::Send(line) => {
-                        app.sent(line.clone());
-                        session.send(&line).await?;
-                        monitor = Some(Box::pin(session.wait_idle()));
-                        dirty = true;
-                    }
-                    Action::Interrupt => {
-                        session.interrupt().await?;
-                        dirty = true;
-                    }
-                    Action::Quit => {
-                        app.quit = true;
-                    }
-                },
-                Some(Ok(Input::Paste(text))) => {
-                    app.input.insert(&text);
-                    dirty = true;
-                }
-                Some(Ok(Input::Resize(_, _))) => {
+    // A failure from here on is a failure of a surface that is up, not of the
+    // start: the session is open and has a log, so this is held until the session
+    // is closed and its id printed rather than returned as a session that never
+    // began, which would drop the only pointer to what the run kept.
+    let failure = async {
+        loop {
+            if dirty {
+                // A panic a plugin's hook raised was caught by the loop, and the hook
+                // it ran gave the terminal back while it was at it: the surface is
+                // still here, drawing on the shell's screen in cooked mode. Taking it
+                // back starts on an empty alternate screen, so the frame is drawn in
+                // full rather than inked over what is not there.
+                if screen.reclaim() {
                     terminal.clear().map_err(terminal_error)?;
-                    dirty = true;
                 }
-                Some(Ok(_)) | Some(Err(_)) => dirty = true,
-                None => break,
-            },
-            _ = tick.tick() => dirty = true,
+                let mut settled = view::Settled {
+                    top: app.scroll,
+                    follow: app.follow,
+                };
+                terminal
+                    .draw(|frame| settled = view::draw(frame, &View::from(&app)))
+                    .map_err(terminal_error)?;
+                // The draw is the only place that measures the transcript, so the
+                // row it settled on and whether it stayed at the bottom come back
+                // here rather than being guessed at from a keypress.
+                app.settle(settled);
+                dirty = false;
+            }
+            if app.quit {
+                break;
+            }
+            if app.status.busy() && monitor.is_none() {
+                monitor = Some(Box::pin(session.wait_idle()));
+            }
+            if monitor.is_some() {
+                // A monitor whose session is no longer busy has an outcome in hand:
+                // take it, and drop the probe so the next turn gets its own.
+                let settled = monitor
+                    .as_mut()
+                    .map(|future| future.as_mut().now_or_never());
+                match settled {
+                    Some(Some(Ok(outcome))) => {
+                        // A turn whose closing event has already been folded is over:
+                        // the surface saw it go idle, and draining for the quiet gap
+                        // would hold the frame open for events it already has.
+                        if app.status.busy() {
+                            absorb(&mut stream, &mut app, Some(&outcome.turn_id)).await;
+                        }
+                        app.finished(&outcome);
+                        monitor = None;
+                        dirty = true;
+                    }
+                    Some(Some(Err(_))) => {
+                        absorb(&mut stream, &mut app, None).await;
+                        app.unreported();
+                        monitor = None;
+                        dirty = true;
+                    }
+                    _ => {}
+                }
+                if !app.status.busy() {
+                    // The turn is over, and so is any reason to make the surface wait
+                    // before it may store the prompt a locked send left owed.
+                    app.history.flush();
+                }
+            }
+            tokio::select! {
+                // Folded without a draw: a burst of deltas is one redraw on the
+                // next tick, not one redraw each.
+                item = stream.next() => match item {
+                    Some(item) => {
+                        app.apply(item);
+                    }
+                    None => break,
+                },
+                event = keys.next() => match event {
+                    Some(Ok(Input::Key(key))) => match app.key(key) {
+                        Action::None => dirty = true,
+                        Action::Send(line) => {
+                            app.sent(line.clone());
+                            session.send(&line).await?;
+                            monitor = Some(Box::pin(session.wait_idle()));
+                            dirty = true;
+                        }
+                        Action::Interrupt => {
+                            session.interrupt().await?;
+                            dirty = true;
+                        }
+                        Action::Quit => {
+                            app.quit = true;
+                        }
+                    },
+                    Some(Ok(Input::Paste(text))) => {
+                        app.input.insert(&text);
+                        dirty = true;
+                    }
+                    Some(Ok(Input::Resize(_, _))) => {
+                        terminal.clear().map_err(terminal_error)?;
+                        dirty = true;
+                    }
+                    Some(Ok(_)) | Some(Err(_)) => dirty = true,
+                    None => break,
+                },
+                _ = tick.tick() => dirty = true,
+            }
         }
+        Ok::<(), Error>(())
+    }
+    .await
+    .err();
+    if let Some(error) = &failure {
+        eprintln!("error: {error}");
     }
 
     // Only a turn still running has an outcome to wait for; waiting on an idle
     // session would wait for a turn that nobody is going to start. A session that
     // cannot be asked leaves the turn unreported rather than reading as one that
-    // went well: the surface is about to exit on that answer.
-    if app.status.busy() {
+    // went well: the surface is about to exit on that answer. A surface that failed
+    // has nothing left to watch with, so the turn it was watching is settled as
+    // unreported rather than waited on.
+    if failure.is_none() && app.status.busy() {
         // The session answers with the moment it is asked, so the turn that ended
         // while this was being decided is read first.
         let outcome = match monitor {
@@ -247,7 +269,10 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     // The prompt a locked send left owed is stored now if it can be: this is the
     // last moment the session exists to recall it.
     app.history.flush();
-    let reason = app.last.unwrap_or(TurnReason::Completed);
+    let reason = match failure {
+        Some(_) => TurnReason::Error,
+        None => app.last.unwrap_or(TurnReason::Completed),
+    };
     let id = session.id();
     let closed = manager
         .close(Arc::clone(&session), end_reason(reason))
@@ -255,7 +280,7 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         .err();
     // The terminal is the user's again before anything is said, because what is
     // said is printed under the surface rather than into it.
-    drop(_screen);
+    drop(screen);
     Ok(finish(&id, reason, closed.as_ref()))
 }
 
