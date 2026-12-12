@@ -23,7 +23,7 @@ use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::child::{Children, answer_since, end_reason};
+use crate::child::{Children, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::fold::fold;
 use crate::session::{Ids, Session};
@@ -34,6 +34,11 @@ enum Call {
     Send {
         input: String,
         reply: oneshot::Sender<Result<TurnId>>,
+    },
+    /// A turn whose answer the caller wants, rather than its name.
+    Ask {
+        task: String,
+        reply: oneshot::Sender<Result<String>>,
     },
     /// Cancel the turn that is running, if one is.
     Interrupt { reply: oneshot::Sender<Result<()>> },
@@ -175,7 +180,30 @@ impl SessionHandle for Driven {
     }
 
     async fn ask(&self, task: &str) -> Result<String> {
-        self.hosted.ask(task).await
+        // Through the mailbox like a send: the session the handle was built with is
+        // the one seen by a command running inside it, and that one can never ask.
+        // Refused before the turn is counted, for the same reason a send is.
+        reached_itself(&self.hosted.id())?;
+        self.idle.begin();
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::Ask {
+                task: task.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            self.idle.finish(None);
+            return Err(gone(&"the session"));
+        }
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => {
+                self.idle.finish(None);
+                Err(gone(&"the session"))
+            }
+        }
     }
 
     async fn send(&self, input: &str) -> Result<TurnId> {
@@ -277,6 +305,8 @@ fn gone(what: &impl fmt::Display) -> Error {
 struct Pending {
     turn: TurnId,
     input: String,
+    /// The caller waiting for this turn's answer, when it asked rather than sent.
+    answer: Option<oneshot::Sender<Result<String>>>,
 }
 
 /// Queue a turn and hand its id back at once.
@@ -288,7 +318,26 @@ fn enqueue(
 ) {
     let turn = TurnId::from(ids.next("turn"));
     let _ = reply.send(Ok(turn.clone()));
-    queue.push_back(Pending { turn, input });
+    queue.push_back(Pending {
+        turn,
+        input,
+        answer: None,
+    });
+}
+
+/// Queue a turn whose caller waits for the answer instead of the name.
+fn enqueue_ask(
+    task: String,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    reply: oneshot::Sender<Result<String>>,
+) {
+    let turn = TurnId::from(ids.next("turn"));
+    queue.push_back(Pending {
+        turn,
+        input: task,
+        answer: Some(reply),
+    });
 }
 
 /// Whether a frontend is waiting on the session being idle.
@@ -560,7 +609,11 @@ async fn run(
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
 ) -> Ran {
-    let Pending { turn, input } = pending;
+    let Pending {
+        turn,
+        input,
+        answer,
+    } = pending;
     let cancel = CancellationToken::new();
     let before = session.messages().len();
 
@@ -620,11 +673,18 @@ async fn run(
     if closing(mailbox) {
         idle.end();
     }
+    let said = answer_since(&session.messages(), before);
     idle.finish(Some(TurnOutcome {
         turn_id: turn,
         reason,
-        text: answer_since(&session.messages(), before).unwrap_or_default(),
+        text: said.clone().unwrap_or_default(),
     }));
+    // Answered whatever the turn made of itself, and answered after the count was
+    // released: a caller that asked is told the turn's answer the same way the
+    // event log tells it, with a failure said as the error it is.
+    if let Some(reply) = answer {
+        let _ = reply.send(answered(session.id(), said, reason));
+    }
     if left {
         return Ran::Gone(reason);
     }
@@ -675,6 +735,12 @@ fn serve_while_running(
             enqueue(input, ids, queue, reply);
             None
         }
+        // Asked for an answer, so it queues like a send: the turn it becomes is
+        // the turn behind the one running, and the answer is what that turn said.
+        Call::Ask { task, reply } => {
+            enqueue_ask(task, ids, queue, reply);
+            None
+        }
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         Call::End { .. } => {
@@ -704,6 +770,10 @@ async fn serve(
     match call {
         Call::Send { input, reply } => {
             enqueue(input, ids, queue, reply);
+            Served::Continue
+        }
+        Call::Ask { task, reply } => {
+            enqueue_ask(task, ids, queue, reply);
             Served::Continue
         }
         // Nothing is running, so nothing is cancelled: a frontend's cancel button
@@ -1097,6 +1167,25 @@ mod tests {
         };
         let refused = crate::child::EXECUTING
             .scope(hosted, async { driven.interrupt().await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+    }
+
+    /// A turn cannot ask its own session either: the turn that would answer is
+    /// the one waiting for the ask to come back.
+    #[tokio::test]
+    async fn a_command_cannot_ask_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            idle,
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted, async { driven.ask("hello").await })
             .await;
         assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     }
