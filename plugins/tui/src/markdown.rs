@@ -203,7 +203,7 @@ fn logical(text: &str) -> Vec<Logical> {
                 Style::new().fg(Color::Yellow).add_modifier(Modifier::DIM),
             ),
             Event::SoftBreak => out.push(" ", Style::new()),
-            Event::HardBreak => out.break_line(),
+            Event::HardBreak => out.continue_line(),
             Event::Rule => {
                 out.blank();
                 out.start_line(quote * 2);
@@ -340,10 +340,7 @@ impl Lines {
         if text.is_empty() {
             return;
         }
-        if !self.open {
-            self.indent = 0;
-            self.open = true;
-        }
+        self.open = true;
         self.spans.push(Span::styled(text, style));
         self.last_blank = false;
     }
@@ -359,6 +356,18 @@ impl Lines {
         }
         self.spans.extend(spans);
         self.finish_line();
+    }
+
+    /// Break the line and start the next one where this one was.
+    ///
+    /// A hard break is a line break inside one block, not the end of it: the
+    /// markdown says these are two lines of the same paragraph, so the second is
+    /// drawn at the first one's indent. A quoted line's break stays quoted, and
+    /// an item's continuation stays under the item.
+    fn continue_line(&mut self) {
+        let indent = self.indent;
+        self.break_line();
+        self.indent = indent;
     }
 
     fn break_line(&mut self) {
@@ -622,6 +631,21 @@ mod tests {
         assert_eq!(text(&render("ab cd", 2)), ["ab", "cd"]);
         // Spaces inside a code block are literal and stay where they were typed.
         assert_eq!(text(&render("```\na  b\n```\n", 80)), ["  a  b"]);
+    }
+
+    /// A hard break is a line break inside one block, so the line it starts is
+    /// drawn where the one before it was: a quoted line's break does not leave
+    /// the quote, and an item's continuation stays under its text.
+    #[test]
+    fn a_hard_break_keeps_the_line_it_breaks_out_of() {
+        assert_eq!(
+            text(&render("> first  \n> second", 80)),
+            ["  first", "  second"]
+        );
+        assert_eq!(
+            text(&render("- a\n  - one  \n  two", 80)),
+            ["• a", "  • one", "  two"]
+        );
     }
 
     /// An indent wider than the row leaves no cell for the text, so the indent
