@@ -63,7 +63,16 @@ impl Frontend for Headless {
         // only a `warning` to say what went wrong, and a frontend that never reads
         // one leaves a caller with an exit code and nothing else.
         let warned = warnings(&session).await.len();
-        session.send(task).await?;
+        if let Err(error) = session.send(task).await {
+            // The session is open and its log is what a resume reads, so a turn
+            // that could not be sent is this run's failure rather than the
+            // process's: it is closed and named instead of raised, which would
+            // read as a session that never started and point at the configuration.
+            let _ = manager.close(Arc::clone(&session), EndReason::Error).await;
+            eprintln!("error: the turn could not be sent: {error}");
+            eprintln!("resume with: servo session resume {id}");
+            return Ok(1);
+        }
         // A turn nothing can stop runs until the process is killed, which is not
         // what Ctrl-C means anywhere else in this build.
         // Watched until the session is closed, not just until the turn ends:
