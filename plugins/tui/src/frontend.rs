@@ -73,13 +73,18 @@ impl Frontend for Interactive {
 /// Draw, fold, and answer keys until the surface quits.
 async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Opened) -> Result<u8> {
     let Opened { session, warnings } = opened;
-    let snapshot = session.snapshot().await?;
-    let model = snapshot
-        .session
-        .as_ref()
-        .map(|info| info.model.clone())
-        .or_else(|| start.model.clone())
-        .unwrap_or_default();
+    // The snapshot is the whole transcript, and the replay below holds the same
+    // events: it is dropped as soon as the model it carries is out of it, rather
+    // than staying alive beside the log and the blocks for the whole session.
+    let model = {
+        let snapshot = session.snapshot().await?;
+        snapshot
+            .session
+            .as_ref()
+            .map(|info| info.model.clone())
+            .or_else(|| start.model.clone())
+            .unwrap_or_default()
+    };
     let mut app = App::new(Arc::clone(&session), model, History::load());
     // The view is rebuilt from the committed events, because the transcript
     // says what was said but not how each command ended or where its output
