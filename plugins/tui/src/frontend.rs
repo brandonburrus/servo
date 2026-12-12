@@ -100,6 +100,41 @@ fn watch_interrupt() -> tokio::sync::mpsc::UnboundedReceiver<()> {
     received
 }
 
+/// What a signal the process was sent asks the surface to do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ask {
+    /// Stop the turn it landed in.
+    Interrupt,
+    /// Leave, because the turn did not stop.
+    Quit,
+}
+
+/// The signals sent to stop a turn, counted within the turn they land in.
+///
+/// The first one a turn is sent stops that turn; a second is a turn that will not
+/// stop, and the surface leaves rather than waiting on it. The count belongs to
+/// one turn: a prompt sent after one was stopped starts the count again, or the
+/// first signal of the next turn would quit instead of stopping it.
+#[derive(Default)]
+struct Stops(u8);
+
+impl Stops {
+    /// A prompt was sent, so the next signal is the first of a new turn.
+    fn sent(&mut self) {
+        self.0 = 0;
+    }
+
+    /// What the signal that just arrived asks for.
+    fn asked(&mut self) -> Ask {
+        if self.0 == 0 {
+            self.0 = 1;
+            Ask::Interrupt
+        } else {
+            Ask::Quit
+        }
+    }
+}
+
 /// Draw, fold, and answer keys until the surface quits.
 async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Opened) -> Result<u8> {
     let Opened { session, warnings } = opened;
@@ -140,7 +175,7 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
     let mut keys = EventStream::new();
     let mut signals = watch_interrupt();
-    let mut stopping = 0u8;
+    let mut stops = Stops::default();
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut dirty = true;
@@ -234,6 +269,7 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                     Some(Ok(Input::Key(key))) => match app.key(key) {
                         Action::None => dirty = true,
                         Action::Send(line) => {
+                            stops.sent();
                             app.sent(line.clone());
                             session.send(&line).await?;
                             monitor = Some(Box::pin(session.wait_idle()));
@@ -267,8 +303,7 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                     if arrived.is_none() {
                         break;
                     }
-                    if stopping == 0 {
-                        stopping = 1;
+                    if stops.asked() == Ask::Interrupt {
                         session.interrupt().await?;
                         dirty = true;
                     } else {
@@ -473,9 +508,21 @@ fn terminal_error(error: io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use super::{Ask, Stops};
     use futures::StreamExt;
     use servo_plugin_api::{EventStream as Items, StreamItem};
     use servo_protocol::{Event, EventPayload, SessionId, TurnId, TurnReason};
+
+    /// A signal stops the turn it lands in, and only a second one in the same turn
+    /// quits: a prompt sent after one was stopped gets its own first signal.
+    #[test]
+    fn a_signal_stops_the_turn_it_lands_in_and_not_the_next() {
+        let mut stops = Stops::default();
+        assert_eq!(stops.asked(), Ask::Interrupt);
+        assert_eq!(stops.asked(), Ask::Quit);
+        stops.sent();
+        assert_eq!(stops.asked(), Ask::Interrupt);
+    }
 
     use super::{SETTLE, closes_turn, finish, next_before};
 
