@@ -113,15 +113,20 @@ enum Ask {
 ///
 /// The first one a turn is sent stops that turn; a second is a turn that will not
 /// stop, and the surface leaves rather than waiting on it. The count belongs to
-/// one turn: a prompt sent after one was stopped starts the count again, or the
-/// first signal of the next turn would quit instead of stopping it.
+/// one turn: it starts again where a turn does, or the first signal of the next
+/// turn would quit instead of stopping it.
 #[derive(Default)]
 struct Stops(u8);
 
 impl Stops {
-    /// A prompt was sent, so the next signal is the first of a new turn.
-    fn sent(&mut self) {
-        self.0 = 0;
+    /// The turn the surface is showing, before and after an event was folded: a
+    /// turn the surface has moved on to is where the count starts again. A prompt
+    /// typed while a turn runs only queues, so it is that turn's own start and not
+    /// the keypress that puts it in line.
+    fn reached(&mut self, was: Option<&TurnId>, now: Option<&TurnId>) {
+        if was != now {
+            self.0 = 0;
+        }
     }
 
     /// What the signal that just arrived asks for.
@@ -261,7 +266,9 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                 // next tick, not one redraw each.
                 item = stream.next() => match item {
                     Some(item) => {
+                        let was = app.turn();
                         app.apply(item);
+                        stops.reached(was.as_ref(), app.turn().as_ref());
                     }
                     None => break,
                 },
@@ -269,7 +276,6 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
                     Some(Ok(Input::Key(key))) => match app.key(key) {
                         Action::None => dirty = true,
                         Action::Send(line) => {
-                            stops.sent();
                             app.sent(line.clone());
                             session.send(&line).await?;
                             monitor = Some(Box::pin(session.wait_idle()));
@@ -518,10 +524,32 @@ mod tests {
     #[test]
     fn a_signal_stops_the_turn_it_lands_in_and_not_the_next() {
         let mut stops = Stops::default();
+        let first = TurnId::from("t1".to_owned());
+        let next = TurnId::from("t2".to_owned());
+        stops.reached(None, Some(&first));
         assert_eq!(stops.asked(), Ask::Interrupt);
         assert_eq!(stops.asked(), Ask::Quit);
-        stops.sent();
+        stops.reached(Some(&first), Some(&next));
         assert_eq!(stops.asked(), Ask::Interrupt);
+    }
+
+    /// A prompt typed while a turn runs is queued, not started: folding events of
+    /// the turn already running keeps its count, and only the queued prompt's own
+    /// turn starts it again. Otherwise its first signal would quit the surface.
+    #[test]
+    fn a_queued_prompt_starts_the_count_at_its_own_turn() {
+        let mut stops = Stops::default();
+        let running = TurnId::from("t1".to_owned());
+        let queued = TurnId::from("t2".to_owned());
+        stops.reached(None, Some(&running));
+        assert_eq!(stops.asked(), Ask::Interrupt);
+        // The prompt was typed here, and the running turn goes on saying things.
+        stops.reached(Some(&running), Some(&running));
+        assert_eq!(stops.asked(), Ask::Quit);
+        // The queued turn's own start is where a signal stops it instead.
+        stops.reached(Some(&running), Some(&queued));
+        assert_eq!(stops.asked(), Ask::Interrupt);
+        assert_eq!(stops.asked(), Ask::Quit);
     }
 
     use super::{SETTLE, closes_turn, finish, next_before};
