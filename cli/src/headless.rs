@@ -100,7 +100,7 @@ impl Frontend for Headless {
                 return Ok(1);
             }
         };
-        write_answer(&outcome.text);
+        write_answer(&outcome.text).await;
         // The turn decides how the session is closed and what the build exits
         // with: a session closed `Completed` over a failed turn tells its
         // `session.end` hooks and the next resume that nothing went wrong.
@@ -285,6 +285,14 @@ fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
     }
 }
 
+/// How long the answer is given to reach stdout before the run stops waiting on
+/// it.
+///
+/// Nothing about the answer is worth the run never closing: the session's log is
+/// what a resume reads, so a reader that stopped reading costs the output, not the
+/// log. The same window a shutdown gives a cancelled command.
+const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// The answer, written so a closed stdout is a failed write and not a panic.
 ///
 /// The `print!` macros panic when the pipe they write to is gone, and a run that
@@ -292,11 +300,34 @@ fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
 /// resume has to repair, over output nobody is left to read. A closed pipe is the
 /// reader's problem, the way the stream sink treats it, so the run carries on to
 /// the close and says what could not be written.
-fn write_answer(text: &str) {
+///
+/// Written from a blocking task rather than on this runtime's only thread: a pipe
+/// whose reader stopped reading fills and blocks the write, and a surface that
+/// blocked on it here would be one whose close, whose deadline, and whose ctrl-c
+/// watcher are no longer polled. The wait for it is bounded for the same reason:
+/// a reader that never drains is given up on, and the run closes the session it
+/// has rather than being held by output nobody is reading.
+async fn write_answer(text: &str) {
+    let answer = text.to_owned();
+    let writing = tokio::task::spawn_blocking(move || write_answer_blocking(&answer));
+    match tokio::time::timeout(ANSWER_DEADLINE, writing).await {
+        Ok(Ok(written)) => {
+            if written.is_err() {
+                eprintln!("warning: the answer could not be written to stdout");
+            }
+        }
+        Ok(Err(_)) => eprintln!("warning: the answer could not be written to stdout"),
+        // The write is left where it is, holding stdout until it returns: nothing
+        // this run does can take it back, and the session's close does not need it.
+        Err(_) => eprintln!("warning: the answer was not written to stdout in time"),
+    }
+}
+
+/// The write itself, which is the part that can block on a reader.
+fn write_answer_blocking(text: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     let mut out = std::io::stdout().lock();
-    let written = out
-        .write_all(text.as_bytes())
+    out.write_all(text.as_bytes())
         .and_then(|()| {
             if text.is_empty() || text.ends_with('\n') {
                 Ok(())
@@ -304,10 +335,7 @@ fn write_answer(text: &str) {
                 out.write_all(b"\n")
             }
         })
-        .and_then(|()| out.flush());
-    if written.is_err() {
-        eprintln!("warning: the answer could not be written to stdout");
-    }
+        .and_then(|()| out.flush())
 }
 
 fn here() -> Result<PathBuf> {
@@ -317,7 +345,113 @@ fn here() -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use servo_testkit::{FakeManager, FakeTurn};
+
     use super::*;
+
+    /// A start with a task to run and nothing else asked for.
+    fn start(task: &str) -> FrontendStart {
+        FrontendStart {
+            task: Some(task.to_owned()),
+            ..FrontendStart::default()
+        }
+    }
+
+    /// End the first turn the run sends, the way a provider would answer it.
+    fn ending_the_first_turn(manager: Arc<FakeManager>) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            loop {
+                if let Some(session) = manager.opened().first()
+                    && session.is_busy()
+                {
+                    session.finish_turn();
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn a_turn_that_could_not_be_sent_is_closed_as_an_error_and_exits_one() {
+        // A session with no script refuses the turn it is sent, which is the
+        // surface finding out that the session it opened cannot be asked.
+        let manager = Arc::new(FakeManager::new());
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run whose turn could not be sent still reports its own failure");
+        assert_eq!(code, 1);
+        assert_eq!(
+            manager.opened()[0].closed(),
+            Some(EndReason::Error),
+            "a session whose turn was never sent is closed as the error it was"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_that_could_not_be_waited_on_is_read_out_and_closed_as_an_error() {
+        let manager = Arc::new(
+            FakeManager::new()
+                .scripting([[FakeTurn::new("hello", "hi")]])
+                .refusing_wait("the log went missing"),
+        );
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run whose wait failed reports its own failure");
+        assert_eq!(code, 1);
+        assert_eq!(
+            manager.opened()[0].closed(),
+            Some(EndReason::Error),
+            "a turn nothing could wait for is not a run that succeeded"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_close_that_failed_exits_one_over_a_turn_that_succeeded() {
+        let manager = Arc::new(
+            FakeManager::new()
+                .scripting([[FakeTurn::new("hello", "hi")]])
+                .refusing_close("the session directory is read-only"),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run whose close failed reports its own failure");
+        ending.await.expect("the turn the run waited for was ended");
+        assert_eq!(
+            code, 1,
+            "a turn that succeeded still exits one when its log did not"
+        );
+        assert_eq!(
+            manager.opened()[0].closed(),
+            None,
+            "a close that failed recorded nothing, which is what the run reports"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_close_that_failed_after_an_interrupt_still_exits_three() {
+        let manager = Arc::new(
+            FakeManager::new()
+                .scripting([[FakeTurn::new("hello", "hi").interrupted()]])
+                .refusing_close("the session directory is read-only"),
+        );
+        let ending = ending_the_first_turn(Arc::clone(&manager));
+        let code = Headless
+            .run(manager.clone(), start("hello"))
+            .await
+            .expect("a run whose close failed reports its own failure");
+        ending.await.expect("the turn the run waited for was ended");
+        assert_eq!(
+            code,
+            exit_code(TurnReason::Interrupted),
+            "a close that failed does not turn an interrupted run into a failure"
+        );
+        assert_eq!(code, 3);
+    }
 
     #[test]
     fn the_first_ctrl_c_interrupts_and_the_second_leaves() {
