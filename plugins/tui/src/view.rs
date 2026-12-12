@@ -338,12 +338,18 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
     // needs instead of sharing one.
     let rows = wrap(&tool.description, width.saturating_sub(7).max(1));
     let summary = tool.summary();
+    let deepest = rows.len().saturating_sub(1);
+    // What the description's last row is drawn behind: the mark and the command's
+    // name on the first row, their width in spaces on any other. A summary fits
+    // beside a row only if the row plus that prefix does, or the terminal cuts the
+    // end off — the exit code, or the path to the saved output.
+    let header = format!("{mark} bash ");
+    let lead = if deepest == 0 { header.as_str() } else { "  " };
     // A summary that still fits beside the description's last row stays there,
     // where it reads as one line; the rest take rows of their own.
     let beside = rows
         .last()
-        .is_some_and(|row| row.chars().count() + 2 + summary.chars().count() <= width);
-    let deepest = rows.len().saturating_sub(1);
+        .is_some_and(|row| cells(lead) + cells(row) + 2 + cells(&summary) <= width);
     for (at, row) in rows.into_iter().enumerate() {
         let mut line = vec![
             if at == 0 {
@@ -472,6 +478,14 @@ fn prompt_cursor(prompt: &str, cursor: usize, width: usize) -> (usize, usize) {
         }
     }
     (row, column)
+}
+
+/// How many cells a line occupies, which is what the terminal measures: a
+/// character wider than one cell takes more of the row than it is long.
+fn cells(line: &str) -> usize {
+    line.chars()
+        .map(|ch| unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0))
+        .sum()
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
@@ -787,6 +801,28 @@ mod tests {
                 "the description is drawn in full at width {width}"
             );
         }
+    }
+
+    /// The row a summary shares with the description has the mark and the
+    /// command's name in front of it, and those take cells: a fit check that
+    /// counts the description alone puts the summary past the last column, where
+    /// the terminal cuts off its end — the exit code, or the path to the output.
+    #[test]
+    fn a_summary_beside_a_short_description_leaves_room_for_the_mark() {
+        let mut tool = finished("");
+        tool.output_bytes = Some(17);
+        tool.output_path = None;
+        let mut lines = Vec::new();
+        block_lines(&mut lines, &Block::Tool(tool), 36);
+        let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        assert!(
+            drawn.iter().all(|line| line.chars().count() <= 36),
+            "nothing is drawn past the row: {drawn:?}"
+        );
+        assert!(
+            drawn.concat().replace(' ', "").contains("exit0·1.4s·17b"),
+            "the summary is drawn in full: {drawn:?}"
+        );
     }
 
     /// The transcript does not wrap, so the prompt has to be wrapped for it.
