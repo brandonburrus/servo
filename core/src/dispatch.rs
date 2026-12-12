@@ -168,7 +168,7 @@ impl Dispatcher {
     ///
     /// A test passes a path it can look at, so what a failed start leaves behind
     /// is observable without reading the shared runtime directory.
-    fn start_at(
+    pub(crate) fn start_at(
         socket: PathBuf,
         session_id: Option<SessionId>,
         bin: Option<PathBuf>,
