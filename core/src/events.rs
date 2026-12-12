@@ -280,18 +280,25 @@ pub const FANOUT_CAPACITY: usize = 1024;
 
 /// A sink that records a session's events and hands them to every watcher.
 ///
-/// It wraps the sink that owns durability and writes there first, so an event a
-/// watcher sees is one the log has, and an event whose write failed is neither
-/// recorded nor broadcast. The committed events are also kept here: a surface
-/// that opens a resumed session has no watcher of its own yet, and both its first
-/// `snapshot` and a replay `subscribe(Some(n))` are answered from this list rather
-/// than from a re-read of the log on the loop's path.
+/// It writes to the sink that owns durability first, so an event a watcher sees
+/// is one the log has, and an event whose write failed is neither recorded nor
+/// broadcast. What it hands the event to next is the frontend, and that is last:
+/// a frontend that refuses the event can cost the session its drawing, not the
+/// record of it, and it is already kept here by then. The committed events are
+/// also kept here: a surface that opens a resumed session has no watcher of its
+/// own yet, and both its first `snapshot` and a replay `subscribe(Some(n))` are
+/// answered from this list rather than from a re-read of the log on the loop's
+/// path.
 pub struct Fanout {
     /// The sink that owns durability, and with it the log's lock. Held behind a
     /// lock so [`Fanout::release`] can let go of it while handles on this fanout
     /// remain: an `Arc` a frontend still holds must not keep a finished session's
     /// log locked against the resume that follows.
     inner: Mutex<Option<Arc<dyn EventSink>>>,
+    /// What the event is handed to once it is durable and recorded, or nothing
+    /// for a fanout nobody draws through. Let go of with `inner`, so a frontend
+    /// the session has finished with is dropped with the log it drew.
+    forward: Mutex<Option<Arc<dyn EventSink>>>,
     live: broadcast::Sender<Live>,
     /// Set when the session ends, so every watcher's stream ends rather than
     /// waiting on a broadcast that no one will ever send to again.
@@ -353,12 +360,22 @@ impl fmt::Debug for Fanout {
 }
 
 impl Fanout {
-    /// A fanout over `inner`, keeping the events `history` already recorded.
+    /// A fanout over `inner`, keeping the events `history` already recorded and
+    /// handing each new one to `forward` once it is kept.
+    ///
+    /// `inner` owns durability and `forward` is the frontend, or whatever else
+    /// filed the event after the record did: the order is the log, then this
+    /// fanout's record and broadcast, then that.
     ///
     /// `history` is what a resumed session's log folded to so far: without it a
     /// surface that opens an old session would start with no transcript.
     #[must_use]
-    pub fn new(inner: Arc<dyn EventSink>, capacity: usize, history: Vec<Event>) -> Arc<Self> {
+    pub fn new(
+        inner: Arc<dyn EventSink>,
+        forward: Arc<dyn EventSink>,
+        capacity: usize,
+        history: Vec<Event>,
+    ) -> Arc<Self> {
         let (live, _) = broadcast::channel(capacity.max(1));
         let (ended, _) = watch::channel(false);
         let committed = history
@@ -367,6 +384,7 @@ impl Fanout {
             .collect();
         Arc::new(Self {
             inner: Mutex::new(Some(inner)),
+            forward: Mutex::new(Some(forward)),
             live,
             ended,
             record: Mutex::new(Record { sent: 0, committed }),
@@ -474,11 +492,12 @@ impl Fanout {
 
 impl EventSink for Fanout {
     fn write(&self, event: Event) -> io::Result<()> {
-        // Held for the whole write, the history update and the broadcast, and it
-        // is the lock `release` takes: a close waits for the write that is in
-        // flight instead of letting go of the log underneath it. The same hold
-        // is what serializes two writers, so a transient event cannot overtake a
-        // committed one between its write and its publication.
+        // Held for the whole write, the history update, the broadcast and the hand
+        // to the frontend, and it is the lock `release` takes: a close waits for
+        // the write that is in flight instead of letting go of the log underneath
+        // it. The same hold is what serializes two writers, so a transient event
+        // cannot overtake a committed one between its write and its publication,
+        // and two frontends are handed events in the order the log has them.
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let inner = inner
             .as_ref()
@@ -498,8 +517,18 @@ impl EventSink for Fanout {
                 event: event.clone(),
             });
         }
-        let _ = self.live.send(Live { at, event });
-        Ok(())
+        let _ = self.live.send(Live {
+            at,
+            event: event.clone(),
+        });
+        // Last, and after the record: a frontend that refuses this event, or
+        // unwinds on it, is a surface that missed a drawing. The log has the
+        // event, and both the snapshot and a replay still hand it back.
+        let forward = self.forward.lock().unwrap_or_else(PoisonError::into_inner);
+        match forward.as_ref() {
+            Some(forward) => forward.write(event),
+            None => Ok(()),
+        }
     }
 }
 
@@ -770,7 +799,12 @@ mod tests {
             started,
             finish: Mutex::new(finishing),
         });
-        let fanout = Fanout::new(Arc::clone(&sink) as Arc<dyn EventSink>, 8, Vec::new());
+        let fanout = Fanout::new(
+            Arc::clone(&sink) as Arc<dyn EventSink>,
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
         let writing = Arc::clone(&fanout);
         let writer = thread::spawn(move || {
             writing
@@ -830,6 +864,47 @@ mod tests {
         let emitter = Emitter::resume_from(recorder.clone(), 41);
         emitter.commit(payload());
         assert_eq!(recorder.events()[0].seq, Some(42));
+    }
+
+    /// A frontend that unwinds, standing in for a surface bug mid-draw.
+    struct Dies;
+
+    impl EventSink for Dies {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            panic!("the frontend unwound")
+        }
+    }
+
+    /// The log first and the frontend last, so a frontend that unwinds costs the
+    /// drawing, not the event: the record and both ways of reading it back still
+    /// have it.
+    #[test]
+    fn a_frontend_that_unwinds_after_the_record_cannot_hide_the_event() {
+        let log = recorder();
+        let fanout = Fanout::new(
+            Arc::clone(&log) as Arc<dyn EventSink>,
+            Arc::new(Dies),
+            8,
+            Vec::new(),
+        );
+        let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
+
+        let unwound =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| emitter.commit(payload())));
+        assert!(unwound.is_err(), "the frontend did not unwind");
+
+        assert_eq!(log.events().len(), 1, "the log lost the event");
+        let kept = fanout.committed();
+        assert_eq!(kept.len(), 1, "the record lost the event");
+        assert_eq!(kept[0].seq, Some(1));
+        let replayed: Vec<Event> = fanout.committed_since(None);
+        assert_eq!(replayed.len(), 1, "the replay lost the event");
+
+        // The frontend's unwind does not end the record for what follows it.
+        let unwound =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| emitter.commit(payload())));
+        assert!(unwound.is_err());
+        assert_eq!(fanout.committed().len(), 2, "a later event was lost");
     }
 
     #[test]
@@ -1004,7 +1079,7 @@ mod tests {
 
     /// A fanout over a recorder, with room for `capacity` live events.
     fn fanout(capacity: usize) -> Arc<Fanout> {
-        Fanout::new(recorder(), capacity, Vec::new())
+        Fanout::new(recorder(), Arc::new(DiscardEvents), capacity, Vec::new())
     }
 
     fn emitter_over(fanout: &Arc<Fanout>) -> Emitter {

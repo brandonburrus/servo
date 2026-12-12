@@ -307,7 +307,12 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
-    let fanout = Fanout::new(open.sink(forward), FANOUT_CAPACITY, open.events().to_vec());
+    let fanout = Fanout::new(
+        open.append_only(),
+        forward,
+        FANOUT_CAPACITY,
+        open.events().to_vec(),
+    );
     let emitter = Emitter::new(fanout.clone());
 
     // The session's command socket, before the shell: what a shell needs to find

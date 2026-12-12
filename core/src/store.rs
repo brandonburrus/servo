@@ -769,7 +769,21 @@ impl OpenSession {
     pub fn sink(self: &Arc<Self>, forward: Arc<dyn EventSink>) -> Arc<dyn EventSink> {
         Arc::new(LogSink {
             open: Arc::clone(self),
-            forward,
+            forward: Some(forward),
+        })
+    }
+
+    /// The durable half of [`OpenSession::sink`], with nothing to hand the event
+    /// to afterwards.
+    ///
+    /// What comes between the log and the frontend is not the log's to order: a
+    /// fanout that keeps the committed events and broadcasts them has to record
+    /// an event the log already has, so it takes the append here and forwards the
+    /// event itself after the record is made.
+    pub fn append_only(self: &Arc<Self>) -> Arc<dyn EventSink> {
+        Arc::new(LogSink {
+            open: Arc::clone(self),
+            forward: None,
         })
     }
 
@@ -827,7 +841,7 @@ impl OpenSession {
     }
 }
 
-/// The store's sink: the log first, the frontend second.
+/// The store's sink: the log first, whoever is next second.
 ///
 /// The log is the record, so it is written and fsynced before anything else sees
 /// the event: a frontend that crashes, or a stdout consumer that goes away,
@@ -836,7 +850,9 @@ impl OpenSession {
 struct LogSink {
     /// The session as well as its path and metadata: the lock lives here.
     open: Arc<OpenSession>,
-    forward: Arc<dyn EventSink>,
+    /// What to hand the event to once the log has it, or nothing for a sink
+    /// that is only the append.
+    forward: Option<Arc<dyn EventSink>>,
 }
 
 impl std::fmt::Debug for LogSink {
@@ -992,7 +1008,10 @@ impl EventSink for LogSink {
             }
             self.note(&event);
         }
-        self.forward.write(event)
+        match &self.forward {
+            Some(forward) => forward.write(event),
+            None => Ok(()),
+        }
     }
 }
 
