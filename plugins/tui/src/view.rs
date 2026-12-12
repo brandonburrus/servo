@@ -331,18 +331,45 @@ fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
         ToolState::Failed => ("✗", Style::new().fg(Color::Red)),
         ToolState::Stopped => ("■", Style::new().fg(Color::Yellow)),
     };
-    let mut head = vec![
-        Span::styled(format!("{mark} bash "), style),
-        Span::styled(
-            tool.description.clone(),
-            Style::new().add_modifier(Modifier::BOLD),
-        ),
-    ];
-    head.push(Span::styled(
-        format!("  {}", tool.summary()),
-        Style::new().add_modifier(Modifier::DIM),
-    ));
-    out.push(Line::from(head));
+    // The description and the summary beside it are both text a reader has to
+    // be able to finish, and the transcript does not scroll sideways. A summary
+    // clipped off the end of a long description would take the command's exit
+    // code and the path to its saved output with it, so each takes the rows it
+    // needs instead of sharing one.
+    let rows = wrap(&tool.description, width.saturating_sub(7).max(1));
+    let summary = tool.summary();
+    // A summary that still fits beside the description's last row stays there,
+    // where it reads as one line; the rest take rows of their own.
+    let beside = rows
+        .last()
+        .is_some_and(|row| row.chars().count() + 2 + summary.chars().count() <= width);
+    let deepest = rows.len().saturating_sub(1);
+    for (at, row) in rows.into_iter().enumerate() {
+        let mut line = vec![
+            if at == 0 {
+                Span::styled(format!("{mark} bash "), style)
+            } else {
+                Span::raw("  ")
+            },
+            Span::styled(row, Style::new().add_modifier(Modifier::BOLD)),
+        ];
+        if beside && at == deepest {
+            line.push(Span::raw("  "));
+            line.push(Span::styled(
+                summary.clone(),
+                Style::new().add_modifier(Modifier::DIM),
+            ));
+        }
+        out.push(Line::from(line));
+    }
+    if !beside {
+        for row in wrap(&summary, width.saturating_sub(2).max(1)) {
+            out.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(row, Style::new().add_modifier(Modifier::DIM)),
+            ]));
+        }
+    }
     if tool.expanded {
         // A command that was read in full is wrapped rather than clipped: the
         // rows a terminal cuts off the end of are not reachable by scrolling.
@@ -734,6 +761,32 @@ mod tests {
         tool.expanded = true;
         let blocks = vec![Block::Tool(tool)];
         insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 24));
+    }
+
+    /// A description longer than the row used to clip the summary off its end,
+    /// which is where the exit code and the path to the saved output live.
+    #[test]
+    fn a_description_too_long_for_its_row_keeps_the_summary_it_would_have_clipped() {
+        for width in [32, 20] {
+            let mut tool = finished("17b\n");
+            tool.description = "cargo test --workspace --all-features -- --nocapture".to_owned();
+            let mut lines = Vec::new();
+            block_lines(&mut lines, &Block::Tool(tool), width);
+            let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
+            assert!(
+                drawn.iter().all(|line| line.chars().count() <= width),
+                "nothing is drawn past the row at width {width}"
+            );
+            let joined: String = drawn.concat().replace(' ', "");
+            assert!(
+                joined.contains("exit0\u{b7}1.4s\u{b7}4b"),
+                "the summary is drawn in full at width {width}"
+            );
+            assert!(
+                joined.contains("all-features----nocapture"),
+                "the description is drawn in full at width {width}"
+            );
+        }
     }
 
     /// The transcript does not wrap, so the prompt has to be wrapped for it.

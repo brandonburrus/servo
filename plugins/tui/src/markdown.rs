@@ -429,31 +429,54 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
             });
             continue;
         }
+        // An indent wider than the row leaves no cell for the text, and a row
+        // with nothing but spaces in it is a row nobody can read: the indent
+        // gives way, and the nesting it lost is still the marker's.
+        let indent_at = line.indent.min(width.saturating_sub(1));
+        let room = width - indent_at;
+        let indent = " ".repeat(indent_at);
         let mut current: Vec<Span<'static>> = Vec::new();
-        let mut used = 0usize;
-        let mut room = width.saturating_sub(line.indent).max(1);
-        let indent = " ".repeat(line.indent);
         // The first row is indented like the ones after it: without it a nested
         // item starts at the column its parent's marker does.
         if !indent.is_empty() {
             current.push(Span::raw(indent.clone()));
         }
+        let mut used = 0usize;
+        // The spaces after a word are the gap to the next one, drawn only where
+        // there is a next one on the row: spaces left at the end of a row are
+        // not a gap, and spaces carried to the start of one push the text off it.
+        let mut gap: Vec<Span<'static>> = Vec::new();
         for span in line.spans {
             let style = span.style;
             for word in words(&span.content) {
-                let width = display_width(&word);
-                if used > 0 && used + width > room {
+                let text = word.trim_end();
+                let trail = &word[text.len()..];
+                if text.is_empty() {
+                    gap.push(Span::styled(trail.to_owned(), style));
+                    continue;
+                }
+                let text_width = display_width(text);
+                let gap_width = gap
+                    .iter()
+                    .map(|span| display_width(&span.content))
+                    .sum::<usize>();
+                if used > 0 && used + gap_width + text_width > room {
                     out.push(Logical {
                         indent: line.indent,
-                        spans: std::mem::take(&mut current).into_iter().collect(),
+                        spans: std::mem::take(&mut current),
                     });
                     // The continuation line is indented, so the next line of a
                     // list item starts where its text does.
                     current.push(Span::raw(indent.clone()));
                     used = 0;
+                } else {
+                    used += gap_width;
+                    current.append(&mut gap);
                 }
-                if width > room && used == 0 {
-                    for (piece, piece_width) in split(&word, room) {
+                gap.clear();
+                let left = room.saturating_sub(used);
+                if text_width > left {
+                    for (piece, piece_width) in split(text, left.max(1)) {
                         if used > 0 && used + piece_width > room {
                             out.push(Logical {
                                 indent: line.indent,
@@ -465,12 +488,14 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
                         current.push(Span::styled(piece, style));
                         used += piece_width;
                     }
-                    continue;
+                } else {
+                    current.push(Span::styled(text.to_owned(), style));
+                    used += text_width;
                 }
-                current.push(Span::styled(word, style));
-                used += width;
+                if !trail.is_empty() {
+                    gap.push(Span::styled(trail.to_owned(), style));
+                }
             }
-            let _ = &mut room;
         }
         out.push(Logical {
             indent: line.indent,
@@ -587,6 +612,40 @@ mod tests {
             italic.style.add_modifier.contains(Modifier::ITALIC),
             "the emphasis is italic"
         );
+    }
+
+    /// A word that fills the row exactly is the last thing on it: the space after
+    /// it is the gap to the next word, not a row of its own to wrap onto.
+    #[test]
+    fn an_exact_fit_word_does_not_wrap_on_its_own_space() {
+        assert_eq!(text(&render("hello world", 5)), ["hello", "world"]);
+        assert_eq!(text(&render("ab cd", 2)), ["ab", "cd"]);
+        // Spaces inside a code block are literal and stay where they were typed.
+        assert_eq!(text(&render("```\na  b\n```\n", 80)), ["  a  b"]);
+    }
+
+    /// An indent wider than the row leaves no cell for the text, so the indent
+    /// gives way: a nested item a reader can read beats a nesting they cannot.
+    #[test]
+    fn an_indent_too_wide_for_the_row_gives_way() {
+        let rows = wrap(
+            vec![Logical {
+                indent: MAX_INDENT,
+                spans: vec![Span::raw("a b")],
+            }],
+            10,
+        );
+        let drawn: Vec<String> = rows
+            .iter()
+            .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+            .collect();
+        assert_eq!(drawn, ["         a", "         b"]);
+        for row in &drawn {
+            assert!(
+                display_width(row) <= 10,
+                "no row is drawn past its width: {row:?}"
+            );
+        }
     }
 
     /// A table's cells need a boundary between them and its rows a line of their
