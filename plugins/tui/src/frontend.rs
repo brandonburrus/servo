@@ -134,7 +134,7 @@ impl Interactive {
             session.send(task).await?;
         }
 
-        let _screen = Screen::enter().map_err(terminal_error)?;
+        let mut screen = Screen::enter().map_err(terminal_error)?;
         let terminal =
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
         let commands = self.commands.get().cloned().unwrap_or_default();
@@ -149,95 +149,115 @@ impl Interactive {
         // is polled rather than awaited so the fold keeps draining while a turn runs.
         let mut monitor = Monitor::default();
 
-        loop {
-            if dirty {
-                shared.draw()?;
-                dirty = false;
-            }
-            if shared.app().quit {
-                break;
-            }
-            if shared.app().status.busy() && monitor.watching.is_none() {
-                monitor.watch(Arc::clone(session));
-            }
-            if monitor.watching.is_some() {
-                match monitor.settled() {
-                    Some(Ok(outcome)) => {
-                        // A turn whose closing event has already been folded is
-                        // over: the surface saw it go idle, and draining for the
-                        // quiet gap would hold the frame open for events it
-                        // already has.
-                        if shared.app().status.busy() {
-                            absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
-                        }
-                        shared.app().finished(&outcome);
+        // A failure from here on is a failure of a surface that is up, not of the
+        // start: the session is open and has a log, so this is held until the
+        // session is closed and its id printed rather than returned as a session
+        // that never began, which would drop the only pointer to what the run kept.
+        let failure = async {
+            loop {
+                if dirty {
+                    // A panic a plugin's hook raised was caught by the loop, and the hook
+                    // it ran gave the terminal back while it was at it: the surface is
+                    // still here, drawing on the shell's screen in cooked mode. Taking it
+                    // back starts on an empty alternate screen, so the frame is drawn in
+                    // full rather than inked over what is not there.
+                    if screen.reclaim() {
+                        shared.clear()?;
                     }
-                    Some(Err(_)) => {
-                        // A turn the session cannot report an outcome for names no
-                        // turn to stop at, so only what has already arrived is read.
-                        absorb(&mut stream, &shared, None).await;
-                        shared.app().unreported();
-                    }
-                    None => {}
+                    shared.draw()?;
+                    dirty = false;
                 }
-                if !shared.app().status.busy() {
-                    // The turn is over, and so is any reason to make the surface
-                    // wait before it may store the prompt a locked send left owed.
-                    shared.app().history.flush();
-                    dirty = true;
+                if shared.app().quit {
+                    break;
                 }
-            }
-            tokio::select! {
-                // Folded without a draw: a burst of deltas is one redraw on the
-                // next tick, not one redraw each.
-                item = stream.next() => match item {
-                    Some(item) => {
-                        shared.app().apply(item);
-                    }
-                    None => break,
-                },
-                event = shared.next_key() => match event {
-                    Some(Input::Key(key)) => match pressed(&shared, key) {
-                        Action::None => dirty = true,
-                        Action::Send(line) => {
-                            shared.app().sent(line.clone());
-                            session.send(&line).await?;
-                            monitor.watch(Arc::clone(session));
-                            dirty = true;
-                        }
-                        Action::Slash(line) => {
-                            shared.app().slashed(&line);
-                            if let Some((next, said)) = slash(&shared, session, &line).await {
-                                stream =
-                                    switch(&shared, &mut *session, next, said, &*manager).await?;
-                                // The turn being watched belonged to the session
-                                // that was just put away.
-                                monitor = Monitor::default();
+                if shared.app().status.busy() && monitor.watching.is_none() {
+                    monitor.watch(Arc::clone(session));
+                }
+                if monitor.watching.is_some() {
+                    match monitor.settled() {
+                        Some(Ok(outcome)) => {
+                            // A turn whose closing event has already been folded is
+                            // over: the surface saw it go idle, and draining for the
+                            // quiet gap would hold the frame open for events it
+                            // already has.
+                            if shared.app().status.busy() {
+                                absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
                             }
-                            dirty = true;
+                            shared.app().finished(&outcome);
                         }
-                        Action::Interrupt => {
-                            session.interrupt().await?;
-                            dirty = true;
+                        Some(Err(_)) => {
+                            // A turn the session cannot report an outcome for names no
+                            // turn to stop at, so only what has already arrived is read.
+                            absorb(&mut stream, &shared, None).await;
+                            shared.app().unreported();
                         }
-                        Action::Quit => {
-                            shared.app().quit = true;
-                        }
-                    },
-                    Some(Input::Paste(text)) => {
-                        shared.app().input.insert(&text);
+                        None => {}
+                    }
+                    if !shared.app().status.busy() {
+                        // The turn is over, and so is any reason to make the surface
+                        // wait before it may store the prompt a locked send left owed.
+                        shared.app().history.flush();
                         dirty = true;
                     }
-                    // A different size is a different transcript: the terminal
-                    // keeps nothing and the next draw lays it out again.
-                    Some(Input::Resize(_, _)) => dirty = true,
-                    // The stream is over: there is no key left to route, and a
-                    // redraw on a stream that stays ready would spin.
-                    None => break,
-                    Some(_) => dirty = true,
-                },
-                _ = tick.tick() => dirty = true,
+                }
+                tokio::select! {
+                    // Folded without a draw: a burst of deltas is one redraw on the
+                    // next tick, not one redraw each.
+                    item = stream.next() => match item {
+                        Some(item) => {
+                            shared.app().apply(item);
+                        }
+                        None => break,
+                    },
+                    event = shared.next_key() => match event {
+                        Some(Input::Key(key)) => match pressed(&shared, key) {
+                            Action::None => dirty = true,
+                            Action::Send(line) => {
+                                shared.app().sent(line.clone());
+                                session.send(&line).await?;
+                                monitor.watch(Arc::clone(session));
+                                dirty = true;
+                            }
+                            Action::Slash(line) => {
+                                shared.app().slashed(&line);
+                                if let Some((next, said)) = slash(&shared, session, &line).await {
+                                    stream =
+                                        switch(&shared, &mut *session, next, said, &*manager).await?;
+                                    // The turn being watched belonged to the session
+                                    // that was just put away.
+                                    monitor = Monitor::default();
+                                }
+                                dirty = true;
+                            }
+                            Action::Interrupt => {
+                                session.interrupt().await?;
+                                dirty = true;
+                            }
+                            Action::Quit => {
+                                shared.app().quit = true;
+                            }
+                        },
+                        Some(Input::Paste(text)) => {
+                            shared.app().input.insert(&text);
+                            dirty = true;
+                        }
+                        // A different size is a different transcript: the terminal
+                        // keeps nothing and the next draw lays it out again.
+                        Some(Input::Resize(_, _)) => dirty = true,
+                        // The stream is over: there is no key left to route, and a
+                        // redraw on a stream that stays ready would spin.
+                        None => break,
+                        Some(_) => dirty = true,
+                    },
+                    _ = tick.tick() => dirty = true,
+                }
             }
+            Ok::<(), Error>(())
+        }
+        .await
+        .err();
+        if let Some(error) = &failure {
+            eprintln!("error: {error}");
         }
 
         // A turn that ended while the loop was busy elsewhere — a command being
@@ -267,14 +287,15 @@ impl Interactive {
         // that fails has nothing to report rather than something bad to report —
         // a session that has run no turn is the ordinary case — so the turn the
         // surface saw folded stands.
-        let busy = match session.wait_idle().now_or_never() {
-            Some(Ok(outcome)) => {
-                shared.app().finished(&outcome);
-                false
-            }
-            Some(Err(_)) => false,
-            None => true,
-        };
+        let busy = failure.is_none()
+            && match session.wait_idle().now_or_never() {
+                Some(Ok(outcome)) => {
+                    shared.app().finished(&outcome);
+                    false
+                }
+                Some(Err(_)) => false,
+                None => true,
+            };
         if !left && busy {
             let outcome = match monitor.watching.take() {
                 Some(watching) => watching.await,
@@ -294,7 +315,12 @@ impl Interactive {
         // The prompt a locked send left owed is stored now if it can be: this is
         // the last moment the session exists to recall it.
         shared.app().history.flush();
-        let reason = last_turn(left, busy, shared.app().last);
+        // A surface that failed has no turn it can report as well run, whatever the
+        // fold thought of the last one before it went.
+        let reason = match failure {
+            Some(_) => TurnReason::Error,
+            None => last_turn(left, busy, shared.app().last),
+        };
         let id = session.id();
         let closed = manager
             .close(Arc::clone(session), end_reason(reason))
@@ -302,7 +328,7 @@ impl Interactive {
             .err();
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it.
-        drop(_screen);
+        drop(screen);
         Ok(finish(&id, reason, closed.as_ref()))
     }
 }

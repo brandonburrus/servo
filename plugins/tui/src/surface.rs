@@ -57,6 +57,17 @@ impl Shared {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// Empty the screen, after the terminal was taken back from a hook that gave it
+    /// away: the alternate screen that came back is blank, so a frame that inked
+    /// over what it found there would be drawing on nothing.
+    pub(crate) fn clear(&self) -> Result<()> {
+        self.terminal
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear()
+            .map_err(terminal_error)
+    }
+
     /// Show what the app now holds.
     pub(crate) fn draw(&self) -> Result<()> {
         let mut app = self.app();
