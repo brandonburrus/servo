@@ -22,7 +22,7 @@ use servo_plugin_api::{
     CreateOpts, EndReason, Error, EventStream as Items, Frontend, FrontendStart, Opened, Result,
     ResumeOpts, ResumeTarget, SessionManager, TurnOutcome,
 };
-use servo_protocol::{EventPayload, TurnId, TurnReason};
+use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
 
 use crate::app::{Action, App};
 use crate::history::History;
@@ -226,12 +226,33 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     app.history.flush();
     let reason = app.last.unwrap_or(TurnReason::Completed);
     let id = session.id();
-    manager
+    let closed = manager
         .close(Arc::clone(&session), end_reason(reason))
-        .await?;
+        .await
+        .err();
+    // The terminal is the user's again before anything is said, because what is
+    // said is printed under the surface rather than into it.
     drop(_screen);
+    Ok(finish(&id, reason, closed.as_ref()))
+}
+
+/// What a surface that has stopped drawing reports, and what the build exits with.
+///
+/// A close that failed left the log without the `session.ended` a resume reads, so
+/// this run's record is short. That is a failure of this run, not of the process
+/// starting, so it is said and counted rather than raised: an error out of here
+/// reads as a surface that never appeared, and drops the resume line that is the
+/// only pointer to what the session did keep.
+fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
+    if let Some(error) = closed {
+        eprintln!("error: the session could not be closed: {error}");
+        eprintln!("  hint: check that the session directory is writable, then run it again");
+    }
     eprintln!("resume with: servo session resume {id}");
-    Ok(exit_code(reason))
+    match closed {
+        Some(_) => exit_code(reason).max(1),
+        None => exit_code(reason),
+    }
 }
 
 /// Fold the events of the turn that just ended, without drawing.
@@ -356,9 +377,9 @@ fn terminal_error(error: io::Error) -> Error {
 mod tests {
     use futures::StreamExt;
     use servo_plugin_api::{EventStream as Items, StreamItem};
-    use servo_protocol::{Event, EventPayload, TurnId, TurnReason};
+    use servo_protocol::{Event, EventPayload, SessionId, TurnId, TurnReason};
 
-    use super::{SETTLE, closes_turn, next_before};
+    use super::{SETTLE, closes_turn, finish, next_before};
 
     fn turn(id: &str) -> TurnId {
         TurnId::from(id.to_owned())
@@ -401,6 +422,26 @@ mod tests {
         assert!(closes_turn(&closing("t1"), Some(&turn("t1"))));
         assert!(!closes_turn(&closing("t2"), Some(&turn("t1"))));
         assert!(!closes_turn(&closing("t1"), None), "no turn to stop at");
+    }
+
+    /// A close that failed is this run's failure, not the process's: the surface
+    /// did appear, it ran, and the resume line it prints is the only pointer to
+    /// what the log kept. A run that exits clean is reported as clean.
+    #[test]
+    fn a_close_that_failed_fails_the_run_rather_than_the_start() {
+        let id = SessionId::from("s1".to_owned());
+        let failed = servo_plugin_api::Error::Other("the log is not writable".to_owned());
+        assert_eq!(finish(&id, TurnReason::Completed, Some(&failed)), 1);
+        assert_eq!(
+            finish(&id, TurnReason::Completed, None),
+            0,
+            "a session that closed cleanly exits clean"
+        );
+        assert_eq!(
+            finish(&id, TurnReason::Interrupted, Some(&failed)),
+            3,
+            "the turn's own reason still decides the code when it says more"
+        );
     }
 
     /// A turn whose last events never arrive is given up on, so the surface
