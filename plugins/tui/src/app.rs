@@ -720,6 +720,7 @@ impl App {
             }
             KeyCode::Char('u') if ctrl => {
                 self.input.clear();
+                self.history.reset();
                 Action::None
             }
             KeyCode::Char('w') if ctrl => {
@@ -833,7 +834,11 @@ impl App {
         if self.input.is_empty() {
             return Action::Quit;
         }
+        // The line is thrown away, and so is the walk that put a prompt in it: a
+        // draft left behind would come back on the next Down, and Up would recall
+        // from a place in the history this prompt no longer marks.
         self.input.clear();
+        self.history.reset();
         Action::None
     }
 
@@ -1818,6 +1823,37 @@ last line\n",
         }));
         assert_eq!(replies(&app), ["the newer reply"]);
         assert!(app.status.busy(), "the newer turn is still running");
+    }
+
+    /// ctrl-c throws the line away, and the walk that filled it with a prompt
+    /// went with it: left armed, it hands back the draft it was started from —
+    /// text that was just discarded — and Up recalls from a prompt that is no
+    /// longer in the line.
+    #[test]
+    fn a_ctrl_c_forgets_the_walk_that_filled_the_line() {
+        let mut app = app();
+        app.history.push("one").unwrap();
+        app.history.push("two").unwrap();
+        app.input.insert("half");
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "two");
+        let action = app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(
+            matches!(action, Action::None),
+            "a line with text is thrown away"
+        );
+        assert!(app.input.is_empty());
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(
+            app.input.text(),
+            "two",
+            "the newest prompt is recalled again"
+        );
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            app.input.is_empty(),
+            "the discarded line does not come back"
+        );
     }
 
     #[test]

@@ -82,6 +82,20 @@ pub struct Children {
     building: Arc<AtomicUsize>,
     /// Told when a build finishes, so a shutdown waiting on one stops waiting.
     built: Arc<Notify>,
+    /// The runtime a child's driver belongs on: the one this registry was made
+    /// on, which is the session's.
+    ///
+    /// A command runs on the invocation runtime, because a plugin that blocks its
+    /// thread would otherwise stop the session's own close being polled. A child
+    /// started from one would then leave its driver there, where the blocking
+    /// command that started it holds a worker and the parent's shutdown waits on a
+    /// driver nothing is driving. The registry is made before any command runs, on
+    /// the runtime the frontend owns, so that is where a driver goes back to.
+    ///
+    /// Absent only where no runtime was current to record, which is a test that
+    /// never starts one: the ambient spawn is then the only choice, and it fails
+    /// the same way it would have without this.
+    driver: Option<tokio::runtime::Handle>,
 }
 
 impl fmt::Debug for Children {
@@ -106,6 +120,23 @@ impl Children {
             stopping,
             building: Arc::new(AtomicUsize::new(0)),
             built: Arc::new(Notify::new()),
+            driver: tokio::runtime::Handle::try_current().ok(),
+        }
+    }
+
+    /// Spawn a task that belongs to the session rather than to whoever asked.
+    ///
+    /// See [`Children::driver`]. The future is driven where the registry was made,
+    /// so a child a blocking command started is not hosted by that command's
+    /// runtime.
+    pub(crate) fn spawn_driver<F>(&self, future: F) -> JoinHandle<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        match &self.driver {
+            Some(runtime) => runtime.spawn(future),
+            None => tokio::spawn(future),
         }
     }
 
@@ -575,7 +606,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // through its own channel: `spawn` reports it, no `ask` does.
     let (asks, rx) = mpsc::unbounded_channel();
     let (opening, started) = oneshot::channel();
-    let driver = tokio::spawn(drive(
+    let driver = lineage.children.spawn_driver(drive(
         session,
         spec.task.clone(),
         opening,
@@ -1372,6 +1403,40 @@ mod tests {
                 std::sync::Arc::new(RefusesErrors),
             ))
         }
+    }
+
+    /// A driver started by a command goes back to the runtime the registry was made
+    /// on, not the one the command is running on.
+    ///
+    /// A command runs on the invocation runtime, where a blocking plugin holds a
+    /// worker: a driver left there would be one the parent's shutdown waits for and
+    /// nothing polls.
+    #[test]
+    fn a_driver_runs_where_the_registry_was_made() {
+        let session = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("session")
+            .enable_all()
+            .build()
+            .expect("the session runtime starts");
+        let asking = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("asking")
+            .enable_all()
+            .build()
+            .expect("the asking runtime starts");
+        let children = session.block_on(async { Children::new() });
+        let landed = asking.block_on(async move {
+            children
+                .spawn_driver(async { std::thread::current().name().map(str::to_owned) })
+                .await
+                .expect("the driver finishes")
+        });
+        assert_eq!(
+            landed.as_deref(),
+            Some("session"),
+            "the driver was started from the asking runtime"
+        );
     }
 
     /// A build that began before the shutdown still registers its driver, and the

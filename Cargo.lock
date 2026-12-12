@@ -2005,6 +2005,7 @@ dependencies = [
  "servo-fixture-plugin",
  "servo-plugin-api",
  "servo-protocol",
+ "servo-testkit",
  "servo-tui",
  "tempfile",
  "tokio",
