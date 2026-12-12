@@ -112,24 +112,27 @@ impl History {
             return Ok(None);
         };
         // The file is the order the prompts were typed in, so it is kept whole and
-        // this session only adds what the file does not have. Putting this
-        // session's list last instead would move a prompt another session saved
-        // after this one loaded ahead of the ones typed since.
+        // this session only moves what it typed since the load. Putting this
+        // session's whole list last instead would move a prompt another session
+        // saved after this one loaded ahead of the ones typed since.
         //
-        // The prompt just sent is the exception: it is the newest one now, so it
-        // leaves wherever the file held it and goes last, or a prompt typed twice
-        // would recall from the first time it was typed rather than the last.
+        // What this session typed goes last in the order it was typed, and that
+        // includes the prompt just sent and every prompt a locked write left owed:
+        // each was typed again, so each is newer than anything the file holds, not
+        // an entry the file already has in its old place. Keeping the file's copy
+        // of an owed prompt would leave it recalling from where it was first typed
+        // rather than from the send that actually reached the file.
         let mut entries = read(path);
-        entries.retain(|kept| kept != sent);
-        let held: HashSet<&str> = entries.iter().map(String::as_str).collect();
-        let typed: Vec<String> = self
+        let mut typed: Vec<String> = self
             .unsaved
             .iter()
-            .filter(|kept| kept.as_str() != sent && !held.contains(kept.as_str()))
+            .filter(|owed| owed.as_str() != sent)
             .cloned()
             .collect();
+        typed.push(sent.to_owned());
+        let fresh: HashSet<&str> = typed.iter().map(String::as_str).collect();
+        entries.retain(|kept| !fresh.contains(kept.as_str()));
         entries.extend(typed);
-        entries.push(sent.to_owned());
         if entries.len() > LIMIT {
             let excess = entries.len() - LIMIT;
             entries.drain(..excess);
@@ -392,6 +395,28 @@ mod tests {
             .push("third")
             .expect("the owed prompt is written now");
         assert_eq!(read(&path), ["first", "second", "third"]);
+    }
+
+    /// A prompt re-sent while the lock was held was typed again, so it is newer
+    /// than everything the file already holds. Leaving the file's copy where it
+    /// was would have it recall from the send that never reached disk.
+    #[test]
+    fn a_prompt_re_sent_after_a_lock_waits_at_the_newest_position() {
+        let path = temporary().join("history");
+        write(&path, &["build".to_owned(), "test".to_owned()]).unwrap();
+        let mut history = History::at(Some(path.clone()));
+        let elsewhere = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .unwrap();
+        elsewhere.lock().unwrap();
+        history.push("build").unwrap();
+        elsewhere.unlock().unwrap();
+        history.push("deploy").unwrap();
+        assert_eq!(read(&path), ["test", "build", "deploy"]);
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     /// A send that found the file locked and a session that then closed used to
