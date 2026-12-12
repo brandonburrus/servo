@@ -447,53 +447,134 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
         // there is a next one on the row: spaces left at the end of a row are
         // not a gap, and spaces carried to the start of one push the text off it.
         let mut gap: Vec<Span<'static>> = Vec::new();
+        let mut words = Words::default();
         for span in line.spans {
-            let style = span.style;
             if row.literal {
                 row.cell(&span);
                 continue;
             }
-            for word in words(&span.content) {
-                let text = word.trim_end();
-                let trail = &word[text.len()..];
-                if text.is_empty() {
-                    gap.push(Span::styled(trail.to_owned(), style));
-                    continue;
-                }
-                let text_width = display_width(text);
-                let gap_width = gap
-                    .iter()
-                    .map(|span| display_width(&span.content))
-                    .sum::<usize>();
-                if row.used > 0 && row.used + gap_width + text_width > row.room {
-                    row.break_row();
-                } else {
-                    row.used += gap_width;
-                    row.current.append(&mut gap);
-                }
-                gap.clear();
-                let left = row.room.saturating_sub(row.used);
-                if text_width > left {
-                    for (piece, piece_width) in split(text, left.max(1)) {
-                        if row.used > 0 && row.used + piece_width > row.room {
-                            row.break_row();
-                        }
-                        row.current.push(Span::styled(piece, style));
-                        row.used += piece_width;
-                    }
-                } else {
-                    row.current.push(Span::styled(text.to_owned(), style));
-                    row.used += text_width;
-                }
-                if !trail.is_empty() {
-                    gap.push(Span::styled(trail.to_owned(), style));
-                }
+            for word in words.push(span) {
+                place(&mut row, &mut gap, word);
             }
+        }
+        if let Some(word) = words.flush() {
+            place(&mut row, &mut gap, word);
         }
         let broken = row.into_line();
         out.push(broken);
     }
     out
+}
+
+/// Put one word on the row, breaking first if it does not fit.
+///
+/// The spaces after a word are the gap to the next one, drawn only where there is
+/// a next one on the row: spaces left at the end of a row are not a gap, and
+/// spaces carried to the start of one push the text off it. So the gap is handed
+/// in, spent by the word that follows it, and left holding this word's own.
+fn place(row: &mut Row<'_>, gap: &mut Vec<Span<'static>>, word: Word) {
+    let text_width = width_of(word.pieces.iter().map(|(text, _)| text.as_str()));
+    let gap_width = width_of(gap.iter().map(|span| span.content.as_ref()));
+    if text_width > 0 {
+        if row.used > 0 && row.used + gap_width + text_width > row.room {
+            row.break_row();
+        } else {
+            row.used += gap_width;
+            row.current.append(gap);
+        }
+        gap.clear();
+        let left = row.room.saturating_sub(row.used);
+        if text_width > left {
+            let mut room = left.max(1);
+            for (text, style) in word.pieces {
+                for (piece, piece_width) in split(&text, room) {
+                    if row.used > 0 && row.used + piece_width > row.room {
+                        row.break_row();
+                    }
+                    row.current.push(Span::styled(piece, style));
+                    row.used += piece_width;
+                    room = row.room.saturating_sub(row.used).max(1);
+                }
+            }
+        } else {
+            for (text, style) in word.pieces {
+                row.current.push(Span::styled(text, style));
+            }
+            row.used += text_width;
+        }
+    }
+    gap.extend(
+        word.trail
+            .into_iter()
+            .map(|(text, style)| Span::styled(text, style)),
+    );
+}
+
+/// A word of a logical line, and the space that follows it.
+#[derive(Default)]
+struct Word {
+    /// The runs the word is written in, in the order they are drawn.
+    pieces: Vec<(String, Style)>,
+    /// The gap after it, kept out of the word so a row can end without one.
+    trail: Vec<(String, Style)>,
+}
+
+impl Word {
+    fn is_empty(&self) -> bool {
+        self.pieces.is_empty() && self.trail.is_empty()
+    }
+}
+
+/// The words of a logical line, read across its spans rather than one at a time.
+///
+/// A word does not end where its style does: `abcdef` written half in bold is one
+/// word, and a row that broke at the seam would leave a hole the word was meant to
+/// fill. Reading the spans through keeps the styles a word is written in without
+/// breaking it between them.
+#[derive(Default)]
+struct Words {
+    word: Word,
+    /// Whether the line's first word has started, which is where its own leading
+    /// spaces stop being the gap before it and become part of it.
+    started: bool,
+}
+
+impl Words {
+    /// The words `span` finished.
+    fn push(&mut self, span: Span<'static>) -> Vec<Word> {
+        let mut out = Vec::new();
+        let style = span.style;
+        let mut rest: &str = span.content.as_ref();
+        while !rest.is_empty() {
+            let spaces = rest.starts_with(' ');
+            let at = if spaces {
+                rest.find(|ch: char| ch != ' ').unwrap_or(rest.len())
+            } else {
+                rest.find(' ').unwrap_or(rest.len())
+            };
+            let (run, after) = rest.split_at(at);
+            if spaces && self.started {
+                self.word.trail.push((run.to_owned(), style));
+            } else {
+                // The spaces before this run closed the word they followed; a
+                // line's own leading spaces closed nothing.
+                if !self.word.pieces.is_empty() && !self.word.trail.is_empty() {
+                    out.push(std::mem::take(&mut self.word));
+                }
+                self.word.pieces.push((run.to_owned(), style));
+                self.started = true;
+            }
+            rest = after;
+        }
+        out
+    }
+
+    /// The word the line ended in, if it ended in one.
+    fn flush(&mut self) -> Option<Word> {
+        let word = std::mem::take(&mut self.word);
+        self.started = false;
+        (!word.is_empty()).then_some(word)
+    }
 }
 
 /// The row being filled, and the rows it follows on the same logical line.
@@ -585,28 +666,6 @@ impl Row<'_> {
 
 /// A line's text, cut into runs a wrap may break between: a word keeps the spaces
 /// that follow it, so two words are separated by exactly the space that was typed.
-fn words(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut after_space = false;
-    for ch in text.chars() {
-        if ch == ' ' {
-            current.push(ch);
-            after_space = true;
-            continue;
-        }
-        if after_space && !current.is_empty() {
-            out.push(std::mem::take(&mut current));
-        }
-        after_space = false;
-        current.push(ch);
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
-}
-
 /// A word too wide for the line, cut into pieces that fit.
 fn split(word: &str, room: usize) -> Vec<(String, usize)> {
     let mut out = Vec::new();
@@ -627,13 +686,19 @@ fn split(word: &str, room: usize) -> Vec<(String, usize)> {
     out
 }
 
-fn display_width(text: &str) -> usize {
-    text.chars().map(|ch| ch.width().unwrap_or(0)).sum()
+fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
+    text.flat_map(str::chars)
+        .map(|ch| ch.width().unwrap_or(0))
+        .sum()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn display_width(text: &str) -> usize {
+        width_of(std::iter::once(text))
+    }
 
     fn text(lines: &[Line<'static>]) -> Vec<String> {
         lines
@@ -690,6 +755,25 @@ mod tests {
             italic.style.add_modifier.contains(Modifier::ITALIC),
             "the emphasis is italic"
         );
+    }
+
+    /// A style change is not a break in the word it happens in: `abcdef` written
+    /// half in bold is one word, so a row too narrow for it moves the whole word
+    /// rather than folding it at the seam.
+    #[test]
+    fn a_word_carries_on_across_the_style_it_changes_in() {
+        assert_eq!(text(&render("go abc**def**", 8)), ["go", "abcdef"]);
+        // Where it does not fit either, it still breaks by cell, and each row
+        // keeps the style its own cells were written in.
+        let lines = render("**abcdef**ghij", 6);
+        assert_eq!(text(&lines), ["abcdef", "ghij"]);
+        let bold = |line: &Line<'static>| {
+            line.spans
+                .first()
+                .map(|span| span.style.add_modifier.contains(Modifier::BOLD))
+        };
+        assert_eq!(bold(&lines[0]), Some(true));
+        assert_eq!(bold(&lines[1]), Some(false));
     }
 
     /// A word that fills the row exactly is the last thing on it: the space after
