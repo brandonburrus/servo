@@ -263,7 +263,7 @@ impl SessionManager for Sessions {
         };
         // The index is read and the log repaired on the same lock, which is where
         // an unreadable log or an unidentified directory fails the resume.
-        let (stored, torn) = assemble::scan(locked).map_err(failed)?;
+        let (stored, torn) = assemble::scan(locked)?;
         let mut warnings = skipped;
         // A torn record is dropped rather than guessed at, but the frontend is
         // told: a conversation that quietly lost its last command is worse.

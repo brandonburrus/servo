@@ -176,9 +176,14 @@ fn missing(error: StoreError) -> OpenError {
 /// read rather than guessed at. The warning is returned instead of printed: a
 /// session that quietly lost its last command is worse than a noisy one, and the
 /// frontend it belongs to decides where noisy goes.
-pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<String>), Fail> {
-    let open = locked.into_session().map_err(sessions::fail)?;
-    let open = open.scan().map_err(sessions::fail)?;
+///
+/// The store's refusals keep the classification `opening` gives them.
+pub(crate) fn scan(locked: LockedDir) -> Result<(OpenSession, Option<String>), OpenError> {
+    // Classified here too: a directory the store never started is an absence, and
+    // a frontend that was told "no session to resume" for the lock cannot be told
+    // something else for the same absence a step later.
+    let open = locked.into_session().map_err(missing)?;
+    let open = open.scan().map_err(missing)?;
     let warning = crate::run::torn_log_warning(open.dropped_bytes());
     Ok((open, warning))
 }
