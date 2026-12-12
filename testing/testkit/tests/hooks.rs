@@ -813,8 +813,10 @@ async fn a_session_that_never_started_tears_down_nothing() {
         &sink,
     );
 
-    // Nothing began, so nothing ends: the pair stays honest without the session
-    // having to remember whether it was ever told to start.
+    // Nothing began, so no `session.end` hook runs: the pair stays honest without
+    // the session having to remember whether it was ever told to start. The
+    // dispatcher its commands run on is still stopped, and the session can still
+    // be used afterwards, so closing a session it never opened is not fatal.
     let _ = session.end(EndReason::Completed).await;
     assert_eq!(*calls.lock().unwrap(), 0);
 

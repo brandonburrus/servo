@@ -214,6 +214,9 @@ impl SessionHandle for Driven {
     }
 
     async fn interrupt(&self) -> Result<()> {
+        // Refused like a send: a command that reaches back for the session it runs
+        // inside would cancel the very turn waiting for it.
+        reached_itself(&self.hosted.id())?;
         let (reply, answer) = oneshot::channel();
         if self.calls.send(Call::Interrupt { reply }).is_err() {
             return Err(gone(&"the session"));
@@ -358,6 +361,25 @@ impl Idle {
     }
 }
 
+/// What a driver owes the session even when it never reaches its own ending.
+///
+/// A task that unwinds -- a provider that panics is the usual way -- drops its
+/// mailbox, and a frontend still holding a handle would otherwise wait for an
+/// idle that never comes and read a stream nobody closes. Dropping this is the
+/// same last act as [`end`], and both are idempotent, so whichever runs first
+/// the session ends once and the waiters hear it.
+struct LastWords {
+    idle: Arc<Idle>,
+    fanout: Arc<Fanout>,
+}
+
+impl Drop for LastWords {
+    fn drop(&mut self) {
+        self.idle.end();
+        self.fanout.release();
+    }
+}
+
 /// Take every turn the frontend sends, one at a time, until the session ends.
 async fn drive(
     mut session: Session,
@@ -367,6 +389,12 @@ async fn drive(
     idle: Arc<Idle>,
     fanout: Arc<Fanout>,
 ) {
+    // Dropped however this task leaves: `return` here is the ordinary ending, but
+    // an unwind skips every one of them.
+    let _last_words = LastWords {
+        idle: Arc::clone(&idle),
+        fanout: Arc::clone(&fanout),
+    };
     let mut queue: VecDeque<Pending> = VecDeque::new();
     let mut last = TurnReason::Completed;
     loop {
@@ -674,6 +702,7 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
+    use futures::StreamExt;
     use servo_plugin_api::Error;
     use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
 
@@ -682,7 +711,7 @@ mod tests {
     };
     use tokio::sync::mpsc;
 
-    use super::{Closer, Driven, EndReason, Fanout, Idle, reached_itself};
+    use super::{Closer, Driven, EndReason, Fanout, Idle, LastWords, reached_itself};
     use crate::events::DiscardEvents;
 
     /// A command that waits on the session it runs inside waits forever, so the
@@ -820,6 +849,47 @@ mod tests {
         );
         let refused = closer.close(EndReason::Completed).await;
         assert!(refused.is_err(), "there is no session left to close");
+    }
+
+    /// A driver that unwinds never reaches its own ending, so the guard it holds
+    /// does the same last act: the session is over for anyone still waiting, and
+    /// the stream a frontend is reading ends rather than hanging.
+    #[tokio::test]
+    async fn a_driver_that_unwinds_still_ends_the_session() {
+        let id = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        idle.begin();
+        let fanout = Arc::new(Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()));
+        let mut stream = fanout.subscribe(None);
+        drop(LastWords {
+            idle: Arc::clone(&idle),
+            fanout: Arc::clone(&fanout),
+        });
+        let waited = idle.wait(&id).await;
+        assert!(matches!(waited, Err(Error::Other(_))), "{waited:?}");
+        assert!(
+            stream.next().await.is_none(),
+            "the stream a frontend was reading ends with the driver"
+        );
+    }
+
+    /// A command cannot interrupt the session it runs inside either: the turn it
+    /// would cancel is the one waiting for it to return.
+    #[tokio::test]
+    async fn a_command_cannot_interrupt_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            idle,
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted, async { driven.interrupt().await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     }
 
     /// Outside a turn nothing is executing, so every wait is allowed.

@@ -573,13 +573,27 @@ impl Session {
     /// any one caller, so a frontend that ends a session by driving one turn and a
     /// driver that ends a child both leave the same record behind.
     pub async fn end(&mut self, reason: EndReason) -> Result<()> {
-        if !self.announced || std::mem::replace(&mut self.ended, true) {
+        // Only an announced session is finished for good: one that is closed
+        // before its first turn can still be used afterwards, and its single
+        // `session.start`/`session.end` pair must not be spent on a close that
+        // never began anything.
+        let announced = self.announced;
+        if announced && std::mem::replace(&mut self.ended, true) {
             return Ok(());
         }
         // Before the hooks, because this is the expensive one: a shim outlives the
         // `bash` call that started it, and a command still running is waited for
         // while the writer is still here to record its `command.finished`.
+        //
+        // The dispatcher is assembled with the session rather than started by the
+        // first turn, so it is stopped either way: a session closed before it ran
+        // one still has a shim whose `command.finished` would be rejected once the
+        // writer is released. Only the end hooks stay conditional, because a
+        // session that never announced itself set nothing up to tear down.
         let stopped = self.stop_commands().await;
+        if !announced {
+            return stopped;
+        }
         let info = self.info();
         self.hooks
             .run(
