@@ -68,7 +68,10 @@ impl Frontend for Headless {
             // that could not be sent is this run's failure rather than the
             // process's: it is closed and named instead of raised, which would
             // read as a session that never started and point at the configuration.
-            let _ = manager.close(Arc::clone(&session), EndReason::Error).await;
+            let closed = manager.close(Arc::clone(&session), EndReason::Error).await;
+            if let Err(error) = closed {
+                unclosed(&error);
+            }
             eprintln!("error: the turn could not be sent: {error}");
             eprintln!("resume with: servo session resume {id}");
             return Ok(1);
@@ -88,7 +91,10 @@ impl Frontend for Headless {
                 // error out of here would be read as a session that never started
                 // and pointed at the configuration, when what ended was the turn.
                 // The log says why as well, so it is read out the same way.
-                let _ = manager.close(Arc::clone(&session), EndReason::Error).await;
+                let closed = manager.close(Arc::clone(&session), EndReason::Error).await;
+                if let Err(error) = closed {
+                    unclosed(&error);
+                }
                 watcher.abort();
                 eprintln!("error: the session ended without answering the turn: {error}");
                 for error in messages(&session).await.into_iter().skip(before) {
@@ -124,8 +130,7 @@ impl Frontend for Headless {
         // the process starting, so it is said and counted rather than raised: an
         // error out of here reads as a run that never happened.
         if let Err(error) = closed {
-            eprintln!("error: the session could not be closed: {error}");
-            eprintln!("  hint: check that the session directory is writable, then run it again");
+            unclosed(&error);
             return Ok(exit_code(outcome.reason).max(1));
         }
         eprintln!("resume with: servo session resume {id}");
@@ -312,6 +317,14 @@ const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 /// wait for when the runtime is dropped, so a write stuck on a stalled reader
 /// would outlast the run even after the deadline above. A thread the run does not
 /// join is the process's, and the process ends it on the way out.
+/// A close that failed left the log without the `session.ended` a resume reads,
+/// so the record of this run is short. Said rather than raised: the run is
+/// already over, and an error out of here reads as one that never started.
+fn unclosed(error: &Error) {
+    eprintln!("error: the session could not be closed: {error}");
+    eprintln!("  hint: check that the session directory is writable, then run it again");
+}
+
 async fn write_answer(text: &str) {
     let answer = text.to_owned();
     let (wrote, writing) = tokio::sync::oneshot::channel();

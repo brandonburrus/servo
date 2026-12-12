@@ -23,7 +23,7 @@ use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use crate::child::{Children, answer_since, end_reason};
+use crate::child::{Children, answer_since, answered, end_reason};
 use crate::events::{Fanout, SinkError};
 use crate::fold::fold;
 use crate::session::{Ids, Session};
@@ -34,6 +34,11 @@ enum Call {
     Send {
         input: String,
         reply: oneshot::Sender<Result<TurnId>>,
+    },
+    /// A turn whose answer the caller wants, rather than its name.
+    Ask {
+        task: String,
+        reply: oneshot::Sender<Result<String>>,
     },
     /// Cancel the turn that is running, if one is.
     Interrupt { reply: oneshot::Sender<Result<()>> },
@@ -175,7 +180,30 @@ impl SessionHandle for Driven {
     }
 
     async fn ask(&self, task: &str) -> Result<String> {
-        self.hosted.ask(task).await
+        // Through the mailbox like a send: the session the handle was built with is
+        // the one seen by a command running inside it, and that one can never ask.
+        // Refused before the turn is counted, for the same reason a send is.
+        reached_itself(&self.hosted.id())?;
+        self.idle.begin();
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::Ask {
+                task: task.to_owned(),
+                reply,
+            })
+            .is_err()
+        {
+            self.idle.finish(None);
+            return Err(gone(&"the session"));
+        }
+        match answer.await {
+            Ok(answered) => answered,
+            Err(_) => {
+                self.idle.finish(None);
+                Err(gone(&"the session"))
+            }
+        }
     }
 
     async fn send(&self, input: &str) -> Result<TurnId> {
@@ -277,6 +305,8 @@ fn gone(what: &impl fmt::Display) -> Error {
 struct Pending {
     turn: TurnId,
     input: String,
+    /// The caller waiting for this turn's answer, when it asked rather than sent.
+    answer: Option<oneshot::Sender<Result<String>>>,
 }
 
 /// Queue a turn and hand its id back at once.
@@ -288,7 +318,26 @@ fn enqueue(
 ) {
     let turn = TurnId::from(ids.next("turn"));
     let _ = reply.send(Ok(turn.clone()));
-    queue.push_back(Pending { turn, input });
+    queue.push_back(Pending {
+        turn,
+        input,
+        answer: None,
+    });
+}
+
+/// Queue a turn whose caller waits for the answer instead of the name.
+fn enqueue_ask(
+    task: String,
+    ids: &Ids,
+    queue: &mut VecDeque<Pending>,
+    reply: oneshot::Sender<Result<String>>,
+) {
+    let turn = TurnId::from(ids.next("turn"));
+    queue.push_back(Pending {
+        turn,
+        input: task,
+        answer: Some(reply),
+    });
 }
 
 /// Whether a frontend is waiting on the session being idle.
@@ -560,7 +609,11 @@ async fn run(
     queue: &mut VecDeque<Pending>,
     idle: &Idle,
 ) -> Ran {
-    let Pending { turn, input } = pending;
+    let Pending {
+        turn,
+        input,
+        answer,
+    } = pending;
     let cancel = CancellationToken::new();
     let before = session.messages().len();
 
@@ -620,11 +673,18 @@ async fn run(
     if closing(mailbox) {
         idle.end();
     }
+    let said = answer_since(&session.messages(), before);
     idle.finish(Some(TurnOutcome {
         turn_id: turn,
         reason,
-        text: answer_since(&session.messages(), before).unwrap_or_default(),
+        text: said.clone().unwrap_or_default(),
     }));
+    // Answered whatever the turn made of itself, and answered after the count was
+    // released: a caller that asked is told the turn's answer the same way the
+    // event log tells it, with a failure said as the error it is.
+    if let Some(reply) = answer {
+        let _ = reply.send(answered(session.id(), said, reason));
+    }
     if left {
         return Ran::Gone(reason);
     }
@@ -675,6 +735,12 @@ fn serve_while_running(
             enqueue(input, ids, queue, reply);
             None
         }
+        // Asked for an answer, so it queues like a send: the turn it becomes is
+        // the turn behind the one running, and the answer is what that turn said.
+        Call::Ask { task, reply } => {
+            enqueue_ask(task, ids, queue, reply);
+            None
+        }
         // Ending the session also stops the turn it is in the middle of, because
         // a frontend that is closing a session is not asking for the answer.
         Call::End { .. } => {
@@ -704,6 +770,10 @@ async fn serve(
     match call {
         Call::Send { input, reply } => {
             enqueue(input, ids, queue, reply);
+            Served::Continue
+        }
+        Call::Ask { task, reply } => {
+            enqueue_ask(task, ids, queue, reply);
             Served::Continue
         }
         // Nothing is running, so nothing is cancelled: a frontend's cancel button
@@ -1101,6 +1171,25 @@ mod tests {
         assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     }
 
+    /// A turn cannot ask its own session either: the turn that would answer is
+    /// the one waiting for the ask to come back.
+    #[tokio::test]
+    async fn a_command_cannot_ask_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(Arc::new(DiscardEvents), 8, Vec::new()),
+            idle,
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted, async { driven.ask("hello").await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+    }
+
     /// Outside a turn nothing is executing, so every wait is allowed.
     #[tokio::test]
     async fn a_frontend_between_turns_is_allowed_to_wait() {
@@ -1123,7 +1212,7 @@ mod tests {
         use async_trait::async_trait;
         use futures::StreamExt;
         use futures::stream::BoxStream;
-        use servo_plugin_api::{Hook, Provider, SessionHandle};
+        use servo_plugin_api::{Hook, Provider, SessionHandle, StreamItem};
         use servo_protocol::{
             Event, EventPayload, FinishReason, HookPoint, ModelDelta, ModelRequest, PromptEnv,
             TurnReason, Usage, WireRequest,
@@ -1222,6 +1311,27 @@ mod tests {
             }
         }
 
+        /// An ask that arrives at the driver is run as a turn, and the answer that
+        /// turn gave goes back to the caller rather than being dropped with it.
+        #[tokio::test]
+        async fn an_ask_is_answered_by_the_turn_the_driver_runs() {
+            let driven = driven(Scripted::new([Reply::Answers]), Arc::new(Ended::default()));
+
+            let said = driven
+                .session
+                .ask("hello")
+                .await
+                .expect("the driver answers what it was asked");
+            assert_eq!(said, "ok");
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                driven.closer.close(EndReason::Completed),
+            )
+            .await
+            .expect("the driver closes")
+            .expect("nothing failed on the way out");
+        }
+
         /// A sink that keeps the events, and that can be told to fall over the
         /// way a frontend bug does — once, after the event it died on, so the
         /// session's teardown can still write the end of the log.
@@ -1311,8 +1421,9 @@ mod tests {
         fn driven(provider: Arc<Scripted>, ended: Arc<Ended>) -> Driven {
             let cwd = std::env::temp_dir();
             let keeps = Arc::new(Kept::default());
-            let sink: Arc<dyn EventSink> = Arc::clone(&keeps) as Arc<dyn EventSink>;
-            let fanout = Fanout::new(sink, 8, Vec::new());
+            // The session writes through the fanout the driver releases, so the
+            // stream a test reads is the one a frontend would have read.
+            let fanout = Fanout::new(Arc::clone(&keeps) as Arc<dyn EventSink>, 8, Vec::new());
             let stream = fanout.subscribe(None);
             let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
             let session = Session::start(
@@ -1325,7 +1436,7 @@ mod tests {
                 ),
                 as_provider,
                 Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
-                Emitter::new(Arc::clone(&keeps) as Arc<dyn EventSink>),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
             );
             let hosted = Arc::new(Unused(provider.id().to_owned()));
             let started = start(session, hosted, Children::new(), fanout);
@@ -1483,13 +1594,29 @@ mod tests {
                 waited.is_err(),
                 "the turn a panic ended says so: {waited:?}"
             );
+            // The reader a frontend would have had is told how the turn ended
+            // before the stream ends, not left with an unexplained silence.
             let mut stream = driven.stream;
+            let mut after = Vec::new();
+            while let Some(item) = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("the stream ends rather than hanging")
+            {
+                after.push(item);
+            }
             assert!(
-                tokio::time::timeout(Duration::from_secs(5), stream.next())
-                    .await
-                    .expect("the stream ends rather than hanging")
-                    .is_none(),
-                "nothing follows the session"
+                after.iter().any(|item| matches!(
+                    item,
+                    StreamItem::Event(event)
+                        if matches!(
+                            event.payload,
+                            EventPayload::TurnFinished {
+                                reason: TurnReason::Error,
+                                ..
+                            }
+                        )
+                )),
+                "the reader is told the turn the panic ended: {after:?}"
             );
             assert!(
                 driven.keeps.events().iter().any(|event| matches!(

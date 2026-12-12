@@ -1483,7 +1483,27 @@ mod tests {
     /// A command that blocks its own thread, which no encoding of the contract
     /// forbids and no runtime can stop: the only thing that can be asked of one
     /// is that it does not take the session's runtime with it.
-    struct Sleeps(Duration);
+    struct Sleeps {
+        long: Duration,
+        /// Said from inside the command, so a test can wait for it to be blocking
+        /// rather than for it to have been admitted: the place is claimed before
+        /// the invocation is spawned, and a shutdown that reaches one which never
+        /// ran ends without ever waiting.
+        started: Arc<Notify>,
+    }
+
+    impl Sleeps {
+        fn new(long: Duration) -> Sleeps {
+            Sleeps {
+                long,
+                started: Arc::new(Notify::new()),
+            }
+        }
+
+        fn started(&self) -> Arc<Notify> {
+            Arc::clone(&self.started)
+        }
+    }
 
     #[async_trait::async_trait]
     impl Command for Sleeps {
@@ -1492,7 +1512,8 @@ mod tests {
         }
 
         async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
-            std::thread::sleep(self.0);
+            self.started.notify_one();
+            std::thread::sleep(self.long);
             Ok(0)
         }
     }
@@ -1805,7 +1826,7 @@ mod tests {
             Dispatcher::start(
                 Some(SessionId::from("01J0000000000000000000000D")),
                 Some(dir.path().join("bin")),
-                &registered(vec![Arc::new(Sleeps(Duration::from_secs(1)))]),
+                &registered(vec![Arc::new(Sleeps::new(Duration::from_secs(1)))]),
                 Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
                 None,
             )
@@ -1840,13 +1861,13 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_shutdown_that_cannot_stop_a_command_says_so_and_takes_no_more() {
         let dir = tempfile::tempdir().expect("temp dir");
+        let sleeps = Arc::new(Sleeps::new(SHUTDOWN_GRACE + Duration::from_secs(1)));
+        let started = sleeps.started();
         let dispatcher = Arc::new(
             Dispatcher::start(
                 Some(SessionId::from("01J0000000000000000000000E")),
                 Some(dir.path().join("bin")),
-                &registered(vec![Arc::new(Sleeps(
-                    SHUTDOWN_GRACE + Duration::from_secs(1),
-                ))]),
+                &registered(vec![sleeps]),
                 Emitter::new(Arc::new(DiscardEvents)),
                 None,
             )
@@ -1866,6 +1887,12 @@ mod tests {
         })
         .await
         .expect("the invocation is admitted");
+        // And blocking, not merely admitted: the place is claimed before the
+        // invocation is spawned, so a shutdown can reach a call that never ran and
+        // finish without waiting at all.
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command is blocking its thread");
         assert!(
             !dispatcher.closed.load(Ordering::SeqCst),
             "the dispatcher is open before the shutdown begins"
