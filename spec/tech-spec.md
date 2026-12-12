@@ -450,7 +450,16 @@ and eval exit codes.
   switched after it, because the stored provider is chosen during the resume: a provider that has
   since been removed or lost its key would fail before a later switch could replace it. A turn
   that ends in an error says why before the resume line, since the exit code alone leaves nothing
-  to read.- **tui** (`servo-tui` plugin):
+  to read. A resume that found no session says so; every other reason it failed — a session
+  another process holds, a config that would not load — is reported as it is, because
+  "nothing to resume" would point at the wrong problem.
+  - A wait that fails after the turn was sent, which is what a session ended under a provider
+    panic looks like, is this run's failure and not a missing surface: it exits 1 with the
+    reason and the log's own account of it, rather than exiting 2 with a startup hint.
+  - The answer is written to stdout with a write that can fail. A pipe that went away is the
+    reader's problem, not the session's: the run still closes, so the log ends the way a resume
+    expects, and one line says the answer could not be written.
+- **tui** (`servo-tui` plugin):
   - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
   - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.
   - Enter sends the turn and Shift-Enter starts a new line; Up and Down walk `~/.servo/history` at the input's first and last line.

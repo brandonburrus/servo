@@ -17,6 +17,8 @@ use servo_plugin_api::{
 use servo_protocol::TurnReason;
 use tokio::task::JoinHandle;
 
+use crate::manager;
+
 /// The non-interactive frontend.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Headless;
@@ -72,15 +74,24 @@ impl Frontend for Headless {
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(error) => {
+                // The session was open and the turn was sent, so a wait that
+                // failed is this run's failure and not a failure to start one: an
+                // error out of here would be read as a session that never started
+                // and pointed at the configuration, when what ended was the turn.
+                // The log says why as well, so it is read out the same way.
                 let _ = manager.close(Arc::clone(&session), EndReason::Error).await;
                 watcher.abort();
-                return Err(error);
+                eprintln!("error: the session ended without answering the turn: {error}");
+                for error in messages(&session).await.into_iter().skip(before) {
+                    eprintln!("error: {error}");
+                }
+                for warning in warnings(&session).await.into_iter().skip(warned) {
+                    eprintln!("warning: {warning}");
+                }
+                return Ok(1);
             }
         };
-        print!("{}", outcome.text);
-        if !outcome.text.is_empty() && !outcome.text.ends_with('\n') {
-            println!();
-        }
+        write_answer(&outcome.text);
         // The turn decides how the session is closed and what the build exits
         // with: a session closed `Completed` over a failed turn tells its
         // `session.end` hooks and the next resume that nothing went wrong.
@@ -251,13 +262,42 @@ async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) 
 }
 
 /// A resume that found nothing to resume, said the way the target reads.
+///
+/// Only an absence is rewritten. A session another process holds, or a config that
+/// would not load, is the answer the caller needs: calling either of those "no
+/// session to resume" would point at the wrong problem.
 fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
+    let absent = matches!(&error, Error::Invalid(message) if message == manager::NO_SESSION);
     match target {
-        ResumeTarget::Latest => Error::Invalid(format!(
-            "no session to resume in {}: {error}",
-            here.display()
-        )),
-        ResumeTarget::Id(_) => error,
+        ResumeTarget::Latest if absent => {
+            Error::Invalid(format!("no session to resume in {}", here.display()))
+        }
+        _ => error,
+    }
+}
+
+/// The answer, written so a closed stdout is a failed write and not a panic.
+///
+/// The `print!` macros panic when the pipe they write to is gone, and a run that
+/// unwound there would skip the close: no `session.end` hooks, and a log the next
+/// resume has to repair, over output nobody is left to read. A closed pipe is the
+/// reader's problem, the way the stream sink treats it, so the run carries on to
+/// the close and says what could not be written.
+fn write_answer(text: &str) {
+    use std::io::Write as _;
+    let mut out = std::io::stdout().lock();
+    let written = out
+        .write_all(text.as_bytes())
+        .and_then(|()| {
+            if text.is_empty() || text.ends_with('\n') {
+                Ok(())
+            } else {
+                out.write_all(b"\n")
+            }
+        })
+        .and_then(|()| out.flush());
+    if written.is_err() {
+        eprintln!("warning: the answer could not be written to stdout");
     }
 }
 
@@ -275,6 +315,36 @@ mod tests {
         let mut seen = false;
         assert_eq!(on_ctrl_c(&mut seen), CtrlC::Interrupt);
         assert_eq!(on_ctrl_c(&mut seen), CtrlC::Exit);
+    }
+
+    #[test]
+    fn a_resume_that_failed_for_another_reason_is_not_called_absent() {
+        let here = Path::new("/work");
+        let held = refused(
+            &ResumeTarget::Latest,
+            here,
+            Error::Locked("session 01J is open in another process".to_owned()),
+        );
+        assert!(
+            held.to_string().contains("another process"),
+            "a held session read as {held}"
+        );
+        let absent = refused(
+            &ResumeTarget::Latest,
+            here,
+            Error::Invalid(manager::NO_SESSION.to_owned()),
+        );
+        assert_eq!(absent.to_string(), "invalid: no session to resume in /work");
+        // An id names the session it wants, so an absence is already the answer.
+        let named = refused(
+            &ResumeTarget::Id("01J".to_owned()),
+            here,
+            Error::Invalid(manager::NO_SESSION.to_owned()),
+        );
+        assert_eq!(
+            named.to_string(),
+            format!("invalid: {}", manager::NO_SESSION)
+        );
     }
 
     #[test]
