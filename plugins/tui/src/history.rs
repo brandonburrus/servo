@@ -434,15 +434,26 @@ fn home() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
 
+    /// A directory of its own for one test.
+    ///
+    /// The runner hands its worker threads out again, and a recycled process id
+    /// can find a directory an earlier run left: a test that left a file behind
+    /// would be read by whatever runs next. A count per process is what tells
+    /// them apart, and a name it still finds is cleared before it is used.
     fn temporary() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "servo-tui-history-{}-{:?}",
+            "servo-tui-history-{}-{}",
             std::process::id(),
-            std::thread::current().id()
+            NEXT.fetch_add(1, Ordering::Relaxed)
         );
-        std::env::temp_dir().join(name)
+        let path = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&path);
+        path
     }
 
     #[test]
