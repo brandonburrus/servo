@@ -233,9 +233,6 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
     }
     .await
     .err();
-    if let Some(error) = &failure {
-        eprintln!("error: {error}");
-    }
 
     // Only a turn still running has an outcome to wait for; waiting on an idle
     // session would wait for a turn that nobody is going to start. A session that
@@ -279,8 +276,12 @@ async fn attend(manager: &dyn SessionManager, start: &FrontendStart, opened: Ope
         .await
         .err();
     // The terminal is the user's again before anything is said, because what is
-    // said is printed under the surface rather than into it.
+    // said is printed under the surface rather than into it: a diagnostic printed
+    // while the alternate screen is up is drawn over and then wiped by the drop.
     drop(screen);
+    if let Some(error) = &failure {
+        eprintln!("error: {error}");
+    }
     Ok(finish(&id, reason, closed.as_ref()))
 }
 
