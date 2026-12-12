@@ -115,10 +115,14 @@ pub fn start(
     let ids = session.ids();
     let (calls, mailbox) = mpsc::unbounded_channel();
     let idle = Arc::new(Idle::default());
-    tokio::spawn(drive(
+    // On the session's own runtime even when a child is being built from a
+    // command, which runs on the invocation runtime: the driver of that child is
+    // the session, so it is supervised where the parent's close and the watcher
+    // that answers ctrl-c are polled rather than beside them.
+    children.spawn_driver(drive(
         session,
         ids,
-        children,
+        children.clone(),
         mailbox,
         Arc::clone(&idle),
         Arc::clone(&fanout),
