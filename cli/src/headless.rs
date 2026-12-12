@@ -421,7 +421,10 @@ mod tests {
             .await
             .expect("a run whose close failed reports its own failure");
         ending.await.expect("the turn the run waited for was ended");
-        assert_eq!(code, 1, "a turn that succeeded still exits one when its log did not");
+        assert_eq!(
+            code, 1,
+            "a turn that succeeded still exits one when its log did not"
+        );
         assert_eq!(
             manager.opened()[0].closed(),
             None,
