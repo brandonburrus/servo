@@ -72,8 +72,12 @@ impl Screen {
     fn take(&mut self) -> io::Result<()> {
         enable_raw_mode()?;
         self.taken = Taken::Raw;
-        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
+        // Marked taken before the escapes are written, not after: a write that
+        // lands only partly -- the alternate screen entered, the rest of it not --
+        // still changed the terminal, and `?` here would leave the guard thinking
+        // nothing past raw mode needs giving back.
         self.taken = Taken::Screen;
+        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
         // Shift-Enter is the line break a prompt is written with, and without
         // these flags a terminal sends it as a plain Enter: the prompt is sent
         // instead of the line being continued. A terminal that does not offer
