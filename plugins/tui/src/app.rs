@@ -54,6 +54,12 @@ pub(crate) struct Tool {
     pub(crate) duration_ms: Option<u64>,
     pub(crate) output_bytes: Option<u64>,
     pub(crate) output_path: Option<String>,
+    /// Whether `output` is the whole output rather than a preview of it.
+    ///
+    /// Counted rather than compared: a preview can be longer than the output it
+    /// previews (a rewritten result, or a line that carried an omission notice),
+    /// so its length says nothing about what is missing from it.
+    pub(crate) output_whole: bool,
     pub(crate) binary: bool,
     pub(crate) expanded: bool,
 }
@@ -320,6 +326,7 @@ impl App {
                     duration_ms: None,
                     output_bytes: None,
                     output_path: None,
+                    output_whole: true,
                     binary: false,
                     expanded: false,
                 }));
@@ -344,6 +351,7 @@ impl App {
                 if tool.output.len() > TAIL {
                     tool.output = tail(&tool.output);
                 }
+                tool.output_whole = tool.output.len() as u64 == seen;
                 true
             }
             EventPayload::ToolFinished {
@@ -395,23 +403,25 @@ impl App {
                 } else {
                     None
                 };
-                tool.output = match expanded {
-                    Some(read) => read,
-                    // A result core could not keep inline whole is a capture plus a
-                    // note, and a single line past the budget leaves the note as the
-                    // only inline text: collapsing to it would show the notice where
-                    // the streamed preview was. The capture is the output, so a
-                    // bounded tail of it is what a collapsed block draws -- read
-                    // only when the note is all there is, so a hook's rewrite and a
-                    // binary's summary stay the text they were written as.
-                    None if captured && is_omission(&output_inline) => tool
+                // A result core could not keep inline whole is a capture plus a
+                // note, and a single line past the budget leaves the note as the
+                // only inline text: collapsing to it would show the notice where
+                // the streamed preview was. The capture is the output, so a bounded
+                // tail of it is what a collapsed block draws -- read only when the
+                // note is all there is, so a hook's rewrite and a binary's summary
+                // stay the text they were written as.
+                let collapsed = || match (captured, is_omission(&output_inline)) {
+                    (true, true) => tool
                         .output_path
                         .as_deref()
                         .and_then(|path| read_tail(path, TAIL as u64))
-                        .unwrap_or_else(|| tail(&output_inline)),
-                    None if captured => tail(&output_inline),
-                    None => output_inline.clone(),
+                        .unwrap_or_else(|| (tail(&output_inline), false)),
+                    // A capture holds the output and the preview is of it, so this
+                    // text is a preview however much of it a hook rewrote.
+                    (true, false) => (tail(&output_inline), false),
+                    (false, _) => (output_inline.clone(), true),
                 };
+                (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
                 // An exit code has to say zero to be a success: a command killed by
                 // a signal and one the executor could not launch have none.
                 tool.state = if interrupted {
@@ -797,13 +807,12 @@ impl App {
         for block in &mut self.blocks {
             let Block::Tool(tool) = block else { continue };
             tool.expanded = true;
-            if tool
-                .output_bytes
-                .is_some_and(|bytes| bytes > tool.output.len() as u64)
+            if !tool.output_whole
                 && let Some(path) = &tool.output_path
-                && let Some(more) = read_tail(path, EXPAND)
+                && let Some((more, read_whole)) = read_tail(path, EXPAND)
             {
                 tool.output = more;
+                tool.output_whole = read_whole;
             }
         }
     }
@@ -839,11 +848,12 @@ fn is_omission(text: &str) -> bool {
     text.starts_with("[… ") && text.ends_with(']') && text.contains(" omitted")
 }
 
-/// The end of a file, at most `max` bytes, cut at a line break.
+/// The end of a file, at most `max` bytes, cut at a line break, and whether that
+/// end is the whole file rather than the part after a read that started mid-file.
 ///
 /// Reading it is best effort: the file belongs to the executor, and a block that
 /// cannot read one keeps the tail it already had.
-fn read_tail(path: &str, max: u64) -> Option<String> {
+fn read_tail(path: &str, max: u64) -> Option<(String, bool)> {
     use std::io::{Read, Seek, SeekFrom};
 
     let mut file = std::fs::File::open(path).ok()?;
@@ -860,9 +870,9 @@ fn read_tail(path: &str, max: u64) -> Option<String> {
     // The rest of the buffer is what expansion is for and must not be cut back to
     // a preview.
     Some(if from == 0 {
-        text
+        (text, true)
     } else {
-        whole_lines(&text, max as usize, whole)
+        (whole_lines(&text, max as usize, whole), false)
     })
 }
 
@@ -1172,12 +1182,14 @@ mod tests {
     /// starts in is partial and the whole one after it is the first that is kept.
     #[test]
     fn a_read_that_starts_mid_line_drops_the_line_it_starts_in() {
-        let path = std::env::temp_dir().join(format!("servo-tui-whole-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("servo-tui-break-{}", std::process::id()));
         let body = format!("first\n{}\nlast\n", "x".repeat(64));
         std::fs::write(&path, &body).expect("the output file is written");
         // A window that begins inside `first` keeps nothing of it.
-        let more = read_tail(path.to_str().unwrap(), (body.len() - 3) as u64).expect("read");
+        let (more, whole) =
+            read_tail(path.to_str().unwrap(), (body.len() - 3) as u64).expect("read");
         std::fs::remove_file(&path).ok();
+        assert!(!whole, "a read that starts mid-file is not the whole file");
         assert!(!more.starts_with("first"), "{more:?}");
         assert!(more.ends_with("last\n"), "{more:?}");
     }
@@ -1190,8 +1202,9 @@ mod tests {
         let body = format!("first\n{}\nlast\n", "x".repeat(64));
         std::fs::write(&path, &body).expect("the output file is written");
         let max = (body.len() - "first\n".len()) as u64;
-        let more = read_tail(path.to_str().unwrap(), max).expect("read");
+        let (more, whole) = read_tail(path.to_str().unwrap(), max).expect("read");
         std::fs::remove_file(&path).ok();
+        assert!(!whole, "a read that starts mid-file is not the whole file");
         assert!(more.starts_with(&"x".repeat(64)), "{more:?}");
         assert!(more.ends_with("last\n"), "{more:?}");
     }
@@ -1531,6 +1544,43 @@ mod tests {
         );
     }
 
+    /// A preview can be longer than the output it previews — the note stands for
+    /// a little output in many cells — so the capture is read because there is
+    /// one, not because a count says it is bigger than the preview.
+    #[test]
+    fn a_capture_is_read_however_short_the_output_it_previews() {
+        let path =
+            std::env::temp_dir().join(format!("servo-tui-short-capture-{}", std::process::id()));
+        let body = "abc\n";
+        std::fs::write(&path, body).expect("the capture is written");
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: "[… 0 lines / 0b omitted]".to_owned(),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 1,
+            binary: false,
+        }));
+        app.expand();
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert!(tool.expanded);
+        assert_eq!(
+            tool.output, body,
+            "the capture is shown, not the longer note that previewed it"
+        );
+        assert!(tool.output_whole, "the read was the whole file");
+    }
+
     /// A single line past the budget leaves core with nothing to keep inline but
     /// its omission note. Collapsing to that note would throw away the output the
     /// block was streaming, so the capture is what the block draws.
@@ -1713,8 +1763,9 @@ last line\n",
         let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
         let body = "x".repeat((EXPAND as usize) * 2);
         std::fs::write(&path, format!("{body}\n")).expect("the output file is written");
-        let more = read_tail(path.to_str().unwrap(), EXPAND).expect("the file is read");
+        let (more, whole) = read_tail(path.to_str().unwrap(), EXPAND).expect("the file is read");
         std::fs::remove_file(&path).ok();
+        assert!(!whole, "the file is longer than the read");
         assert_eq!(more.len(), EXPAND as usize, "nothing past the read is kept");
         assert!(
             more.len() > TAIL,
