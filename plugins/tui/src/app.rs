@@ -397,6 +397,18 @@ impl App {
                 };
                 tool.output = match expanded {
                     Some(read) => read,
+                    // A result core could not keep inline whole is a capture plus a
+                    // note, and a single line past the budget leaves the note as the
+                    // only inline text: collapsing to it would show the notice where
+                    // the streamed preview was. The capture is the output, so a
+                    // bounded tail of it is what a collapsed block draws -- read
+                    // only when the note is all there is, so a hook's rewrite and a
+                    // binary's summary stay the text they were written as.
+                    None if captured && is_omission(&output_inline) => tool
+                        .output_path
+                        .as_deref()
+                        .and_then(|path| read_tail(path, TAIL as u64))
+                        .unwrap_or_else(|| tail(&output_inline)),
                     None if captured => tail(&output_inline),
                     None => output_inline.clone(),
                 };
@@ -814,6 +826,17 @@ impl App {
             queued => Some(format!("{queued} queued")),
         }
     }
+}
+
+/// Whether `text` is core's omission note and nothing else.
+///
+/// When a result does not fit inline, `core` keeps a note in the log's place of
+/// it -- `[… N lines / M bytes omitted; full output: ...]`. A result that had
+/// something to show keeps it beside the note, so only a note on its own means
+/// there is no inline output to draw.
+fn is_omission(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("[… ") && text.ends_with(']') && text.contains(" omitted")
 }
 
 /// The end of a file, at most `max` bytes, cut at a line break.
@@ -1444,6 +1467,110 @@ mod tests {
             tool.output.len() > TAIL,
             "the expanded block shows the capture, not the collapsed preview"
         );
+    }
+
+    /// A single line past the budget leaves core with nothing to keep inline but
+    /// its omission note. Collapsing to that note would throw away the output the
+    /// block was streaming, so the capture is what the block draws.
+    #[test]
+    fn a_collapsed_block_draws_the_capture_when_inline_holds_only_a_note() {
+        let path = std::env::temp_dir().join(format!(
+            "servo-tui-collapsed-capture-{}",
+            std::process::id()
+        ));
+        let body = format!(
+            "{}
+last line\n",
+            "z".repeat(TAIL * 2)
+        );
+        std::fs::write(&path, &body).expect("the capture is written");
+        let note = format!(
+            "[… 1 lines / {} bytes omitted; full output: {}]",
+            body.len(),
+            path.display()
+        );
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: note,
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 1,
+            binary: false,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert!(!tool.expanded);
+        assert!(
+            tool.output.ends_with("last line\n"),
+            "the collapsed block shows the output, not the note: {:?}",
+            tool.output
+        );
+        assert!(tool.output.len() <= TAIL);
+    }
+
+    /// A hook rewrote the result, and a binary was summarised by size: neither is
+    /// a note, so the inline text is the one to draw and the capture is not.
+    #[test]
+    fn a_rewritten_or_binary_result_is_not_replaced_by_its_capture() {
+        let path = std::env::temp_dir().join(format!(
+            "servo-tui-rewritten-capture-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, "the raw output\n").expect("the capture is written");
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: "the hook's rewrite".to_owned(),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: 16,
+            output_lines: 1,
+            binary: true,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert_eq!(tool.output, "the hook's rewrite");
+    }
+
+    /// The capture can be gone by the time the block draws, which is not a reason
+    /// to lose the note: it is what the log has.
+    #[test]
+    fn a_capture_that_cannot_be_read_leaves_the_note() {
+        let note = "[… 1 lines / 4097 bytes omitted]".to_owned();
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: note.clone(),
+            output_path: Some("/nonexistent/servo-capture".to_owned()),
+            output_bytes: 4097,
+            output_lines: 1,
+            binary: false,
+        }));
+        assert_eq!(tools(&app)[0].output, note);
     }
 
     #[test]
