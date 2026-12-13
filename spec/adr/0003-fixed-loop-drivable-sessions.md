@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0003: Fixed agent loop with hooks and a drivable session API"
+description: A fixed agent loop with hooks and a drivable session API.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0003: Fixed agent loop with hooks and a drivable session API
 
 **Status**: Proposed
@@ -41,4 +50,4 @@ We keep one fixed loop in `servo-core`. Plugins influence it only through ordere
 
 ## Related
 
-[Tech spec: Agent loop, Session API](../tech-spec.md#agent-loop) · [Plugin system: Session API](../tech/plugin-system.md#session-api)
+[Tech spec: Agent loop, Session API](../tech/agent-loop.md#agent-loop) · [Plugin system: Session API](../tech/plugin-system.md#session-api)

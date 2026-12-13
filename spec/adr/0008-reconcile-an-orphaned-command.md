@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0008: Reconcile a command that outlives a killed servo"
+description: Reconcile a command that outlives a killed servo.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0008: Reconcile a command that outlives a killed servo
 
 **Status**: Proposed
@@ -75,4 +84,4 @@ An outcome outlives the process that reached it. The verdicts go into a `reaped`
 
 ## Related
 
-[Tech spec: Executors and sandboxing](../tech-spec.md#executors-and-sandboxing) · [Tech spec: Resume and recovery](../tech-spec.md#resume-and-recovery) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)
+[Tech spec: Executors and sandboxing](../tech/executors.md#executors-and-sandboxing) · [Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [ADR-0009](0009-record-a-reaped-command-in-the-log.md) · [ADR-0007](0007-sandbox-as-pluggable-executor.md) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)

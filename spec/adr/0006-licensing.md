@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0006: FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol"
+description: FSL-1.1-MIT for the core, MIT for the SDK and protocol.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0006: FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol
 
 **Status**: Proposed
@@ -51,4 +60,4 @@ servo is a personal project with source on GitHub. The owner wants the code visi
 
 ## Related
 
-[Tech spec: Workspace and crates](../tech-spec.md#workspace-and-crates) · [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md)
+[Tech spec: Workspace and crates](../ARCHITECTURE.md#workspace-and-crates) · [ADR-0002](0002-compile-time-plugins-then-jsonrpc.md)

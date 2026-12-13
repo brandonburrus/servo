@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0001: Single bash tool with progressive command disclosure"
+description: Single bash tool with progressive command disclosure.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0001: Single bash tool with progressive command disclosure
 
 **Status**: Proposed
@@ -42,4 +51,4 @@ The model gets exactly one tool, `bash` (`command`, `description`, `timeout`, `d
 
 ## Related
 
-[Tech spec: Bash tool, Commands](../tech-spec.md#bash-tool) · [PRD F1, F2](../product-spec.md#features-m0)
+[Tech spec: Bash tool, Commands](../tech/agent-loop.md#bash-tool) · [PRD F1, F2](../product/requirements.md#agent-loop-with-a-single-bash-tool)

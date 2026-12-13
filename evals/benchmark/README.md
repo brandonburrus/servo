@@ -5,10 +5,10 @@ better or worse on real work?**
 
 It runs the `servo` binary against a fixed subset of Harbor tasks and records
 success rate, turns, tokens, wall time, and cost per task so runs are comparable
-over time. Product-level intent and the M0 target are in
-[`spec/product-spec.md`](../../spec/product-spec.md); the mechanism, the subset
-rule, and the baseline procedure are in
-[`spec/tech-spec.md`](../../spec/tech-spec.md).
+over time. The [roadmap](../../spec/ROADMAP.md#milestones) tracks the benchmark
+gate; the [PRD](../../spec/PRD.md#success-metrics) defines the
+targets. The mechanism, subset rule, and baseline procedure are in
+[`spec/tech/quality.md`](../../spec/tech/quality.md).
 
 ## Status
 

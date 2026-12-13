@@ -1,0 +1,15 @@
+# Log
+
+## 2026-12-13
+
+- Split `product-spec.md` and `tech-spec.md` into a [PRD](PRD.md), an
+  [architecture](ARCHITECTURE.md) overview, and topic files under
+  [`product/`](product/index.md) and [`tech/`](tech/index.md). No content was
+  removed; sections moved to the topic that owns the contract.
+- Converted the tree to an Open Knowledge Format v0.3 bundle: root
+  [index](index.md), per-directory indexes, a [roadmap](ROADMAP.md) concept, and
+  frontmatter on every concept including the [ADRs](adr/index.md). Replaced
+  `spec/README.md` with `spec/index.md` and `spec/adr/README.md` with
+  `spec/adr/index.md`.
+- Every concept is `status: draft` and unverified. Nothing was added to
+  `verified`: the split was a move, not a review.

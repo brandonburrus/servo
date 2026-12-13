@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0002: Compile-time Rust plugins now, JSON-RPC subprocess plugins in M1"
+description: Compile-time Rust plugins now, JSON-RPC subprocess plugins later.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0002: Compile-time Rust plugins now, JSON-RPC subprocess plugins in M1
 
 **Status**: Proposed
@@ -42,4 +51,4 @@ In M0, plugins are Rust crates implementing `servo-plugin-api`. They are compile
 
 ## Related
 
-[Plugin system](../tech/plugin-system.md) · [Protocols: external plugins](../tech/protocols.md#external-plugin-protocol-m1) · [ADR-0006](0006-licensing.md) (MIT SDK)
+[Plugin system](../tech/plugin-system.md) · [Protocols: external plugins](../tech/protocols.md#external-plugin-protocol) · [ADR-0006](0006-licensing.md) (MIT SDK)

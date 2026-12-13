@@ -22,20 +22,19 @@ stable while the capability surface grows without bound.
 
 ## No sandbox
 
-In M0 every command the model runs executes on your machine with your
+In the current build every command the model runs executes on your machine with your
 permissions: there is no sandbox yet. A session can read, write, and delete
 anything you can, and a command it runs sees your environment — minus the API
 key, which is withheld from commands and sent only to the endpoint. Treat a
 model's command as a command you typed yourself, and run servo where that is
 acceptable. Sandboxing is the executor's job and arrives as a different
-`Executor`; the milestones are in
-[`spec/product-spec.md`](spec/product-spec.md).
+`Executor`; see the [roadmap](spec/ROADMAP.md) for containment and approvals.
 
 ## Status
 
 The loop, the `chat-completions` provider, one command tool, session persistence,
-resume, the plugin system, and the terminal frontend are built. The M0 scope and
-done criteria are in [`spec/product-spec.md`](spec/product-spec.md). The surface's
+resume, the plugin system, and the terminal frontend are built. Delivery status
+and milestone gates are in the [roadmap](spec/ROADMAP.md). The surface's
 own numbers come from `python3 scripts/tui-bench.py` against a release build: 14ms cold start,
 0.2ms keypress to render, 7MB idle resident set.
 
@@ -43,12 +42,15 @@ own numbers come from `python3 scripts/tui-bench.py` against a release build: 14
 
 | Doc | What it answers |
 |---|---|
-| [`spec/README.md`](spec/README.md) | Reading order and milestone map |
-| [`spec/product-spec.md`](spec/product-spec.md) | What servo is for, who it is for, what M0 means |
-| [`spec/tech-spec.md`](spec/tech-spec.md) | How it is built: loop, tools, sessions, surfaces |
+| [`spec/index.md`](spec/index.md) | Reading order and spec index |
+| [`spec/ROADMAP.md`](spec/ROADMAP.md) | Component deliverables, implementation status, and milestone gates |
+| [`spec/PRD.md`](spec/PRD.md) | What servo is for, who it is for, and what it must do |
+| [`spec/ARCHITECTURE.md`](spec/ARCHITECTURE.md) | Constraints, system context, crate map, and the decision register |
+| [`spec/product/`](spec/product/index.md) | Journeys, acceptance requirements, open questions |
+| [`spec/tech/`](spec/tech/index.md) | Loop, providers, executors, sessions, config, surfaces, quality |
 | [`spec/tech/plugin-system.md`](spec/tech/plugin-system.md) | Plugin lifecycle and contribution points |
 | [`spec/tech/protocols.md`](spec/tech/protocols.md) | Event log, dispatcher RPC, `serve` protocol |
-| [`spec/adr/`](spec/adr/README.md) | Decisions and why they were made |
+| [`spec/adr/`](spec/adr/index.md) | Decisions and why they were made |
 | [`AGENTS.md`](AGENTS.md) | Invariants and conventions for contributors |
 
 ## Build

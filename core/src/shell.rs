@@ -93,7 +93,7 @@ pub struct ShellSettings {
 }
 
 impl ShellSettings {
-    /// The defaults from `spec/tech-spec.md`, rooted at `workspace_root`.
+    /// The defaults from `spec/tech/agent-loop.md`, rooted at `workspace_root`.
     pub fn new(workspace_root: impl Into<PathBuf>) -> Self {
         let bash = BashConfig::default();
         Self {

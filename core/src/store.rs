@@ -1,7 +1,7 @@
 //! The session store: one directory per session, on disk, shared by every
 //! surface.
 //!
-//! The layout is in `spec/tech-spec.md`:
+//! The layout is in `spec/tech/sessions.md`:
 //!
 //! ```text
 //! <home>/sessions/<ulid>/

@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0004: OpenAI-compatible Chat Completions is the only provider in core"
+description: "One provider implementation in core: OpenAI-compatible Chat Completions."
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0004: OpenAI-compatible Chat Completions is the only provider in core
 
 **Status**: Proposed
@@ -41,4 +50,4 @@ servo must work with frontier models from several vendors, but the core must sta
 
 ## Related
 
-[Tech spec: Providers](../tech-spec.md#providers) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)
+[Tech spec: Providers](../tech/providers.md#providers) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)

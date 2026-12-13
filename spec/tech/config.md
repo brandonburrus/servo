@@ -1,0 +1,95 @@
+---
+type: Technical Spec
+title: Configuration
+description: Config layering, provider definitions, model resolution, environment overrides, and the keys only user config may set.
+tags: [spec, tech, config]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
+# Configuration
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md)
+
+Config is JSON, layered farthest to nearest, and four of those layers may not come from a project file at all — a cloned repository must not be able to redirect a key or weaken a sandbox.
+
+## Configuration
+
+Config is JSON, loaded in layers. Each layer overrides the ones before it:
+
+| Order | Source | Notes |
+|---|---|---|
+| 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
+| 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
+| 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
+| 4 (highest) | CLI flags: `-m/--model` | Same syntax as `model` |
+
+```json
+{
+  "model": "openai/gpt-5",
+  "providers": {
+    "openai": {
+      "api": "chat-completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "extra_body": {},
+      "headers": {},
+      "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
+    },
+    "github": {
+      "base_url": "https://models.github.ai/inference",
+      "api_key_env": "GITHUB_TOKEN"
+    }
+  },
+  "sandbox": { "mode": "none" },
+  "prompt": { "soft_budget_tokens": 2000 },
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "env_strip": []
+  },
+  "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } },
+  "plugin": {
+    "jobs": { "max_log_bytes": 52428800 },
+    "tui": { "disabled": true }
+  }
+}
+```
+
+- **Providers are named endpoints.** `providers.<name>` holds:
+  - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
+  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
+  - `extra_body`: merged into every request body (for example, reasoning params).
+  - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
+  - `pricing`: feeds cost display and evals.
+
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
+- **Model resolution.** `model` is `<provider>/<model-id>` or a bare `<model-id>`:
+  - With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
+  - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
+  - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
+- **Environment overrides.**
+  - `SERVO_MODEL` overrides `model`.
+  - `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`.
+  - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file.
+- **Merge:** objects merge key by key; scalars and arrays replace.
+- `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables telemetry.
+- **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
+- **User-only keys:** a project `.servo.json` may not set:
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
+  - anything under `sandbox`
+  - `plugin.*.disabled`
+  - `bash.env_strip`
+  - anything under `telemetry`
+
+  A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
+- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Planned keys such as `pricing` and `telemetry` are rejected with a hint until the code that reads them ships.
+- **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
+
+```text
+error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+  hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+```

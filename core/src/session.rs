@@ -1,6 +1,6 @@
 //! The loop: one `user.message` in, a turn of model calls and tool runs out.
 //!
-//! The shape is fixed by `spec/tech-spec.md`: the model is asked, its reply is
+//! The shape is fixed by `spec/tech/sessions.md`: the model is asked, its reply is
 //! committed, every tool call it asked for runs in order, and the model is asked
 //! again with the results in the transcript. Nothing here branches on the model,
 //! the provider, or the frontend, and nothing runs a loop of its own.

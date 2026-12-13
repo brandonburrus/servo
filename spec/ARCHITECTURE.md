@@ -1,0 +1,171 @@
+---
+type: Architecture Document
+title: Servo architecture
+description: "How servo is built: constraints, system context, crate map, plugin summary, and the decision and risk registers."
+tags: [spec, architecture]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
+# Servo architecture
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Delivery**: [Roadmap](ROADMAP.md) · **Decisions**: [adr/](adr/index.md)
+
+Start here. This document orients a reader in the system as a whole; the deep dives under [tech/](tech/index.md) hold the contracts. Every decision below is recorded in an ADR, and the [roadmap](ROADMAP.md) tracks delivery.
+
+## Summary
+
+servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, and records every event to an append-only per-session log.
+
+All other capabilities enter through a plugin registry. Model-facing capabilities are **commands**: executables on the bash `PATH`, listed as one line each in the system prompt and documented through `--help`. Human-facing capabilities are hooks, slash commands, and frontends, and the terminal UI is itself a plugin. Plugins can also drive sessions through the same session API the UI uses, which is what lets subagents, `/btw`, and workflows ship as plugins and not as loop features.
+
+The contracts themselves live in the deep dives: [agent loop](tech/agent-loop.md),
+[providers](tech/providers.md), [executors](tech/executors.md),
+[sessions](tech/sessions.md), [config](tech/config.md), [surfaces](tech/surfaces.md),
+[plugins](tech/plugin-system.md), [protocols](tech/protocols.md), and
+[quality gates](tech/quality.md).
+
+## Product Context
+
+The design-relevant requirements are:
+
+- **The core stays small and fixed.** After Terminal MVP, extensions do not change the loop. Optional plugins, including the TUI, can be disabled.
+- **The model-facing surface stays tiny.** The base prompt is ≤400 tokens and there is exactly one tool.
+- **Crash safety.** 100% of sessions killed mid-turn resume with full history.
+- **Byte-exact request reproduction.** Full response inspection without logging credentials; see the [open format question](product/open-questions.md).
+- **Headless operation.** `servo run` is independent of the TUI and is the entry point for evals inside Linux containers.
+
+## Constraints and Assumptions
+
+### Hard constraints
+
+- Rust, single static binary per platform. macOS first. The benchmark containers use a Linux musl build. Native Windows support is tracked separately.
+- Frontier models only. No prompt scaffolding for weaker models.
+- No PTY: commands run with stdin closed and no controlling terminal.
+- License split: `servo-protocol` and `servo-plugin-api` are MIT. Everything else is FSL-1.1-MIT ([ADR-0006](adr/0006-licensing.md)).
+- Until a sandbox executor is selected, commands run with the user's permissions. Terminal MVP documents that risk here and in the README, not in a dismissible notice.
+
+### Assumptions
+
+These were decided without a question round to finish the initial design. The
+revisit conditions distinguish settled contracts from assumptions to test.
+
+| # | Assumption | Why | Reverse if |
+|---|---|---|---|
+| A1 | Background jobs are a `job` **command** from the jobs plugin. They are not a `background` field on the bash tool. | Keeps the tool schema at three fields. Jobs become disableable like every other feature, consistent with "everything is a command". | Evals show models reaching for `nohup … &` despite the index line |
+| A2 | Inside a call, stdout and stderr are merged into one stream (`2>&1`) | Matches what a terminal shows. Order is preserved. Persistent shells stay simple. | A plugin needs separated streams |
+| A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
+| A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
+| A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching ([Providers](tech/providers.md#providers)). Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
+| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
+| A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see [configuration](tech/config.md)). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | Letting project config register external code needs the project trust contract |
+| A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo session ls` p95 exceeds 200ms |
+| A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
+
+## System Context
+
+```mermaid
+flowchart LR
+  U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
+  U -->|servo run| RUN[headless runner]
+  H[Harbor / scripts] -->|servo run --events jsonl| RUN
+  DESK[Desktop app, planned] -->|servo serve --stdio<br/>JSON-RPC| SERVE[serve frontend, planned]
+  TUI --> CORE
+  RUN --> CORE
+  SERVE --> CORE
+  subgraph proc[one servo process per session]
+    CORE[servo-core<br/>loop + session + registry]
+  end
+  CORE -->|HTTPS SSE| LLM[(OpenAI-compatible<br/>Chat Completions)]
+  CORE -->|spawn via executor| BASH[bash processes]
+  BASH -->|hosted commands<br/>Unix socket| CORE
+  CORE -->|OTLP, planned opt-in| OTEL[(trace backend)]
+  CORE --> FS[(~/.servo/sessions)]
+```
+
+- **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned desktop app.
+- **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
+- **Trust boundaries:**
+  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it.
+  - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a per-session token.
+  - Compiled-in plugins are fully trusted.
+
+### Workspace and crates
+
+| Path | Crate | License | Role | Depends on |
+|---|---|---|---|---|
+| `sdk/protocol` | `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
+| `sdk/plugin-api` | `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
+| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | api, protocol |
+| `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
+| `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
+| `testing/fixture-plugin` | `servo-fixture-plugin` | FSL | Test-only plugin that installs a hosted command. Behind the `servo-cli` `fixtures` feature, so no released binary carries it | api |
+| `cli` | `servo-cli` | FSL | `servo` binary: composition root, arg parsing, headless runner, shim-client mode | core, all plugins |
+| `testing/testkit` | `servo-testkit` | FSL | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, api, protocol |
+| `testing/e2e` | `servo-e2e` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
+| `evals/benchmark` | `servo-bench` | FSL | Python Harbor agent adapter and the task subset list | — |
+
+Crates use `servo-*` names internally and are unpublished. Publishing needs a prefix because `servo` belongs to Mozilla on crates.io (see Open Questions).
+
+Dependency rule: plugins depend only on `servo-plugin-api` and `servo-protocol`, never on `servo-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crates self-contained.
+
+### Plugin system
+
+Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
+
+- `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
+- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; a build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
+- Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
+- Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
+  - Hooks run in ascending priority, then plugin id.
+  - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
+  - A hook that errors, panics, times out, or answers something its point does not allow disables that plugin's hooks **for the session** and emits one `plugin.error{plugin, point, message}`. A hook timeout defaults to 5s (`plugin.<id>.hook_timeout_s`).
+- **Required capabilities** are checked at startup, with errors that name the candidate plugins:
+  - a `Provider` implementation matching the resolved provider's `api`
+  - exactly one executor matching `sandbox.mode`
+  - for bare `servo`, the `tui` frontend (disabling the `tui` plugin makes bare `servo` an error; `servo run` still works); `servo app` and `servo web` likewise require their own surfaces, and no surface is substituted for a missing one
+
+## Internal protocols
+
+The specs live in [tech/protocols.md](tech/protocols.md):
+- **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
+- **Event schema** in the log and on the broadcast channel.
+- **Serve protocol** (planned): `servo serve --stdio`.
+- **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
+
+The SDK and log have serializable types with individual round-trip tests.
+The complete `serve` method types and end-to-end JSON-RPC loopback are
+planned, not an existing out-of-process session transport.
+
+## Decisions
+
+| Decision | Chosen | Rejected | ADR |
+|---|---|---|---|
+| Model-facing tool surface | One bash tool + command index with `--help` disclosure | Many native tools; tool search; MCP-native tool lists | [0001](adr/0001-single-bash-tool-progressive-disclosure.md) |
+| Plugin mechanism | Compile-time Rust crates and planned JSON-RPC subprocess plugins | dylib/`abi_stable`; WASM components now | [0002](adr/0002-compile-time-plugins-then-jsonrpc.md) |
+| Loop extensibility | Fixed loop + hooks + drivable `SessionHandle` | Swappable loop trait; hooks-only | [0003](adr/0003-fixed-loop-drivable-sessions.md) |
+| Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
+| Process model | One process per session | Always-on daemon | [0005](adr/0005-process-per-session.md) |
+| License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
+| Sandboxing | Pluggable executor; planned OS-native default and optional Docker | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md) |
+| Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |
+| Jobs as a command | `job` command plugin | `background` tool field | Not an ADR (A1) |
+
+## Risks
+
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Minimal prompt underperforms FreeHand on the subset | Medium | High: the premise | Compare the eval baseline. Prompt is iterated with evals. Prompt contributions are inspectable. |
+| Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
+| Persistent shell sentinel protocol breaks on odd output (sentinel in output) | Low | Medium | Per-call random nonce plus the `\x1e` prefix. Fuzz test. |
+| Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |
+| FSL deters contributors | Medium | Low | MIT for the SDK and protocol. Revisit trigger in ADR-0006. |
+| Hook API churn breaks plugins | Medium | Medium | Version `servo-plugin-api`; keep changes additive within a published major version. |
+
+## Technical open questions
+
+- **Published crate prefix:** decide when publishing the Rust plugin SDK, because `servo` is taken.
+- **Canvas and extension interfaces:** deferred to their design. They depend on how the plugin interfaces hold up.
+- **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
+- **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.

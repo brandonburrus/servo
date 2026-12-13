@@ -1,0 +1,24 @@
+# Technical specs
+
+How servo is built, split by topic. Begin with the
+[architecture](../ARCHITECTURE.md) for constraints and the crate map, then read
+the topic that owns the contract you are changing.
+
+## Agent core
+
+* [Agent loop](agent-loop.md) - The fixed agent loop, the bash tool, progressive command disclosure, and how the system prompt is assembled.
+* [Providers](providers.md) - The Provider encoder contract, retry policy, prompt caching, and how a model id resolves to a named endpoint.
+* [Executors and sandboxing](executors.md) - The Executor seam, the pessimistic `none` executor, and the planned OS-native and Docker sandboxes.
+* [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
+* [Configuration](config.md) - Config layering, provider definitions, model resolution, environment overrides, and the keys only user config may set.
+
+## Surfaces and extension
+
+* [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: headless, headless frontend, TUI, and the planned serve frontend.
+* [Plugin system](plugin-system.md) - The servo-plugin-api contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
+* [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned serve protocol, and the external plugin protocol.
+* [Extension design notes](extensions.md) - How planned capabilities map onto the existing seams: commands, hooks, executors, providers, and the session API.
+
+## Delivery
+
+* [Quality gates](quality.md) - Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.

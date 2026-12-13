@@ -73,7 +73,7 @@ saved to a file whose path the truncation marker names; read that file with bash
 if you detach it: `nohup CMD > LOG 2>&1 &`, then read LOG."
 }
 
-/// The only tool the model sees (`spec/tech-spec.md`, "Bash tool").
+/// The only tool the model sees (`spec/tech/agent-loop.md`, "Bash tool").
 ///
 /// `description` is required because the person often reads it without the
 /// command, and it is recorded in `tool.started` for exactly that reason.

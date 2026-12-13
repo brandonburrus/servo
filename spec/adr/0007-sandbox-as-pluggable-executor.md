@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional"
+description: Sandboxing as a pluggable executor, OS-native by default.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional
 
 **Status**: Proposed
@@ -47,4 +56,4 @@ Process spawning goes through an `Executor` trait, a spawn primitive with proces
 
 ## Related
 
-[Tech spec: Executors and sandboxing, Security](../tech-spec.md#executors-and-sandboxing) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)
+[Tech spec: Executors and sandboxing, Security](../tech/executors.md#executors-and-sandboxing) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)

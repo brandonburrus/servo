@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0005: One process per session, no daemon"
+description: One process per session, with no daemon.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0005: One process per session, no daemon
 
 **Status**: Proposed
@@ -36,4 +45,4 @@ Each running session (with its children) lives in one `servo` process: the TUI, 
 
 ## Related
 
-[Tech spec: Process model, Data](../tech-spec.md#process-model) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)
+[Tech spec: Process model, Data](../tech/agent-loop.md#process-model) · [ADR-0003](0003-fixed-loop-drivable-sessions.md)

@@ -4,8 +4,8 @@ servo is a personal AI coding agent harness: a minimal model-facing core (one
 `bash` tool, progressive command disclosure, model-managed context) with Claude
 Code-level features shipped as removable plugins.
 
-Read `spec/README.md` first. It is the map: product spec, tech spec, and the
-decision records.
+Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
+specs, and decision records.
 
 ## Invariants
 
@@ -64,8 +64,9 @@ means `~/.cargo/bin` is not first on `PATH` (see README).
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
   nothing; do not leave a panicking placeholder.
-- Feature work reaches a milestone in `spec/product-spec.md` before it reaches
-  `main`. If a change is not on the M0 path, say so in the PR description.
+- Feature work has a deliverable ID in `spec/ROADMAP.md` before it reaches
+  `main`. If it is outside the Terminal MVP milestone, say so in the PR
+  description.
 - Update the spec in the same change as the code when behavior moves. The spec is
   the source of truth, not a historical record.
 - Resolve spec drift (spec vs code, or spec vs spec) directly and immediately when

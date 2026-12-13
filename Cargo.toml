@@ -29,7 +29,7 @@ servo-tui = { path = "plugins/tui" }
 servo-fixture-plugin = { path = "testing/fixture-plugin" }
 
 # Only the crates below are third-party so far. Everything else the harness
-# needs is added as the milestone that needs it lands (see spec/tech-spec.md).
+# needs is added as the milestone that needs it lands (see spec/ROADMAP.md).
 # `serde_json` must stay without `preserve_order`: wire objects sort their keys,
 # which is what makes `encode` byte-deterministic.
 # The end-to-end suite's mock model server. The spec names it, and only

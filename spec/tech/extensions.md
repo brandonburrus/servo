@@ -1,0 +1,35 @@
+---
+type: Technical Spec
+title: Extension design notes
+description: "How planned capabilities map onto the existing seams: commands, hooks, executors, providers, and the session API."
+tags: [spec, tech, plugins]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
+# Extension design notes
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md)
+
+The test of the seams is that a planned capability lands as a contribution rather than as a change to the loop. Each row below names the mechanism and the plugin that would carry it.
+
+## Extension Design Notes
+
+| Item | Design |
+|---|---|
+| Seatbelt sandbox | Executor plugin (above). The profile is generated from policy config. Denials are detected from exit status plus the `Sandbox: … deny` pattern in output, triggering the escalation hook. |
+| AGENTS.md | Prompt contribution: the root `AGENTS.md` verbatim, capped at 1500 tokens, plus one line noting that nested `AGENTS.md` files exist when found |
+| Skills | `skill` command. Index lines are generated per skill (name + description from frontmatter). `skill show <name>` prints the body and lists bundled files. |
+| MCP | `mcp` plugin. Each configured server becomes the command `mcp-<server>`. `--help` lists tools. `mcp-<server> <tool> --json '<args>'`, or flags generated from simple JSON Schemas. |
+| External plugins | Subprocess speaking JSON-RPC over stdio ([protocols.md](protocols.md#external-plugin-protocol)). SDKs for Rust, then Python (`@tool` decorator), then TypeScript. |
+| Context management | `context` command: `usage`, `drop <ids>`, `summarize <ids> --text`, `pin <ids>`. Edits are `context.edit` events applied by the default `ContextPolicy`. A meter hook appends `[context: used/limit]` to tool results. |
+| Hooks for users | `hooks` plugin: `[[hooks]]` config entries run scripts with event JSON on stdin. A non-zero exit on `tool_before` denies the call. |
+| Undo/checkpoints | `checkpoint` plugin: a shadow git repo under the session directory, snapshotted on `tool_after` when the workspace changed. `/undo` restores. |
+| Providers | `anthropic` (Messages API) and `openai-responses` plugins |
+| Subagents, `/btw`, caps, cost, keychain | As in the Session API table. Cost uses provider `pricing`. Keychain through the `keyring` crate. |
+| Desktop | Tauri app. Per session it spawns `servo serve --stdio`. Sessions are shared with the CLI through the same store and locks. |
+| Canvases/extensions | Proposed `CanvasSpec` registry contribution (id, title, web entry) and `canvas.*` serve methods. Interface details are open. |
+| Inspector | Desktop view over events and request recipes, using `inspect` methods in the serve protocol |
+| Linux sandbox, Docker | Executor plugins. Docker keeps the loop on the host and runs `docker exec` with the socket bind-mounted. |
+| ACP, web UI | Frontend plugins over `SessionManager` |
