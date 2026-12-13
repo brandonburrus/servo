@@ -154,7 +154,7 @@ on user input:
         (Deny => emit tool.vetoed; no tool.started, nothing runs, and the result the
          model reads is "denied by <plugin>: <reason>")
       emit tool.started
-      out = shell_manager.run(args, cancel)
+      out = shell_manager.run(args, cancel), streaming to broadcast (tool.output)
       hooks.tool_after(&mut out)
       emit tool.finished(out)     -> becomes the tool result message
     goto turn
@@ -170,6 +170,7 @@ on interrupt (Ctrl-C / SessionHandle::interrupt):
 
 - The loop has **no caps in M0**. Caps (turns, tokens, cost) are an M1 plugin that uses `turn_start` and `model_request` to return `Stop`.
 - A text-only reply ends the turn, as in FreeHand. There is no "are you done?" nudge.
+- A command's output reaches the frontend while it runs, as transient `tool.output` events, and never enters the log: `tool.finished` already carries the whole output, so recording each piece would write the same text twice. Pieces are coalesced by the shell — held for up to 50ms or until 16 KiB, whichever comes first — so a command that writes fast does not flood a frontend and one that writes slowly still shows what it wrote. A character split across two reads is held until it is whole rather than drawn as a replacement mark, and bytes that never become one are replaced when the call ends. A frontend that misses pieces loses nothing that matters: the tail is in `tool.finished`. Output a stopped command writes on its way out — a trap that cleans up and runs out the whole grace period — is read while the stop runs rather than after it, so the last thing a command says is drawn when it says it and not when the call already has its answer.
 - `finish_reason == "length"` with no tool calls ends the turn with a warning event. Continuation is the model's or the user's choice.
 
 ### Bash tool
@@ -412,7 +413,8 @@ How later features map onto the API (validation of "zero loop changes"):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
   - A tool call is one block on stderr, set off by a blank line: `- <description>`, then `$: <command>` per command line, then `> <output>` per output line. A failed call adds one `!` line saying how it failed (exit code, signal, timeout, interruption); a call that succeeded says nothing beyond its output. Nothing else stands in front of the block.
-  - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor.
+  - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
+  - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted, `4` cap reached (M1).
   - The task can be read from stdin with `-`.
 - **tui** (`servo-tui` plugin):

@@ -222,7 +222,7 @@ chain is a registry contribution.
 - Acceptance criteria:
   - [ ] Multi-line input with history recall.
   - [ ] Model replies stream as rendered Markdown, including code blocks.
-  - [ ] Each command shows as a block with the command, an output preview, exit code, and duration; blocks expand to show the full captured output.
+  - [ ] Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
   - [ ] A status line shows model, session id, and token usage from the last reply.
   - [ ] Ctrl-C during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C twice at an idle prompt exits.
   - [ ] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.

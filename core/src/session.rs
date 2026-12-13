@@ -30,7 +30,7 @@ use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
-use crate::shell::{Outcome, Shell, ShellCall, Stop};
+use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
 
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -952,9 +952,17 @@ impl Session {
             .as_ref()
             .map(|dispatcher| CallScope::new(Arc::clone(dispatcher), &call_id));
 
+        // What the command writes goes to a frontend as it arrives. It is a
+        // broadcast, never a log record: the log keeps the call's whole output in
+        // its `tool.finished`, and a second copy per piece would be the same text
+        // written twice.
+        let tap = LiveTap {
+            emitter: &self.emitter,
+            call_id: call_id.clone(),
+        };
         let outcome = self
             .shell
-            .run(
+            .run_with(
                 ShellCall {
                     call_id: call_id.as_str(),
                     command: &args.command,
@@ -962,6 +970,7 @@ impl Session {
                     timeout_s: args.timeout,
                 },
                 cancel,
+                Some(&tap),
             )
             .await;
 
@@ -1256,6 +1265,21 @@ fn reply_bytes(reply: &Reply) -> Vec<u8> {
 /// The broadcast view of one delta, or `None` for a delta that carries no content
 /// of its own: `finish` is the reply's, and the reply is what `model.response`
 /// records.
+/// A running command's output, sent as it arrives and dropped with the call.
+struct LiveTap<'a> {
+    emitter: &'a Emitter,
+    call_id: CallId,
+}
+
+impl OutputTap for LiveTap<'_> {
+    fn output(&self, data: &str) {
+        self.emitter.transient(EventPayload::ToolOutput {
+            call_id: self.call_id.clone(),
+            data: data.to_owned(),
+        });
+    }
+}
+
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     let (text, tool_call_delta) = match delta {
         ModelDelta::Text { text } => (Some(text.clone()), None),
@@ -1552,6 +1576,73 @@ mod tests {
         let failure = session.log_failure().expect("the sink failed");
         assert_eq!(failure.kind(), std::io::ErrorKind::StorageFull);
         assert!(failure.to_string().contains("no space left on device"));
+    }
+
+    /// A sink that keeps everything it is handed, so a test can tell what the log
+    /// holds from what a frontend was shown.
+    #[derive(Default, Clone)]
+    struct Keeps(Arc<std::sync::Mutex<Vec<servo_protocol::Event>>>);
+
+    impl Keeps {
+        fn events(&self) -> Vec<servo_protocol::Event> {
+            self.0.lock().expect("no test poisons the lock").clone()
+        }
+    }
+
+    impl crate::EventSink for Keeps {
+        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+            self.0.lock().expect("no test poisons the lock").push(event);
+            Ok(())
+        }
+    }
+
+    /// A command's output reaches a frontend as it arrives and never reaches the
+    /// log: the whole output is already in the call's `tool.finished`.
+    #[tokio::test]
+    async fn a_command_hands_its_output_to_a_frontend_without_recording_it() {
+        let keeps = Keeps::default();
+        let emitter = Emitter::new(Arc::new(keeps.clone()));
+        let tap = super::LiveTap {
+            emitter: &emitter,
+            call_id: CallId::from("call_live"),
+        };
+
+        let cwd = std::env::temp_dir();
+        Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            ShellSettings::new(&cwd),
+            Vec::new(),
+        )
+        .run_with(
+            super::ShellCall {
+                call_id: "call_live",
+                command: "printf 'a\\nb\\n'",
+                dir: None,
+                timeout_s: Some(30),
+            },
+            &CancellationToken::new(),
+            Some(&tap),
+        )
+        .await
+        .expect("the command runs");
+
+        let events = keeps.events();
+        let shown: String = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                servo_protocol::EventPayload::ToolOutput { call_id, data }
+                    if call_id.as_str() == "call_live" =>
+                {
+                    Some(data.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, "a\nb\n", "the output was handed over");
+        assert!(
+            events.iter().all(|event| !event.is_committed()),
+            "nothing about a live piece is recorded"
+        );
     }
 
     /// A blob store that refuses every write, so the turn has a failure to report.
