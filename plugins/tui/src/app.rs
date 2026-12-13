@@ -640,13 +640,16 @@ impl App {
                 self.finish_reply();
                 true
             }
+            // A hook that faults is turned off and the point goes on, so the turn
+            // it was watching can still succeed. A failure block here would draw a
+            // fatal-looking red over a turn that finished, and take the turn's own
+            // green with it: the fault is a thing to look twice at, no more.
             EventPayload::PluginError {
                 plugin, message, ..
             } => {
-                self.push_block(Block::Failure {
-                    problem: format!("{plugin} failed: {message}"),
-                    hint: None,
-                });
+                self.warning(format!(
+                    "{plugin} was turned off for this session: {message}"
+                ));
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
@@ -1672,6 +1675,36 @@ mod tests {
             .map(|tool| tool.output.as_str())
             .collect();
         assert_eq!(output, vec!["first", "second"]);
+    }
+
+    /// A hook that faults is turned off and the point goes on, so the turn it was
+    /// watching can finish: drawing that as a failure would paint a red block and
+    /// take the turn's own mark over a turn that succeeded.
+    #[test]
+    fn a_plugin_that_faulted_is_a_warning_and_the_turn_still_succeeds() {
+        let mut app = app();
+        app.apply(event(EventPayload::PluginError {
+            plugin: "guard".to_owned(),
+            point: servo_protocol::HookPoint::TurnStart,
+            message: "the hook panicked: it was not expecting that".to_owned(),
+        }));
+        assert!(
+            !app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Failure { .. })),
+            "a recoverable fault is drawn as a failure"
+        );
+        assert!(
+            app.blocks.iter().any(|block| matches!(
+                block,
+                Block::Note {
+                    kind: NoteKind::Warning,
+                    text
+                } if text.contains("guard") && text.contains("turned off")
+            )),
+            "the fault is not on screen as a warning: {:?}",
+            notes(&app)
+        );
     }
 
     #[test]
