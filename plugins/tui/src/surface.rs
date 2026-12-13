@@ -96,11 +96,16 @@ impl Shared {
             top: app.scroll,
             follow: app.follow,
         };
-        let began = Instant::now();
+        // A frame in an untraced run is not timed at all: two clock reads and a
+        // lock per frame to measure something nobody subscribed to is a cost the
+        // sixty-first of the second pays for the first.
+        let began = traced().then(Instant::now);
         terminal
             .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
             .map_err(terminal_error)?;
-        self.frames().drawn(began.elapsed());
+        if let Some(began) = began {
+            self.frames().drawn(began.elapsed());
+        }
         // The draw is the only place that measures the transcript, so the row it
         // settled on and whether it stayed at the bottom come back here rather
         // than being guessed at from a keypress.
@@ -357,6 +362,14 @@ pub(crate) struct Frames {
     delta_at: Option<Instant>,
 }
 
+/// Whether this run asked for frame timings.
+///
+/// A run that named no trace file has no subscriber listening, and a measurement
+/// nobody reads is not worth three clock reads per frame.
+fn traced() -> bool {
+    tracing::enabled!(target: crate::trace::TARGET, tracing::Level::DEBUG)
+}
+
 impl Frames {
     pub(crate) fn new() -> Self {
         Self {
@@ -389,9 +402,7 @@ impl Frames {
     /// harness notices by polling is later than the frame by however long it took
     /// to notice.
     pub(crate) fn drawn(&mut self, render: Duration) {
-        // A run that named no trace file has no subscriber listening, and a
-        // measurement nobody reads is not worth three clock reads per frame.
-        if !tracing::enabled!(target: "servo_tui", tracing::Level::DEBUG) {
+        if !traced() {
             return;
         }
         let frame = self.frame(render);

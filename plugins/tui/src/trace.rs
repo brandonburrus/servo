@@ -21,7 +21,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 pub(crate) const TRACE: &str = "SERVO_TUI_TRACE";
 
 /// The target this surface's frames are written under.
-const TARGET: &str = "servo_tui";
+pub(crate) const TARGET: &str = "servo_tui";
 
 /// Send this run's timings to the file the environment names, if it names one.
 ///
