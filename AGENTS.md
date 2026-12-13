@@ -46,17 +46,18 @@ refactor, and needs an ADR in `spec/adr/`.
 `task --list` is authoritative. The ones used constantly:
 
 ```sh
-task setup      # toolchain, cargo tools, uv sync
-task check      # fast type-check
-task verify     # fmt:check + clippy + tests + deny + deps:rule
-task run -- ... # run the binary
-task test:e2e   # end-to-end only
+task setup         # toolchain, cargo tools, uv sync
+task check         # fast type-check
+task verify        # fmt:check + clippy + tests + deny + deps:rule
+task run -- ...    # run the binary
+task test:e2e      # end-to-end only
 ```
 
 Never bypass `task verify` before a commit. `task build:musl` needs `zig`
 (`brew install zig`) and a rustup-managed toolchain with the musl targets
 installed; Homebrew `rust` has no cross-target std, so a failure here usually
-means `~/.cargo/bin` is not first on `PATH` (see README).
+means `~/.cargo/bin` is not first on `PATH`; that shell needs
+`PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 
 ## Conventions
 

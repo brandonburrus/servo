@@ -511,7 +511,7 @@ land independently when their dependencies are ready.
     - [ ] **S196** — Drive the shared session API from an ACP frontend.
     - [ ] **S197** — Verify an editor can send a task, stream its result, interrupt, and resume where supported.
 - [ ] **E10 — Release Tooling**
-  - [x] **F74 — Local build and verification** (M1) ([tasks](../Taskfile.yml), [setup guide](../README.md#build))
+  - [x] **F74 — Local build and verification** (M1) ([tasks](../Taskfile.yml), [setup guide](../AGENTS.md#commands))
     - [x] **S198** — `task` and `task --list` expose the contributor task index. `task setup` installs the pinned toolchain, Cargo tools, and eval dependencies.
     - [x] **S199** — `task verify` is the local pre-commit check for formatting, lint, tests, license/advisory checks, and the plugin dependency rule.
     - [x] **S200** — `task build:musl` cross-builds the configured Linux musl targets for eval containers and release artifacts when Zig and the targets are installed.
