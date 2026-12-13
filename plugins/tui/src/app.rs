@@ -1064,8 +1064,7 @@ impl App {
             return Action::None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        self.route(key, ctrl, alt)
+        self.route(key, ctrl)
     }
 
     /// The list the field's line opens, read from the line rather than kept beside
@@ -1108,7 +1107,7 @@ impl App {
         }
     }
 
-    fn route(&mut self, key: KeyEvent, ctrl: bool, alt: bool) -> Action {
+    fn route(&mut self, key: KeyEvent, ctrl: bool) -> Action {
         // Whether the list answers this key is decided once, from the line: the
         // guards below cannot ask for the list themselves, and a list with
         // nothing to move through is not one that takes the keys of one.
@@ -1135,9 +1134,9 @@ impl App {
                 self.closed = Some(self.input.edits());
                 Action::None
             }
-            // Only an unmodified `Enter` takes a row. `Alt+Enter`, `Shift+Enter`
-            // and `Ctrl+Enter` mean what they mean everywhere else on this field —
-            // a newline, or a send — and a list standing open is not a reason for
+            // Only an unmodified `Enter` takes a row. `Shift+Enter` and
+            // `Ctrl+Enter` mean what they mean everywhere else on this field — a
+            // newline, or a send — and a list standing open is not a reason for
             // the keyboard to change under them.
             KeyCode::Enter if rows && key.modifiers.is_empty() => {
                 // An open list only ever stands over a name that is not whole —
@@ -1150,10 +1149,6 @@ impl App {
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('o') if ctrl => {
                 self.toggle_output();
-                Action::None
-            }
-            KeyCode::Char('j') if ctrl => {
-                self.input.insert("\n");
                 Action::None
             }
             KeyCode::Char('a') if ctrl => {
@@ -1195,7 +1190,11 @@ impl App {
                 self.input.insert(&ch.to_string());
                 Action::None
             }
-            KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
+            // One key starts a new line: the shift-enter. `Alt+Enter` and `Ctrl+J`
+            // were newlines too and are not any more, and `Alt+Enter` reaches no
+            // arm at all rather than reaching the send below, so a mistyped
+            // modifier cannot hand a half-written line to the model.
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.input.insert("\n");
                 Action::None
             }
@@ -1204,7 +1203,7 @@ impl App {
             // side of the pair rather than a second path, and `ctrl` is only
             // distinguishable on a terminal that reports the modifier.
             KeyCode::Enter if ctrl => self.submit(),
-            KeyCode::Enter => self.submit(),
+            KeyCode::Enter if key.modifiers.is_empty() => self.submit(),
             KeyCode::Backspace => {
                 self.input.backspace();
                 Action::None
@@ -2045,6 +2044,26 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
         assert!(action == Action::None, "the line is not sent");
         assert_eq!(app.input.text(), "first\n");
+    }
+
+    /// The newline is the shift-enter and nothing else: the alt-enter that used
+    /// to start one reaches no arm and so neither opens a line nor sends the one
+    /// being written, and the ctrl-j that did the same is unbound.
+    #[test]
+    fn neither_alt_enter_nor_ctrl_j_starts_a_new_line() {
+        let mut app = app();
+        app.input.insert("first");
+        let keys = [
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        ];
+        for key in keys {
+            assert!(
+                app.key(key) == Action::None,
+                "a removed newline key neither sends nor does anything else"
+            );
+            assert_eq!(app.input.text(), "first", "the line is left as it was");
+        }
     }
 
     #[test]

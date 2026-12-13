@@ -579,8 +579,10 @@ pub(crate) fn terminal_error(error: io::Error) -> Error {
 /// Whether a key is the one that submits an answer.
 ///
 /// A modified Enter is how a prompt that takes more than a line says one: the
-/// prompt a turn is typed in inserts a newline on shift-enter and alt-enter, so
-/// the answer gets the same keys and only a plain Enter ends it.
+/// prompt a turn is typed in inserts a newline on shift-enter, so the answer
+/// gets the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is
+/// neither — it is not a newline in the prompt, and here it falls through to the
+/// field, where nothing answers it.
 fn submits(key: &KeyEvent) -> bool {
     key.code == KeyCode::Enter
         && !key
@@ -613,7 +615,7 @@ mod tests {
         assert!(!typed(&Input::FocusGained));
     }
 
-    /// An answer is submitted on a plain Enter: the modified Enter that inserts a
+    /// An answer is submitted on a plain Enter: the shift-enter that inserts a
     /// newline in a turn's prompt is a newline in an answer too, so a command
     /// asking for several lines is not handed half of one.
     #[test]
@@ -626,7 +628,7 @@ mod tests {
         ] {
             assert!(
                 !submits(&KeyEvent::new(KeyCode::Enter, modifiers)),
-                "{modifiers:?} is a newline, not an answer"
+                "{modifiers:?} does not submit the answer"
             );
         }
         assert!(!submits(&KeyEvent::new(
