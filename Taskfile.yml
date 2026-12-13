@@ -82,7 +82,7 @@ tasks:
         cmd: cargo zigbuild --release -p servo-cli --target {{.ITEM}}
 
   test:
-    desc: Run all tests, including doctests
+    desc: Run all tests
     cmds:
       # `servo-e2e` reads a binary that `cargo nextest` does not build for it, and
       # the suite needs the `fixtures` plugin. Running it in the same invocation
@@ -92,7 +92,20 @@ tasks:
       - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)'
       - cargo build -p servo-cli --features fixtures
       - cargo nextest run -p servo-e2e --no-fail-fast --no-tests=pass
-      - cargo test --workspace --doc
+      - task: test:doctests
+
+  test:doctests:
+    desc: Run doctests, when the workspace has any
+    cmds:
+      # `cargo test --doc` builds a rustdoc harness for every crate, which is
+      # about a minute of compilation with nothing to run when no crate has a
+      # doctest. The gate stays: it runs the whole set as soon as one appears.
+      - cmd: |
+          if grep -rqE '^\s*///.*```' --include='*.rs' core sdk cli plugins testing; then
+            cargo test --workspace --doc
+          else
+            echo "no doctests in the workspace; nothing to run"
+          fi
 
   test:e2e:
     desc: Run only the end-to-end suite
