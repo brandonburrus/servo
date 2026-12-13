@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 # A newer push to the same branch makes the previous run pointless. The
-# aggregate `verify` job is the required check, so a cancelled run never leaves
-# a stale green.
+# `Verification gate` job is the required check, so a cancelled run never leaves
+# a stale green behind.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,16 +23,29 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
 
+# Cache policy, in one place:
+#
+# - Every compiling job restores and saves its own cache. The cache key includes
+#   the job name, so `Lint`, `Test`, and `End-to-end` never restore each other's
+#   target directory: the job that needs the artifacts is the job that fills
+#   them. One shared key would save a few megabytes and cost correctness, since
+#   three jobs would then race to save one entry of artifacts built for
+#   different flags.
+# - Only `main` saves. A PR restores `main`'s cache and stops there, so a branch
+#   cannot publish a cache that later warms an unrelated PR.
+# - Jobs that do not compile take no target cache at all (see each job below).
+
 jobs:
-  # The gates that do not compile a workspace target: formatting, the advisory
-  # and license audit, and the plugin dependency rule. They share a runner
-  # because runner startup costs more than all three checks together.
-  static:
-    name: static
+  # rustfmt parses files, it does not build them: no cargo cache to restore and
+  # no registry to fetch, which makes this the cheapest job in the run.
+  format:
+    name: Format
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Install Task
         uses: arduino/setup-task@v3
         with:
@@ -41,25 +54,16 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           cache: false
-          # The workspace lint gates already pass `-D warnings`; making every
-          # dependency warning fatal here would be a second, unrelated gate.
+          # The workspace lint gate already passes `-D warnings`; a second,
+          # dependency-wide warning gate has nothing to do with formatting.
           build-warnings: ""
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
-        with:
-          # Keep this in step with CARGO_DENY in Taskfile.yml.
-          tool: cargo-deny@0.21
       - name: Check formatting
         run: task fmt:check
-      - name: Check plugin dependency rule
-        run: task deps:rule
-      - name: Check advisories, licenses, and sources
-        run: task deny
 
   # Clippy owns a runner so it never waits on the test build for the target
   # directory lock the way it does locally.
-  clippy:
-    name: clippy
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -77,8 +81,41 @@ jobs:
       - name: Lint
         run: task lint
 
+  # The advisories, licenses, and sources audit reads the lockfile and the
+  # manifests; the plugin dependency rule reads the manifests. Neither compiles a
+  # workspace target, so the registry is the only cache worth restoring.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-targets: false
+          # cargo-deny comes from install-action below, so there is no binary
+          # worth restoring into ~/.cargo/bin.
+          cache-bin: false
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          # Keep this in step with CARGO_DENY in Taskfile.yml.
+          tool: cargo-deny@0.21
+      - name: Check plugin dependency rule
+        run: task deps:rule
+      - name: Check advisories, licenses, and sources
+        run: task deny
+
   test:
-    name: test
+    name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -104,9 +141,10 @@ jobs:
 
   # The end-to-end suite builds `servo-cli` with the test-only plugin, which is
   # a different feature set from the unit run. Its own job means neither run
-  # rebuilds the binary underneath the other.
+  # rebuilds the binary underneath the other, and its own cache keeps the
+  # fixtures build out of the `Test` job's target directory.
   e2e:
-    name: e2e
+    name: End-to-end
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -131,9 +169,9 @@ jobs:
   # The only check branch protection needs. It stays green only when every gate
   # above ran and passed; a skipped or cancelled gate fails it.
   verify:
-    name: verify
+    name: Verification gate
     if: always()
-    needs: [static, clippy, test, e2e]
+    needs: [format, lint, audit, test, e2e]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

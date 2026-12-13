@@ -60,7 +60,9 @@ add `task test:e2e` when process behavior is the thing under test. Reach for the
 full `task verify` when a build or gate input moves (`Cargo.toml`, `Cargo.lock`,
 `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or when
 reproducing a CI failure. CI (`.github/workflows/ci.yml`) fans the gate out into
-parallel jobs on every PR, and its aggregate `verify` job is the required check.
+parallel jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
+`End-to-end`), and the `Verification gate` job that requires all of them is the
+check to put in branch protection.
 
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target
