@@ -1905,4 +1905,146 @@ mod tests {
         assert_eq!(subject(Map::new()).encoder_version(), 2);
         assert_eq!(subject(Map::new()).id(), "chat-completions");
     }
+
+    /// The key is read from the variable the endpoint names, so an endpoint whose
+    /// variable is unset says which one rather than sending an empty key.
+    #[test]
+    fn a_key_that_is_not_in_the_environment_names_the_variable_it_came_from() {
+        let mut endpoint = endpoint(Map::new());
+        endpoint.api_key_env = "SERVO_TEST_KEY_THAT_IS_NOT_SET".to_owned();
+        let error = ChatCompletions::from_endpoint(&endpoint, "test-model")
+            .expect_err("an unset variable has no key");
+        assert_eq!(
+            error.to_string(),
+            "Invalid: SERVO_TEST_KEY_THAT_IS_NOT_SET is set to the key's variable but not to a value"
+        );
+
+        endpoint.api_key_env = "PATH".to_owned();
+        endpoint.base_url = "http://127.0.0.1:1/v1".to_owned();
+        ChatCompletions::from_endpoint(&endpoint, "test-model")
+            .expect("a variable that is set provides the key");
+    }
+
+    #[test]
+    fn an_assistant_turn_with_text_encodes_that_text() {
+        let mut request = request();
+        request.messages.push(Message::Assistant {
+            content: "on it".to_owned(),
+            tool_calls: Vec::new(),
+        });
+        let body = body(&request);
+        assert_eq!(body["messages"][2]["content"], "on it");
+        assert_eq!(
+            body["messages"][2].get("tool_calls"),
+            None,
+            "a turn with no calls carries none"
+        );
+    }
+
+    /// A cancel that lands before the next chunk arrives ends the reply where it
+    /// is, and the error says the turn was cancelled rather than that the
+    /// endpoint failed.
+    #[tokio::test]
+    async fn a_reply_cancelled_between_chunks_ends_as_cancelled() {
+        let (base_url, _server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let cancel = CancellationToken::new();
+        let mut stream = provider.send(wire, cancel.clone()).await.expect("sends");
+        cancel.cancel();
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("a cancelled reply does not finish");
+        assert!(!error.is_retryable(), "{error}");
+        assert!(format!("{error}").contains("cancel"), "{error}");
+    }
+
+    /// A line that is not a `data:` payload carries nothing to decode, and the
+    /// events around it are still read.
+    #[tokio::test]
+    async fn an_event_with_no_payload_is_skipped() {
+        let body = ": keepalive\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n";
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let first = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("a delta")
+            .expect("a delta");
+        assert_eq!(first, ModelDelta::Text { text: "hi".into() });
+    }
+
+    /// An endpoint that reports a failure mid-stream is reported with what it
+    /// said, and the reply stops there.
+    #[tokio::test]
+    async fn an_error_reported_mid_stream_says_what_the_endpoint_said() {
+        let (base_url, _server) = serve_once(sse(&[r#"{"error":{"message":"overloaded"}}"#])).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the endpoint failed");
+        assert!(format!("{error}").contains("overloaded"), "{error}");
+    }
+
+    /// An event that grows past the limit without ever ending is a failure of the
+    /// stream rather than a buffer that keeps growing.
+    #[tokio::test]
+    async fn an_event_that_never_ends_is_refused_once_it_is_too_long() {
+        let body = format!("data: {}", "x".repeat(MAX_EVENT_BYTES + 1));
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the event is too long");
+        assert!(format!("{error}").contains("grew past"), "{error}");
+    }
+
+    /// A failure body quoted back to the caller is cut at the limit on a character
+    /// boundary, so the quote is still text.
+    #[tokio::test]
+    async fn a_long_failure_body_is_cut_on_a_character_boundary() {
+        let mut body = "a".repeat(ERROR_BODY_BYTES - 1);
+        body.push('é');
+        body.push_str("tail");
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let quoted = format!("{error}");
+        assert!(quoted.contains('…'), "{quoted}");
+        assert!(!quoted.contains("tail"), "the body is cut: {quoted}");
+    }
 }

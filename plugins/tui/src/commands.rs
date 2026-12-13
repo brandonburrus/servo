@@ -486,7 +486,7 @@ mod tests {
     use servo_plugin_api::{
         ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
     };
-    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
+    use servo_protocol::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
     use super::*;
     use crate::surface::named;
@@ -500,6 +500,7 @@ mod tests {
     struct Fake {
         busy: bool,
         current: Option<(String, String)>,
+        refuse: bool,
         switches: Mutex<Vec<String>>,
     }
 
@@ -508,6 +509,7 @@ mod tests {
             Arc::new(Self {
                 busy: false,
                 current: None,
+                refuse: false,
                 switches: Mutex::new(Vec::new()),
             })
         }
@@ -518,6 +520,7 @@ mod tests {
             Arc::new(Self {
                 busy: false,
                 current: Some((provider.to_owned(), model.to_owned())),
+                refuse: false,
                 switches: Mutex::new(Vec::new()),
             })
         }
@@ -526,6 +529,18 @@ mod tests {
             Arc::new(Self {
                 busy: true,
                 current: None,
+                refuse: false,
+                switches: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// A session that will not take a model, for a reason that is nothing to
+        /// do with the name it was given.
+        fn refusing() -> Arc<Self> {
+            Arc::new(Self {
+                busy: false,
+                current: None,
+                refuse: true,
                 switches: Mutex::new(Vec::new()),
             })
         }
@@ -599,6 +614,9 @@ mod tests {
                 .lock()
                 .expect("the record is not poisoned")
                 .push(spec.to_owned());
+            if self.refuse {
+                return Err(Error::Other("the log refused `model.changed`".into()));
+            }
             Ok(ModelInfo {
                 provider: "fake".into(),
                 model: spec.to_owned(),
@@ -633,18 +651,186 @@ mod tests {
         }
     }
 
+    /// A manager that hands back what a test told it to, and remembers what it
+    /// was asked for: which directory a session was started in, and which one was
+    /// asked to come back.
+    struct Manager {
+        opened: Mutex<Option<Answer>>,
+        listing: Mutex<servo_plugin_api::Listing>,
+        created: Mutex<Vec<CreateOpts>>,
+        resumed: Mutex<Vec<ResumeTarget>>,
+        models: Vec<String>,
+    }
+
+    /// What a manager's next call hands back.
+    enum Answer {
+        Opens(Arc<dyn SessionHandle>, Vec<String>),
+        Fails(Error),
+    }
+
+    impl Manager {
+        /// A manager that opens the session `Fake` stands for, saying `warnings`
+        /// about it on the way.
+        fn opening(warnings: &[&str]) -> Self {
+            Self {
+                opened: Mutex::new(Some(Answer::Opens(
+                    Fake::ready(),
+                    warnings.iter().map(|said| (*said).to_owned()).collect(),
+                ))),
+                ..Self::empty()
+            }
+        }
+
+        /// A manager whose every call fails the same way.
+        fn failing(error: Error) -> Self {
+            Self {
+                opened: Mutex::new(Some(Answer::Fails(error))),
+                ..Self::empty()
+            }
+        }
+
+        /// A manager that has `entries` stored in this directory.
+        fn listing(entries: Vec<SessionMeta>, warnings: &[&str]) -> Self {
+            Self {
+                opened: Mutex::new(Some(Answer::Opens(Fake::ready(), Vec::new()))),
+                listing: Mutex::new(servo_plugin_api::Listing {
+                    entries,
+                    warnings: warnings.iter().map(|said| (*said).to_owned()).collect(),
+                }),
+                ..Self::empty()
+            }
+        }
+
+        /// A manager with nothing stored, nothing to offer, and no session it
+        /// will open.
+        fn empty() -> Self {
+            Self {
+                opened: Mutex::new(Some(Answer::Fails(Error::Other(
+                    "this manager opens nothing".into(),
+                )))),
+                listing: Mutex::new(servo_plugin_api::Listing::default()),
+                created: Mutex::new(Vec::new()),
+                resumed: Mutex::new(Vec::new()),
+                models: Vec::new(),
+            }
+        }
+
+        fn created(&self) -> Vec<CreateOpts> {
+            self.created
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn resumed(&self) -> Vec<ResumeTarget> {
+            self.resumed
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        /// Take the answer this manager was built with, which is spent by the
+        /// first call that asks for it.
+        fn answer(&self) -> Result<servo_plugin_api::Opened> {
+            match self
+                .opened
+                .lock()
+                .expect("the record is not poisoned")
+                .take()
+            {
+                Some(Answer::Opens(session, warnings)) => {
+                    Ok(servo_plugin_api::Opened { session, warnings })
+                }
+                Some(Answer::Fails(error)) => Err(error),
+                None => Err(Error::Other("this manager was asked twice".into())),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SessionManager for Manager {
+        async fn create(&self, opts: CreateOpts) -> Result<servo_plugin_api::Opened> {
+            self.created
+                .lock()
+                .expect("the record is not poisoned")
+                .push(opts);
+            self.answer()
+        }
+
+        async fn resume(&self, opts: ResumeOpts) -> Result<servo_plugin_api::Opened> {
+            self.resumed
+                .lock()
+                .expect("the record is not poisoned")
+                .push(opts.target);
+            self.answer()
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<servo_plugin_api::Listing> {
+            let listing = self.listing.lock().expect("the record is not poisoned");
+            Ok(servo_plugin_api::Listing {
+                entries: listing.entries.clone(),
+                warnings: listing.warnings.clone(),
+            })
+        }
+
+        fn models(&self) -> Vec<String> {
+            self.models.clone()
+        }
+
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// One stored session, as the list sees it.
+    fn meta(id: &str, title: Option<&str>) -> SessionMeta {
+        SessionMeta {
+            id: SessionId::new(id),
+            cwd: "/work".to_owned(),
+            title: title.map(ToOwned::to_owned),
+            created_at: "1970-01-01T00:00:00.000Z".to_owned(),
+            updated_at: "1970-01-01T00:00:00.000Z".to_owned(),
+            model: "a/model".to_owned(),
+            provider: "a".to_owned(),
+            api: "test".to_owned(),
+            parent_id: None,
+            depth: 0,
+            status: servo_protocol::SessionStatus::Idle,
+            servo_version: "0.1.0".to_owned(),
+        }
+    }
+
     /// A surface that only remembers what it was told.
     struct Said {
-        manager: Arc<NoManager>,
+        manager: Arc<dyn SessionManager>,
+        pick: Option<usize>,
         said: Mutex<Vec<String>>,
+        asked: Mutex<Vec<Vec<PickItem>>>,
+        switched: Mutex<Vec<String>>,
+        quit: Mutex<bool>,
     }
 
     impl Said {
         fn new() -> Self {
+            Self::over(Arc::new(NoManager))
+        }
+
+        fn over(manager: Arc<dyn SessionManager>) -> Self {
             Self {
-                manager: Arc::new(NoManager),
+                manager,
+                pick: None,
                 said: Mutex::new(Vec::new()),
+                asked: Mutex::new(Vec::new()),
+                switched: Mutex::new(Vec::new()),
+                quit: Mutex::new(false),
             }
+        }
+
+        /// The same surface, with the person taking row `at` of whatever it is
+        /// asked to choose between.
+        fn picking(mut self, at: usize) -> Self {
+            self.pick = Some(at);
+            self
         }
 
         fn said(&self) -> Vec<String> {
@@ -652,6 +838,24 @@ mod tests {
                 .lock()
                 .expect("the record is not poisoned")
                 .clone()
+        }
+
+        fn asked(&self) -> Vec<Vec<PickItem>> {
+            self.asked
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn switched(&self) -> Vec<String> {
+            self.switched
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn quit(&self) -> bool {
+            *self.quit.lock().expect("the record is not poisoned")
         }
     }
 
@@ -668,15 +872,23 @@ mod tests {
             Ok(String::new())
         }
 
-        async fn pick(&self, _title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
-            Ok(None)
+        async fn pick(&self, _title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
+            self.asked
+                .lock()
+                .expect("the record is not poisoned")
+                .push(items);
+            Ok(self.pick)
         }
 
         fn manager(&self) -> Arc<dyn SessionManager> {
             self.manager.clone()
         }
 
-        async fn switch_to(&self, _session: Arc<dyn SessionHandle>) -> Result<()> {
+        async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()> {
+            self.switched
+                .lock()
+                .expect("the record is not poisoned")
+                .push(session.id().to_string());
             Ok(())
         }
 
@@ -684,7 +896,9 @@ mod tests {
             crate::surface::listed(&builtins())
         }
 
-        fn quit(&self) {}
+        fn quit(&self) {
+            *self.quit.lock().expect("the record is not poisoned") = true;
+        }
     }
 
     /// Every spelling this surface contributes is listed, so `/help` and the
@@ -966,6 +1180,288 @@ mod tests {
             "the surface did not say what it switched to: {:?}",
             surface.said()
         );
+    }
+
+    /// A stamp the store did not write in the one form it writes is shown as it
+    /// was written rather than guessed at, so a row never says a date it made up.
+    #[test]
+    fn a_stamp_that_is_not_a_date_is_shown_as_it_was_written() {
+        let today = days(2026, 3, 4);
+        assert_eq!(
+            when_at("2026-03T14:02:00.000Z", today),
+            "2026-03T14:02:00.000Z",
+            "a day with no date in it"
+        );
+        assert_eq!(
+            when_at("abcd-03-04T14:02:00.000Z", today),
+            "abcd-03-04T14:02:00.000Z",
+            "a year that is not a number"
+        );
+        assert_eq!(
+            when_at("2026-13-04T14:02:00.000Z", today),
+            "2026-13-04T14:02:00.000Z",
+            "a month that is not a month"
+        );
+        assert_eq!(
+            when_at("2026-00-04T14:02:00.000Z", today),
+            "2026-00-04T14:02:00.000Z",
+            "a month before the first one"
+        );
+    }
+
+    /// A row is read against this machine's clock, which is the only clock the
+    /// surface has: a session from before it is older than the year it is shown
+    /// in, and the id beside it is the one `--resume` takes.
+    #[test]
+    fn a_row_is_read_against_this_machines_clock() {
+        assert_eq!(when("1970-01-01T00:00:00.000Z"), "Jan 1 1970");
+        assert_eq!(when("not a stamp"), "not a stamp");
+        assert!(today() > 0, "the clock was not read");
+    }
+
+    /// `/new` starts a session in the directory the surface is in, says what went
+    /// wrong starting it, and shows it in place of the one on screen.
+    #[tokio::test]
+    async fn a_new_session_starts_here_and_is_shown() {
+        let manager = Arc::new(Manager::opening(&["no startup hook was run"]));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "new").expect("`/new` is a command");
+
+        command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a new session is not an error");
+
+        let created = manager.created();
+        assert_eq!(created.len(), 1, "one session was asked for");
+        assert_eq!(
+            created[0].cwd.as_deref(),
+            Some(here().expect("a working directory").as_path()),
+            "the session works where the surface was started"
+        );
+        assert_eq!(created[0].model, None, "it starts on the usual model");
+        assert_eq!(
+            surface.switched(),
+            vec!["fake".to_owned()],
+            "the surface shows the session it started"
+        );
+        assert_eq!(
+            surface.said(),
+            vec!["no startup hook was run".to_owned()],
+            "what went wrong starting it is said before it is shown"
+        );
+    }
+
+    /// A session that could not be started is the person's to hear: nothing is
+    /// switched to, and the failure is the command's.
+    #[tokio::test]
+    async fn a_new_session_that_could_not_start_says_so() {
+        let manager = Arc::new(Manager::failing(Error::Other("the disk is full".into())));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "new").expect("`/new` is a command");
+
+        let error = command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect_err("a session that did not start is an error");
+        assert!(format!("{error}").contains("the disk is full"), "{error}");
+        assert!(
+            surface.switched().is_empty(),
+            "the surface stayed on the session it had: {:?}",
+            surface.switched()
+        );
+    }
+
+    /// Resuming in a directory that never ran a session says there is nothing to
+    /// resume rather than opening an empty list.
+    #[tokio::test]
+    async fn resuming_a_directory_with_no_session_says_so() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+
+        command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("nothing to resume is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["There is no session in this directory to resume".to_owned()]
+        );
+        assert!(
+            surface.asked().is_empty(),
+            "nobody was asked to choose between nothing: {:?}",
+            surface.asked()
+        );
+    }
+
+    /// The list is what the person chooses between: every session in this
+    /// directory, named by its title or by what it is, with the time it last moved
+    /// and the id the row stands for beside it.
+    #[tokio::test]
+    async fn a_resumed_session_is_the_row_that_was_picked() {
+        let manager = Arc::new(Manager::listing(
+            vec![
+                meta("a1b2c3d4", Some("a session with a title")),
+                meta("e5f6a7b8", None),
+            ],
+            &["one session could not be read"],
+        ));
+        let surface = Said::over(manager.clone()).picking(1);
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+
+        command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a session this directory ran");
+
+        assert_eq!(
+            surface.said(),
+            vec!["one session could not be read".to_owned()],
+            "a session the walk had to leave out is named before the list"
+        );
+        let asked = surface.asked();
+        assert_eq!(asked.len(), 1, "one list was shown");
+        assert_eq!(
+            asked[0]
+                .iter()
+                .map(|item| item.label.as_str())
+                .collect::<Vec<_>>(),
+            ["a session with a title", "Untitled session",],
+            "a session that was never titled is named by what it is"
+        );
+        assert_eq!(
+            asked[0][0].trailing.as_deref(),
+            Some("a1b2c3d4"),
+            "the id the row stands for is on it"
+        );
+        let detail = asked[0][0].detail.clone().expect("a second line");
+        assert!(
+            detail.ends_with(" · a/model"),
+            "the time it last moved and its model: {detail}"
+        );
+        assert_eq!(
+            manager.resumed(),
+            vec![ResumeTarget::Id("e5f6a7b8".to_owned())],
+            "the row that was picked is the one that comes back"
+        );
+        assert_eq!(surface.switched(), vec!["fake".to_owned()]);
+    }
+
+    /// Backing out of the list resumes nothing, and a pick that is no longer a row
+    /// is the same nothing rather than an error.
+    #[tokio::test]
+    async fn a_list_that_was_backed_out_of_resumes_nothing() {
+        let manager = Arc::new(Manager::listing(
+            vec![meta("a1b2c3d4", Some("a session"))],
+            &[],
+        ));
+        let backed_out = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+        command
+            .run("", &backed_out, Fake::ready())
+            .await
+            .expect("backing out is not an error");
+        assert!(manager.resumed().is_empty(), "no session came back");
+        assert!(backed_out.switched().is_empty());
+
+        let stale = Said::over(manager.clone()).picking(9);
+        command
+            .run("", &stale, Fake::ready())
+            .await
+            .expect("a row that is gone is not an error");
+        assert!(manager.resumed().is_empty(), "the pick named no session");
+        assert!(stale.switched().is_empty());
+    }
+
+    /// A session another process is writing is not opened, and the person is told
+    /// which process to go back to instead of the surface leaving over it.
+    #[tokio::test]
+    async fn a_session_another_process_holds_is_said_rather_than_left_over() {
+        let manager = Arc::new(Manager::failing(Error::Locked(
+            "held by servo (4242) in another terminal".into(),
+        )));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+
+        command
+            .run("a1b2c3d4", &surface, Fake::ready())
+            .await
+            .expect("a locked session is said, not raised");
+
+        assert_eq!(
+            manager.resumed(),
+            vec![ResumeTarget::Id("a1b2c3d4".to_owned())],
+            "the id on the line is the one asked for"
+        );
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "one line was said: {said:?}");
+        assert!(said[0].contains("4242"), "it names the process: {said:?}");
+        assert!(surface.switched().is_empty());
+    }
+
+    /// Any other reason a session cannot be opened is the command's failure, which
+    /// is what the loop turns into a failure row.
+    #[tokio::test]
+    async fn a_session_that_could_not_be_opened_is_an_error() {
+        let manager = Arc::new(Manager::failing(Error::Other("the log is corrupt".into())));
+        let surface = Said::over(manager.clone());
+        let commands = builtins();
+        let command = named(&commands, "resume").expect("`/resume` is a command");
+
+        let error = command
+            .run("a1b2c3d4", &surface, Fake::ready())
+            .await
+            .expect_err("a session that did not open is an error");
+        assert!(format!("{error}").contains("the log is corrupt"), "{error}");
+        assert!(surface.switched().is_empty());
+    }
+
+    /// A bare `/model` answers rather than offering a menu: the model in use is a
+    /// fact about the session, and the command that changes it is the one given a
+    /// name. A session that will not take a model says why instead of the surface
+    /// claiming it did.
+    #[tokio::test]
+    async fn a_model_that_was_not_taken_is_said_rather_than_claimed() {
+        let refusing = Fake::refusing();
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "model").expect("`/model` is a command");
+        command
+            .run("a/one", &surface, refusing.clone())
+            .await
+            .expect("a session that will not switch is not an error");
+        assert_eq!(refusing.switches(), vec!["a/one".to_owned()]);
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "one line was said: {said:?}");
+        assert!(
+            said[0].contains("could not be switched to `a/one`"),
+            "it names what was asked for: {said:?}"
+        );
+        assert!(
+            said[0].contains("model.changed"),
+            "it quotes the reason the session gave: {said:?}"
+        );
+    }
+
+    /// Leaving is the surface's own command: the session is closed by the loop, so
+    /// all `/quit` does is ask the surface to go.
+    #[tokio::test]
+    async fn quitting_leaves_the_surface() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "quit").expect("`/quit` is a command");
+        command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("leaving is not an error");
+        assert!(surface.quit(), "the surface was not asked to leave");
     }
 
     /// A probe of no duration is how a command tells a running turn from an idle

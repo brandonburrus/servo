@@ -298,4 +298,26 @@ mod tests {
             })
         );
     }
+
+    /// A path that cannot be read at all is an error naming the file, rather than
+    /// the silence a missing file gets.
+    #[test]
+    fn a_file_that_cannot_be_read_says_which_file_it_was() {
+        let dir = tree(&[("config.json", "{}")]);
+        let path = dir.path().join("config.json");
+        fs::remove_file(&path).expect("the file goes away");
+        fs::create_dir(&path).expect("a directory takes its place");
+
+        let error = read_layer(&path, false).expect_err("a directory is not a config file");
+        assert!(
+            error.problem().starts_with("could not be read"),
+            "{}",
+            error.problem()
+        );
+        assert_eq!(
+            error.source(),
+            Some(path.to_string_lossy().as_ref()),
+            "the message names the file"
+        );
+    }
 }

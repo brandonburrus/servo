@@ -510,6 +510,201 @@ mod tests {
         );
     }
 
+    fn meta(id: &str, updated_at: &str) -> servo_protocol::SessionMeta {
+        servo_protocol::SessionMeta {
+            id: SessionId::from(id.to_owned()),
+            cwd: "/work".to_owned(),
+            title: None,
+            created_at: "2026-12-09T10:00:00.000Z".to_owned(),
+            updated_at: updated_at.to_owned(),
+            model: "gpt-5".to_owned(),
+            provider: "openai".to_owned(),
+            api: "chat-completions".to_owned(),
+            parent_id: None,
+            depth: 0,
+            status: servo_protocol::SessionStatus::Idle,
+            servo_version: "0.1.0".to_owned(),
+        }
+    }
+
+    /// A directory that is not a store, for the calls that only need somewhere
+    /// for `last_activity` to fail to read.
+    fn empty_store() -> SessionStore {
+        SessionStore::new(tempfile::tempdir().expect("temp dir").keep())
+    }
+
+    /// The order a resume with no id picks in, and the limit applied after it: a
+    /// limit of one names the session a resume would continue.
+    #[test]
+    fn a_listing_is_newest_first_and_stops_at_the_limit() {
+        let store = empty_store();
+        let listed = servo_core::Listed {
+            entries: vec![
+                meta("01JR0000000000000000000MILD", "2026-12-09T11:00:00.000Z"),
+                meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),
+                meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
+            ],
+            skipped: Vec::new(),
+        };
+
+        let limited = listing(&store, listed, 2);
+        let named: Vec<&str> = limited
+            .entries
+            .iter()
+            .map(|meta| meta.id.as_str())
+            .collect();
+        assert_eq!(
+            named,
+            vec![
+                "01JR000000000000000000NEWEST",
+                "01JR0000000000000000000MILD"
+            ],
+            "the limit keeps the newest, not the first the cache happened to sort"
+        );
+
+        let everything = listing(
+            &store,
+            servo_core::Listed {
+                entries: vec![
+                    meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
+                    meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),
+                ],
+                skipped: Vec::new(),
+            },
+            LIST_LIMIT,
+        );
+        assert_eq!(
+            everything.entries.len(),
+            2,
+            "a limit above the number stored keeps them all"
+        );
+    }
+
+    /// `canonicalize` succeeds for a regular file, and a session recorded under
+    /// one is a session no turn can ever run in.
+    #[test]
+    fn a_file_is_not_a_directory_this_process_can_use() {
+        let file = tempdir().join("a-file");
+        std::fs::write(&file, "not a directory").expect("a file");
+
+        let error = named(Some(&file)).expect_err("a file is not a workspace");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("is not a directory this process can use")),
+            "{error:?}"
+        );
+    }
+
+    /// A frontend that panicked while it held the registry leaves the lock
+    /// poisoned; the manager says so rather than handing a broken lock out.
+    #[test]
+    fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
+        let sessions = Sessions {
+            open: Mutex::new(BTreeMap::new()),
+            catalogue: Vec::new(),
+        };
+        let panicked = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _held = sessions.open.lock().expect("the registry");
+                    panic!("a frontend panicked with the registry held");
+                })
+                .join()
+        });
+        assert!(panicked.is_err(), "the thread panicked as scripted");
+
+        let error = sessions.registry().err().expect("the registry is poisoned");
+        assert!(
+            matches!(&error, Error::Other(message) if message.contains("poisoned")),
+            "{error:?}"
+        );
+    }
+
+    /// The session a manager builds is the one its registry holds, and a handle
+    /// it did open ends rather than being refused by name.
+    #[tokio::test]
+    async fn a_session_the_manager_builds_is_closed_by_the_handle_it_opened() {
+        use crate::assemble::tests::{new_session, prepared};
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let id = open.meta().id.clone();
+        let sessions = Sessions {
+            open: Mutex::new(BTreeMap::new()),
+            catalogue: Vec::new(),
+        };
+        let settled = Settled {
+            store,
+            left_behind: Vec::new(),
+            rewrite: true,
+            unsettled: false,
+            warnings: vec!["a plugin had something to say".to_owned()],
+        };
+
+        let opened = sessions
+            .build(
+                settled,
+                prepared(dir.path()),
+                open,
+                dir.path().to_string_lossy().into_owned(),
+                false,
+            )
+            .expect("a session");
+
+        assert_eq!(opened.session.id(), id);
+        assert!(
+            opened
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("a plugin had something to say")),
+            "what was already owed is still reported: {:?}",
+            opened.warnings
+        );
+
+        sessions
+            .close(opened.session.clone(), EndReason::Completed)
+            .await
+            .expect("the session this manager opened");
+
+        let stranger: Arc<dyn SessionHandle> = Arc::new(Named(id.clone()));
+        let error = sessions
+            .close(stranger, EndReason::Completed)
+            .await
+            .expect_err("a session this manager did not open");
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("is not one this manager opened")),
+            "{error:?}"
+        );
+    }
+
+    /// A listing is the store's answer for one directory, not a manager inventing
+    /// a session of its own.
+    #[tokio::test]
+    async fn a_listing_is_the_sessions_stored_for_the_directory_asked_about() {
+        // No assertion on `models()` here: the catalogue is read from whatever
+        // config this directory has, and a machine without one legitimately has
+        // none, so a count would assert the developer's setup rather than the
+        // listing this test is about.
+        let sessions = Sessions::new();
+        let listed = sessions
+            .list(ListFilter {
+                cwd: Some(tempdir()),
+                limit: None,
+            })
+            .await
+            .expect("a directory no session was ever started in");
+        assert!(listed.entries.is_empty(), "{:?}", listed.entries);
+    }
+
+    /// A resume that names no session it can find has no workspace to hand a
+    /// surface, and saying nothing is the whole of its answer: the resume that
+    /// follows reports the failure itself, with more to say about it.
+    #[test]
+    fn a_resume_that_names_no_session_has_no_workspace_to_settle() {
+        let settled = settle_leftovers(&ResumeTarget::Id("nosuchsess".to_owned()));
+        assert_eq!(settled, None, "nothing was stored under that name");
+    }
+
     /// Folding an unreadable path into `None` would silently drop the filter and
     /// list every workspace instead of the one asked for.
     #[test]

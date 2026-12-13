@@ -2806,4 +2806,233 @@ last line\n",
             "the same spelling typed again is a new line"
         );
     }
+
+    fn ctrl(app: &mut App, ch: char) -> Action {
+        app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
+    }
+
+    /// The control keys edit the line and are the meanings a shell already gave
+    /// them, so a person's hands work here without being taught anything new.
+    #[test]
+    fn the_control_keys_edit_the_line_under_the_cursor() {
+        let mut app = app();
+        chars(&mut app, "one two");
+        assert_eq!(app.input.cursor(), 7);
+
+        ctrl(&mut app, 'a');
+        assert_eq!(app.input.cursor(), 0, "ctrl-a is the start of the line");
+        ctrl(&mut app, 'e');
+        assert_eq!(app.input.cursor(), 7, "ctrl-e is the end of it");
+
+        ctrl(&mut app, 'w');
+        assert_eq!(
+            app.input.text(),
+            "one ",
+            "ctrl-w takes the word behind the cursor"
+        );
+        assert_eq!(app.input.cursor(), 4);
+    }
+
+    /// Delete takes the character after the cursor, the arrows move it, and home
+    /// and end reach the ends of the line rather than of the whole prompt.
+    #[test]
+    fn delete_and_the_arrows_move_the_cursor_over_the_line() {
+        let mut app = app();
+        chars(&mut app, "one\ntwo");
+
+        key(&mut app, KeyCode::Home);
+        assert_eq!(
+            app.input.cursor(),
+            4,
+            "home is the start of the line under the cursor"
+        );
+        key(&mut app, KeyCode::End);
+        assert_eq!(app.input.cursor(), 7);
+        key(&mut app, KeyCode::Right);
+        assert_eq!(app.input.cursor(), 7, "the right arrow stops at the end");
+        key(&mut app, KeyCode::Delete);
+        assert_eq!(app.input.text(), "one\ntwo", "there is nothing after it");
+
+        key(&mut app, KeyCode::Left);
+        assert_eq!(app.input.cursor(), 6);
+        key(&mut app, KeyCode::Delete);
+        assert_eq!(
+            app.input.text(),
+            "one\ntw",
+            "delete takes the character after the cursor"
+        );
+    }
+
+    /// `Up` and `Down` are the history's at the edges of the prompt and the
+    /// line's inside it, so a prompt written across lines can still be walked.
+    #[test]
+    fn the_arrows_walk_the_prompts_that_were_sent() {
+        let mut app = app();
+        app.history.push("cargo test").ok();
+        app.history.push("cargo fmt").ok();
+
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "cargo fmt", "the newest first");
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "cargo test");
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.input.text(), "cargo fmt");
+        key(&mut app, KeyCode::Down);
+        assert_eq!(
+            app.input.text(),
+            "",
+            "past the newest is what was being typed"
+        );
+
+        app.input.replace("one\ntwo");
+        key(&mut app, KeyCode::Up);
+        assert_eq!(
+            app.input.cursor(),
+            3,
+            "a prompt with lines in it moves between them"
+        );
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.input.cursor(), 7, "and back down to the last one");
+    }
+
+    /// The transcript is paged rather than scrolled a row at a time, and its
+    /// ends are keys of their own: a reader who paged up keeps their place until
+    /// they ask to follow the newest row again.
+    #[test]
+    fn the_page_keys_move_the_transcript_and_ctrl_home_gives_it_back() {
+        let mut app = app();
+        key(&mut app, KeyCode::PageUp);
+        assert!(!app.follow, "paging up stops following the newest row");
+        assert_eq!(app.scroll, 0, "there is nothing above the first row");
+
+        app.settle(crate::view::Settled {
+            top: 25,
+            follow: false,
+            height: 10,
+        });
+        key(&mut app, KeyCode::PageUp);
+        assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(app.scroll, 25);
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(app.scroll, 35);
+        assert!(!app.follow, "paging down is still not following");
+
+        app.sent("cargo test".to_owned());
+        assert!(app.follow, "a sent prompt returns to the newest row");
+
+        app.scroll = 12;
+        app.follow = false;
+        app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::CONTROL));
+        assert_eq!(app.scroll, 0, "ctrl-home is the start of the transcript");
+        assert!(!app.follow, "the top is not a row to follow");
+        app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
+        assert!(app.follow, "ctrl-end follows it again");
+    }
+
+    /// An interrupt means three things, and which one depends on what is
+    /// happening: a turn is stopped, a line is thrown away, and an empty idle
+    /// surface leaves.
+    #[test]
+    fn an_interrupt_stops_the_turn_throws_the_line_or_leaves() {
+        let mut app = app();
+        assert_eq!(
+            app.interrupt(),
+            Action::Quit,
+            "an empty idle surface leaves"
+        );
+
+        app.status = Status::Thinking;
+        assert_eq!(app.interrupt(), Action::Interrupt);
+        assert_eq!(
+            app.status.activity().as_deref(),
+            Some("stopping"),
+            "the turn is on its way out"
+        );
+
+        app.status = Status::Idle;
+        app.history.push("cargo test").ok();
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "cargo test", "the walk recalled a prompt");
+        assert_eq!(app.interrupt(), Action::None);
+        assert_eq!(app.input.text(), "", "the line is thrown away");
+        assert_eq!(app.input.cursor(), 0);
+
+        key(&mut app, KeyCode::Up);
+        assert_eq!(
+            app.input.text(),
+            "cargo test",
+            "the walk was thrown away with it, so it starts from the newest again"
+        );
+    }
+
+    /// `ctrl-o` opens the command the eye is on, reading the rest of its output
+    /// from the file the log kept, and escape closes it again. One block, not
+    /// every block: opening the whole session's output at once scrolled away the
+    /// turn the reader was looking at.
+    #[test]
+    fn a_command_is_opened_in_full_and_closed_again() {
+        let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
+        std::fs::write(&path, "line one\nline two\nline three\n").expect("write");
+
+        let tool = |id: &str, output_whole: bool, output_path: Option<String>| Tool {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            command: "ls".to_owned(),
+            output: "line one…".to_owned(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_path,
+            output_whole,
+            binary: false,
+            expanded: false,
+            phase: 0,
+        };
+        let mut app = app();
+        app.blocks = vec![
+            Block::Tool(tool("read", false, Some(path.display().to_string()))),
+            Block::Tool(tool("whole", true, None)),
+        ];
+        assert!(
+            tools(&app).iter().all(|tool| !tool.expanded),
+            "every command starts closed"
+        );
+        assert_eq!(app.blocks.len(), 2, "closing a command drops no block");
+
+        ctrl(&mut app, 'o');
+        let opened = tools(&app);
+        assert!(
+            opened[1].expanded,
+            "the newest command is the one the eye is on"
+        );
+        assert!(!opened[0].expanded, "the one before it is left as it was");
+        assert_eq!(
+            opened[1].output, "line one…",
+            "one with no file keeps what it has"
+        );
+
+        app.collapse();
+        app.blocks = vec![Block::Tool(tool(
+            "read",
+            false,
+            Some(path.display().to_string()),
+        ))];
+        ctrl(&mut app, 'o');
+        let opened = tools(&app);
+        assert_eq!(
+            opened[0].output, "line one\nline two\nline three\n",
+            "the rest of the output is read back from the log"
+        );
+        assert!(opened[0].output_whole, "a whole output says so");
+
+        key(&mut app, KeyCode::Esc);
+        assert!(
+            tools(&app).iter().all(|tool| !tool.expanded),
+            "escape closes them"
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -1081,4 +1081,108 @@ mod tests {
         );
         assert!(!guard.exists());
     }
+
+    /// The executor says what it does rather than leaving a surface to guess: it
+    /// confines nothing, and it is the executor the `none` mode names.
+    #[test]
+    fn the_executor_says_it_confines_nothing() {
+        let executor = LocalExecutor::new();
+        assert_eq!(executor.id(), DEFAULT_SANDBOX_MODE);
+        let info = executor.info();
+        assert!(!info.sandboxed, "commands run with the user's own files");
+        assert!(info.summary.contains("no sandbox"), "{info:?}");
+    }
+
+    /// A command that cannot be started is reported against the program that was
+    /// asked for, so the model is told what it got wrong rather than that a pipe
+    /// broke.
+    #[tokio::test]
+    async fn a_command_that_cannot_be_started_names_the_program() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut spec = SpawnSpec::new("not-a-program-this-machine-has", dir.path());
+        spec.stdin = Stdin::Piped;
+        let error = match LocalExecutor::new().spawn(spec) {
+            Ok(_) => panic!("nothing on this machine starts that program"),
+            Err(error) => error,
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("not-a-program-this-machine-has"),
+            "{message}"
+        );
+    }
+
+    /// A command given a pipe gets a writable one, and one that was not gets none:
+    /// the pipe is the child's, handed over once, and what is written to it is what
+    /// the command reads.
+    #[tokio::test]
+    async fn a_piped_command_hands_back_its_stdin_and_what_it_reads() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let mut spec = SpawnSpec::new("cat", dir.path());
+        spec.stdin = Stdin::Piped;
+        let mut child = LocalExecutor::new()
+            .spawn(spec)
+            .expect("cat is on the path");
+        let mut stdin = child.stdin().expect("a piped command has one");
+        stdin.write_all(b"from the model\n").await.expect("write");
+        drop(stdin);
+        let mut output = Vec::new();
+        child
+            .output()
+            .read_to_end(&mut output)
+            .await
+            .expect("read the echo");
+        assert_eq!(
+            String::from_utf8_lossy(&output),
+            "from the model\n",
+            "the pipe carried what was written to it"
+        );
+        assert_eq!(
+            child.wait().await.expect("cat exits").code,
+            Some(0),
+            "the command exits when its input ends"
+        );
+
+        let mut closed = SpawnSpec::new("cat", dir.path());
+        closed.stdin = Stdin::Null;
+        let mut child = LocalExecutor::new()
+            .spawn(closed)
+            .expect("cat is on the path");
+        assert!(
+            child.stdin().is_none(),
+            "a command given no stdin has none to hand back"
+        );
+        assert_eq!(child.wait().await.expect("cat exits").code, Some(0));
+    }
+
+    /// A command whose leader could not be identified has no group to signal and
+    /// nothing to record: it is left alone rather than signalled at a pid that is
+    /// guessed, and no later resume is told to try.
+    #[tokio::test]
+    async fn a_command_without_a_group_is_not_signalled_and_records_nothing() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let guard = dir.path().join("1-0.guard");
+        // A child started without a group of its own: the shape `spawn` cannot
+        // produce, which is why the fallback has to be honest about it.
+        let child = tokio::process::Command::new("true")
+            .spawn()
+            .expect("true is on the path");
+        let mut ungrouped = LocalChild {
+            child,
+            pgid: None,
+            started_ms: now_ms(),
+            output: None,
+        };
+        let error = ungrouped
+            .signal_group(Signal::Term)
+            .expect_err("there is no group to signal");
+        assert!(error.to_string().contains("no process group"), "{error}");
+        assert!(
+            ungrouped.guard(&guard).is_ok() && !guard.exists(),
+            "a command with no group leaves no record to reap"
+        );
+        let _ = ungrouped.wait().await;
+    }
 }

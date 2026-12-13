@@ -62,6 +62,7 @@ task verify:changed   # fmt + clippy + nextest for the crates the diff touches
 task verify           # everything CI runs; for gate or toolchain changes
 task run -- ...       # run the binary
 task test:e2e         # end-to-end only
+task coverage         # line coverage + the per-crate floors
 task spec:validate    # OKF conformance for the spec bundle (needs PyYAML)
 ```
 
@@ -72,10 +73,15 @@ full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
-jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`, `End-to-end`),
-and the `Verification gate` job that requires all of them is the check to put in
-branch protection. A change that touches only `spec/` runs `task spec:validate`
-and no Rust gate.
+jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
+`End-to-end`), and the `Verification gate` job that requires all of them is the
+check to put in branch protection. The coverage job is the test job: the suite
+runs once, under instrumentation, and the floors are enforced from that one run.
+Coverage is a floor per crate rather than a workspace total (95% for `servo-core`, 85% for the rest); `task coverage`
+reproduces it, and new code is expected to arrive with the tests that keep its
+crate above its floor. `servo-fixture-plugin` is the one crate reported without
+a floor: it is installed only by tests. A change that touches only `spec/` runs
+`task spec:validate` and no Rust gate.
 
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target

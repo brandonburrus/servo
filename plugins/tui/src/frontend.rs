@@ -831,8 +831,12 @@ mod tests {
         stops.reached(Some(&first), Some(&next));
         assert_eq!(stops.asked(), Ask::Interrupt);
     }
-    use servo_plugin_api::{ChildSpec, ModelInfo, Spawned};
-    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason, TurnRecord};
+    use servo_plugin_api::{
+        ChildSpec, FrontendServices, ListFilter, Listing, ModelInfo, ResumeTarget, Spawned,
+    };
+    use servo_protocol::{
+        SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason, TurnRecord,
+    };
 
     /// The name is matched without the case it was typed in, so `/Help` finds
     /// `/help`, and the rest of the line arrives as an argument with its own
@@ -902,10 +906,8 @@ mod tests {
     /// resumed from answers instead.
     #[tokio::test]
     async fn a_switch_closes_on_the_turn_that_ended_not_the_log() {
-        let ended = |outcome: Option<TurnReason>, logged: Option<TurnReason>| Finished {
-            outcome,
-            logged,
-            model: "",
+        let ended = |outcome: Option<TurnReason>, logged: Option<TurnReason>| {
+            Finished::ended(outcome, logged)
         };
         assert_eq!(
             ended_as(&ended(Some(TurnReason::Error), Some(TurnReason::Completed))).await,
@@ -930,21 +932,13 @@ mod tests {
     /// A handle that cannot answer falls back to the one the command line named.
     #[test]
     fn the_model_a_session_would_ask_outlives_its_empty_log() {
-        let fresh = Finished {
-            outcome: None,
-            logged: None,
-            model: "anthropic/claude-sonnet-5",
-        };
+        let fresh = Finished::ended_with(None, None, "anthropic/claude-sonnet-5");
         assert_eq!(
             asked(&fresh, Some("gpt-5")),
             "anthropic/claude-sonnet-5",
             "the session's own answer beats the command line's"
         );
-        let muted = Finished {
-            outcome: None,
-            logged: None,
-            model: "",
-        };
+        let muted = Finished::ended(None, None);
         assert_eq!(asked(&muted, Some("gpt-5")), "gpt-5");
         assert_eq!(asked(&muted, None), "", "nothing is named by either");
     }
@@ -956,6 +950,52 @@ mod tests {
         logged: Option<TurnReason>,
         /// The model it would ask, which no committed turn has named yet.
         model: &'static str,
+        /// What the log says the session itself is, when it says anything.
+        info: Option<SessionInfo>,
+    }
+
+    impl Finished {
+        /// A session whose log records the last turn it ran and the one it ended,
+        /// and whose own answer about its model is `model`.
+        fn ended_with(
+            outcome: Option<TurnReason>,
+            logged: Option<TurnReason>,
+            model: &'static str,
+        ) -> Self {
+            Self {
+                outcome,
+                logged,
+                model,
+                info: None,
+            }
+        }
+
+        /// A session whose log records the last turn it ran and the one it ended.
+        fn ended(outcome: Option<TurnReason>, logged: Option<TurnReason>) -> Self {
+            Self::ended_with(outcome, logged, "")
+        }
+
+        /// A session whose log says what it is on and where it runs.
+        fn on(model: &str) -> Self {
+            Self {
+                info: Some(SessionInfo {
+                    session_id: SessionId::new("finished"),
+                    cwd: "/work".to_owned(),
+                    model: model.to_owned(),
+                    provider: "a".to_owned(),
+                    api: "chat".to_owned(),
+                    executor: "local".to_owned(),
+                    servo_version: "0.0.0".to_owned(),
+                    system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
+                }),
+                ..Self::ended(None, None)
+            }
+        }
+
+        /// A session whose log says nothing about itself.
+        fn quiet() -> Self {
+            Self::ended(None, None)
+        }
     }
 
     #[async_trait]
@@ -990,6 +1030,7 @@ mod tests {
 
         async fn snapshot(&self) -> Result<SessionSnapshot> {
             Ok(SessionSnapshot {
+                session: self.info.clone(),
                 turns: self
                     .logged
                     .map(|reason| TurnRecord {
@@ -1109,6 +1150,312 @@ mod tests {
             finish(&id, TurnReason::Interrupted, Some(&failed)),
             3,
             "the turn's own reason still decides the code when it says more"
+        );
+    }
+
+    /// A turn is closed as the reason it ended with, and a stopped turn is a turn
+    /// that ran to a stop rather than a failure: what the session's end hooks are
+    /// told is the difference between a `/stop` and a crash.
+    #[test]
+    fn a_turn_is_closed_as_the_reason_it_ended_with() {
+        assert_eq!(end_reason(TurnReason::Completed), EndReason::Completed);
+        assert_eq!(
+            end_reason(TurnReason::Stopped),
+            EndReason::Completed,
+            "stopping a turn is not failing it"
+        );
+        assert_eq!(
+            end_reason(TurnReason::Interrupted),
+            EndReason::Interrupted,
+            "a turn cut short is not one that finished"
+        );
+        assert_eq!(end_reason(TurnReason::Error), EndReason::Error);
+    }
+
+    /// A command that fails is a line in the transcript in its own words, so a
+    /// `/model` that could not be taken says why rather than being swallowed.
+    #[tokio::test]
+    async fn a_command_that_fails_says_what_it_failed_with() {
+        let said = caught("model", async {
+            Err(Error::Other("no model is named `x/y`".to_owned()))
+        })
+        .await;
+        assert_eq!(
+            said.as_deref(),
+            Some("no model is named `x/y`"),
+            "the command's own words reach the transcript"
+        );
+        assert_eq!(
+            caught("model", async {
+                Err(Error::Invalid("the name is empty".to_owned()))
+            })
+            .await
+            .as_deref(),
+            Some("Invalid: the name is empty"),
+            "the kind of failure is part of what it says"
+        );
+    }
+
+    /// A panic carries whatever it was given, and one that carried nothing says so
+    /// rather than reporting an empty reason: a line that reads `panicked:` with
+    /// nothing after it tells a reader nothing.
+    #[test]
+    fn a_panic_with_no_message_still_says_something() {
+        assert_eq!(
+            panicked(&42_u8),
+            "it gave no reason",
+            "a panic that carried no message is said to have carried none"
+        );
+        assert_eq!(panicked(&"a borrowed reason"), "a borrowed reason");
+        assert_eq!(
+            panicked(&String::from("an owned reason")),
+            "an owned reason",
+            "a formatted panic is read out of the string it carried"
+        );
+    }
+
+    /// A lag notice and an event that is not the turn's end leave the drain
+    /// running: a reader that fell behind is not a turn that finished, and only the
+    /// event written last closes it.
+    #[test]
+    fn a_lag_notice_does_not_close_the_drain() {
+        assert!(
+            !closes_turn(&StreamItem::Lagged { dropped: 3 }, Some(&turn("t1"))),
+            "dropped events are not a turn ending"
+        );
+        assert!(
+            !closes_turn(&started("t1"), Some(&turn("t1"))),
+            "a turn starting is not the same turn finishing"
+        );
+        assert!(
+            !closes_turn(&started("t2"), Some(&turn("t1"))),
+            "another turn starting is no boundary either"
+        );
+    }
+
+    /// The start of a turn, as the stream writes it.
+    fn started(id: &str) -> StreamItem {
+        StreamItem::Event {
+            event: Box::new(servo_protocol::Event::committed(
+                1,
+                "1970-01-01T00:00:00.000Z",
+                EventPayload::TurnStarted { turn_id: turn(id) },
+            )),
+            queued_at: None,
+        }
+    }
+
+    /// A fresh subscription answers with what the log already had before the first
+    /// frame is drawn, and it is read out rather than waited on: a surface that
+    /// awaited its own replay would open on an empty transcript.
+    #[tokio::test]
+    async fn a_subscription_is_drained_of_what_it_already_has() {
+        let mut ready: EventStream =
+            Box::pin(futures::stream::iter(vec![closing("t1"), closing("t2")]));
+        assert_eq!(
+            drain(&mut ready).len(),
+            2,
+            "everything the log had is taken before the first frame"
+        );
+        assert!(
+            drain(&mut ready).is_empty(),
+            "a drained stream has nothing left to give"
+        );
+        let mut quiet: EventStream = Box::pin(futures::stream::pending());
+        assert!(
+            drain(&mut quiet).is_empty(),
+            "an empty replay is read as empty rather than waited on"
+        );
+    }
+
+    /// The surface asks the session what it is on rather than assuming the start:
+    /// a resume opens on the model its log records, in the workspace the session
+    /// runs in. A session that cannot say leaves the start's own answer in place,
+    /// which is why the ask gives back nothing instead of guessing.
+    #[tokio::test]
+    async fn a_session_is_asked_what_it_is_on_before_anything_else() {
+        let info = info_of(&Finished::on("a/model"))
+            .await
+            .expect("a session whose log says what it is on answers with it");
+        assert_eq!(info.model, "a/model");
+        assert_eq!(
+            info.cwd, "/work",
+            "the workspace is the session's, not the caller's"
+        );
+        assert!(
+            info_of(&Finished::quiet()).await.is_none(),
+            "a log with nothing to say is not guessed at"
+        );
+    }
+
+    /// A manager that only writes down what it was asked to open, so the request a
+    /// surface makes can be read back without a store behind it.
+    #[derive(Default)]
+    struct Where {
+        created: std::sync::Mutex<Vec<CreateOpts>>,
+        resumed: std::sync::Mutex<Vec<ResumeOpts>>,
+    }
+
+    impl Where {
+        fn created(&self) -> Vec<CreateOpts> {
+            self.created
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+
+        fn resumed(&self) -> Vec<ResumeOpts> {
+            self.resumed
+                .lock()
+                .expect("the record is not poisoned")
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionManager for Where {
+        async fn create(&self, opts: CreateOpts) -> Result<Opened> {
+            self.created
+                .lock()
+                .expect("the record is not poisoned")
+                .push(opts);
+            Ok(Opened {
+                session: Arc::new(Finished::quiet()),
+                warnings: Vec::new(),
+            })
+        }
+
+        async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+            self.resumed
+                .lock()
+                .expect("the record is not poisoned")
+                .push(opts);
+            Ok(Opened {
+                session: Arc::new(Finished::quiet()),
+                warnings: vec!["the session was started by a newer build".to_owned()],
+            })
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<Listing> {
+            Ok(Listing {
+                entries: Vec::new(),
+                warnings: Vec::new(),
+            })
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A start with nothing asked of it opens a new session in the directory the
+    /// process runs in, and one that named a session to resume asks for that
+    /// session instead. The model goes in with the request either way, because a
+    /// resume applies it before the stored provider is set up: a session whose
+    /// provider was removed still opens on the model that was named.
+    #[tokio::test]
+    async fn a_session_is_created_here_or_resumed_by_the_name_it_was_given() {
+        let manager = Where::default();
+        let fresh = FrontendStart::default();
+        let opened = open(&manager, &fresh, Path::new("/work"))
+            .await
+            .expect("a new session opens");
+        assert!(
+            opened.warnings.is_empty(),
+            "a new session warns about nothing"
+        );
+        let created = manager.created();
+        assert_eq!(created.len(), 1, "a start that resumed nothing created one");
+        assert_eq!(created[0].cwd.as_deref(), Some(Path::new("/work")));
+        assert_eq!(
+            created[0].model, None,
+            "the default model was not overridden"
+        );
+        assert!(manager.resumed().is_empty(), "nothing was resumed");
+
+        let named = FrontendStart {
+            resume: Some(ResumeTarget::Id("5a1b".to_owned())),
+            model: Some("a/model".to_owned()),
+            ..FrontendStart::default()
+        };
+        let opened = open(&manager, &named, Path::new("/work"))
+            .await
+            .expect("the named session resumes");
+        assert_eq!(
+            opened.warnings,
+            vec!["the session was started by a newer build".to_owned()],
+            "what the manager said about the resume is kept for the surface to show"
+        );
+        let resumed = manager.resumed();
+        assert_eq!(resumed.len(), 1);
+        assert_eq!(resumed[0].target, ResumeTarget::Id("5a1b".to_owned()));
+        assert_eq!(resumed[0].cwd, PathBuf::from("/work"));
+        assert_eq!(resumed[0].model.as_deref(), Some("a/model"));
+        assert_eq!(manager.created().len(), 1, "a resume creates nothing");
+
+        let unset = FrontendStart {
+            resume: Some(ResumeTarget::Latest),
+            ..FrontendStart::default()
+        };
+        open(&manager, &unset, Path::new("/work"))
+            .await
+            .expect("the newest session resumes");
+        assert_eq!(
+            manager.resumed()[1].model,
+            None,
+            "a resume that named no model keeps the one it was stored with"
+        );
+    }
+
+    /// A command that does nothing, named for what it is: the surface only has to
+    /// keep the registry it was handed.
+    struct Quiet(&'static str);
+
+    #[async_trait]
+    impl SlashCommand for Quiet {
+        fn name(&self) -> &str {
+            self.0
+        }
+
+        fn summary(&self) -> &str {
+            "says nothing"
+        }
+
+        async fn run(
+            &self,
+            _args: &str,
+            _services: &dyn FrontendServices,
+            _session: Arc<dyn SessionHandle>,
+        ) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The surface names itself for the build that registered it, and the commands
+    /// it was handed are the registry it keeps: a second install is a second build
+    /// of the registry, which is a bug in whoever installed it.
+    #[test]
+    fn the_surface_names_itself_and_keeps_the_first_commands_it_was_given() {
+        let frontend = Interactive::default();
+        assert_eq!(frontend.id(), "tui", "the build names the surface it shows");
+        assert!(
+            format!("{frontend:?}").contains("commands: None"),
+            "a surface that has been handed nothing says so"
+        );
+        frontend.install(vec![Arc::new(Quiet("one"))]);
+        assert!(
+            format!("{frontend:?}").contains("commands: Some(1)"),
+            "what it was handed is what it reports"
+        );
+        frontend.install(vec![Arc::new(Quiet("two")), Arc::new(Quiet("three"))]);
+        assert_eq!(
+            frontend.commands.get().map(Vec::len),
+            Some(1),
+            "the first registry is the one it keeps, because a session may already be running against it"
         );
     }
 }

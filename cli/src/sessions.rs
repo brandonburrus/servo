@@ -370,4 +370,73 @@ mod tests {
             dir.path().to_str().expect("a UTF-8 temporary directory")
         );
     }
+
+    /// The status a listing shows is the one field a person scans for, so every
+    /// status a session can be stored in has a word of its own and the column is
+    /// as wide as the longest of them.
+    #[test]
+    fn a_listing_names_every_status_a_session_can_be_in() {
+        let listed: Vec<SessionMeta> = [
+            ("active", SessionStatus::Active),
+            ("interrupted", SessionStatus::Interrupted),
+            ("error", SessionStatus::Error),
+        ]
+        .into_iter()
+        .map(|(id, status)| {
+            let mut session = meta(id, None, "2026-01-01T00:00:00.000Z");
+            session.status = status;
+            session
+        })
+        .collect();
+
+        assert_eq!(
+            table(&listed, false),
+            "LAST-ACTIVITY     STATUS       TITLE  ID\n\
+             2026-01-01 00:00  active              active\n\
+             2026-01-01 00:00  interrupted         interrupted\n\
+             2026-01-01 00:00  error               error\n"
+        );
+    }
+
+    /// A store failure offers the move that fixes it. A mistyped id is the one
+    /// person-caused failure of the set, and the hint has to name where ids come
+    /// from — the listing, not the session directory.
+    #[test]
+    fn a_mistyped_id_points_at_the_listing_that_shows_the_real_ones() {
+        let error = fail(StoreError::InvalidId(SessionId::from(
+            "../escape".to_owned(),
+        )));
+        assert!(
+            error.to_string().contains("../escape"),
+            "the id it refused was dropped: {error}"
+        );
+        assert_eq!(
+            error.message(),
+            format!("{error} (session ids come from `servo session ls`)")
+        );
+    }
+
+    /// A prefix that names several sessions is refused rather than guessed at, and
+    /// the hint is the only thing that turns the refusal into a fix.
+    #[test]
+    fn an_ambiguous_prefix_asks_for_more_of_the_id() {
+        let error = fail(StoreError::Ambiguous {
+            prefix: "20260101".to_owned(),
+            matches: vec![
+                SessionId::from("20260101-120000-dead".to_owned()),
+                SessionId::from("20260101-120000-beef".to_owned()),
+            ],
+        });
+        assert!(
+            error.to_string().contains("20260101"),
+            "the prefix it refused was dropped: {error}"
+        );
+        assert!(
+            error
+                .message()
+                .ends_with("(type more of the id to name one session)"),
+            "{}",
+            error.message()
+        );
+    }
 }

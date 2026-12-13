@@ -28,11 +28,11 @@ env:
 # Cache policy, in one place:
 #
 # - Every compiling job restores and saves its own cache. The cache key includes
-#   the job name, so `Lint`, `Test`, and `End-to-end` never restore each other's
-#   target directory: the job that needs the artifacts is the job that fills
-#   them. One shared key would save a few megabytes and cost correctness, since
-#   three jobs would then race to save one entry of artifacts built for
-#   different flags.
+#   the job name, so `Lint`, `Test`, and `End-to-end` never restore
+#   each other's target directory: the job that needs the artifacts is the job
+#   that fills them. One shared key would save a few megabytes and cost
+#   correctness, since three jobs would then race to save one entry of artifacts
+#   built for different flags.
 # - Only `main` saves. A PR restores `main`'s cache and stops there, so a branch
 #   cannot publish a cache that later warms an unrelated PR.
 # - Jobs that do not compile take no target cache at all (see each job below).
@@ -116,6 +116,12 @@ jobs:
       - name: Check advisories, licenses, and sources
         run: task deny
 
+  # The unit and integration suite runs under coverage instrumentation, so this
+  # one job both runs the tests and gates them: `task coverage:collect` uses the
+  # same nextest selector as `task test:unit`, and running the suite twice (once
+  # plain, once instrumented) would build the workspace twice to execute the same
+  # assertions. Instrumented artifacts cannot share a target directory with a
+  # plain build, which is why the plain build is gone rather than kept alongside.
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -132,14 +138,40 @@ jobs:
           build-warnings: ""
           cache-on-failure: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install cargo-nextest
+      - name: Install cargo-nextest and cargo-llvm-cov
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-nextest@0.9.152
-      - name: Run unit and integration tests
-        run: task test:unit
+          # Keep these in step with CARGO_NEXTEST and CARGO_LLVM_COV in Taskfile.yml.
+          tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
+      - name: Add llvm-tools
+        run: rustup component add llvm-tools-preview
+      # `--no-fail-fast` keeps the whole suite running after a failure, so the
+      # profile data covers it; this step writes no report, which is what lets
+      # the report still be produced when a test fails.
+      - name: Run unit and integration tests under coverage
+        run: task coverage:run
+      # `if: always()`: a red suite is exactly when the numbers are wanted, and
+      # `coverage:run` has already left the profile data behind. `coverage:report`
+      # only merges it, so it cannot re-run a test.
+      - name: Write the coverage reports
+        if: always()
+        run: task coverage:report
+      # Also `if: always()`: the table is how a floor failure gets diagnosed, and
+      # the floors are enforced from the same file the artifact carries.
+      - name: Enforce the per-crate floors
+        if: always()
+        run: python3 scripts/check-coverage.py target/coverage/lcov.info --summary "$GITHUB_STEP_SUMMARY"
       - name: Run doctests
+        if: always()
         run: task test:doctests
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: target/coverage
+          retention-days: 14
+          if-no-files-found: warn
 
   # The end-to-end suite builds `servo-cli` with the test-only plugin, which is
   # a different feature set from the unit run. Its own job means neither run

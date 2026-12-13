@@ -323,4 +323,80 @@ mod tests {
         assert!(input.down_line());
         assert_eq!(input.cursor(), "abcd\néa".len());
     }
+
+    /// Stepping right is the one move that has nowhere to go on an empty prompt,
+    /// and an empty insert is not an edit at all: the prompt does not change.
+    #[test]
+    fn the_cursor_steps_right_until_the_prompt_runs_out() {
+        let mut input = Input::default();
+        assert!(!input.right(), "an empty prompt has nowhere to step");
+        assert!(!input.left(), "nor anywhere to step back to");
+        assert!(!input.delete(), "and nothing after the cursor to take");
+        let edits = input.edits();
+        input.insert("");
+        assert_eq!(input.edits(), edits, "an empty insert is not an edit");
+        input.insert("ab");
+        input.line_start();
+        assert!(input.right());
+        assert_eq!(input.cursor(), 1, "one character a press");
+        assert!(input.right());
+        assert!(!input.right(), "the end of the prompt is where it stops");
+        assert_eq!(input.cursor(), "ab".len());
+    }
+
+    /// Home and end belong to the line the cursor is on rather than to the
+    /// prompt, and a move that would not move is not an edit.
+    #[test]
+    fn home_and_end_reach_the_ends_of_the_line_under_the_cursor() {
+        let mut input = Input::default();
+        input.insert("one\ntwo\nthree");
+        assert!(
+            !input.line_end(),
+            "the cursor is already at the end of the last line"
+        );
+        assert!(input.line_start(), "the last line starts after the break");
+        assert_eq!(input.cursor(), "one\ntwo\n".len());
+        assert!(!input.line_start(), "already there");
+        assert!(input.line_end());
+        assert_eq!(input.cursor(), "one\ntwo\nthree".len());
+        // Up through the middle line to the first, where the end of a line is
+        // the break rather than the end of the prompt.
+        assert!(input.up_line());
+        assert_eq!(input.cursor(), "one\ntwo".len(), "the middle line, kept to");
+        assert!(input.up_line());
+        assert_eq!(
+            input.cursor(),
+            3,
+            "the first line, kept to as far as it goes"
+        );
+        assert!(!input.line_end(), "already at the end of its line");
+        assert!(input.line_start());
+        assert_eq!(input.cursor(), 0);
+        assert!(
+            !input.line_start(),
+            "the first line starts where the prompt does"
+        );
+    }
+
+    /// The moves stop at the edges of the prompt, and a move that would not move
+    /// is not a move.
+    #[test]
+    fn a_move_past_the_edge_of_the_prompt_stays_where_it_is() {
+        let mut input = Input::default();
+        input.insert("one");
+        assert!(!input.up_line(), "the first line has no line above it");
+        assert!(!input.down_line(), "the last line has no line below it");
+        assert!(input.on_first_line());
+        assert!(input.on_last_line(), "one line is both the first and last");
+        input.insert("\ntwo");
+        assert!(!input.on_first_line(), "the cursor is on the line below");
+        assert!(input.on_last_line());
+        assert!(!input.down_line(), "there is no line below the last one");
+        assert!(input.up_line(), "the line above is where a move lands");
+        assert_eq!(input.cursor(), 3, "the column is kept as far as it reaches");
+        assert!(input.on_first_line());
+        assert!(!input.up_line(), "already on the first line");
+        assert!(input.down_line(), "and down is back onto the line below");
+        assert_eq!(input.cursor(), 7, "the short line below takes the column");
+    }
 }

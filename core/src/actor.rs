@@ -1230,6 +1230,33 @@ mod tests {
         assert!(reached_itself(&hosted).is_ok());
     }
 
+    /// The handle a session is hosted on is a name for it, not a way into it: it
+    /// says where the session sits and nothing else, so a command holding it can
+    /// neither start nor read nor wait on a turn. A stop it is asked for is the
+    /// one thing it answers, because nothing is running for it to cancel.
+    #[tokio::test]
+    async fn a_hosted_handle_is_a_name_for_a_session_and_not_a_way_into_it() {
+        let hosted = Hosted(SessionId::from("01J0000000000000000000000A"));
+        assert_eq!(hosted.id().as_str(), "01J0000000000000000000000A");
+        assert_eq!(hosted.depth(), 0, "a hosted session is nobody's child");
+        assert!(hosted.interrupt().await.is_ok(), "nothing was running");
+        let refused = [
+            hosted.send("hello").await.err(),
+            hosted.ask("hello").await.err(),
+            hosted.subscribe(None).await.err(),
+            hosted.snapshot().await.err(),
+            hosted.wait_idle().await.err(),
+            hosted.set_model("beta/other").await.err(),
+            hosted.spawn(ChildSpec::new("do it")).await.err(),
+        ];
+        assert!(
+            refused
+                .iter()
+                .all(|error| matches!(error, Some(Error::Other(_)))),
+            "a hosted handle answered as {refused:?}"
+        );
+    }
+
     /// What a turn does, and what it says while doing it.
     ///
     /// The shape a test needs is the shape a real provider can take: one that
@@ -1825,6 +1852,92 @@ mod tests {
             assert!(
                 driven.ended.0.load(Ordering::SeqCst),
                 "the session's end ran, which is where the children are torn down"
+            );
+        }
+
+        /// The handle a frontend holds answers about the session it drives, and
+        /// the session it was built on is only a name for it: its own events are
+        /// what a snapshot reads, its own stream is what a second reader gets, an
+        /// interrupt between turns is not an error, and a child is the hosted
+        /// handle's to start -- which a session hosted on a name has none of.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_handle_answers_about_the_session_it_drives() {
+            let ended = Arc::new(Ended::default());
+            let provider = Scripted::new([]);
+            let driven = driven(Arc::clone(&provider), Arc::clone(&ended));
+
+            assert_eq!(driven.session.id().as_str(), provider.id());
+            assert_eq!(driven.session.depth(), 0, "a driven session is not a child");
+            let snapshot = driven.session.snapshot().await.expect("a snapshot");
+            assert!(
+                snapshot.session.is_none(),
+                "a session that has not spoken has no record on disk yet, and the \
+                 snapshot is the log"
+            );
+            assert!(
+                snapshot.messages.is_empty(),
+                "the session has said nothing yet"
+            );
+            assert!(
+                driven.session.subscribe(Some(0)).await.is_ok(),
+                "a second reader reads the same session"
+            );
+            // Nothing has run, so there is no turn to report and no model to
+            // switch: both are said rather than answered with something made up.
+            assert!(matches!(
+                driven.session.wait_idle().await,
+                Err(servo_plugin_api::Error::Invalid(_))
+            ));
+            assert!(driven.session.set_model("beta/other").await.is_err());
+            // A cancel button pressed between turns lands on nothing.
+            assert!(
+                driven.session.interrupt().await.is_ok(),
+                "nothing was running to cancel"
+            );
+            let refused = [driven
+                .session
+                .spawn(servo_plugin_api::ChildSpec::new("do it"))
+                .await];
+            assert!(
+                refused
+                    .iter()
+                    .all(|attempt| matches!(attempt, Err(servo_plugin_api::Error::Other(_)))),
+                "the session took what it should have refused: {refused:?}"
+            );
+            driven
+                .closer
+                .close(EndReason::Completed)
+                .await
+                .expect("the session closes");
+        }
+
+        /// The handle a session is hosted on refuses every turn it is asked for
+        /// rather than forwarding one: a command holding it can read the session's
+        /// name and nothing else, which is what keeps a turn from being reached
+        /// through the session that is waiting on it.
+        #[tokio::test]
+        async fn a_hosted_handle_refuses_the_turns_it_is_asked_for() {
+            let hosted = Unused("01J0000000000000000000000A".to_owned());
+            assert_eq!(hosted.id().as_str(), "01J0000000000000000000000A");
+            assert_eq!(hosted.depth(), 0);
+            assert!(hosted.interrupt().await.is_ok(), "nothing was running");
+            let refused = [
+                hosted.send("hello").await.err(),
+                hosted.ask("hello").await.err(),
+                hosted.subscribe(None).await.err(),
+                hosted.snapshot().await.err(),
+                hosted.wait_idle().await.err(),
+                hosted.set_model("beta/other").await.err(),
+                hosted
+                    .spawn(servo_plugin_api::ChildSpec::new("do it"))
+                    .await
+                    .err(),
+            ];
+            assert!(
+                refused
+                    .iter()
+                    .all(|error| matches!(error, Some(servo_plugin_api::Error::Other(_)))),
+                "a hosted handle answered as {refused:?}"
             );
         }
     }

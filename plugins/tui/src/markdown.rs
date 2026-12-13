@@ -1194,6 +1194,99 @@ mod tests {
         );
     }
 
+    /// An ordered list counts its own items, and an indented block is code
+    /// without a fence and keeps its cells the same way.
+    #[test]
+    fn an_ordered_list_numbers_its_items_and_an_indented_block_is_literal() {
+        assert_eq!(
+            text(&render("1. first\n2. second\n", 80)),
+            ["1. first", "2. second"],
+            "a numbered item says its own number"
+        );
+        // The number counts the items rather than reading the source's: a list
+        // written `1.` twice is still numbered in order.
+        assert_eq!(
+            text(&render("1. first\n1. second\n3. third\n", 80)),
+            ["1. first", "2. second", "3. third"]
+        );
+        let code = text(&render("text\n\n    a  b\n", 80));
+        assert!(
+            code.iter().any(|line| line.trim() == "a  b"),
+            "the indented block is drawn as code: {code:?}"
+        );
+    }
+
+    /// Strikethrough is a modifier and nothing else: a struck word is one run of
+    /// text, so the run after it is not struck.
+    #[test]
+    fn a_struck_run_is_marked_through_and_the_run_after_it_is_not() {
+        let lines = render("~~gone~~ and kept", 80);
+        let struck = span_of(&lines, "gone");
+        assert!(
+            struck.style.add_modifier.contains(Modifier::CROSSED_OUT),
+            "the struck run is struck"
+        );
+        assert!(
+            !span_of(&lines, "kept")
+                .style
+                .add_modifier
+                .contains(Modifier::CROSSED_OUT),
+            "the run after it is not"
+        );
+    }
+
+    /// An image cannot be drawn, so it is named and its source is said dim: the
+    /// reader still learns the reply had one.
+    #[test]
+    fn an_image_says_what_it_is_and_where_it_is() {
+        let lines = render("see ![a chart](chart.png) here", 80);
+        let said = text(&lines).join("\n");
+        assert!(said.contains("[image](chart.png)"), "{said:?}");
+        assert_eq!(
+            span_of(&lines, "[image](chart.png)").style.fg,
+            hue(Role::Dim),
+            "a thing that was not drawn is metadata"
+        );
+    }
+
+    /// One break is a space and two are a line, because that is the difference the
+    /// markdown made; a rule across the page is drawn as one.
+    #[test]
+    fn a_soft_break_joins_and_a_hard_break_breaks() {
+        assert_eq!(text(&render("one\ntwo", 80)), ["one two"]);
+        assert_eq!(text(&render("one  \ntwo", 80)), ["one", "two"]);
+        let ruled = text(&render("above\n\n---\n\nbelow", 80));
+        assert!(
+            ruled.iter().any(|line| line == &"─".repeat(40)),
+            "the rule is drawn across the page: {ruled:?}"
+        );
+        assert!(
+            ruled.iter().any(|line| line == "above") && ruled.iter().any(|line| line == "below"),
+            "the rule did not swallow the text around it: {ruled:?}"
+        );
+    }
+
+    /// Raw HTML is not rendered, so it is shown as it was written rather than
+    /// dropped: a reply that says `<br>` said something.
+    #[test]
+    fn markup_is_shown_as_it_was_written() {
+        let said = text(&render("a <b>bold</b> word", 80)).join("\n");
+        assert_eq!(said, "a <b>bold</b> word");
+    }
+
+    /// The top heading is underlined as well as bold, which is what tells it from
+    /// the levels under it.
+    #[test]
+    fn the_top_heading_is_underlined_and_the_levels_below_are_not() {
+        let lines = render("# Title\n\n## Section\n", 80);
+        let title = span_of(&lines, "Title").style;
+        let section = span_of(&lines, "Section").style;
+        assert!(title.add_modifier.contains(Modifier::UNDERLINED));
+        assert!(title.add_modifier.contains(Modifier::BOLD));
+        assert!(section.add_modifier.contains(Modifier::BOLD));
+        assert!(!section.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
     /// A table can say it has no headers: GFM wants a header row, so the row is
     /// written as empty cells, and drawing it would leave a row of gaps above a
     /// table that is all body.

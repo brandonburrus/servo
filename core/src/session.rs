@@ -3429,4 +3429,1015 @@ mod tests {
             .count();
         assert_eq!(finished, 1, "the turn is finished once");
     }
+
+    // --- what a turn asks, records, and leaves behind ---
+
+    /// A provider that plays one scripted attempt per call and keeps every request
+    /// it was asked to encode, so a test can tell what the loop sent the model from
+    /// what the log says it sent.
+    #[derive(Debug, Default)]
+    struct Plays {
+        attempts: Mutex<std::collections::VecDeque<Vec<super::Result<ModelDelta>>>>,
+        asked: Mutex<Vec<ModelRequest>>,
+    }
+
+    impl Plays {
+        fn new(attempts: impl IntoIterator<Item = Vec<super::Result<ModelDelta>>>) -> Arc<Self> {
+            Arc::new(Self {
+                attempts: Mutex::new(attempts.into_iter().collect()),
+                asked: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn asked(&self) -> Vec<ModelRequest> {
+            self.asked.lock().expect("no test poisons the lock").clone()
+        }
+    }
+
+    #[async_trait]
+    impl Provider for Plays {
+        fn id(&self) -> &str {
+            "test"
+        }
+
+        fn encode(&self, req: &ModelRequest) -> super::Result<WireRequest> {
+            self.asked
+                .lock()
+                .expect("no test poisons the lock")
+                .push(req.clone());
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let next = self
+                .attempts
+                .lock()
+                .expect("no test poisons the lock")
+                .pop_front()
+                .unwrap_or_else(|| {
+                    vec![Err(super::Error::Other(
+                        "the test scripted no more attempts".to_owned(),
+                    ))]
+                });
+            Ok(Box::pin(futures::stream::iter(next)))
+        }
+    }
+
+    fn finishing(reason: &str) -> super::Result<ModelDelta> {
+        Ok(ModelDelta::Finish {
+            finish_reason: FinishReason::new(reason),
+            usage: Usage::default(),
+        })
+    }
+
+    fn saying(text: &str, reason: &str) -> Vec<super::Result<ModelDelta>> {
+        vec![
+            Ok(ModelDelta::Text {
+                text: text.to_owned(),
+            }),
+            finishing(reason),
+        ]
+    }
+
+    /// One `bash` call, as the model would send it.
+    fn running(command: &str) -> Vec<super::Result<ModelDelta>> {
+        let arguments = serde_json::json!({
+            "command": command,
+            "description": "a command the turn ran",
+        })
+        .to_string();
+        vec![
+            Ok(ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::from("call_1")),
+                name: Some("bash".to_owned()),
+                arguments: Some(arguments),
+            }),
+            finishing(FinishReason::TOOL_CALLS),
+        ]
+    }
+
+    /// A hook that answers one point with the closure a test gives it, so a verdict
+    /// can be described where it is used instead of in a struct per behaviour.
+    struct Hooked<F> {
+        point: servo_protocol::HookPoint,
+        act: F,
+    }
+
+    #[async_trait]
+    impl<F> servo_plugin_api::Hook for Hooked<F>
+    where
+        F: Fn(
+                &mut servo_plugin_api::HookEvent<'_>,
+            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome>
+            + Send
+            + Sync
+            + 'static,
+    {
+        fn point(&self) -> servo_protocol::HookPoint {
+            self.point
+        }
+
+        async fn call(
+            &self,
+            event: &mut servo_plugin_api::HookEvent<'_>,
+            _ctx: &servo_plugin_api::SessionCtx,
+        ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+            (self.act)(event)
+        }
+    }
+
+    fn pointed<F>(
+        plugin: &str,
+        point: servo_protocol::HookPoint,
+        act: F,
+    ) -> servo_plugin_api::RegisteredHook
+    where
+        F: Fn(
+                &mut servo_plugin_api::HookEvent<'_>,
+            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome>
+            + Send
+            + Sync
+            + 'static,
+    {
+        servo_plugin_api::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
+    }
+
+    fn session_watched(
+        cwd: &Path,
+        keeps: &Keeps,
+        provider: Arc<dyn Provider>,
+        hooks: Vec<servo_plugin_api::RegisteredHook>,
+    ) -> Session {
+        Session::start(
+            SessionSettings {
+                hooks,
+                ..settings(cwd)
+            },
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            provider,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        )
+    }
+
+    fn on_input(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::UserMessage { .. })
+    }
+
+    fn on_request(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::ModelRequest { .. })
+    }
+
+    fn on_retry(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::ModelRetry { .. })
+    }
+
+    fn on_veto(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::ToolVetoed { .. })
+    }
+
+    fn on_warning(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::Warning { .. })
+    }
+
+    fn on_resumed(payload: &servo_protocol::EventPayload) -> bool {
+        matches!(payload, servo_protocol::EventPayload::SessionResumed { .. })
+    }
+
+    /// The tool results the model read in the request at `which`, in order.
+    fn results_in(request: &ModelRequest) -> Vec<String> {
+        request
+            .messages
+            .iter()
+            .filter_map(|message| match message {
+                Message::Tool { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What a command wrote reaches both the log and the next request: the result is
+    /// the only thing that tells the model what its call did, and the log is the only
+    /// thing a resume can answer from.
+    #[tokio::test]
+    async fn a_command_a_turn_ran_is_recorded_with_what_it_wrote() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'from the command'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let turn = session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Completed);
+        let results = committed_of(&keeps, on_result);
+        let [
+            servo_protocol::EventPayload::ToolFinished {
+                call_id,
+                exit_code,
+                output_inline,
+                ..
+            },
+        ] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert_eq!(call_id, &CallId::from("call_1"));
+        assert_eq!(*exit_code, Some(0), "the command ran and exited cleanly");
+        assert!(
+            output_inline.contains("from the command"),
+            "the log keeps what the command wrote: {output_inline}"
+        );
+        assert_eq!(
+            committed_of(&keeps, |payload: &servo_protocol::EventPayload| matches!(
+                payload,
+                servo_protocol::EventPayload::ToolStarted { .. }
+            ))
+            .len(),
+            1,
+            "the call is announced once, before it runs"
+        );
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 2, "the model is asked again once the call ran");
+        let second = asked.last().expect("two requests");
+        let results = results_in(second);
+        assert_eq!(results.len(), 1, "the call has one result");
+        assert!(
+            results[0].contains("from the command"),
+            "the result is what the next request cites: {results:?}"
+        );
+    }
+
+    /// A call whose arguments are not the shape `bash` takes can never run, and
+    /// still owes the model exactly one result: the parse failure, verbatim.
+    #[tokio::test]
+    async fn arguments_a_call_cannot_parse_become_the_calls_only_result() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some("this is not json".to_owned()),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("sorry", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("a call that never ran is not a failed turn");
+
+        let results = committed_of(&keeps, on_result);
+        let [servo_protocol::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert!(
+            output_inline.starts_with("invalid arguments:"),
+            "the model is told the arguments were the problem: {output_inline}"
+        );
+        assert!(
+            committed(&keeps).iter().all(|event| !matches!(
+                event.payload,
+                servo_protocol::EventPayload::ToolStarted { .. }
+            )),
+            "a call that never parsed never ran"
+        );
+        assert_eq!(
+            provider.asked().len(),
+            2,
+            "the model is told what went wrong and asked again"
+        );
+    }
+
+    /// What a `tool.after` hook writes is what the model reads and what the log
+    /// keeps: a hook that trims output would otherwise only reach one of them.
+    #[tokio::test]
+    async fn a_tool_after_hook_rewrites_what_the_model_and_the_log_read() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'the whole output'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let hooks = vec![pointed(
+            "trimmer",
+            servo_protocol::HookPoint::ToolAfter,
+            |event: &mut servo_plugin_api::HookEvent<'_>| {
+                let servo_plugin_api::HookEvent::ToolAfter { output } = event else {
+                    panic!("asked at another point");
+                };
+                output.set_text("the rewritten output");
+                Ok(servo_plugin_api::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let results = committed_of(&keeps, on_result);
+        let [servo_protocol::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert_eq!(
+            output_inline, "the rewritten output",
+            "the log keeps what the hook wrote"
+        );
+        let asked = provider.asked();
+        let second = asked.last().expect("two requests");
+        let cited = results_in(second);
+        assert_eq!(cited.len(), 1, "the call has one result");
+        assert_eq!(
+            cited[0], "exit=0 0.0s\nthe rewritten output",
+            "and the model reads the same text"
+        );
+    }
+
+    /// A refused call never ran, so it gets no start: the log says who refused it
+    /// and the model is told why, and the turn goes on.
+    #[tokio::test]
+    async fn a_tool_before_hook_that_denies_a_call_leaves_it_unrun() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'never runs'"),
+            saying("understood", FinishReason::STOP),
+        ]);
+        let hooks = vec![pointed(
+            "gate",
+            servo_protocol::HookPoint::ToolBefore,
+            |event: &mut servo_plugin_api::HookEvent<'_>| {
+                let servo_plugin_api::HookEvent::ToolBefore { call } = event else {
+                    panic!("asked at another point");
+                };
+                assert_eq!(
+                    call.args.command, "printf 'never runs'",
+                    "the hook is shown what the call would run"
+                );
+                Ok(servo_plugin_api::HookOutcome::Deny {
+                    reason: "writes are off today".to_owned(),
+                })
+            },
+        )];
+        let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("a refused call is not a failed turn");
+
+        let vetoed = committed_of(&keeps, on_veto);
+        let [
+            servo_protocol::EventPayload::ToolVetoed {
+                call_id,
+                plugin,
+                reason,
+            },
+        ] = &vetoed[..]
+        else {
+            panic!("one refusal: {vetoed:?}");
+        };
+        assert_eq!(call_id, &CallId::from("call_1"));
+        assert_eq!(plugin, "gate");
+        assert_eq!(reason, "writes are off today");
+        assert!(
+            committed(&keeps).iter().all(|event| !matches!(
+                event.payload,
+                servo_protocol::EventPayload::ToolStarted { .. }
+            )),
+            "nothing ran, so nothing started"
+        );
+        let asked = provider.asked();
+        let second = asked.last().expect("two requests");
+        assert_eq!(
+            results_in(second),
+            vec![String::from("denied by gate: writes are off today")],
+            "the model is told who refused its call and why"
+        );
+    }
+
+    /// A plugin that ends a turn before it starts leaves the log a valid
+    /// conversation: an input nobody answered is one the next request would have to
+    /// explain, so there is no input at all and the turn says who ended it.
+    #[tokio::test]
+    async fn a_plugin_that_stops_a_turn_before_it_starts_leaves_no_message_behind() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
+        let hooks = vec![pointed(
+            "curfew",
+            servo_protocol::HookPoint::TurnStart,
+            |_event: &mut servo_plugin_api::HookEvent<'_>| {
+                Ok(servo_plugin_api::HookOutcome::Stop {
+                    reason: "quiet hours".to_owned(),
+                })
+            },
+        )];
+        let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a stopped turn is not a failure");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Stopped);
+        assert!(provider.asked().is_empty(), "the model was never asked");
+        assert!(
+            committed_of(&keeps, on_input).is_empty(),
+            "a turn that never began commits no input"
+        );
+        let closing = committed_of(&keeps, on_closing);
+        let [
+            servo_protocol::EventPayload::TurnFinished {
+                reason, stopped_by, ..
+            },
+        ] = &closing[..]
+        else {
+            panic!("one ending: {closing:?}");
+        };
+        assert_eq!(*reason, servo_protocol::TurnReason::Stopped);
+        let stopped_by = stopped_by
+            .as_ref()
+            .expect("the log says who ended the turn");
+        assert_eq!(stopped_by.plugin, "curfew");
+        assert_eq!(stopped_by.reason, "quiet hours");
+    }
+
+    /// The `user.message` hooks run before the input is committed, so one that ends
+    /// the turn leaves no half-recorded message behind.
+    #[tokio::test]
+    async fn a_user_message_hook_that_ends_the_turn_leaves_no_message_behind() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
+        let hooks = vec![pointed(
+            "filter",
+            servo_protocol::HookPoint::UserMessage,
+            |event: &mut servo_plugin_api::HookEvent<'_>| {
+                let servo_plugin_api::HookEvent::UserMessage { input } = event else {
+                    panic!("asked at another point");
+                };
+                assert_eq!(*input, "hello");
+                Ok(servo_plugin_api::HookOutcome::Stop {
+                    reason: "nothing to say to that".to_owned(),
+                })
+            },
+        )];
+        let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a stopped turn is not a failure");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Stopped);
+        assert!(provider.asked().is_empty(), "the model was never asked");
+        assert!(
+            committed_of(&keeps, on_input).is_empty(),
+            "the input was never committed"
+        );
+        assert_eq!(committed_of(&keeps, on_closing).len(), 1);
+    }
+
+    /// A `model.request` hook runs after the input is committed, so a turn it stops
+    /// still ends with a reason: a plugin that caps requests says so on the turn
+    /// whose request it refused.
+    #[tokio::test]
+    async fn a_model_request_hook_that_ends_the_turn_still_commits_the_input() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
+        let hooks = vec![pointed(
+            "budget",
+            servo_protocol::HookPoint::ModelRequest,
+            |_event: &mut servo_plugin_api::HookEvent<'_>| {
+                Ok(servo_plugin_api::HookOutcome::Stop {
+                    reason: "out of budget".to_owned(),
+                })
+            },
+        )];
+        let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("a stopped turn is not a failure");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Stopped);
+        assert_eq!(
+            committed_of(&keeps, on_input).len(),
+            1,
+            "the input was already in the log"
+        );
+        assert!(
+            committed_of(&keeps, on_request).is_empty(),
+            "a request a hook refused is never recorded as sent"
+        );
+        assert!(provider.asked().is_empty(), "the model was never asked");
+        let closing = committed_of(&keeps, on_closing);
+        let [servo_protocol::EventPayload::TurnFinished { stopped_by, .. }] = &closing[..] else {
+            panic!("one ending: {closing:?}");
+        };
+        assert_eq!(
+            stopped_by.as_ref().map(|who| who.reason.as_str()),
+            Some("out of budget")
+        );
+    }
+
+    /// A `model.response` hook is where a turn gets cancelled, and a reply with no
+    /// calls has no call to stop in front of it: finishing it as completed would
+    /// lose the interrupt.
+    #[tokio::test]
+    async fn a_model_response_hook_that_cancels_the_turn_ends_it_interrupted() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let hooks = vec![pointed(
+            "watcher",
+            servo_protocol::HookPoint::ModelResponse,
+            {
+                let cancel = cancel.clone();
+                let seen = Arc::clone(&seen);
+                move |event: &mut servo_plugin_api::HookEvent<'_>| {
+                    let servo_plugin_api::HookEvent::ModelResponse { reply } = event else {
+                        panic!("asked at another point");
+                    };
+                    seen.lock()
+                        .expect("no test poisons the lock")
+                        .push(reply.text.clone());
+                    cancel.cancel();
+                    Ok(servo_plugin_api::HookOutcome::Continue)
+                }
+            },
+        )];
+        let provider = Plays::new([saying("a whole thought", FinishReason::STOP)]);
+        let mut session = session_watched(&cwd, &keeps, provider, hooks);
+        let turn = session
+            .send("think", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Interrupted);
+        assert_eq!(
+            seen.lock().expect("no test poisons the lock").as_slice(),
+            ["a whole thought"],
+            "the hook saw the reply before the turn ended"
+        );
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_protocol::EventPayload::ModelResponse {
+                    interrupted: false,
+                    text,
+                    ..
+                } if text == "a whole thought"
+            ),
+            "the reply arrived whole, so only the turn was cut: {replies:?}"
+        );
+        assert_eq!(
+            committed_of(&keeps, on_closing).len(),
+            1,
+            "the turn ends once"
+        );
+    }
+
+    /// A reply that hit the output limit ends the turn with a warning: continuing is
+    /// the model's or the person's choice, and the log has to say why it stopped.
+    #[tokio::test]
+    async fn a_reply_that_hit_the_output_limit_is_recorded_with_a_warning() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("a long beginning", FinishReason::LENGTH)]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        let turn = session
+            .send("write an essay", &CancellationToken::new())
+            .await
+            .expect("a truncated reply is not a failure");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Completed);
+        let warnings = committed_of(&keeps, on_warning);
+        let [servo_protocol::EventPayload::Warning { code, message }] = &warnings[..] else {
+            panic!("one warning: {warnings:?}");
+        };
+        assert_eq!(code, "truncated");
+        assert!(message.contains("output token limit"), "{message}");
+    }
+
+    /// A stream that breaks off is retried, and a reply that never says why it
+    /// stopped is a broken stream: after the attempts are spent the turn fails and
+    /// what did arrive is still recorded.
+    #[tokio::test]
+    async fn a_reply_that_never_says_why_it_stopped_is_retried_and_then_fails_the_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cut_short = || {
+            vec![Ok(ModelDelta::Text {
+                text: "half a thought".to_owned(),
+            })]
+        };
+        let provider = Plays::new([
+            cut_short(),
+            cut_short(),
+            cut_short(),
+            cut_short(),
+            cut_short(),
+            cut_short(),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let error = session
+            .send("think", &CancellationToken::new())
+            .await
+            .expect_err("the reply ended before saying why it stopped");
+
+        assert!(
+            error
+                .to_string()
+                .contains("ended before saying why it stopped"),
+            "{error}"
+        );
+        assert_eq!(
+            provider.asked().len(),
+            6,
+            "a stream error is worth another attempt, up to the policy's ceiling"
+        );
+        assert_eq!(
+            committed_of(&keeps, on_retry).len(),
+            5,
+            "every retry is recorded, not just the last one"
+        );
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_protocol::EventPayload::ModelResponse {
+                    interrupted: true,
+                    text,
+                    finish_reason,
+                    ..
+                } if text == "half a thought" && finish_reason.as_str() == FinishReason::ERROR
+            ),
+            "what arrived is recorded as the reply that failed: {replies:?}"
+        );
+        let closing = committed_of(&keeps, on_closing);
+        assert!(matches!(
+            &closing[0],
+            servo_protocol::EventPayload::TurnFinished {
+                reason: servo_protocol::TurnReason::Error,
+                ..
+            }
+        ));
+    }
+
+    /// A turn cancelled while the model is still talking keeps what it said: a
+    /// resume showing a turn that produced nothing would describe a turn that never
+    /// happened.
+    #[tokio::test]
+    async fn a_turn_cancelled_while_the_model_is_talking_keeps_what_it_said() {
+        struct TalksUntilCancelled;
+
+        #[async_trait]
+        impl Provider for TalksUntilCancelled {
+            fn id(&self) -> &str {
+                "test"
+            }
+
+            fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+                Ok(WireRequest {
+                    body: b"{}".to_vec(),
+                })
+            }
+
+            fn encoder_version(&self) -> u32 {
+                0
+            }
+
+            async fn send(
+                &self,
+                _wire: WireRequest,
+                cancel: CancellationToken,
+            ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+                let mut said = false;
+                Ok(Box::pin(futures::stream::poll_fn(
+                    move |_cx: &mut std::task::Context<'_>| {
+                        if !said {
+                            said = true;
+                            return std::task::Poll::Ready(Some(Ok(ModelDelta::Text {
+                                text: "half a".to_owned(),
+                            })));
+                        }
+                        // The person stopped the turn while the model was still
+                        // talking, so nothing more will arrive.
+                        cancel.cancel();
+                        std::task::Poll::Pending
+                    },
+                )))
+            }
+        }
+
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut session = session_with(&cwd, &keeps, Arc::new(TalksUntilCancelled));
+        let turn = session
+            .send("explain", &CancellationToken::new())
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Interrupted);
+        let replies = committed_of(&keeps, on_reply);
+        assert!(
+            matches!(
+                &replies[0],
+                servo_protocol::EventPayload::ModelResponse {
+                    interrupted: true,
+                    text,
+                    ..
+                } if text == "half a"
+            ),
+            "the part the model said is kept: {replies:?}"
+        );
+    }
+
+    /// A failure worth another attempt is retried and the retry is on the wire, so a
+    /// person can see the endpoint is struggling rather than the turn being slow.
+    #[tokio::test]
+    async fn a_retryable_failure_is_tried_again_and_recorded() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![Err(super::Error::Status {
+                status: 503,
+                message: "the endpoint is busy".to_owned(),
+                retry_after_ms: None,
+            })],
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        let turn = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the second attempt answers");
+
+        assert_eq!(turn.reason, servo_protocol::TurnReason::Completed);
+        assert_eq!(
+            committed_of(&keeps, on_request).len(),
+            2,
+            "the same request is sent again"
+        );
+        let retries = committed_of(&keeps, on_retry);
+        let [
+            servo_protocol::EventPayload::ModelRetry {
+                attempt,
+                error_kind,
+                status,
+                retry_in_ms,
+                ..
+            },
+        ] = &retries[..]
+        else {
+            panic!("one retry: {retries:?}");
+        };
+        assert_eq!(*attempt, 1, "the attempt that failed is the first one");
+        assert_eq!(error_kind.as_str(), "http_status");
+        assert_eq!(*status, Some(503));
+        assert_eq!(*retry_in_ms, 0, "the test policy does not wait");
+    }
+
+    /// A resume rebuilds the conversation from the log, so the next request cites
+    /// what the previous process recorded rather than starting over.
+    #[tokio::test]
+    async fn a_resumed_session_continues_the_conversation_the_log_recorded() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'previous'"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut first = session_with(&cwd, &keeps, provider);
+        first
+            .send("do it", &CancellationToken::new())
+            .await
+            .expect("the first turn runs");
+        let stored = crate::recover::StoredLog::new(committed(&keeps));
+        let before: Vec<String> = committed_of(&keeps, on_input)
+            .into_iter()
+            .filter_map(|payload| match payload {
+                servo_protocol::EventPayload::UserMessage { msg_id, .. } => {
+                    Some(msg_id.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        drop(first);
+
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("continuing", FinishReason::STOP)]);
+        let mut resumed = Session::resume(
+            settings(&cwd),
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            provider.clone(),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+            &stored,
+            vec![
+                Reaped::Unverified {
+                    pid: 42,
+                    reason: "the process table could not be read".to_owned(),
+                },
+                Reaped::Gone,
+            ],
+            false,
+        );
+        let opened = committed_of(&keeps, on_resumed);
+        let [
+            servo_protocol::EventPayload::SessionResumed {
+                recovered_events,
+                dropped_bytes,
+                model,
+                provider: named,
+                ..
+            },
+        ] = &opened[..]
+        else {
+            panic!("one resume: {opened:?}");
+        };
+        assert_eq!(
+            *recovered_events,
+            stored.events.len() as u64,
+            "the record says how much of the log was recovered"
+        );
+        assert_eq!(*dropped_bytes, 0, "nothing was torn off the tail");
+        assert_eq!(
+            (model.as_deref(), named.as_deref()),
+            (None, None),
+            "a resume that changed nothing says nothing about the model"
+        );
+        let reaped = committed_of(&keeps, |payload: &servo_protocol::EventPayload| {
+            matches!(payload, servo_protocol::EventPayload::CommandReaped { .. })
+        });
+        assert!(
+            matches!(
+                &reaped[..],
+                [servo_protocol::EventPayload::CommandReaped {
+                    pid: 42,
+                    reason: Some(reason),
+                    ..
+                }] if reason.contains("could not be read")
+            ),
+            "the record that could not be settled is kept, and a gone one says nothing: {reaped:?}"
+        );
+
+        resumed
+            .send("go on", &CancellationToken::new())
+            .await
+            .expect("the resumed turn runs");
+        let asked = provider.asked();
+        assert_eq!(asked.len(), 1, "the resumed turn asks the model once");
+        let messages = &asked[0].messages;
+        assert!(
+            messages.iter().any(|message| matches!(
+                message,
+                Message::User { content }
+                    if content.iter().any(|part| matches!(
+                        part,
+                        servo_protocol::ContentPart::Text { text } if text == "do it"
+                    ))
+            )),
+            "the earlier input is cited: {messages:?}"
+        );
+        let results = results_in(&asked[0]);
+        assert_eq!(
+            results.len(),
+            1,
+            "the result of the call it ran is cited: {results:?}"
+        );
+        assert!(results[0].contains("previous"), "{results:?}");
+        let after: Vec<String> = committed_of(&keeps, on_input)
+            .into_iter()
+            .filter_map(|payload| match payload {
+                servo_protocol::EventPayload::UserMessage { msg_id, .. } => {
+                    Some(msg_id.to_string())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(after.len(), 1, "only the new input is committed");
+        assert!(
+            !before.contains(&after[0]),
+            "a resumed session does not reuse a message id: {after:?}"
+        );
+    }
+
+    /// `-m` on a resume is a record of its own: the turns before it belong to the
+    /// model that made them, so the change is named on the resume that starts it.
+    #[tokio::test]
+    async fn a_resume_that_changed_the_model_says_so_in_the_log() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([saying("done", FinishReason::STOP)]);
+        let mut first = session_with(&cwd, &keeps, provider);
+        first
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect("the first turn runs");
+        let mut stored = crate::recover::StoredLog::new(committed(&keeps));
+        stored.dropped_bytes = 17;
+        drop(first);
+
+        let keeps = Keeps::default();
+        let mut switched = settings(&cwd);
+        switched.model = "other-model".to_owned();
+        switched.provider = "other-provider".to_owned();
+        let _resumed = Session::resume(
+            switched,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+            &stored,
+            Vec::new(),
+            false,
+        );
+
+        let opened = committed_of(&keeps, on_resumed);
+        let [
+            servo_protocol::EventPayload::SessionResumed {
+                dropped_bytes,
+                model,
+                provider,
+                ..
+            },
+        ] = &opened[..]
+        else {
+            panic!("one resume: {opened:?}");
+        };
+        assert_eq!(
+            model.as_deref(),
+            Some("other-model"),
+            "the model this run uses differs from the one the log recorded"
+        );
+        assert_eq!(
+            provider.as_deref(),
+            Some("other-provider"),
+            "and so does the endpoint"
+        );
+        assert_eq!(*dropped_bytes, 17, "a torn tail is said out loud");
+    }
+
+    /// A session in a log line names the conversation and what answers it, which is
+    /// what a person reading a crash needs, and its counter begins at one when
+    /// nothing has started it.
+    #[test]
+    fn a_session_names_its_conversation_when_debugged() {
+        let cwd = std::env::temp_dir();
+        let session = session(&cwd);
+        let shown = format!("{session:?}");
+        assert!(shown.contains("sess_1"), "{shown}");
+        assert!(shown.contains("test"), "{shown}");
+        assert_eq!(session.id().as_str(), "sess_1");
+        assert!(
+            !session.prompt().text().is_empty(),
+            "the session carries the prompt it was started with"
+        );
+        assert_eq!(
+            super::Ids::default().next("turn"),
+            "turn_1",
+            "a counter with no start begins where the first id is"
+        );
+    }
 }

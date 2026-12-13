@@ -661,4 +661,12 @@ mod tests {
         let top = prompt.top_contributors(1);
         assert_eq!(top[0].id, CORE_BASE);
     }
+
+    /// A rendered prompt says which budget it was measured against, so a caller
+    /// can print the limit it was judged by rather than the default.
+    #[test]
+    fn a_prompt_reports_the_budget_it_was_measured_against() {
+        let prompt = render(&env(), &base_only(), &commands(), 12_345);
+        assert_eq!(prompt.soft_budget_tokens(), 12_345);
+    }
 }

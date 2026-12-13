@@ -420,6 +420,73 @@ mod tests {
         assert_eq!(exact.style(Role::Band).bg, Some(DARK.band));
     }
 
+    /// A stream that is not a terminal loses the hue and nothing else: the tones
+    /// and the slot floor stay, and the no it was given is never undone.
+    #[test]
+    fn a_stream_without_colour_keeps_the_tones_and_only_loses_the_hue() {
+        let exact = Palette::new(true, false, false);
+        let muted = exact.clone().with_colour(false);
+        assert!(muted.plain(), "a written stream gets no hue");
+        assert!(!muted.paper(), "the background did not change");
+        assert!(!exact.plain(), "colour was on to begin with");
+        assert_eq!(muted.style(Role::Accent).fg, None);
+        assert!(
+            muted.with_colour(true).plain(),
+            "a no is not undone by being asked again"
+        );
+        // A palette that was plain to begin with stays plain: `NO_COLOR` is a no
+        // whichever way the stream is written.
+        assert!(Palette::none().with_colour(true).plain());
+    }
+
+    /// The escape a written stream puts in front of a role is the same role the
+    /// drawn surface spends, either as an exact triple or as one of the sixteen
+    /// slots, and a fill with no slot to give writes nothing at all.
+    #[test]
+    fn a_written_stream_names_the_same_role_in_an_escape() {
+        let exact = Palette::new(true, false, false);
+        assert_eq!(exact.ansi(Role::Accent), "\x1b[38;2;73;192;182m");
+        assert_eq!(exact.ansi(Role::Alert), "\x1b[38;2;255;80;80m");
+        assert_eq!(Palette::none().ansi(Role::Accent), "");
+        let slots = Palette::new(false, false, false);
+        for (role, escape) in [
+            (Role::Prose, "\x1b[97m"),
+            (Role::Dim, "\x1b[37m"),
+            (Role::Faint, "\x1b[90m"),
+            (Role::Accent, "\x1b[36m"),
+            (Role::User, "\x1b[32m"),
+            (Role::Queued, "\x1b[33m"),
+            (Role::Steer, "\x1b[94m"),
+            (Role::Alert, "\x1b[91m"),
+            (Role::Warn, "\x1b[93m"),
+            (Role::Heading, "\x1b[92m"),
+        ] {
+            assert_eq!(slots.ansi(role), escape, "{role:?}");
+        }
+        // A band and a selected row are fills, and the sixteen slots have no band
+        // to give: the terminal's own default is not an escape anyone writes.
+        assert_eq!(slots.ansi(Role::Band), "");
+        assert_eq!(slots.ansi(Role::Selected), "");
+        // Paper flips the ink and keeps the twelve hues: a paper prose is black.
+        assert_eq!(
+            Palette::new(false, true, false).ansi(Role::Prose),
+            "\x1b[30m"
+        );
+    }
+
+    /// The palette a caller does not choose is the one the terminal is asked for.
+    #[test]
+    fn a_default_palette_is_detected_rather_than_guessed() {
+        let (default, asked) = (Palette::default(), Palette::detect());
+        assert_eq!(default.plain(), asked.plain());
+        assert_eq!(default.paper(), asked.paper());
+        assert_eq!(
+            default.style(Role::Accent),
+            asked.style(Role::Accent),
+            "the same terminal gets the same accent"
+        );
+    }
+
     /// With no colour the glyphs carry everything, so nothing is written in one.
     #[test]
     fn without_colour_no_role_asks_for_a_hue() {

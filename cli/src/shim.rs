@@ -356,6 +356,7 @@ fn write_output(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use servo_protocol::{METHOD_OUTPUT, Refusal, RpcError};
 
     #[test]
     fn the_binary_knows_its_own_name() {
@@ -428,6 +429,314 @@ mod tests {
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(out_bytes, b"to stdout\n");
         assert!(err_bytes.is_empty(), "{err_bytes:?}");
+    }
+
+    /// The answer the session sends once the command has run.
+    fn answer(exit_code: i32) -> String {
+        serde_json::to_string(&Response {
+            jsonrpc: VERSION.to_owned(),
+            id: 1,
+            result: Some(InvokeResult { exit_code }),
+            error: None,
+        })
+        .expect("an answer serializes")
+    }
+
+    /// One `command.output` frame.
+    fn output(stream: Stream, text: &str) -> String {
+        serde_json::to_string(&Notification {
+            jsonrpc: VERSION.to_owned(),
+            method: METHOD_OUTPUT.to_owned(),
+            params: chunk(stream, text),
+        })
+        .expect("output serializes")
+    }
+
+    /// A session on the other end of a socket: it reads one invocation, answers
+    /// with `frames` one line each, and hangs up.
+    ///
+    /// The request comes back over the channel so a test can check what the shim
+    /// sent without a second socket.
+    fn session(
+        frames: Vec<String>,
+    ) -> (
+        tempfile::TempDir,
+        Client,
+        std::sync::mpsc::Receiver<Request<InvokeParams>>,
+    ) {
+        use std::os::unix::net::UnixListener;
+        use std::sync::mpsc;
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let socket = dir.path().join("dispatch.sock");
+        let listener = UnixListener::bind(&socket).expect("bind the session's socket");
+        let (sent, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("the shim connects");
+            let mut reader = io::BufReader::new(stream.try_clone().expect("clone the stream"));
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("the request line");
+            let request: Request<InvokeParams> =
+                serde_json::from_str(&line).expect("a request arrives");
+            sent.send(request).expect("hand the request to the test");
+            let mut stream = stream;
+            for frame in frames {
+                stream.write_all(frame.as_bytes()).expect("write a frame");
+                stream.write_all(b"\n").expect("end the frame");
+            }
+            stream.flush().expect("flush");
+        });
+        (
+            dir,
+            Client {
+                socket,
+                token: "the session's token".to_owned(),
+            },
+            received,
+        )
+    }
+
+    /// The whole point of the shim: the code the command earned is the code the
+    /// shell sees, and the request names what the person typed.
+    #[test]
+    fn the_shim_answers_with_the_code_the_child_returned() {
+        let (_dir, client, sent) = session(vec![answer(5)]);
+        let code = client
+            .call("hello", &["--loud".to_owned()])
+            .expect("the session answered");
+        assert_eq!(code, 5);
+
+        let request = sent.recv().expect("the invocation");
+        assert_eq!(request.method, METHOD_INVOKE);
+        assert_eq!(request.params.token, "the session's token");
+        assert_eq!(request.params.name, "hello");
+        assert_eq!(request.params.argv, ["--loud"]);
+        assert!(
+            Path::new(&request.params.cwd).is_absolute(),
+            "the command runs where the shim was started: {}",
+            request.params.cwd
+        );
+    }
+
+    /// Output is streamed before the answer rather than collected, and the answer
+    /// still decides the exit code.
+    #[test]
+    fn output_that_arrives_before_the_answer_does_not_change_the_exit_code() {
+        let (_dir, client, _sent) = session(vec![
+            output(Stream::Stdout, "hello\n"),
+            output(Stream::Stderr, "a warning\n"),
+            answer(0),
+        ]);
+        assert_eq!(client.call("hello", &[]).expect("the session answered"), 0);
+    }
+
+    /// The session writes one frame per line and this side scans for the answer:
+    /// a blank line is not one.
+    #[test]
+    fn a_blank_frame_is_not_the_answer() {
+        let (_dir, client, _sent) = session(vec![String::new(), "   \t".to_owned(), answer(3)]);
+        assert_eq!(client.call("hello", &[]).expect("the session answered"), 3);
+    }
+
+    /// A session that stops writing without answering is unreachable, not a
+    /// command that succeeded with no code.
+    #[test]
+    fn a_session_that_hangs_up_without_answering_is_unreachable() {
+        let (_dir, client, _sent) = session(Vec::new());
+        let error = client.call("hello", &[]).expect_err("no answer");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(
+            error.problem.contains("without answering"),
+            "{}",
+            error.problem
+        );
+    }
+
+    #[test]
+    fn a_frame_the_shim_cannot_read_is_unreachable() {
+        let (_dir, client, _sent) = session(vec!["{ this is not json".to_owned()]);
+        let error = client.call("hello", &[]).expect_err("an unreadable frame");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(error.problem.contains("unreadable"), "{}", error.problem);
+    }
+
+    /// The limit on a frame is the protocol's, and it holds on what the session
+    /// sends as much as on what the shim does: a reader that buffered whatever
+    /// arrived would hand a command an unbounded line.
+    #[test]
+    fn a_frame_over_the_limit_is_refused_rather_than_read() {
+        let (_dir, client, _sent) = session(vec!["x".repeat(REQUEST_LIMIT + 1)]);
+        let error = client
+            .call("hello", &[])
+            .expect_err("a frame over the limit");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(
+            error.problem.contains("over the limit"),
+            "{}",
+            error.problem
+        );
+    }
+
+    /// An answer that is not an answer names what went wrong rather than reading
+    /// as a session that said nothing.
+    #[test]
+    fn an_answer_the_shim_cannot_read_is_unreachable() {
+        let (_dir, client, _sent) = session(vec![
+            r#"{"jsonrpc":"2.0","id":1,"result":"zero"}"#.to_owned(),
+        ]);
+        let error = client.call("hello", &[]).expect_err("an unreadable answer");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(
+            error.problem.contains("unreadable answer"),
+            "{}",
+            error.problem
+        );
+    }
+
+    /// A method frame that is not a `command.output` is not output, and is not
+    /// silently dropped either.
+    #[test]
+    fn a_notification_the_shim_cannot_read_is_unreachable() {
+        let (_dir, client, _sent) = session(vec![
+            r#"{"jsonrpc":"2.0","method":"command.output","params":{"stream":"nowhere"}}"#
+                .to_owned(),
+        ]);
+        let error = client
+            .call("hello", &[])
+            .expect_err("an unreadable notification");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(
+            error.problem.contains("unreadable output"),
+            "{}",
+            error.problem
+        );
+    }
+
+    /// The refusal the session names is the class of failure, and that class is
+    /// what a shell expects to branch on.
+    #[test]
+    fn a_refusal_names_the_exit_code_a_shell_expects() {
+        for (refusal, code) in [
+            (Refusal::Unauthorized, 126),
+            (Refusal::UnknownCommand, 127),
+            (Refusal::Busy, 75),
+            (Refusal::Failed, 1),
+        ] {
+            let reply = serde_json::to_string(&Response::<InvokeResult> {
+                jsonrpc: VERSION.to_owned(),
+                id: 1,
+                result: None,
+                error: Some(RpcError::new(refusal, format!("{refusal} was refused"))),
+            })
+            .expect("a refusal serializes");
+            let (_dir, client, _sent) = session(vec![reply]);
+            let error = client
+                .call("hello", &[])
+                .expect_err("a refusal is not an answer");
+            assert_eq!(error.code(), u8::try_from(code).expect("a small code"));
+            assert!(
+                error.problem.contains("was refused"),
+                "the session's own words reach stderr: {}",
+                error.problem
+            );
+        }
+    }
+
+    /// A code this protocol does not reserve is still a failure, and a failure is
+    /// not allowed to look like success.
+    #[test]
+    fn an_error_with_no_reserved_code_still_fails() {
+        let (_dir, client, _sent) = session(vec![
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":1234,"message":"something else"}}"#
+                .to_owned(),
+        ]);
+        assert_eq!(client.call("hello", &[]).expect_err("an error").code(), 1);
+    }
+
+    #[test]
+    fn an_answer_with_neither_a_result_nor_an_error_is_unreachable() {
+        let (_dir, client, _sent) = session(vec![r#"{"jsonrpc":"2.0","id":1}"#.to_owned()]);
+        let error = client
+            .call("hello", &[])
+            .expect_err("nothing to answer with");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(
+            error.problem.contains("answered with nothing"),
+            "{}",
+            error.problem
+        );
+    }
+
+    #[test]
+    fn a_session_that_is_not_there_is_unreachable() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let client = Client {
+            socket: dir.path().join("no-such-socket"),
+            token: "the session's token".to_owned(),
+        };
+        let error = client
+            .call("hello", &[])
+            .expect_err("nothing to connect to");
+        assert_eq!(error.code(), UNREACHABLE);
+        assert!(
+            error.problem.contains("session not reachable"),
+            "{}",
+            error.problem
+        );
+    }
+
+    /// A request the session will not read is refused here, where there is
+    /// someone to tell, and nothing is written to a socket nobody reads.
+    #[test]
+    fn arguments_over_the_request_limit_are_refused_before_anything_is_sent() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let client = Client {
+            // Not a socket at all: connecting would be the next failure, and this
+            // test is about never getting there.
+            socket: dir.path().join("no-such-socket"),
+            token: "the session's token".to_owned(),
+        };
+        let huge = vec!["x".repeat(REQUEST_LIMIT)];
+        let error = client.call("hello", &huge).expect_err("too big to send");
+        assert_eq!(error.code(), 2, "{}", error.problem);
+    }
+
+    #[test]
+    fn output_that_is_not_base64_is_a_write_that_failed() {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let fault = write_output(
+            &OutputParams {
+                stream: Stream::Stdout,
+                data_b64: "not base64 at all".to_owned(),
+            },
+            "hello",
+            &mut out,
+            &mut err,
+        );
+        match fault {
+            Err(Fault::Failed(error)) => {
+                assert!(
+                    error.to_string().contains("not base64"),
+                    "the command is named: {error}"
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `argv[0]` is the only thing that says which command was asked for, and a
+    /// name that is not a file name or not text names no command.
+    #[test]
+    fn a_name_that_cannot_be_read_is_not_a_shim_name() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        assert_eq!(invoked_as(OsStr::new("/")), None, "no file name to read");
+        assert_eq!(
+            invoked_as(&OsString::from_vec(b"/bin/h\xffello".to_vec())),
+            None,
+            "a name that is not text names no command"
+        );
     }
 
     #[test]

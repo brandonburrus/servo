@@ -3211,4 +3211,181 @@ mod tests {
         assert_eq!(count(34_567), "34.6k");
         assert_eq!(count(345_678), "346k");
     }
+
+    /// The frame is drawn from the app rather than from a second copy of its
+    /// state: every field the surface reads is the app's own, so a draw cannot
+    /// show a line or a status the app has already moved past.
+    #[test]
+    fn the_view_of_an_app_is_the_state_the_app_is_in() {
+        let mut app = crate::app::App::new(
+            "claude-sonnet-5".to_owned(),
+            crate::history::History::at(None),
+        );
+        app.input.insert("run the tests");
+        app.status = Status::Stopping;
+        let view = View::from(&app);
+        assert_eq!(view.prompt, "run the tests");
+        assert_eq!(
+            view.cursor,
+            "run the tests".len(),
+            "the caret comes with it"
+        );
+        assert_eq!(view.model, "claude-sonnet-5");
+        assert_eq!(
+            view.cwd, app.cwd,
+            "the title names the session's own directory"
+        );
+        assert_eq!(view.branch, app.branch.as_deref());
+        assert_eq!(view.usage, None, "nothing has been spent yet");
+        assert_eq!(view.status.activity().as_deref(), Some("stopping"));
+        assert_eq!(view.scroll, 0);
+        assert!(view.follow, "a fresh app follows the newest row");
+        assert!(view.queued.is_empty());
+        assert_eq!(view.commands, app.commands);
+        assert!(
+            view.menu.is_none(),
+            "a line that is not a command has no list"
+        );
+        assert!(view.picker.is_none());
+        assert_eq!(view.ticks, 0);
+        assert_eq!(
+            view.palette.style(Role::Accent),
+            app.palette.style(Role::Accent),
+            "the frame is drawn in the app's own palette"
+        );
+        assert!(
+            view.cache.is_some(),
+            "the app keeps the transcript it drew last"
+        );
+        assert_eq!(view.dirty, app.dirty);
+    }
+
+    /// A retry and a stop are states of the turn, and the status row is where the
+    /// surface says which one it is in: the title row names the session, and what
+    /// it is doing belongs beside the keys that act on it.
+    #[test]
+    fn a_retry_and_a_stop_say_themselves_on_the_status_row() {
+        for (status, said) in [
+            (Status::Retrying(2), "retrying, attempt 2"),
+            (Status::Stopping, "stopping"),
+        ] {
+            let view = view(&[], &status);
+            let drawn = drawn_at(&view, 80, 6);
+            let row = drawn.lines().next_back().unwrap_or_default();
+            assert!(row.contains(said), "{said:?} is on the row: {row:?}");
+        }
+    }
+
+    /// Output the surface printed on the model's behalf is markdown like a reply,
+    /// because it is prose rather than a command's result.
+    #[test]
+    fn an_output_block_is_drawn_as_markdown() {
+        let blocks = vec![Block::Output(
+            "# Heading\n\n```\nlet x = 1;\n```\n".to_owned(),
+        )];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 60, 14);
+        assert!(drawn.contains("Heading"), "{drawn}");
+        assert!(drawn.contains("let x = 1;"), "{drawn}");
+    }
+
+    /// A command's aside is read at a glance, so a short one is said in
+    /// milliseconds and a long one does not ask the reader to divide.
+    #[test]
+    fn a_command_says_what_it_cost_in_the_unit_a_person_would_use() {
+        let mut tool = finished("");
+        tool.exit = Some(0);
+        tool.output_path = None;
+        tool.duration_ms = Some(900);
+        assert_eq!(tool.summary(), "900ms");
+        tool.duration_ms = Some(1_400);
+        assert_eq!(tool.summary(), "1.4s");
+        tool.duration_ms = Some(65_000);
+        assert_eq!(tool.summary(), "1m 05s");
+        // A command with nothing to report — it worked, and it was not timed —
+        // leaves no empty aside beside its mark.
+        tool.duration_ms = None;
+        assert_eq!(tool.summary(), "");
+        let drawn = rendered_tool(tool, 40, level());
+        let mark = drawn.first().expect("the command is drawn");
+        assert!(
+            !mark.ends_with(' '),
+            "nothing is left dangling after the mark: {mark:?}"
+        );
+    }
+
+    /// A command's output is clipped to its row, so the end of a line that does
+    /// not fit is said with an ellipsis rather than dropped in silence.
+    #[test]
+    fn an_output_line_too_long_for_its_row_is_cut_with_an_ellipsis() {
+        let long = format!("{}\n", "z".repeat(120));
+        let mut tool = finished(&long);
+        tool.state = ToolState::Failed;
+        tool.exit = Some(101);
+        let drawn = rendered_tool(tool, 30, level());
+        let said = drawn.join("\n");
+        let cut = drawn
+            .iter()
+            .find(|line| line.contains('…'))
+            .unwrap_or_else(|| panic!("the line is cut, and says so: {said:?}"));
+        assert!(
+            cut.ends_with('…'),
+            "the cut is at the end of the row: {cut:?}"
+        );
+        assert!(
+            !said.contains(&"z".repeat(60)),
+            "the line is cut rather than wrapped: {said:?}"
+        );
+    }
+
+    /// A problem wider than the row keeps hanging in the body's column: the rows
+    /// under the first are the same object as it, not new marks.
+    #[test]
+    fn a_failure_wider_than_the_row_hangs_in_the_body_column() {
+        let problem = "the provider answered with something that is not a stream, \
+                       and the session cannot go on until it does";
+        let blocks = vec![Block::Failure {
+            problem: problem.to_owned(),
+            hint: Some("try the same turn again".to_owned()),
+        }];
+        let drawn = drawn_at(&view(&blocks, &Status::Idle), 40, 20);
+        let rows: Vec<&str> = drawn.lines().collect();
+        let first = rows
+            .iter()
+            .position(|row| row.contains("Error:"))
+            .expect("the problem is said");
+        assert!(
+            rows[first + 1].starts_with(&" ".repeat(MARK)),
+            "the next row is the same problem: {:?}",
+            rows[first]
+        );
+        assert!(
+            !rows[first + 1].contains('!'),
+            "one mark for one failure: {:?}",
+            rows[first + 1]
+        );
+        assert_eq!(
+            rows.iter().filter(|row| row.contains("Hint:")).count(),
+            1,
+            "{drawn}"
+        );
+    }
+
+    /// A command written on two lines keeps its second line under the mark
+    /// column rather than in it, so the mark column stays one mark wide.
+    #[test]
+    fn a_command_that_spans_two_lines_hangs_the_second_under_the_first() {
+        let mut tool = finished("ok\n");
+        tool.command = "cargo test\n  --workspace".to_owned();
+        tool.expanded = true;
+        let drawn = rendered_tool(tool, 40, level());
+        let continued = drawn
+            .iter()
+            .find(|line| line.contains("--workspace"))
+            .unwrap_or_else(|| panic!("the second line is drawn: {drawn:?}"));
+        assert_eq!(
+            continued.chars().take(MARK).collect::<String>(),
+            " ".repeat(MARK),
+            "the continuation is indented to the body's column: {continued:?}"
+        );
+    }
 }
