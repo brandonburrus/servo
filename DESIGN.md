@@ -2,320 +2,381 @@
 name: Servo
 description: The visual system of Servo's terminal surfaces.
 colors:
-  accent-cyan: "#00cdcd"
-  success-green: "#00cd00"
-  failure-red: "#cd0000"
-  warning-yellow: "#cdcd00"
-  meta-dim: "#7f7f7f"
+  prose: "#e8e8e8"
+  prose-paper: "#201d26"
+  dim: "#bababa"
+  dim-paper: "#5f5a66"
+  faint: "#757575"
+  faint-paper: "#6f6a63"
+  rule: "#dddddd"
+  rule-paper: "#b3ab96"
+  accent-cyan: "#49c0b6"
+  accent-cyan-paper: "#17756c"
+  user-green: "#82cb4d"
+  user-green-paper: "#2f6e1c"
+  queued-orange: "#ff8c00"
+  queued-orange-paper: "#a84700"
+  steer-blue: "#02a7ff"
+  steer-blue-paper: "#0d5f8f"
+  alert-red: "#ff5050"
+  alert-red-paper: "#b3261e"
+  warn-amber: "#e0b050"
+  warn-amber-paper: "#7d5c0a"
+  heading-green: "#70b950"
+  heading-green-paper: "#446c1d"
+  turn-band: "#2a2632"
+  turn-band-paper: "#f2ecdc"
+  selected-fill: "#332d3f"
+  selected-fill-paper: "#efe5cd"
+  page: "#201d26"
+  page-paper: "#fdf6e3"
 typography:
-  transcript:
+  prose:
     fontFamily: "terminal monospace"
     fontWeight: 400
     lineHeight: 1
-  transcript-strong:
+  prose-strong:
     fontFamily: "terminal monospace"
     fontWeight: 700
     lineHeight: 1
-  transcript-meta:
+  metadata:
     fontFamily: "terminal monospace"
     fontWeight: 400
     lineHeight: 1
-  status:
-    fontFamily: "terminal monospace"
+    notes: "Role::Dim"
+  code-keyword:
+    fontFamily: "the terminal's monospace"
     fontWeight: 400
+    fontStyle: italic
     lineHeight: 1
 rounded:
-  none: "0"
+  composer: "corner glyphs ╭ ╮ ╰ ╯"
 spacing:
-  gutter: "2 cells"
-  block-gap: "1 cell"
-  status-row: "1 cell"
+  band-pad: "1 row above and below a turn"
+  field-inset: "2 cells"
+  field-rows: "2 to 5"
+  block-gap: "1 row"
+  status-row: "1 row"
 components:
-  prompt:
+  turn:
+    textColor: "{colors.prose}"
+    backgroundColor: "{colors.turn-band}"
+    marker: "◆ in {colors.user-green}"
+  queued-turn:
+    textColor: "{colors.prose}"
+    backgroundColor: "{colors.turn-band}"
+    marker: "◆ in {colors.queued-orange}"
+  field:
+    textColor: "{colors.prose}"
+    borderColor: "{colors.dim}"
+    height: "2 to 5 rows"
+  send-control:
+    textColor: "{colors.steer-blue}"
+    notes: "dim when empty, {colors.queued-orange} while a turn runs"
+  completion:
+    borderColor: "{colors.dim}"
+    selectedBackground: "{colors.selected-fill}"
+    selectedEdge: "{colors.prose}"
+  command-block:
+    marker: "$ in {colors.accent-cyan}"
+    command: "{colors.dim}"
+    status: "{colors.dim}"
+  outcome-ok:
+    textColor: "{colors.prose}"
+  outcome-failed:
+    textColor: "{colors.alert-red}"
+  outcome-stopped:
+    textColor: "{colors.warn-amber}"
+  running-mark:
     textColor: "{colors.accent-cyan}"
-    padding: "0 0 0 2 cells"
-    height: "1-4 rows"
-  user-block:
-    textColor: "terminal foreground"
-    typography: "{typography.transcript-strong}"
-  reply-block:
-    textColor: "terminal foreground"
-    typography: "{typography.transcript}"
-  tool-finished:
-    textColor: "{colors.success-green}"
-    typography: "{typography.transcript-strong}"
-  tool-failed:
-    textColor: "{colors.failure-red}"
-    typography: "{typography.transcript-strong}"
-  note:
-    textColor: "{colors.warning-yellow}"
-    typography: "{typography.transcript}"
-  status-line:
-    textColor: "{colors.meta-dim}"
-    typography: "{typography.status}"
+  status-row:
     height: "1 row"
 ---
 
 # Design System: Servo
 
 > **Scope.** This file records the visual system the terminal surfaces ship
-> *today*, as evidence. A redesign of the TUI is in progress and none of it is
-> committed yet; when a direction is chosen this file is revised and the section
-> names below stay stable. Product truth lives in [`spec/PRD.md`](spec/PRD.md);
-> this file does not restate it.
+> today. It is additive: product truth lives in [`spec/PRD.md`](spec/PRD.md), the
+> surfaces are specified in [`spec/tech/surfaces.md`](spec/tech/surfaces.md), and
+> neither is restated or overruled here. The tokens are read from
+> [`plugins/tui/src/palette.rs`](plugins/tui/src/palette.rs) and the drawing from
+> [`plugins/tui/src/view.rs`](plugins/tui/src/view.rs),
+> [`plugins/tui/src/markdown.rs`](plugins/tui/src/markdown.rs) and
+> [`cli/src/sink.rs`](cli/src/sink.rs); the code theme is
+> [`plugins/tui/src/neonchalk.rs`](plugins/tui/src/neonchalk.rs).
 
 ## Overview
 
 **Creative North Star: "The Quiet Transcript"**
 
-Servo draws one conversation in a full-screen terminal. The transcript takes
-every row the prompt and one status line do not need, and it is read from its
-newest line upwards, so a long reply shows its end rather than its start.
-Nothing is boxed, alternating, or floating: there is no background, no border,
-and no rule between blocks. Separation is an empty row and a two-cell gutter,
-and the whole row is the terminal's own background color.
+Servo draws one conversation in a full-screen terminal, read from its newest row
+upwards. Model prose is the document. Your own words are a turn: a green `◆`, the
+words, and a band that takes the blank rows above and below them so the turn
+reads as one block. A command is a `$` and what it was for, the command under a
+`>`, and a mark on its right edge that says how it ended. The only rounded thing
+on screen is the field you type into, which is the one thing you look at while
+you wait.
 
-The result behaves like a printout that happens to update. Model prose is the
-document; command work is set off by a leading glyph and a bold description.
-Color is a signal, never a surface: cyan marks the prompt, the user's own
-words, a heading, a bullet, and a running command; green and red mark only how a
-command ended. Everything secondary is dimmed rather than greyed, because the
-terminal's own foreground is the only text color the system trusts on both a
-light and a dark background.
+Colour is spent on jobs, not on decoration: thirteen roles, each named for the
+thing it says. The surface draws on the terminal's own page and leaves it alone
+except for two fills — the turn band and the row under the completion cursor.
 
 **Key Characteristics:**
 
-- Terminal-native: inherits the user's foreground, background, and font.
-- One accent hue; state colors reserved for command outcome.
-- Hierarchy comes from weight, dim, indent, and glyphs, never from size.
-- Zero chrome: no borders, no panels, no fills, no shadows.
-- Density is high and quiet; whitespace is the only separator.
-- Motion is limited to one 60 ms redraw tick and a caret that is always present.
+- Terminal-native: monospace, one-cell grid, no fonts, no images, no shadows.
+- One role table for every surface, including `servo run`.
+- Hierarchy from weight, dim, indent and glyphs; there is no size scale.
+- One fill for a turn, one for a selection, and no third.
+- Fallback is designed, not tolerated: 24-bit, then the 16 slots, then attributes.
+- Motion is one 120 ms wedge on a 60 ms tick, and nothing else moves.
 
 ## Colors
 
-A single accent plus three semantic states, all named ANSI colors so a terminal
-theme can remap them. The system never paints a background.
+Thirteen roles, each resolved once per process by
+`Palette::detect` from `COLORTERM` (`truecolor`/`24bit`), `SERVO_THEME=light`,
+and the presence of `NO_COLOR`. Nothing behind a role's back picks a color: a new
+hue is a new role, and that is a decision.
 
-### Primary
+| Role | Dark | Paper | Says |
+|---|---|---|---|
+| `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
+| `Dim` | `#bababa` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
+| `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
+| `Rule` | `#dddddd` | `#b3ab96` | a table's cell boundary |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code |
+| `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
+| `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
+| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts a turn |
+| `Alert` | `#ff5050` | `#b3261e` | a failure |
+| `Warn` | `#e0b050` | `#7d5c0a` | something to read before it is a failure |
+| `Heading` | `#70b950` | `#446c1d` | a heading in a reply |
+| `Band` | `#2a2632` | `#f2ecdc` | the fill behind a turn |
+| `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
 
-- **Terminal Cyan** (`Accent`, `Color::Cyan`, #00cdcd): the operator's voice.
-  Drawn on the prompt marker `›`, the user block marker, markdown headings and
-  bullets, a running command's mark, and the streaming caret `▌`.
-  8.43:1 on a near-black background, 1.98:1 on white.
-
-### Secondary (status)
-
-- **Terminal Green** (`Ok`, `Color::Green`, #00cd00): a command that exited 0.
-  7.73:1 on near-black, 2.16:1 on white.
-- **Terminal Red** (`Failed`, `Color::Red`, #cd0000): a command that exited
-  non-zero, was signalled, or timed out. 2.85:1 on near-black, 5.84:1 on white.
-- **Terminal Yellow** (`Stopped` and notes, `Color::Yellow`, #cdcd00): a command
-  the session stopped, and every `Block::Note` the session or the manager
-  printed. 9.79:1 on near-black, 1.70:1 on white.
-
-### Neutral
-
-- **Terminal Foreground** (reply prose, user text, tool descriptions, prompt
-  input text): inherited. The system sets no foreground for body text.
-- **Dim** (`Modifier::DIM`, measured as #7f7f7f): separators ` · `, token
-  counts, the queue count, the session id, tool summaries, the `$ ` command
-  preview, and every secondary explainer.
-- **Terminal Background** (`Color::Reset` everywhere): no widget sets a
-  background. Selection and focus are the terminal's own.
+**Contrast.** Against `#201d26` / `#fdf6e3`: prose 13.55 / 15.39, dim 8.55 / 6.20,
+faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 / 5.78, queued 7.12 / 5.46, steer
+6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71, heading 6.91 / 5.71. Faint is
+metadata and holds the 3:1 floor rather than the 4.5:1 text floor; prose on the
+band is 12.05 and on the selected row 10.79.
 
 ### Named Rules
 
-**The One Accent Rule.** Cyan is the only hue that carries identity: prompt,
-operator text, headings, and running state. Green, red, and yellow are outcome
-colors and never decorate.
+**The One Job Rule.** A hue names one thing and nothing else. Green is your turn,
+never a success. Blue is the send control, never a heading. Cyan is `$`, the
+spinner and inline code, never a command's outcome.
 
-**The No Fill Rule.** No block, row, or word ever gets a background color. The
-terminal's background is the only surface.
+**The Two Fill Rule.** There are two backgrounds in the system: the turn band and
+the selected completion row. A third fill is a design change.
+
+**The Floor Rule.** With 16 colours, roles fall back to the slot they belong to
+(`Prose` → `White`/`Black`, `Accent` → `Cyan`, `User` → `Green`, `Queued` →
+`Yellow`, `Steer` → `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`,
+`Heading` → `LightGreen`, `Dim` → `Gray`, `Faint` → `DarkGray`, `Rule` → `Gray`).
+Where a slot cannot carry the job at all, a band and a selected row become an
+attribute instead of a different hue. With no colour at all, everything becomes
+an attribute and the glyphs carry the meaning.
 
 ## Typography
 
 **Display Font:** none. **Body Font:** the terminal's monospace. **Label Font:**
 the same monospace, dimmed.
 
-**Character:** one face, four weights of emphasis. The surface cannot choose a
-font, so the system treats `BOLD`, `DIM`, `ITALIC`, and `CROSSED_OUT` as the
-entire type scale, and gets its rhythm from cell counts and blank rows.
+**Character:** the surface cannot choose a font, so the entire type scale is
+`BOLD`, `DIM`, `ITALIC` and `CROSSED_OUT`, plus cell counts and blank rows.
+Nothing is ever larger than one cell tall.
 
 ### Hierarchy
 
-- **Operator** (`BOLD`, full width): the prompt marker `›` and every line of
-  what the person typed. It is the loudest thing on screen, above the model.
-- **Command** (`BOLD` description, `DIM` summary): `✓ bash <description>` on
-  one row, with `exit 0 · 1.4s · 17b` beside it or on the next row.
-- **Prose** (regular, terminal width minus the two-cell gutter): model text.
-  Markdown emphasis passes through as `BOLD`, `ITALIC`, `CROSSED_OUT`.
-- **Metadata** (`DIM`): counts, durations, byte sizes, paths, session id, and
-  the word that says what the surface is waiting for.
-- **Headings** (`BOLD`, `UNDERLINED` at H1, cyan): markdown headings only.
-
-There is no size scale. A heading is louder than body text by weight and color,
-never by height, because every row is exactly one cell tall.
+- **Your turn** (`PROSE` after a `◆`): the loudest thing in the transcript.
+- **Reply prose** (`PROSE`): the document. Markdown emphasis passes through as
+  `BOLD`, `ITALIC`, `CROSSED_OUT`.
+- **A heading** (`HEADING`, `BOLD`, `UNDERLINED` at H1).
+- **A command's description** (`PROSE`) above its command (`DIM`).
+- **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
+  a count, a key's verb.
+- **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
+  `Ctrl+Enter queue` reads as a key and a job.
 
 ## Layout
 
-Three bands, top to bottom: transcript (`Min(3)`), prompt (`1`–`4` rows), status
-(`1` row). The transcript is a list of blocks, scrolled by row, not by block, and
-pinned to its newest row unless the reader paged up. One blank row separates
-blocks; the transcript gutter is two cells, so every line starts at column 3.
+Rows, top to bottom, each at a fixed height except the transcript and the dock:
 
-- **Prompt:** `PROMPT_ROWS = 4`; it grows with wrapped lines and then scrolls.
-  Marker `› ` on the first row, two spaces on any other.
-- **Queue:** a line typed during a turn is kept and sent later; the status line
-  counts it.
-- **Tool block:** the mark and the words `bash <description>` take a seven-cell
-  prefix (`✓ bash `). The description wraps; the summary shares the last row
-  only when it still fits, otherwise it takes its own rows.
-- **Long output:** a collapsed command shows the last four lines plus
-  `… N lines not shown, ctrl-o`; expanded, nothing is clipped and the
-  transcript's own viewport scrolls.
-- **Wide characters:** every width decision is a display-cell measurement, not
-  a character count.
+```
+title row          1 row   the directory, then the branch
+transcript         min 3   turns, replies, command blocks — the band is full-width
+dock               0+      queued turns, while there are any
+completion list    0+      rows the field opens upward into
+field              2-5     rounded frame, caret, send control
+status row         1       the model on the left, the keys on the right
+```
+
+- **The transcript gives way first.** It yields rows to the dock, the list, the
+  field, the title and the status; a surface without its chrome would not say
+  where it is or what the keys do.
+- **The field never moves for the list.** The completion list takes its rows from
+  the transcript, so the line you are typing into stays where it is.
+- **The field grows to five rows and then scrolls**, keeping the caret's line.
+- **Width is measured in display cells**, never in characters.
 
 ## Elevation & Depth
 
-There is none. Depth is not conveyed by shadow, tint, or layering: the terminal
-has one plane. Rank is expressed by `DIM` (recede) and `BOLD` (advance), and by
-indent: quotes step in two cells per level, nested list items two cells per
-depth, fenced code four cells, capped at twelve.
+There is no elevation: the terminal has one plane. Depth is two fills — the turn
+band, which spans every row of a turn including the blank rows above and below
+it, and the selected row in the completion list — and it is used for exactly
+those two jobs. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
+from indent, which caps at twelve cells.
 
 ## Shapes
 
-Rectangles only, with no corners to round: a terminal cell is the whole shape
-vocabulary. Form is carried by glyphs instead:
+One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with straight
+`─` and `│` edges. Everything else is a glyph.
 
 | Glyph | Meaning |
 |---|---|
-| `›` | prompt marker; user block; a command still running |
-| `✓` | command exited 0 |
-| `✗` | command failed, was signalled, or timed out |
-| `■` | command stopped by the session |
-| `•` | unordered list item |
-| `▌` | caret at the end of a streaming reply |
-| `·` | a note line; also the separator between status fields |
+| `◆` | your turn — green sent, orange queued |
+| `$` | a command block's description line |
+| `>` | the command that was run |
+| `◜◝◞◟` | a command is running |
+| `✓` | exited 0 |
+| `✗` | failed, was signalled, or timed out |
+| `■` | stopped by the session |
+| `→` | the send control |
+| `•` / `1. ` | an unordered / ordered list item |
+| `│` | a table's cell boundary |
+| `─` | a markdown horizontal rule, 40 cells |
 | `…` | content omitted or clipped |
-| `─` | markdown horizontal rule (40 cells) |
-| `│` | markdown table cell boundary (` │ `) |
-| `$ ` | the command line inside an expanded block |
-| `- ` | tool block opener in `servo run` |
-| `> ` | tool output line in `servo run` |
-| `! ` | tool failure line in `servo run` |
+| `╭ ╮ ╰ ╯ ─ │ ├ ┤` | the field, and the seam it opens its list on |
 
-Ordered list markers are `1. `, `2. `; nested indentation is two cells per
-level for both lists and quotes.
+`❯`, `▸` and `▌` are banned from the vocabulary: the field's own border is the
+prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its own.
 
 ## Components
 
-### Prompt
+### Your turn
 
-- **Shape:** one to four rows, two-cell left gutter.
-- **Marker:** `› ` in cyan on the first row.
-- **Cursor:** the real terminal cursor, positioned by display cell; it is never
-  drawn as a glyph, and it stays in the prompt while a turn runs.
+- **Shape:** the full width, `◆` and the words at a two-cell inset, on the band.
+- **The band takes the blank rows**: a turn is one block from its `◆` to the row
+  before the reply, so a scroll reads as turns rather than as loose text.
+- **Queued:** a turn typed while another runs docks above the field under an
+  orange `Queued Messages` heading — the two that run next behind an orange `◆`,
+  on the same band, then `+ N more`. The count is real.
 
-### Reply block
+### Field and send control
 
-- **Shape:** full width minus the gutter; no frame.
-- **Streaming:** a cyan `▌` on the last row while text arrives, removed when the
-  reply completes.
-- **Ending:** one blank row.
+- **Shape:** `╭───╮` / `│ text → │` / `╰───╯`, border in `DIM`, text in `PROSE`.
+- **The border is dim on purpose**: the field recedes and the `→` is the only
+  colour inside it.
+- **The `→` reports what Enter will do**: `DIM` on an empty field, `STEER` blue
+  when the line will start a turn, `QUEUED` orange with the word `queue` beside it
+  while a turn is running and the line will wait. `Ctrl+Enter` and `Enter` both
+  submit; the arrow does not turn orange from a keypress.
+- **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
+  and it stays in the field while a turn runs.
+- **Keys:** `Enter` steer · `Ctrl+J` newline (also `Shift+Enter`, `Alt+Enter`) ·
+  `Ctrl+Enter` queue · `Ctrl+C` stop. The queue hint appears only while a turn
+  runs, which is the only time it changes anything.
 
-### Tool block
+### Completion list
 
-- **Header:** `✓ bash <description>` — mark and `bash` in the outcome color,
-  description `BOLD`. A running block has no exit, duration, or bytes yet.
-- **Summary:** `exit N · <duration> · <bytes>b · <path>` joined with ` · `,
-  `DIM`; the path appears only when the block holds a preview.
-- **Preview:** the last four output lines, two-cell indent, unhighlighted.
-- **Collapsed elision:** `… N lines not shown, ctrl-o` in `DIM`.
-- **Expanded:** the command line under `$ ` in `DIM`, wrapped; output wrapped
-  rather than clipped.
-- **Ending:** one blank row.
+- **It is part of the field.** The field's own top edge becomes the seam
+  (`├───┤`), so the list reads as the field opening upward.
+- **One tone**: rows, top and bottom edges and both side bars are the field's
+  border tone. The typed part of a name is `BOLD`, not tinted.
+- **The selection is asymmetric on purpose**: the picked row takes the selected
+  fill and a bright left edge, and its right edge stays plain like every other
+  row. The left edge marks the row; the right edge stays quiet.
 
-### Note
+### Command block
 
-- **Shape:** `· ` prefix, wrapped to the row, yellow, one blank row after.
-- Used for session warnings, a reaped command's account, and model errors.
+- **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping with the
+  `$` on its first row only.
+- **Status on the right edge:** `DIM`, one row if it fits beside a one-row
+  description, otherwise its own row. `✓ 1.4s`, `✗ exit 101`, `■ stopped`.
+- **Running:** the spinner in `ACCENT` and the word `running` in `DIM` — the mark
+  is the only thing on the row that is coloured.
+- **Command:** `> ` and the command in `DIM`, one row, cut rather than wrapped so
+  a flag never moves to a row where it reads as a different command.
+- **Output:** indented under the `>`, `DIM`, last four rows with `… N more lines`,
+  and shown in full when expanded.
+- **Level:** `tui.commands` = `description`, `command` (default) or `output`;
+  `--commands LEVEL` overrides it. A failure always shows its output, because the
+  output is the failure.
 
-### Status line
+### Title row and status row
 
-- **Order, read left to right:** model (cyan), state, token counts, queue count,
-  session id, separated by ` · ` and drawn dim overall.
-- **State words:** `ready`, `waiting for the model`, `writing`, `running
-  <command>`, `retrying, attempt N`, `stopping`.
-- **Degradation:** the row serves the session id and the state first; the counts
-  and the queue drop before the model, and the model before the state. A model
-  is clipped to at least 8 cells before the counts go. The id is drawn whole or
-  not at all, never as a prefix; the resume line printed after exit always
-  carries it in full.
+- **Title row:** the working directory with `$HOME` folded to `~`, then the
+  branch — both at `PROSE`, uncoloured. A retry or a stop, and the token counts
+  when there are any, sit on its right in `DIM`/`WARN`.
+- **Status row:** the model on the left at `PROSE`; the keys on the right, each a
+  bright key cap and a dim verb.
+- **Degradation:** a row that does not fit drops a whole group — position from
+  the outside in, whole hints, whole names — rather than clipping mid-word.
+- **Not on a row yet:** the session id is printed on exit, and usage has no
+  progress bar because the protocol carries no context window. The six
+  `tui.components.*` keys that will make these rows configurable are not
+  available yet.
 
 ### Markdown
 
-- **Headings:** cyan, `BOLD`; H1 also `UNDERLINED`; blank row before and after.
-- **Lists:** `• ` or `N. ` in cyan, two cells per nesting level, hard break per
-  item.
+- **Headings:** `HEADING`, `BOLD`, `UNDERLINED` at H1; a blank row before and after.
+- **Lists:** `• ` or `N. ` in `DIM`, two cells per level.
 - **Quotes:** two cells of indent per level, no bar glyph.
-- **Tables:** cells joined with ` │ ` in `DIM`; the header row is not
-  underlined.
-- **Inline code:** yellow, `DIM`.
-- **Links:** text, then ` (url)` in `DIM` when the url is not the text.
-- **Rules:** `─` × 40 in `DIM`.
-- **Fenced code:** syntax-highlighted by `syntect` with `base16-ocean.dark`;
-  only the foreground of each scope is applied, so the block inherits the
-  terminal's background. An unknown language falls back to plain text, and a
-  highlight error prints the block uncolored. Syntax and theme load once per
-  process, and only if a fenced block appears.
+- **Tables:** cells joined with ` │ ` in `RULE`; the header is not underlined.
+- **Inline code:** `ACCENT`. **Links:** the text, then ` (url)` in `FAINT` when the
+  url is not the text.
+- **Rules:** `─` × 40 in `FAINT`.
+- **Fenced code:** the author's editor scheme, thirteen groups, drawn from a Rust
+  table because the bundled syntect has no plist loader.
+
+| Group | Colour | | Group | Colour |
+|---|---|---|---|---|
+| Keyword (italic) | `#da0caa` | | Type, Structure | `#49c0b6` |
+| String | `#e8212f` | | Number, Constant | `#7264ce` |
+| Function | `#02a7ff` | | Regex | `#364ded` |
+| Variable, Identifier | `#82cb4d` | | Error | `#ff5050` |
+| Comment | `#41b645` | | LineNr | `#3b3b40` |
+| Operator | `#dddddd` | | Title | `#70b950` |
+
+Regex stays `#364ded` at 2.72:1: it is the scheme's own choice, and fidelity to
+the editor beats the last point of legibility inside a code block. Italic
+keyword survives as a terminal attribute. `storage.type` is not split from
+`keyword` because the bundled Rust grammar gives primitives the same scope.
 
 ### `servo run` stream
 
-- **Shape:** no frames, no glyph columns, no color. A tool block is an opening
-  `- <description>`, one `$: <command>` per command line, one `> <output>` per
-  output line, and on failure one `! exit N`, `! signal N`, `! timed out`, or
-  `! interrupted`. A block is preceded by a blank line.
-- **Progress:** `retry N after <kind> in <ms>ms`; `warning: …` for a warning or
-  a reaped command; `interrupted` when a turn was interrupted.
-- **Answer:** the last assistant message on stdout, written after queued
-  progress, so it never lands inside a block.
-- **Errors:** `error: <message>` and one `  hint: <fix>` line, on stderr.
-- **Quiet:** `--quiet` removes every progress line; the answer, errors, and
-  hints remain.
-- **Redirected output:** currently identical to a terminal. There is no tty
-  detection and no ANSI sequence is emitted anywhere in `cli/`.
+- **Shape:** the TUI's block, spelled for a log: `$ ` and the description, `> `
+  and the command, indented output, and the same `✓`/`✗`/`■` outcomes and
+  `◜◝◞◟` while a command runs. `--quiet` keeps the block and drops the output and
+  the progress lines.
+- **Colour:** the same roles, per stream. `$` is `ACCENT`, the command, the output
+  and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
+  and a retry is `DIM`.
+- **Per stream, not per process:** stdout and stderr are each painted only when
+  that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
+  escape sequences at all.
 
 ## Do's and Don'ts
 
 ### Do
 
-- **Do** inherit the terminal's background and body foreground. The only colors
-  the system sets are the accent, three outcomes, and dim.
-- **Do** keep one blank row between blocks and a two-cell gutter; the blank row
-  is the separator, never a rule or border.
-- **Do** carry state in a glyph as well as a color, so a monochrome terminal
-  still reads correctly.
-- **Do** measure widths in display cells, and wrap rather than clip when the text
-  is something a person must finish reading (notes, descriptions, expanded
-  output).
-- **Do** clip only metadata, and end it with `…`.
-- **Do** keep the prompt's caret as the real cursor and hold it in the prompt
-  while a turn runs.
-- **Do** treat `spec/PRD.md` as the source for product language; this file holds
-  only the visual system.
+- **Do** read a colour through `Palette::style(role)`. A call site that picks a
+  `Color` is a bug even when the color is right.
+- **Do** carry meaning in a glyph as well as a hue, so 16 colours and no colour
+  both read correctly.
+- **Do** let the band span the blank rows above and below a turn; a band that
+  hugs the text reads as a stray highlight.
+- **Do** keep the model's prose and your own words at `PROSE`; the mark and the
+  band are what make a turn a turn.
+- **Do** measure in display cells, and wrap what must be finished reading while
+  clipping only metadata, with `…`.
 
 ### Don't
 
-- **Don't** set a background color on any widget, row, or span.
-- **Don't** add a border, box, panel, or alternating row fill. The transcript is
-  one plane.
-- **Don't** use green, red, or yellow as decoration; they mean an outcome.
-- **Don't** introduce a second accent hue or a size-based type scale.
-- **Don't** print ANSI from `servo run` while it is not drawing to a terminal,
-  and do not add color there before tty detection exists.
-- **Don't** hand-edit a `.snap` file; snapshot changes land through `cargo insta`.
-- **Don't** trust an ANSI hue to survive a light terminal: the incumbent accent
-  is 8.43:1 on near-black and 1.98:1 on white, and green is 7.73:1 against
-  2.16:1. Any direction must resolve this, not restate it.
+- **Don't** add a third fill, a border around a block, or a panel.
+- **Don't** reuse a role for a second job; add a role instead, or leave it alone.
+- **Don't** use `❯`, `▸` or `▌`, or any box drawing outside the field.
+- **Don't** colour the branch, or the word `running`, or a command's own text:
+  colour in a row belongs to one thing at a time.
+- **Don't** emit an escape sequence on a stream that is not a terminal, and do not
+  write a hue straight to stdout in `cli/`.
+- **Don't** hand-edit a `.snap` file; snapshots land through `cargo insta`.

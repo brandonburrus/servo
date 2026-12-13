@@ -251,11 +251,22 @@ land independently when their dependencies are ready.
   - [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../plugins/tui/src), [PTY tests](../testing/e2e/tests/tui.rs))
     - [x] **S62** — Start a removable ratatui frontend that renders streamed Markdown and highlighted code.
     - [x] **S63** — Persist input history in `~/.servo/history` (or `SERVO_HOME`); Up/Down recall it at the prompt's first/last line and move within multiline input otherwise.
-    - [x] **S64** — Show tool description, command, live output preview, exit status, and duration. Ctrl-O expands captured output, including output spilled to a file.
-    - [x] **S65** — Display state, model, last usage, and session ID; keep scroll position and reflow on resize.
+    - [x] **S64** — Show tool description, command, live output preview, exit status, and duration. Ctrl-O expands captured output, including output spilled to a file. How much of a block is drawn is `tui.commands` (`S384`), and the summary carries a nonzero exit code, the duration, and the preview's path (`S381`).
+    - [x] **S65** — Display the model on the status row and the working directory and branch on the title row (`S380`); keep scroll position and reflow on resize. The session ID moved to the exit hint (`S66`), and usage has no home on a row until the protocol carries a context window.
     - [x] **S66** — Restore the terminal and print a resume hint on exit.
+  - [x] **F106 — Surface visual system** (M1) (`plugins/tui/src/palette.rs`, `view.rs`, `neonchalk.rs`; `DESIGN.md`)
+    - [x] **S379** — Draw every terminal surface from one role table: thirteen roles with a dark and a light set, a 16-colour floor, and detection from `COLORTERM`, `SERVO_THEME` and `NO_COLOR`, so the prompt, the transcript, the code blocks and `servo run` agree on what a tone means. Choosing among palettes stays `S75`.
+    - [x] **S380** — Fill the title row with the working directory (`$HOME` folded to `~`) and the branch, and the status row with the model on the left and the keys on the right; a row that does not fit drops a whole group from the front rather than clipping mid-word.
+    - [x] **S381** — Draw a turn as the submitted words behind a `◆` in the user's tone on a band that takes the blank rows above and below it, so a turn reads as a block; a reply streams with no mark of its own.
+    - [x] **S382** — Dock turns sent while another runs above the field under a `Queued Messages` heading: the two that run next behind an orange `◆` on the same band, then `+ N more`.
+    - [x] **S383** — Draw the composer as a rounded frame in the dim tone, with a `→` on its last row reporting what Enter will do: dim when empty, the steer tone when it starts a turn, the queued tone with `queue` before it while a turn runs.
+    - [x] **S384** — Draw a command block at `description`, `command` (the default) or `output`, set by `tui.commands` and overridden per run by `--commands LEVEL`, because the transcript is for reading rather than for keeping every line of output.
+    - [x] **S385** — Open the command-name list as part of the field: the field's own top edge becomes the seam, the rows are one tone, the typed part is bold rather than tinted, and the picked row takes a filled background and a marked left edge.
+    - [x] **S386** — Highlight a fenced block in the author's editor scheme: thirteen groups with keyword italic and `storage.type` under keyword, regex left at the scheme's violet, and no hues at all on a frame with no colour.
+    - [x] **S387** — Draw `servo run`'s block in the same roles, resolved per stream so a redirected or `NO_COLOR` stream carries no escape, and tint the run's command, failure and hint lines with the tone each already had a word for.
+    - [x] **S388** — Show a running command with a four-frame wedge (`◜◝◞◟`) stepping every other 60ms tick in the accent tone, settling in place to `✓`, `✗` or `■`, so the only motion on the surface is what is actually moving.
   - [x] **F25 — Interactive controls** (M1) ([slash commands](../plugins/tui/src/commands.rs), [frontend](../plugins/tui/src/frontend.rs))
-    - [x] **S67** — Enter sends input; Shift-Enter, Alt-Enter, and Ctrl-J insert a newline. A line beginning with `/` routes to a frontend command instead of the model.
+    - [x] **S67** — Enter sends input; Shift-Enter, Alt-Enter, and Ctrl-J insert a newline, and Ctrl-Enter is the alternate submit (`S298`). A line beginning with `/` routes to a frontend command instead of the model.
     - [x] **S68** — `/help` lists the slash commands the frontend can actually route, including those installed by enabled plugins; help is not a model turn.
     - [x] **S69** — `/resume [id]` opens a stored session. With no ID, show the workspace session picker; on cancel or a locked session, keep the current session and report the lock inline.
     - [x] **S70** — `/model [provider/model]` chooses a model from a picker or accepts a configured model name. Refuse during an active turn, and keep the current model on resolution failure.
@@ -282,7 +293,7 @@ land independently when their dependencies are ready.
     - [ ] **S76** — Consider custom themes after selection, defaults, and terminal compatibility are proven.
     - [ ] **S353** — `/theme [name]` lists the built-in palettes, switches live, persists the choice to user config, and refuses an unknown name instead of falling back to a default. It is a convenience over `/config set theme <value>` and deliberately has no CLI verb: `servo config set theme <value>` is the CLI path, so the pairs stay one command wide.
   - [ ] **F28 — Editing ergonomics (proposed)** (M3)
-    - [ ] **S77** — Complete slash commands and add explicit file mentions that respect workspace access.
+    - [ ] **S77** — Add explicit file mentions that respect workspace access. Command names already complete as they are typed (`S385`).
     - [ ] **S78** — Handle paste distinctly from typing and evaluate an alternate inline viewport.
     - [ ] **S79** — Evaluate tabs and mouse controls separately; neither is part of the interactive baseline.
     - [ ] **S230** — Evaluate `/copy` as a way to copy a response; agree on which text is copied and how clipboard errors appear.

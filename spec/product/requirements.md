@@ -59,14 +59,14 @@ These criteria describe intended behavior, not implementation status. Use the
 ## Interactive terminal UI
 - Serves: interactive session.
 - Independent test: launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
-- Description: a full-screen terminal interface modeled on Claude Code's interactive mode.
+- Description: a full-screen terminal interface drawn in Servo's own visual system (`DESIGN.md`): a title row saying where the session runs, the transcript, a dock for turns waiting behind a running one, a rounded prompt field, and a status row naming the model and the keys.
 - Acceptance criteria:
   - Multi-line input with history recall.
   - Model replies stream as rendered Markdown, including code blocks.
-  - Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
-  - A status line shows model, session id, and token usage from the last reply.
-  - `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
-  - Enter sends a turn and Shift-Enter starts a new line; Up and Down walk the input history at its first and last line.
+  - Each command shows as a block of description, command, and (at the `output` level) the output under it, closed by a mark and a summary carrying the duration, a nonzero exit code, and the path when the block holds only a preview. `tui.commands` decides how much is drawn and `command` is the default; a failure shows its output whatever the level. Blocks expand to show the full captured output.
+  - The title row shows the working directory and the branch; the status row shows the model on the left and the keys on the right. The session id is printed on exit rather than on a row, and token usage has no home on either row until the protocol carries a context window and the config prices tokens.
+  - `/model` switches the model for the next turn: the status row and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
+  - Enter sends a turn, Ctrl-J starts a new line (Shift-Enter and Alt-Enter where the terminal reports them), and Ctrl-Enter is the alternate submit announced as the queue key while a turn runs; Up and Down walk the input history at its first and last line.
   - Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C at an empty idle prompt exits.
   - Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
   - Disabling the UI plugin leaves `servo run` fully working.
@@ -74,7 +74,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
 - Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The interrupt guarantee covers only the foreground turn; a child started by `delegate` can outlive its parent's cancel. The roadmap tracks nested cancellation, forks, and `serve` separately.
-- Not in this feature: mouse capture, tabs, `@`-mentions, tab completion, and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
+- Not in this feature: mouse capture, tabs, `@`-mentions, and file completion (a line naming a command lists command names; nothing else completes), and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
 - Dependencies: the agent loop, plugin registry, frontend and slash-command contributions, and session store.
 
 ## Session persistence and resume
