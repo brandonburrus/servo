@@ -26,10 +26,13 @@ pub(crate) fn hint(text: impl Display) -> String {
 }
 
 fn line(label: &str, color: &str, text: &dyn Display) -> String {
-    let body = format!("{label}{text}");
-    match color_on() {
-        true => format!("{color}{body}{RESET}"),
-        false => body,
+    render(label, color, text, color_on())
+}
+
+fn render(label: &str, color: &str, text: &dyn Display, color_on: bool) -> String {
+    match color_on {
+        true => format!("{color}{label}{text}{RESET}"),
+        false => format!("{label}{text}"),
     }
 }
 
@@ -61,7 +64,22 @@ mod tests {
     /// shape this surface stopped saying.
     #[test]
     fn a_line_is_the_label_and_the_text() {
-        assert_eq!(line("error: ", RED, &"no session"), "error: no session");
-        assert_eq!(line("hint: ", DIM, &"pass -m"), "hint: pass -m");
+        assert_eq!(
+            render("error: ", RED, &"no session", false),
+            "error: no session"
+        );
+        assert_eq!(render("hint: ", DIM, &"pass -m", false), "hint: pass -m");
+    }
+
+    #[test]
+    fn color_wraps_the_whole_line_and_resets_after_it() {
+        assert_eq!(
+            render("error: ", RED, &"no session", true),
+            "\x1b[31merror: no session\x1b[0m"
+        );
+        assert_eq!(
+            render("hint: ", DIM, &"pass -m", true),
+            "\x1b[2mhint: pass -m\x1b[0m"
+        );
     }
 }
