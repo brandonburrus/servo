@@ -339,11 +339,14 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   either — the rule that a block owns one row above itself only applies to a
   block that drew something.
 - **It settles in place.** When the turn ends the wedge becomes a `∘` (RING
-  OPERATOR, U+2218) in `FAINT` — the quietest ink a mark can take and still be
-  seen. It punctuates a finished turn; it does not report a status. The wedge is
-  a quarter arc and the ring is that arc closed, so the mark is the spinner's own
-  resting state rather than a second symbol, and being Narrow like the wedge, it
-  keeps the cell the same width either way.
+  OPERATOR, U+2218) in `ACCENT`, the same tone the wedge turned in and the same
+  tone as the `$` and the branch glyph. The ring is the same ink as the thing it
+  replaced, so the end of a turn is the wedge coming to rest rather than a change
+  of subject; it stays quiet because it is one Narrow glyph with the words
+  immediately beside it, and being Narrow like the wedge, it keeps the cell the
+  same width either way. The wedge is a quarter arc and the ring is that arc
+  closed, so the mark is the spinner's own resting state rather than a second
+  symbol.
 - **The thought sits above the body**, as one `DIM` italic line with no indent of
   its own: `Thought for 1.5s`, naming the measured window between submit and the
   first thing the turn produced. It is a duration and only a duration — no
@@ -422,7 +425,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the reply's `∘` sit in, and their bodies start in the cell after it, so no
   block on the surface hangs off the left edge and the transcript has one edge
   rather than one per block type. The mark column is one constant and every
-  block derives its inset from it, so a fourth block type cannot drift.
+  block derives its inset from it, so a fourth block type cannot drift. The
+  `$`, the turn's `◆` and the reply's `∘` are the same role in one column, so a
+  reader learns the mark's tone once; `↳` stays `DIM` because it is a
+  continuation of the `$` line rather than a mark of its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
 - **Status on the right edge:** one row if it fits beside a one-row description,
@@ -444,10 +450,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Title row and status row
 
-- **Title row:** the working directory with `$HOME` folded to `~`, then a `⤷`
-  and the branch — the path and the branch both at `DIM`, so colour in this row
-  belongs to one thing only, the retry or stop state and the token counts on its
-  right.
+- **Title row:** the working directory with `$HOME` folded to `~`, then a `⤷` in
+  `ACCENT` and the branch name at `DIM`. The glyph is the row's one saturated
+  cell, on purpose: it is the same tone as a command's `$` and a reply's `∘`, so
+  the surface has one tone for "the thing the session is attached to", and it
+  sits between the dim path and the dim name where it reads as a pointer rather
+  than as a label competing with the model. The rest of the row's colour belongs
+  to the retry or stop state and the token counts on its right.
 - **Status row:** the model on the left at `PROSE`; the keys on the right, each a
   bright key cap and a dim verb.
 - **Degradation:** a row that does not fit drops a whole group — position from
@@ -526,8 +535,9 @@ keyword survives as a terminal attribute. `storage.type` is not split from
 - **Don't** add a third fill, a border around a block, or a panel.
 - **Don't** reuse a role for a second job; add a role instead, or leave it alone.
 - **Don't** use `❯`, `▸` or `▌`, or any box drawing outside the field.
-- **Don't** colour the branch, or the word `running`, or a command's own text:
-  colour in a row belongs to one thing at a time.
+- **Don't** colour a word. Hue on this surface belongs to marks — the turn's
+  `◆`, the spinner and its `∘`, a command's `$`, the title row's `⤷` — and to
+  states; never to the branch name, the word `running`, or a command's own text.
 - **Don't** emit an escape sequence on a stream that is not a terminal, and do not
   write a hue straight to stdout in `cli/`.
 - **Don't** hand-edit a `.snap` file; snapshots land through `cargo insta`.

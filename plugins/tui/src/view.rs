@@ -304,8 +304,12 @@ fn draw_title(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let dim = palette.style(Role::Dim);
     let mut left = vec![vec![Span::styled(view.cwd.to_owned(), dim)]];
     if let Some(branch) = view.branch {
+        // The glyph is the same chrome a command's `$` is: the accent, in the row
+        // that is otherwise metadata, because the mark names the thing and the name
+        // after it is the value. The token it replaced separated the two; here the
+        // colour does.
         left.push(vec![
-            Span::styled(format!("{BRANCH} "), dim),
+            Span::styled(format!("{BRANCH} "), palette.style(Role::Accent)),
             Span::styled(branch.to_owned(), dim),
         ]);
     }
@@ -487,8 +491,6 @@ struct Ink {
     mark: Style,
     prose: Style,
     dim: Style,
-    /// The faintest ink a mark can take and still be seen: a settled turn's dot.
-    faint: Style,
     accent: Style,
     alert: Style,
     warn: Style,
@@ -503,7 +505,6 @@ impl Ink {
             mark: palette.style(Role::User),
             prose: palette.style(Role::Prose),
             dim: palette.style(Role::Dim),
-            faint: palette.style(Role::Faint),
             accent: palette.style(Role::Accent),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
@@ -969,10 +970,11 @@ fn block_lines(
                 true => spinner(0),
                 false => FINISHED,
             };
-            let style = match running {
-                true => ink.accent,
-                false => ink.faint,
-            };
+            // The wedge and the ring are one mark in two states, so they are one
+            // colour: the arc the spinner turns through, then the ring it rests
+            // as. It is the accent `$` and the branch glyph take, so the three are
+            // the surface's own chrome and cannot drift apart.
+            let style = ink.accent;
             let mut body =
                 markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome).into_iter();
             match body.next() {
@@ -2311,8 +2313,9 @@ mod tests {
             "the mark shares the reply's first line: {}",
             frame.row(line)
         );
-        // A finished turn is punctuation, not a status: the faintest ink there is.
-        assert_eq!(frame.hue(settled, line), hue(Role::Faint));
+        // The ring is the spinner's resting state, so it is the spinner's own
+        // ink: the accent the wedge turns in, and the one `$` is drawn with.
+        assert_eq!(frame.hue(settled, line), hue(Role::Accent));
     }
 
     /// A failure is the command line's shape, not a second vocabulary: the `!`
@@ -2385,6 +2388,32 @@ mod tests {
             "the band itself is where it was: {}",
             frame.row(y)
         );
+    }
+
+    /// The marks that are the surface's own chrome are one tone: the `$`'s, the
+    /// branch glyph's, and the ring the spinner rests as. The title row is
+    /// otherwise metadata, so the glyph is the only saturated cell in it.
+    #[test]
+    fn the_chrome_marks_are_one_tone() {
+        let frame = probe_at(&view(&[], &Status::Idle), 80, 24);
+        let row = frame.row(0);
+        let branch = row.find(BRANCH).expect("the branch is named");
+        assert_eq!(frame.hue(branch, 0), hue(Role::Accent));
+        let name = row.find("agents/tui-visual-design").expect("the branch");
+        assert_eq!(
+            frame.hue(name, 0),
+            hue(Role::Dim),
+            "the name stays metadata"
+        );
+        let cwd = row.find("~/src/servo").expect("where the session runs");
+        assert_eq!(frame.hue(cwd, 0), hue(Role::Dim));
+
+        let blocks = vec![turn("run the tests"), Block::Tool(finished("ok\n"))];
+        let frame = probe_at(&view(&blocks, &Status::Idle), 80, 24);
+        let (x, y) = (0..24)
+            .find_map(|y| frame.row(y).find(CALL).map(|x| (x, y)))
+            .expect("the command is drawn");
+        assert_eq!(frame.hue(x, y), hue(Role::Accent), "the `$` and the branch");
     }
 
     /// A turn that said nothing draws nothing: no lone ring floating on a blank row
