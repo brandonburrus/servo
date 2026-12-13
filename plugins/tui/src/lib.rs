@@ -16,6 +16,7 @@ mod markdown;
 mod plugin;
 mod surface;
 mod terminal;
+mod trace;
 mod view;
 
 pub use plugin::plugin;

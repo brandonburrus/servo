@@ -138,12 +138,18 @@ tasks:
 
   verify:
     desc: Everything that must pass before a commit
-    cmds:
+    # The gates that do not drive the compiler run together, before it: formatting,
+    # the advisory and license audit, and the plugin dependency rule share no state
+    # with each other or with cargo's build. `lint` and `test` stay in `cmds`
+    # because they do share one target directory, and cargo would only make the
+    # second wait for the first.
+    deps:
       - task: fmt:check
-      - task: lint
-      - task: test
       - task: deny
       - task: deps:rule
+    cmds:
+      - task: lint
+      - task: test
 
   run:
     desc: 'Run the servo binary (task run -- --help)'

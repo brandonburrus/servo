@@ -20,6 +20,8 @@ ratatui.workspace = true
 serde_json.workspace = true
 syntect.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time", "sync", "signal"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]

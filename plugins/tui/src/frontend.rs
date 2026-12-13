@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossterm::event::{Event as Input, KeyEvent};
@@ -26,7 +26,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
+    SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
 };
 use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
 
@@ -35,6 +35,7 @@ use crate::commands;
 use crate::history::History;
 use crate::surface::{Shared, terminal_error};
 use crate::terminal::Screen;
+use crate::trace;
 
 /// How often the screen catches up with what arrived. A delta is not a reason to
 /// draw: a fast reply sends hundreds of them and the eye sees none of them.
@@ -194,6 +195,7 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(Arc::clone(session), model, History::load());
+        let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         // A task the command line named is the session's first turn, sent the way a
         // typed prompt is, so the surface opens on a turn already running rather than
@@ -204,11 +206,15 @@ impl Interactive {
             session.send(task).await?;
         }
 
+        trace::install();
         let screen = Screen::enter().map_err(terminal_error)?;
         let terminal =
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
         let commands = self.commands.get().cloned().unwrap_or_default();
         let shared = Shared::new(app, screen, terminal, commands, Arc::clone(&manager));
+        // The replay was folded before the surface existed, so the first frame
+        // says how long that batch waited for a terminal to draw it in.
+        shared.folded_at(folded);
 
         let mut signals = watch_interrupt();
         let mut stops = Stops::default();
@@ -281,7 +287,7 @@ impl Interactive {
                             // turn runs queues, so only the turn the surface moved
                             // on to starts the signals over.
                             let was = shared.app().turn();
-                            shared.app().apply(item);
+                            shared.fold(item);
                             stops.reached(was.as_ref(), shared.app().turn().as_ref());
                         }
                         None => break,
@@ -636,13 +642,13 @@ async fn next_before(
 
 /// Whether `item` is the event that closes the turn being drained.
 fn closes_turn(item: &StreamItem, turn: Option<&TurnId>) -> bool {
-    let StreamItem::Event(event) = item else {
+    let StreamItem::Event { event, .. } = item else {
         return false;
     };
     let EventPayload::TurnFinished { turn_id, .. } = &event.payload else {
         return false;
     };
-    turn.is_some_and(|turn| turn == turn_id)
+    turn.is_some_and(|turn| *turn == *turn_id)
 }
 
 /// What a fresh subscription already has in hand.
@@ -732,10 +738,13 @@ async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) 
             if let Some(model) = start.model.clone() {
                 opts = opts.with_model(model);
             }
-            manager
-                .resume(opts)
-                .await
-                .map_err(|error| refused(target, here, error))
+            // The manager's own answer goes on unchanged: a resume that found
+            // nothing says so, and a session another process holds or a stored
+            // provider that will not load is a different problem that calling
+            // either of them "no session to resume" would point away from. The
+            // phrase itself lives in the manager, which this crate cannot name
+            // across the plugin boundary, so nothing here may reword it.
+            manager.resume(opts).await
         }
         None => {
             let mut opts = CreateOpts::none().with_cwd(here);
@@ -744,17 +753,6 @@ async fn open(manager: &dyn SessionManager, start: &FrontendStart, here: &Path) 
             }
             manager.create(opts).await
         }
-    }
-}
-
-/// A resume that found nothing to resume, said the way the target reads.
-fn refused(target: &ResumeTarget, here: &Path, error: Error) -> Error {
-    match target {
-        ResumeTarget::Latest => Error::Invalid(format!(
-            "no session to resume in {}: {error}",
-            here.display()
-        )),
-        ResumeTarget::Id(_) => error,
     }
 }
 
@@ -1003,15 +1001,18 @@ mod tests {
 
     /// The end of a turn, as the stream writes it.
     fn closing(id: &str) -> StreamItem {
-        StreamItem::Event(Box::new(servo_protocol::Event::committed(
-            1,
-            "1970-01-01T00:00:00.000Z",
-            EventPayload::TurnFinished {
-                turn_id: turn(id),
-                reason: TurnReason::Completed,
-                stopped_by: None,
-            },
-        )))
+        StreamItem::Event {
+            event: Box::new(servo_protocol::Event::committed(
+                1,
+                "1970-01-01T00:00:00.000Z",
+                EventPayload::TurnFinished {
+                    turn_id: turn(id),
+                    reason: TurnReason::Completed,
+                    stopped_by: None,
+                },
+            )),
+            queued_at: None,
+        }
     }
 
     /// A turn, named the way the events name it.

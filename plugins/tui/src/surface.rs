@@ -9,6 +9,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use crossterm::event::{
@@ -19,6 +20,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
     Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager, SlashCommand,
+    StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -35,6 +37,9 @@ pub(crate) struct Shared {
     commands: Vec<Arc<dyn SlashCommand>>,
     manager: Arc<dyn SessionManager>,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
+    /// Every frame the surface draws goes through here, so a command's frames
+    /// are measured as well as the loop's.
+    frames: Mutex<Frames>,
 }
 
 impl Shared {
@@ -54,6 +59,7 @@ impl Shared {
             commands,
             manager,
             switched: Mutex::new(None),
+            frames: Mutex::new(Frames::new()),
         }
     }
 
@@ -90,9 +96,16 @@ impl Shared {
             top: app.scroll,
             follow: app.follow,
         };
+        // A frame in an untraced run is not timed at all: two clock reads and a
+        // lock per frame to measure something nobody subscribed to is a cost the
+        // sixty-first of the second pays for the first.
+        let began = traced().then(Instant::now);
         terminal
             .draw(|frame| settled = view::draw(frame, &View::from(&*app)))
             .map_err(terminal_error)?;
+        if let Some(began) = began {
+            self.frames().drawn(began.elapsed());
+        }
         // The draw is the only place that measures the transcript, so the row it
         // settled on and whether it stayed at the bottom come back here rather
         // than being guessed at from a keypress.
@@ -108,9 +121,47 @@ impl Shared {
     pub(crate) async fn next_key(&self) -> Option<Input> {
         let mut keys = self.keys.lock().await;
         match keys.next().await {
-            Some(Ok(event)) => Some(event),
+            Some(Ok(event)) => {
+                // The key is in hand here whether the loop reads it or a command
+                // asking a question does, so this is where its wait begins. Only
+                // what was typed counts: a resize, a focus change, a mouse report
+                // and a key going back up are the terminal talking to itself, and
+                // timing them would report a keystroke nobody made.
+                if typed(&event) {
+                    self.frames().input();
+                }
+                Some(event)
+            }
             Some(Err(_)) | None => None,
         }
+    }
+
+    /// Put one item of the session's stream into the app.
+    ///
+    /// The delta clock starts when the session handed the event over, not when
+    /// this line runs: an event that waited in the fanout while the loop was
+    /// running a slash command waited there, and timing it from here would report
+    /// that the surface drew it sooner than it could have.
+    pub(crate) fn fold(&self, item: StreamItem) {
+        let queued_at = match &item {
+            StreamItem::Event { queued_at, .. } => *queued_at,
+            StreamItem::Lagged { .. } => None,
+        };
+        self.frames().delta(queued_at);
+        self.app().apply(item);
+    }
+
+    /// A batch of replayed items was folded at `at`, so the frame that draws
+    /// them is timed from the fold rather than from the loop reading them.
+    pub(crate) fn folded_at(&self, at: Instant) {
+        self.frames().delta(Some(at));
+    }
+
+    /// What the surface's timings are measured against.
+    fn frames(&self) -> MutexGuard<'_, Frames> {
+        self.frames
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// The session a command asked to be shown instead of this one.
@@ -289,10 +340,113 @@ pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)
     rows
 }
 
+/// Whether a terminal report is something the person at the keyboard did.
+fn typed(event: &Input) -> bool {
+    match event {
+        Input::Key(key) => key.kind != KeyEventKind::Release,
+        Input::Paste(_) => true,
+        _ => false,
+    }
+}
+
 /// Which item an answer names: counted from one, and only if there is one there.
 ///
 /// A list of twenty drawn under a screen of ten rows is answered by the number
 /// that was read off it, so anything past the end is no answer at all.
+/// What the surface's timings are measured against: when the run began, how many
+/// frames went up, and what has arrived without one.
+pub(crate) struct Frames {
+    started: Instant,
+    count: u64,
+    input_at: Option<Instant>,
+    delta_at: Option<Instant>,
+}
+
+/// Whether this run asked for frame timings.
+///
+/// A run that named no trace file has no subscriber listening, and a measurement
+/// nobody reads is not worth three clock reads per frame.
+fn traced() -> bool {
+    tracing::enabled!(target: crate::trace::TARGET, tracing::Level::DEBUG)
+}
+
+impl Frames {
+    pub(crate) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            count: 0,
+            input_at: None,
+            delta_at: None,
+        }
+    }
+
+    /// A key or a paste is waiting for its frame.
+    fn input(&mut self) {
+        self.input_at = Some(Instant::now());
+    }
+
+    /// A session event is waiting for its frame, from when it was handed over.
+    ///
+    /// An event with no moment of its own — one replayed from the log — starts
+    /// the clock now, because there is no wait to include.
+    pub(crate) fn delta(&mut self, queued_at: Option<Instant>) {
+        self.delta_at = Some(queued_at.unwrap_or_else(Instant::now));
+    }
+
+    /// One frame went up: how long it took, how long the run has been going, and
+    /// how long the things it is drawing waited. Nothing subscribes unless the
+    /// run named a trace file.
+    ///
+    /// The frame also says when it landed on the wall clock, because that is the
+    /// clock a harness outside the process can compare with its own: what a
+    /// harness notices by polling is later than the frame by however long it took
+    /// to notice.
+    pub(crate) fn drawn(&mut self, render: Duration) {
+        if !traced() {
+            return;
+        }
+        let frame = self.frame(render);
+        tracing::debug!(
+            target: "servo_tui",
+            frame = frame.count,
+            render_us = frame.render.as_micros() as u64,
+            since_start_us = frame.since_start.as_micros() as u64,
+            at_unix_us = frame.at_unix_us,
+            since_input_us = frame.input.map(|at| at.as_micros() as u64),
+            since_delta_us = frame.delta.map(|at| at.as_micros() as u64),
+        );
+    }
+
+    /// The numbers one frame reports, taken before anything is written: a frame
+    /// that is measured is a frame whose waits are over.
+    fn frame(&mut self, render: Duration) -> Frame {
+        self.count += 1;
+        let since = |at: Option<Instant>| at.map(|at| at.elapsed());
+        Frame {
+            count: self.count,
+            render,
+            since_start: self.started.elapsed(),
+            at_unix_us: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_micros() as u64,
+            input: since(self.input_at.take()),
+            delta: since(self.delta_at.take()),
+        }
+    }
+}
+
+/// One frame's timings, as the trace line reports them.
+#[derive(Debug)]
+struct Frame {
+    count: u64,
+    render: Duration,
+    since_start: Duration,
+    at_unix_us: u64,
+    input: Option<Duration>,
+    delta: Option<Duration>,
+}
+
 fn picked(answer: &str, len: usize) -> Option<usize> {
     let named = answer.trim().parse::<usize>().ok()?;
     named.checked_sub(1).filter(|at| *at < len)
@@ -317,7 +471,27 @@ fn submits(key: &KeyEvent) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::KeyEvent;
+
     use super::*;
+
+    /// A keystroke is what the person at the keyboard did, and the terminal reports
+    /// a great deal they did not: a resize, a focus change, a mouse move and the key
+    /// going back up all arrive on the same stream.
+    #[test]
+    fn only_what_was_typed_is_a_keystroke() {
+        let press = |kind| {
+            let mut key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
+            key.kind = kind;
+            Input::Key(key)
+        };
+        assert!(typed(&press(KeyEventKind::Press)));
+        assert!(typed(&press(KeyEventKind::Repeat)));
+        assert!(!typed(&press(KeyEventKind::Release)));
+        assert!(typed(&Input::Paste("a".to_owned())));
+        assert!(!typed(&Input::Resize(80, 24)));
+        assert!(!typed(&Input::FocusGained));
+    }
 
     /// An answer names the row it was read from, so the first row is one and the
     /// math that turns it into an index has to subtract exactly once.
@@ -352,6 +526,32 @@ mod tests {
             KeyCode::Char('a'),
             KeyModifiers::NONE
         )));
+    }
+
+    /// The delta clock starts when the session handed the event over, not when
+    /// the loop got to it: an event that queued behind a command or a slow turn
+    /// is timed with the wait in it, which is what the spec's target measures.
+    #[test]
+    fn a_delta_is_timed_from_the_moment_it_was_handed_over() {
+        let mut frames = Frames::new();
+        frames.delta(Some(Instant::now() - Duration::from_millis(40)));
+        let queued = frames
+            .frame(Duration::from_micros(5))
+            .delta
+            .expect("the frame times the delta it drew");
+        assert!(
+            queued >= Duration::from_millis(40),
+            "the wait in the queue is in it: {queued:?}"
+        );
+
+        // Nothing said when it was handed over — a replayed event — so the
+        // frame has no wait of its own to report and starts from itself.
+        frames.delta(None);
+        let replayed = frames.frame(Duration::from_micros(5)).delta;
+        assert!(
+            replayed.is_some_and(|at| at < Duration::from_millis(40)),
+            "a replay is timed from the fold: {replayed:?}"
+        );
     }
 
     /// Every row a command offered is drawn, so a long list is still a list where

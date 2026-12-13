@@ -11,6 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -261,7 +262,10 @@ impl FakeSession {
         events.push(event.clone());
         // Nobody listening is the normal case between turns. It does not block, so
         // the log lock is held across it to keep the order.
-        self.broadcast(StreamItem::Event(Box::new(event)));
+        self.broadcast(StreamItem::Event {
+            event: Box::new(event),
+            queued_at: Some(Instant::now()),
+        });
     }
 
     /// Write the `session.created` a real log opens with, if it has not been
@@ -301,7 +305,10 @@ impl FakeSession {
         // Broadcast under the log lock, as a commit does: a reader that joined
         // before the log had opened would otherwise never be told what session it
         // is reading, and no replay can give back an event it never held.
-        self.broadcast(StreamItem::Event(Box::new(event)));
+        self.broadcast(StreamItem::Event {
+            event: Box::new(event),
+            queued_at: Some(Instant::now()),
+        });
     }
 
     fn model_info(&self) -> ModelInfo {
@@ -351,7 +358,10 @@ impl FakeSession {
 
     /// Broadcast an event that is not in the log.
     pub fn transient(&self, payload: EventPayload) {
-        self.broadcast(StreamItem::Event(Box::new(Event::transient(payload))));
+        self.broadcast(StreamItem::Event {
+            event: Box::new(Event::transient(payload)),
+            queued_at: Some(Instant::now()),
+        });
     }
 
     /// Broadcast one item, numbering its place in the stream.
@@ -415,7 +425,10 @@ impl FakeSession {
             .iter()
             .filter(|event| event.seq.is_some_and(|seq| records.contains(&seq)))
             .cloned()
-            .map(|event| StreamItem::Event(Box::new(event)))
+            .map(|event| StreamItem::Event {
+                event: Box::new(event),
+                queued_at: None,
+            })
             .collect();
         (back, lost)
     }
@@ -636,7 +649,10 @@ impl SessionHandle for FakeSession {
                     .iter()
                     .filter(|event| event.seq.is_some_and(|seq| seq > after))
                     .cloned()
-                    .map(|event| StreamItem::Event(Box::new(event)))
+                    .map(|event| StreamItem::Event {
+                        event: Box::new(event),
+                        queued_at: None,
+                    })
                     .collect()
             } else {
                 Vec::new()
@@ -1020,7 +1036,7 @@ impl SessionManager for FakeManager {
 /// The sequence number an item carries, if it is a committed event.
 fn sequence(item: &StreamItem) -> Option<u64> {
     match item {
-        StreamItem::Event(event) => event.seq,
+        StreamItem::Event { event, .. } => event.seq,
         StreamItem::Lagged { .. } => None,
     }
 }
@@ -1089,7 +1105,7 @@ mod tests {
             turn_id: TurnId::from("turn-9"),
         });
         let mut stream = session.subscribe(Some(0)).await.unwrap();
-        let StreamItem::Event(event) = stream.next().await.expect("replayed") else {
+        let StreamItem::Event { event, .. } = stream.next().await.expect("replayed") else {
             panic!("a replay is an event");
         };
         assert_eq!(event.seq, Some(1));
@@ -1105,7 +1121,8 @@ mod tests {
         session.commit(EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-10"),
         });
-        let StreamItem::Event(event) = stream.next().await.expect("one after subscribing") else {
+        let StreamItem::Event { event, .. } = stream.next().await.expect("one after subscribing")
+        else {
             panic!("a live event is an event");
         };
         assert!(
@@ -1134,7 +1151,7 @@ mod tests {
         let mut seqs = Vec::new();
         while seqs.len() < 2 {
             match stream.next().await.expect("still subscribed") {
-                StreamItem::Event(event) => seqs.extend(event.seq),
+                StreamItem::Event { event, .. } => seqs.extend(event.seq),
                 StreamItem::Lagged { .. } => {}
             }
         }
@@ -1153,7 +1170,7 @@ mod tests {
         let mut seqs = Vec::new();
         while seqs.len() < 100 {
             match stream.next().await.expect("still subscribed") {
-                StreamItem::Event(event) => seqs.extend(event.seq),
+                StreamItem::Event { event, .. } => seqs.extend(event.seq),
                 StreamItem::Lagged { dropped } => assert!(dropped > 0, "a lag reports a gap"),
             }
         }
@@ -1169,7 +1186,7 @@ mod tests {
             });
         }
         let mut stream = session.subscribe(Some(1)).await.unwrap();
-        let StreamItem::Event(event) = stream.next().await.expect("one after 1") else {
+        let StreamItem::Event { event, .. } = stream.next().await.expect("one after 1") else {
             panic!("a replay is an event");
         };
         assert_eq!(event.seq, Some(2));
@@ -1390,7 +1407,7 @@ mod tests {
             });
         }
         while let Some(item) = stream.next().await {
-            if let StreamItem::Event(event) = &item {
+            if let StreamItem::Event { event, .. } = &item {
                 assert!(event.seq.is_some_and(|seq| seq > 3), "{event:?}");
                 if event.seq == Some(99) {
                     break;
@@ -1539,7 +1556,7 @@ mod tests {
                 StreamItem::Lagged { dropped } => {
                     panic!("the log gives every lost event back, so {dropped} were not lost");
                 }
-                StreamItem::Event(event) => {
+                StreamItem::Event { event, .. } => {
                     if matches!(
                         &event.payload,
                         EventPayload::TurnStarted { turn_id } if turn_id.as_str() == "turn-99"
@@ -1575,7 +1592,7 @@ mod tests {
         while dropped + read < 60 {
             match stream.next().await.expect("still subscribed") {
                 StreamItem::Lagged { dropped: lost } => dropped += lost,
-                StreamItem::Event(event) => {
+                StreamItem::Event { event, .. } => {
                     if matches!(
                         &event.payload,
                         EventPayload::TurnStarted { turn_id } if turn_id.as_str().starts_with("live-")
@@ -1607,7 +1624,7 @@ mod tests {
         assert_eq!(dropped, 36, "the 64 the channel still holds are not lost");
         let mut read = Vec::new();
         while let Some(item) = stream.next().await {
-            let StreamItem::Event(event) = item else {
+            let StreamItem::Event { event, .. } = item else {
                 panic!("nothing else was sent, so nothing else can be dropped");
             };
             let EventPayload::TurnStarted { turn_id } = &event.payload else {
@@ -1648,7 +1665,7 @@ mod tests {
         };
         assert_eq!((one, two), (36, 36), "each reader lost the same 36");
         for (reader, name) in [(&mut first, "first"), (&mut second, "second")] {
-            let Some(StreamItem::Event(event)) = reader.next().await else {
+            let Some(StreamItem::Event { event, .. }) = reader.next().await else {
                 panic!("{name} is handed what survived the channel");
             };
             let EventPayload::TurnStarted { turn_id } = &event.payload else {
@@ -1681,7 +1698,7 @@ mod tests {
         let mut deltas = Vec::new();
         while let Some(item) = stream.next().await {
             match item {
-                StreamItem::Event(event) => match &event.payload {
+                StreamItem::Event { event, .. } => match &event.payload {
                     EventPayload::TurnStarted { turn_id } => deltas.push(turn_id.to_string()),
                     EventPayload::Warning { .. } => break,
                     _ => {}
@@ -1739,7 +1756,7 @@ mod tests {
         // not exist yet and no replay can carry it.
         let mut stream = session.subscribe(Some(0)).await.unwrap();
         session.send("hi").await.unwrap();
-        let StreamItem::Event(event) = stream.next().await.expect("still subscribed") else {
+        let StreamItem::Event { event, .. } = stream.next().await.expect("still subscribed") else {
             panic!("nothing was dropped, so the first item is the event");
         };
         assert!(
