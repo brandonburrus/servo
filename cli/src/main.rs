@@ -58,7 +58,7 @@ fn main() -> ExitCode {
         }
         Command::Session(SessionArgs::Inspect(InspectArgs::Request { .. })) => missing(
             "`session inspect request` needs a stored session log",
-            "session storage lands with the store; `servo run --events jsonl` writes one today",
+            "session storage lands with the store; `servo run --json` writes one today",
         ),
         Command::Tui => surface(
             "tui",
@@ -81,13 +81,6 @@ fn main() -> ExitCode {
         },
         Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
             Ok(code) => ExitCode::from(code),
-            Err(fail) => usage(fail),
-        },
-        Command::Cmd(argv) => match runtime() {
-            Ok(runtime) => match runtime.block_on(run::command(argv)) {
-                Ok(code) => ExitCode::from(code),
-                Err(fail) => usage(fail),
-            },
             Err(fail) => usage(fail),
         },
     }

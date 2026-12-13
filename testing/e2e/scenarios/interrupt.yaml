@@ -5,7 +5,7 @@ reply:
   - delay_ms: 2000
     text: "this answer never arrives"
 actions:
-  - run: ["run", "--events", "jsonl", "count slowly"]
+  - run: ["run", "--json", "count slowly"]
     wait_ms: 15000
     signals:
       # Counted from the request, so the interrupt cannot land before the

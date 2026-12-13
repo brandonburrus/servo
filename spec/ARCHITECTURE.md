@@ -69,7 +69,7 @@ revisit conditions distinguish settled contracts from assumptions to test.
 flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
-  H[Harbor / scripts] -->|servo run --events jsonl| RUN
+  H[Harbor / scripts] -->|servo run --json| RUN
   DESK[Desktop app, planned] -->|servo serve --stdio<br/>JSON-RPC| SERVE[serve frontend, planned]
   TUI --> CORE
   RUN --> CORE

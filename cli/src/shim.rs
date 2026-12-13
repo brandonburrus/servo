@@ -98,14 +98,6 @@ impl Client {
         })
     }
 
-    /// The session this process is hosting: a dispatcher and the token it minted.
-    pub(crate) fn of(dispatcher: &servo_core::Dispatcher) -> Self {
-        Self {
-            socket: dispatcher.socket().to_path_buf(),
-            token: dispatcher.token().to_owned(),
-        }
-    }
-
     /// Ask the session to run `name`, streaming its output to this process's own.
     ///
     /// Returns the exit code the command earned, or why it never produced one.

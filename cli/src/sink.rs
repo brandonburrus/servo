@@ -1,6 +1,6 @@
 //! Where the process sends the events a session emits.
 //!
-//! `--events jsonl` writes each event to stdout as one JSON line, which is what
+//! `--json` writes each event to stdout as one JSON line, which is what
 //! the evals read; otherwise a person gets a short progress line per interesting
 //! event on stderr, and the answer alone on stdout. A tool call reads as a block
 //! of its own: the description, the command, and what it printed.

@@ -53,7 +53,7 @@ expect:
     - exit: 0                     # a signal death is reported as 128 + signal
       stdout_contains: ["the answer"]
       stderr_contains: ["- Print a line"]
-  events:                         # in order, in the `--events jsonl` stream
+  events:                         # in order, in the `--json` stream
     - type: turn.started
     - type: turn.finished
       reason: completed

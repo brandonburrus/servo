@@ -191,7 +191,7 @@ pub struct Expect {
     /// One entry per action, in the same order.
     #[serde(default)]
     pub processes: Vec<ProcessExpect>,
-    /// Events that must appear, in order, in the `--events jsonl` stream.
+    /// Events that must appear, in order, in the `--json` stream.
     #[serde(default)]
     pub events: Vec<EventExpect>,
     /// How many requests the endpoint must have received in total.

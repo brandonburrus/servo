@@ -16,7 +16,7 @@ reply:
       last_tool_result: "(?s)^exit=0.*hi from bash"
     text: "the command printed a line"
 actions:
-  - run: ["run", "--events", "jsonl", "run echo"]
+  - run: ["run", "--json", "run echo"]
 expect:
   requests: 2
   processes:

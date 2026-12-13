@@ -4,21 +4,18 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use servo_core::{
-    DiscardEvents, Emitter, LockedDir, NewSession, Session, SinkError, StoreError, Turn,
-};
+use servo_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
 use servo_plugin_api::Reaped;
 use servo_plugin_api::{EndReason, Error};
-use servo_protocol::{Message, Refusal, TurnReason};
+use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
 use crate::args::{Fail, RunArgs, Task};
-use crate::assemble::{self, Opening, start_dispatcher};
+use crate::assemble::{self, Opening};
 
 use crate::hint;
 use crate::sessions;
-use crate::shim;
 use crate::sink::{Mode, StreamSink};
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -27,7 +24,7 @@ const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let RunArgs {
         task,
-        events_jsonl,
+        json,
         no_stream,
         quiet,
         model,
@@ -120,7 +117,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let open = Arc::new(open);
 
     let sink = Arc::new(StreamSink::new(
-        if events_jsonl {
+        if json {
             Mode::Jsonl
         } else {
             Mode::Human { quiet }
@@ -166,7 +163,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let before = session.messages().len();
     let (code, reason, named) = match session.send(&task, &cancel).await {
         Ok(turn) => {
-            if !events_jsonl {
+            if !json {
                 print_answer(&session, before, &sink);
             }
             let reason = if turn.reason == TurnReason::Interrupted {
@@ -372,7 +369,7 @@ fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> 
     }
     vec![
         format!("error: {error}"),
-        "  hint: run it again with `--events jsonl` to see the log".to_owned(),
+        "  hint: run it again with `--json` to see the log".to_owned(),
     ]
 }
 
@@ -459,58 +456,6 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
             Message::Assistant { content, .. } => Some(content.clone()),
             _ => None,
         })
-}
-
-/// `servo run --cmd <name> [args…]`: one plugin command, run in a session of its
-/// own.
-///
-/// This is the same path a shim takes, minus the session: the dispatcher is
-/// started for this process alone, so a command can be tried without a `run`
-/// beside it, and its output reaches the terminal the way it would from a shell.
-pub(crate) async fn command(argv: Vec<String>) -> Result<u8, Fail> {
-    let Some((name, rest)) = argv.split_first() else {
-        return Err(Fail::new(
-            "`run --cmd` needs the name of a command",
-            "try `servo plugin ls` to see what this build hosts",
-        ));
-    };
-    let name = name.clone();
-    let rest = rest.to_vec();
-    // The plugin settings alone: `--cmd` runs one command and never asks a model
-    // anything, so a machine with no endpoint configured can still try one.
-    let plugins = app::load_plugins()?;
-    let emitter = Emitter::new(Arc::new(DiscardEvents));
-    // `run --cmd` is a command with no session behind it, so a command that asks
-    // for a child is told there is no session to ask.
-    let dispatcher = start_dispatcher(None, None, plugins.commands(), emitter, None)?;
-    // A build that hosts no commands at all has not found this name either, and a
-    // shell beside `servo run --cmd` has to see the same status either way: an
-    // unknown command is 127 whether or not something else was installed.
-    let Some(dispatcher) = dispatcher else {
-        eprintln!("servo: `{name}` is not a command this session hosts");
-        eprintln!("servo: try `servo plugin ls` to see what this build hosts");
-        return Ok(Refusal::UnknownCommand.exit_code() as u8);
-    };
-    let client = shim::Client::of(&dispatcher);
-    // The client is blocking, and the session answering it is a task on this
-    // runtime: blocking the thread it needs would wait forever.
-    let outcome = tokio::task::spawn_blocking(move || client.call(&name, &rest))
-        .await
-        .map_err(|_| {
-            Fail::new(
-                "the command runner did not finish",
-                "this is a bug in servo",
-            )
-        })?;
-    match outcome {
-        // The same rule as a shim: a command's code is its low byte, so `run
-        // --cmd` exits with what the shell beside it would have seen.
-        Ok(code) => Ok(code.rem_euclid(256) as u8),
-        Err(error) => {
-            error.print();
-            Ok(error.code())
-        }
-    }
 }
 
 /// How a log the sink would not take is put to the person running it.

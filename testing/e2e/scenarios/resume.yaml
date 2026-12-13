@@ -13,13 +13,13 @@ reply:
       last_tool_result: "interrupted by user"
     text: "picked up where it left off"
 actions:
-  - run: ["run", "--events", "jsonl", "wait a while"]
+  - run: ["run", "--json", "wait a while"]
     wait_ms: 15000
     signals:
       - after: request
         after_ms: 300
         signal: kill
-  - run: ["run", "--resume", "--events", "jsonl", "carry on"]
+  - run: ["run", "-r", "--json", "carry on"]
     wait_ms: 15000
 expect:
   requests: 2

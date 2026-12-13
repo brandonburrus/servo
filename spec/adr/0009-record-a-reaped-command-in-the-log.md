@@ -17,7 +17,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 [ADR-0008](0008-reconcile-an-orphaned-command.md) reconciles a command that outlives a `kill -9`, and deliberately kept the outcome out of the log: one line on stderr, "the model never needs this fact, and a committed event would mean a schema change for something no reader folds".
 
-Both halves of that have since failed in practice. The line goes to stderr, so `--events-jsonl`, `session inspect`, and any frontend that is not the CLI cannot see it at all: the log says a turn was interrupted and nothing about a process that was still writing to the workspace when the resume began. And the model does need the fact. The repair writes `tool.finished{interrupted:true}` for the call the dead process was running, with an empty output, because the log cannot say what happened in that shell. A resumed model reading that result has every reason to run the command again — the file it already wrote, the migration it already applied, the branch it already deleted — and nothing in the transcript warns it off.
+Both halves of that have since failed in practice. The line goes to stderr, so `--json`, `session inspect`, and any frontend that is not the CLI cannot see it at all: the log says a turn was interrupted and nothing about a process that was still writing to the workspace when the resume began. And the model does need the fact. The repair writes `tool.finished{interrupted:true}` for the call the dead process was running, with an empty output, because the log cannot say what happened in that shell. A resumed model reading that result has every reason to run the command again — the file it already wrote, the migration it already applied, the branch it already deleted — and nothing in the transcript warns it off.
 
 Two separate questions follow: where does the *record* live, and what does the *model* read.
 
@@ -35,7 +35,7 @@ Two artifacts, because they answer different readers.
 - `outcome` is `stopped` or `unverified`, mirroring `Reaped` minus the case worth no event: `gone` means the group had already ended, which `tool.finished{interrupted}` already covers.
 - `reason` is present only for `unverified`, and is the executor's own words.
 - The fold collects the records in `SessionSnapshot.reaped`, so a frontend or `session inspect` reads them from the same fold as everything else.
-- stderr is rendered from the event by the frontend sink, not from the session's own return value. One source, so the line and the log cannot disagree. `--events jsonl` keeps the line as well: the workspace changed under the reader, which is worth one sentence even when the log is being piped.
+- stderr is rendered from the event by the frontend sink, not from the session's own return value. One source, so the line and the log cannot disagree. `--json` keeps the line as well: the workspace changed under the reader, which is worth one sentence even when the log is being piped.
 
 **The interrupted result gets the fact**, in the one call it can belong to: the last `tool.started` the log records without a `tool.finished` after it, which is the only command the loop could have been running. A provider may announce the same call id twice in one reply, so the fact lands on the *first* unanswered occurrence of that id: the loop runs a reply's calls one at a time in the order given, so the earlier occurrence is the one that started. Its synthesized `tool.finished{interrupted:true}` carries a sentence instead of empty output:
 
@@ -76,7 +76,7 @@ A call that never started keeps an empty result: nothing ran, so nothing is clai
 
 ## Consequences
 
-- **Easier**: the record survives the process, so `session inspect`, `--events-jsonl`, and any frontend see a reaped command without asking the CLI. The resumed model knows whether its last command may have done something, which is what stops the duplicate.
+- **Easier**: the record survives the process, so `session inspect`, `--json`, and any frontend see a reaped command without asking the CLI. The resumed model knows whether its last command may have done something, which is what stops the duplicate.
 - **Harder**: the protocol gains a variant, which every exhaustive matcher and every encoder must notice. The repair is no longer purely a function of the log — `recovery_with` takes the leftover as an argument — so its callers must pass what the executor found; a caller that passes nothing gets the no-verdict note, which is the honest reading but the less useful one.
 - **Deliberately not a `warning`**: `warning` means the harness caught itself doing something imperfect. A reaped command is a fact about the workspace, and the two are read by different code.
 - **stderr is now downstream of the log**, so a frontend that suppresses events silences the line too. That is the intended reading of "one source".
