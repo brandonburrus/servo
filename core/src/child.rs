@@ -15,9 +15,12 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_plugin_api::{
-    ChildSpec, CommandFilter, EndReason, Error, Result, SessionHandle, Spawned,
+    ChildSpec, CommandFilter, EndReason, Error, EventStream, ModelInfo, Result, SessionHandle,
+    Spawned, TurnOutcome,
 };
-use servo_protocol::{ChildKind, EventPayload, Message, SessionId, TurnReason};
+use servo_protocol::{
+    ChildKind, EventPayload, Message, SessionId, SessionSnapshot, TurnId, TurnReason,
+};
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -353,6 +356,42 @@ impl SessionHandle for CurrentSession {
             self.lineage.hosting.id
         )))
     }
+
+    // Driving is for the surface that owns the session. A command runs inside the
+    // turn it would have to queue behind, so every one of these is the same
+    // reentrancy the ask is refused for.
+    async fn send(&self, _input: &str) -> Result<TurnId> {
+        Err(self.cannot_drive())
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Err(self.cannot_drive())
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        Err(self.cannot_drive())
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        Err(self.cannot_drive())
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        Err(self.cannot_drive())
+    }
+
+    async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+        Err(self.cannot_drive())
+    }
+}
+
+impl CurrentSession {
+    fn cannot_drive(&self) -> Error {
+        Error::Reentrant(format!(
+            "session {} is running the command that asked; a frontend drives the session it owns",
+            self.lineage.hosting.id
+        ))
+    }
 }
 
 /// What a plugin asks a child it started for.
@@ -406,6 +445,43 @@ impl SessionHandle for ChildSession {
         answer
             .await
             .map_err(|_| Error::Other(format!("session {} is gone", self.lineage.hosting.id)))?
+    }
+
+    // A child is driven by the plugin that started it, one ask at a time: it has
+    // no surface, so there is nothing to stream to, nothing to interrupt from
+    // outside its own turn, and no owner watching a model change land. The
+    // session a frontend shows is the one the manager opened for it, not this.
+    async fn send(&self, _input: &str) -> Result<TurnId> {
+        Err(self.not_a_surface())
+    }
+
+    async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+        Err(self.not_a_surface())
+    }
+
+    async fn snapshot(&self) -> Result<SessionSnapshot> {
+        Err(self.not_a_surface())
+    }
+
+    async fn interrupt(&self) -> Result<()> {
+        Err(self.not_a_surface())
+    }
+
+    async fn wait_idle(&self) -> Result<TurnOutcome> {
+        Err(self.not_a_surface())
+    }
+
+    async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+        Err(self.not_a_surface())
+    }
+}
+
+impl ChildSession {
+    fn not_a_surface(&self) -> Error {
+        Error::Invalid(format!(
+            "session {} was started by a plugin and is driven by the ask that started it",
+            self.lineage.hosting.id
+        ))
     }
 }
 

@@ -12,11 +12,17 @@
 //! the loop cannot make a model call without a [`Provider`], cannot run `bash`
 //! without an [`Executor`], cannot start a session without a system prompt, and
 //! cannot be observed or interrupted mid-turn except through a [`Hook`].
+//!
+//! A person reaches all of that through a [`Frontend`], which opens a session
+//! through a [`SessionManager`], drives it through its [`SessionHandle`], and routes
+//! the `/name` lines typed at it to the [`SlashCommand`]s the build registered.
 
 mod command;
 mod error;
 mod executor;
+mod frontend;
 mod hooks;
+mod manager;
 mod manifest;
 mod plugin;
 mod prompt;
@@ -28,14 +34,20 @@ pub use error::{Error, Result};
 pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
 };
+pub use frontend::{Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand};
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
     SessionState,
 };
+pub use manager::{CreateOpts, ListFilter, Opened, ResumeTarget, SessionManager};
 pub use manifest::{API_VERSION, Manifest};
 pub use plugin::{
-    Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredPrompt, Registry,
+    Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredFrontend, RegisteredPrompt,
+    RegisteredSlashCommand, Registry,
 };
 pub use prompt::PromptContribution;
 pub use provider::Provider;
-pub use session::{ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, SessionHandle, Spawned};
+pub use session::{
+    ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, SessionHandle, Spawned,
+    StreamItem, TurnOutcome,
+};

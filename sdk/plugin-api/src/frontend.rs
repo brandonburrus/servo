@@ -1,0 +1,134 @@
+//! The surfaces a person looks at, and the slash commands they type into one.
+//!
+//! A frontend owns the terminal (or whatever else shows a conversation) and drives
+//! the session it was handed. A slash command runs inside that frontend, so it is
+//! given [`FrontendServices`] to print, ask, and switch sessions through, and it is
+//! written once for every frontend rather than once per surface.
+
+use std::fmt;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+
+use crate::Result;
+use crate::manager::{ResumeTarget, SessionManager};
+use crate::session::SessionHandle;
+
+/// What a frontend is asked to start on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FrontendStart {
+    /// The session to bring back rather than start, when the command line named one.
+    pub resume: Option<ResumeTarget>,
+    /// The model to start on, in the `provider/model` form config uses.
+    pub model: Option<String>,
+    /// A task to send as the session's first turn.
+    pub task: Option<String>,
+}
+
+/// A surface that shows a session and takes input for it.
+#[async_trait]
+pub trait Frontend: Send + Sync + 'static {
+    /// The id the build's plugin list, config, and `servo plugin ls` know it by.
+    fn id(&self) -> &str;
+
+    /// Run until the surface closes, and report the exit status.
+    ///
+    /// A frontend owns the process for the length of this call: it sets up its
+    /// terminal, drives the session, and puts everything back before returning,
+    /// including on a panic.
+    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
+}
+
+/// One row of a picker a slash command asks the frontend to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickItem {
+    /// What the row says: one line, already formatted by the command.
+    pub label: String,
+    /// The second line, when there is something more to say than the label.
+    pub detail: Option<String>,
+}
+
+impl PickItem {
+    /// A row with nothing on its second line.
+    #[must_use]
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            detail: None,
+        }
+    }
+
+    /// The same row with a second line.
+    #[must_use]
+    pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
+/// A command a frontend runs when the owner types `/<name>`.
+///
+/// The name is the whole registration: a command that answers to `/exit` as well as
+/// `/quit` declares the alias and the frontend routes both, so a command does not
+/// have to dispatch its own spellings.
+#[async_trait]
+pub trait SlashCommand: Send + Sync + 'static {
+    /// The name, without the slash. Lower case letters, digits, and hyphens, 2-32
+    /// characters, starting with a letter, unique across the build.
+    fn name(&self) -> &str;
+
+    /// Other names the same command answers to.
+    fn aliases(&self) -> &[&str] {
+        &[]
+    }
+
+    /// One line for `/help`.
+    fn summary(&self) -> &str;
+
+    /// Run it against the session the frontend is showing.
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()>;
+}
+
+/// What a slash command can do to the surface it runs in.
+///
+/// The session is not here: it is passed to
+/// [`SlashCommand::run`](SlashCommand::run) so a command cannot quietly act on a
+/// session the frontend is no longer showing.
+#[async_trait]
+pub trait FrontendServices: Send + Sync {
+    /// Show a block of markdown in the conversation.
+    ///
+    /// It is rendered the way a reply is, and it is not logged: a slash command
+    /// talks to the person, not to the model.
+    fn print(&self, markdown: &str);
+
+    /// Ask one question and return what was typed.
+    async fn ask(&self, question: &str) -> Result<String>;
+
+    /// Offer a list and return the row chosen, or `None` if the owner backed out.
+    async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>>;
+
+    /// The manager, for opening, listing, and closing sessions.
+    fn manager(&self) -> Arc<dyn SessionManager>;
+
+    /// Show a different session from now on.
+    async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()>;
+
+    /// Every slash command the build has, as `(name, summary)`, including aliases
+    /// resolved to the name they route to.
+    fn slash_commands(&self) -> Vec<(String, String)>;
+
+    /// Leave the frontend, as `/quit` does.
+    fn quit(&self);
+}
+
+impl fmt::Debug for dyn FrontendServices {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FrontendServices").finish_non_exhaustive()
+    }
+}

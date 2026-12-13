@@ -394,7 +394,7 @@ pub trait SessionHandle: Send + Sync {
 }
 ```
 
-`SessionManager` (`create`, `resume`, `list`, `get`) is handed to frontends and to plugins that need top-level sessions.
+`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to plugins that need top-level sessions. A directory is what ties listing and resuming together: `list` filters by it before its limit, so a limit of one asks for the newest session *in that directory*, and `resume(Latest, cwd)` is that same session. A resume id whose prefix names more than one session is refused instead of resolved to the first match.
 
 How later features map onto the API (validation of "zero loop changes"):
 
@@ -421,7 +421,8 @@ How later features map onto the API (validation of "zero loop changes"):
 - **tui** (`servo-tui` plugin):
   - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state.
   - Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks (collapsed preview of the last 5 lines, expandable), status line, and a multi-line input with history at `~/.servo/history`.
-  - Ctrl-C during a turn calls `interrupt()`. Ctrl-C twice at an idle prompt exits.
+  - Enter sends the turn and Shift-Enter starts a new line; Up and Down walk `~/.servo/history` at the input's first and last line.
+  - Ctrl-C or Esc during a turn calls `interrupt()`. Ctrl-C at an idle prompt exits.
 - **serve** (M2): `servo serve --stdio` speaks the protocol in [protocols.md](tech/protocols.md#serve-protocol-m2).
 
 ## Data

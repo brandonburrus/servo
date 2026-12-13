@@ -1,0 +1,186 @@
+//! Opening and listing sessions on behalf of a frontend.
+//!
+//! A frontend does not build sessions: it asks a [`SessionManager`] for one and is
+//! handed a handle it can drive. Everything a session needs — the config layered
+//! for its directory, its commands, its provider, its store directory — is the
+//! manager's to assemble, so a second frontend does not have to reimplement the
+//! composition root to show a conversation.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use servo_protocol::SessionMeta;
+
+use crate::session::SessionHandle;
+use crate::{EndReason, Result};
+
+/// A session that was opened, and anything worth saying about how.
+#[derive(Clone)]
+pub struct Opened {
+    /// The handle that drives it.
+    pub session: Arc<dyn SessionHandle>,
+    /// Problems that did not stop the session from starting.
+    ///
+    /// A frontend shows these; nothing here is written to the terminal by the
+    /// manager itself, because the surface that asked is the one that knows where
+    /// a warning can be seen without wrecking its layout.
+    pub warnings: Vec<String>,
+}
+
+impl fmt::Debug for Opened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Opened")
+            .field("session", &self.session)
+            .field("warnings", &self.warnings)
+            .finish()
+    }
+}
+
+/// What a caller wants a new session to be.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CreateOpts {
+    /// The directory the session works in; `None` is the manager's own.
+    pub cwd: Option<PathBuf>,
+    /// The model to start on, in the `provider/model` form config uses. `None`
+    /// starts on the configured default.
+    pub model: Option<String>,
+}
+
+impl CreateOpts {
+    /// A session wherever the manager starts one, on the configured default model.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// The same options, working in `cwd`.
+    #[must_use]
+    pub fn with_cwd(mut self, cwd: impl Into<PathBuf>) -> Self {
+        self.cwd = Some(cwd.into());
+        self
+    }
+
+    /// The same options, starting on `model` as `provider/model`.
+    #[must_use]
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
+    }
+}
+
+/// Which stored session to bring back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResumeTarget {
+    /// The newest session in the directory asked about.
+    Latest,
+    /// A session by id, or by a prefix of one long enough to name it alone.
+    Id(String),
+}
+
+impl ResumeTarget {
+    /// The target a `/resume <id>` line names, or `Latest` when it names nothing.
+    #[must_use]
+    pub fn from_arg(arg: Option<&str>) -> Self {
+        match arg.map(str::trim).filter(|arg| !arg.is_empty()) {
+            Some(id) => Self::Id(id.to_owned()),
+            None => Self::Latest,
+        }
+    }
+}
+
+/// Which stored sessions to list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListFilter {
+    /// Only sessions started in this directory.
+    pub cwd: Option<PathBuf>,
+    /// How many to return, newest first. `None` is the manager's own limit.
+    pub limit: Option<usize>,
+}
+
+impl ListFilter {
+    /// Every session, up to the manager's limit.
+    #[must_use]
+    pub fn all() -> Self {
+        Self::default()
+    }
+
+    /// The sessions started in `cwd`.
+    #[must_use]
+    pub fn in_dir(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            cwd: Some(cwd.into()),
+            limit: None,
+        }
+    }
+
+    /// At most `limit` of them.
+    #[must_use]
+    pub fn with_limit(mut self, limit: usize) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+}
+
+/// What a frontend opens sessions through.
+///
+/// One per process, shared by every frontend the frontend asks for: two sessions
+/// open at once are two sessions, not two harnesses.
+#[async_trait]
+pub trait SessionManager: Send + Sync + 'static {
+    /// Start a new session and return the handle that drives it.
+    async fn create(&self, opts: CreateOpts) -> Result<Opened>;
+
+    /// Bring back a stored session, in `cwd` unless the target names one.
+    ///
+    /// `Latest` is the newest session started in `cwd`. An `Id` prefix that names
+    /// more than one session is refused rather than resolved to the first of them:
+    /// a frontend that was given an ambiguous argument is told so.
+    ///
+    /// A session another process holds is refused with
+    /// [`Error::Locked`](crate::Error::Locked) naming the process: only one process
+    /// may write a session's log, and the owner is told which one that is.
+    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened>;
+
+    /// The stored sessions that match, newest first.
+    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
+
+    /// The model names a session can be switched to, as `provider/model`.
+    fn models(&self) -> Vec<String>;
+
+    /// End a session and stop driving it.
+    ///
+    /// The handle stays valid for reading, but it sends nothing more. A frontend
+    /// calls this for the session it is replacing, after the replacement is open.
+    async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resume_target_reads_the_argument_it_was_given() {
+        assert_eq!(ResumeTarget::from_arg(None), ResumeTarget::Latest);
+        assert_eq!(ResumeTarget::from_arg(Some("  ")), ResumeTarget::Latest);
+        assert_eq!(
+            ResumeTarget::from_arg(Some(" 5a1b")),
+            ResumeTarget::Id("5a1b".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_list_filter_starts_with_everything() {
+        let filter = ListFilter::all();
+        assert_eq!(filter.cwd, None);
+        assert_eq!(filter.limit, None);
+        assert_eq!(
+            ListFilter::in_dir("/repo").with_limit(5),
+            ListFilter {
+                cwd: Some(PathBuf::from("/repo")),
+                limit: Some(5)
+            }
+        );
+    }
+}

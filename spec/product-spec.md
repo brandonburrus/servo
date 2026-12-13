@@ -96,7 +96,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
   5. The owner presses Ctrl-C to stop a wrong direction; the model's turn and any running command stop and the owner redirects.
 - Error states: the model endpoint is unreachable → the UI shows the error, retries automatically, and keeps the input so nothing is lost; a command runs past its timeout → it is killed and the model sees that it timed out; output is huge → the model and the UI see a shortened version plus where the full output was saved.
 - Completion signal: the model summarizes what it changed; the owner verifies.
-- Exit: `/quit` or Ctrl-C twice; the session is saved.
+- Exit: `/quit`, or Ctrl-C at an idle prompt; the session is saved.
 
 ### Headless task (evaluator, scripts)
 - Trigger: a benchmark runner or a script needs a task done without a human.
@@ -225,7 +225,8 @@ chain is a registry contribution.
   - [ ] Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
   - [ ] A status line shows model, session id, and token usage from the last reply.
   - [ ] `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was.
-  - [ ] Ctrl-C during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C twice at an idle prompt exits.
+  - [ ] Enter sends a turn and Shift-Enter starts a new line; Up and Down walk the input history at its first and last line.
+  - [ ] Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C while idle exits.
   - [ ] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
   - [ ] Disabling the UI plugin leaves `servo run` fully working.
 - Inputs: keystrokes. Outputs: rendered conversation.

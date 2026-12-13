@@ -4,13 +4,21 @@
 //! but cannot send to the session it is itself running in: that session is busy
 //! running the command. A child the plugin started is a handle of its own, and
 //! asking it for a turn is how a plugin reads a result.
+//!
+//! The same handle is what a frontend drives: [`send`](SessionHandle::send) starts a
+//! turn without waiting for it, [`subscribe`](SessionHandle::subscribe) watches the
+//! events as the session writes them, and
+//! [`interrupt`](SessionHandle::interrupt) stops what is running. A frontend driving
+//! the session it is showing is the one caller that may not ask interrupt from
+//! inside a turn of it.
 
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_protocol::SessionId;
+use futures::stream::BoxStream;
+use servo_protocol::{Event, SessionId, SessionSnapshot, TurnId, TurnReason};
 
 use crate::Result;
 
@@ -157,6 +165,88 @@ pub trait SessionHandle: Send + Sync {
     /// names the session the caller is running inside, which includes a handle on
     /// that session kept from before the command started.
     async fn ask(&self, task: &str) -> Result<String>;
+
+    /// Send one turn and return as soon as it has started.
+    ///
+    /// A turn already running is not cancelled: this queues behind it, which is
+    /// what makes a frontend's send button safe to press twice. The answer arrives
+    /// as events; [`wait_idle`](SessionHandle::wait_idle) is how a caller that wants it as
+    /// one string waits for it.
+    async fn send(&self, input: &str) -> Result<TurnId>;
+
+    /// Watch the session's events.
+    ///
+    /// With a `since`, every committed event after that sequence number is
+    /// replayed before the live ones, which is what lets a frontend that was
+    /// detached catch up without having to re-read the log itself. Without one,
+    /// the stream is live only. Transient events are delivered to whoever is
+    /// reading at the time: they are not in the log, so a subscriber that was away
+    /// during one never sees it.
+    async fn subscribe(&self, since: Option<u64>) -> Result<EventStream>;
+
+    /// The folded log as it stands: the transcript, the turns, and the warnings.
+    async fn snapshot(&self) -> Result<SessionSnapshot>;
+
+    /// Stop the turn that is running, if one is.
+    ///
+    /// Interrupting an idle session is not an error: a frontend's cancel button and
+    /// a signal both land here without knowing what the session was doing.
+    async fn interrupt(&self) -> Result<()>;
+
+    /// Wait for the session to be idle and report the turn that last ended.
+    async fn wait_idle(&self) -> Result<TurnOutcome>;
+
+    /// Ask the next turns of another model, and report what the session is on now.
+    ///
+    /// The name is the `provider/model` form config uses, resolved against the
+    /// config the session started with. A name that does not resolve leaves the
+    /// session on the model it was using.
+    async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
+}
+
+/// One item from a [`SessionHandle`]'s event stream.
+#[derive(Clone, Debug)]
+pub enum StreamItem {
+    /// A committed or transient event, in the order the session wrote it.
+    ///
+    /// Boxed because an event is mostly payload: a stream carries hundreds of them
+    /// and the two variants are read one at a time.
+    Event(Box<Event>),
+    /// The reader fell behind and this many transient events were dropped.
+    ///
+    /// Only events that are not in the log can be dropped: a committed event a
+    /// subscriber missed is replayed from the log rather than skipped, so a
+    /// frontend that reconnects with [`subscribe`](SessionHandle::subscribe) and
+    /// a `since` loses nothing it could have recorded.
+    Lagged {
+        /// How many events never reached the reader.
+        dropped: u64,
+    },
+}
+
+/// A session's events, from wherever the caller asked to start.
+pub type EventStream = BoxStream<'static, StreamItem>;
+
+/// How a turn ended, and what it said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnOutcome {
+    /// The turn that just finished.
+    pub turn_id: TurnId,
+    /// Why it stopped.
+    pub reason: TurnReason,
+    /// The text of the last reply, which is empty for a turn that said nothing.
+    pub text: String,
+}
+
+/// The model a session is asking now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// The provider id, as the config resolved it.
+    pub provider: String,
+    /// The model name the provider is asked for.
+    pub model: String,
+    /// The encoder serving the provider.
+    pub api: String,
 }
 
 /// A child session, and what it answered when it was started.

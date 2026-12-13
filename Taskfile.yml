@@ -84,7 +84,14 @@ tasks:
   test:
     desc: Run all tests, including doctests
     cmds:
-      - cargo nextest run --workspace --no-fail-fast --no-tests=pass
+      # `servo-e2e` reads a binary that `cargo nextest` does not build for it, and
+      # the suite needs the `fixtures` plugin. Running it in the same invocation
+      # would rebuild `servo-cli` without the feature and take the binary the
+      # scenarios drive away underneath them, so it runs against the binary this
+      # task just put where the suite looks for it.
+      - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)'
+      - cargo build -p servo-cli --features fixtures
+      - cargo nextest run -p servo-e2e --no-fail-fast --no-tests=pass
       - cargo test --workspace --doc
 
   test:e2e:

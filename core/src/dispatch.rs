@@ -1211,6 +1211,36 @@ mod tests {
             let executing = crate::child::EXECUTING.try_with(Clone::clone).ok();
             Ok(executing.map_or_else(|| "none".to_owned(), |id| id.to_string()))
         }
+
+        async fn send(&self, _input: &str) -> Result<servo_protocol::TurnId> {
+            Err(self.undrivable())
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<servo_plugin_api::EventStream> {
+            Err(self.undrivable())
+        }
+
+        async fn snapshot(&self) -> Result<servo_protocol::SessionSnapshot> {
+            Err(self.undrivable())
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Err(self.undrivable())
+        }
+
+        async fn wait_idle(&self) -> Result<servo_plugin_api::TurnOutcome> {
+            Err(self.undrivable())
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<servo_plugin_api::ModelInfo> {
+            Err(self.undrivable())
+        }
+    }
+
+    impl Scoped {
+        fn undrivable(&self) -> servo_plugin_api::Error {
+            servo_plugin_api::Error::Reentrant("this test only asks".to_owned())
+        }
     }
 
     fn registered(commands: Vec<Arc<dyn Command>>) -> Vec<RegisteredCommand> {

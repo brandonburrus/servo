@@ -175,7 +175,10 @@ mod tests {
     use std::sync::{Arc as Shared, Mutex};
     use std::task::{Context, Poll};
 
-    use servo_plugin_api::{API_VERSION, Contributions, SessionHandle, Spawned};
+    use servo_plugin_api::{
+        API_VERSION, Contributions, Error, EventStream, ModelInfo, SessionHandle, Spawned,
+        TurnOutcome,
+    };
 
     use super::*;
 
@@ -299,6 +302,13 @@ mod tests {
     #[derive(Debug)]
     struct Stub(Shared<Mutex<Option<ChildSpec>>>);
 
+    impl Stub {
+        /// The stub is only ever asked for children, so the surface half refuses.
+        fn not_a_surface(&self) -> Error {
+            Error::Invalid("a stub is not a surface".to_owned())
+        }
+    }
+
     #[async_trait]
     impl SessionHandle for Stub {
         fn id(&self) -> servo_protocol::SessionId {
@@ -322,6 +332,32 @@ mod tests {
 
         async fn ask(&self, _task: &str) -> Result<String> {
             Ok("more".to_owned())
+        }
+
+        // This stub is only ever asked for children, so the surface half refuses
+        // the way a session no frontend is driving does.
+        async fn send(&self, _input: &str) -> Result<servo_protocol::TurnId> {
+            Err(self.not_a_surface())
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(self.not_a_surface())
+        }
+
+        async fn snapshot(&self) -> Result<servo_protocol::SessionSnapshot> {
+            Err(self.not_a_surface())
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Err(self.not_a_surface())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            Err(self.not_a_surface())
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(self.not_a_surface())
         }
     }
 
