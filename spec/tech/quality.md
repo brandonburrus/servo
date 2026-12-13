@@ -1,0 +1,123 @@
+---
+type: Technical Spec
+title: Quality gates
+description: Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.
+tags: [spec, tech, testing, security]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+---
+
+# Quality gates
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0007](../adr/0007-sandbox-as-pluggable-executor.md)
+
+What the build promises, how it is measured, and what happens when a component fails. A target here is a budget: a change that regresses one is reverted or justified in the commit message.
+
+## Performance Targets
+
+| Metric | Target | Measured by |
+|---|---|---|
+| TUI cold start to first frame | ≤150ms p95 | `scripts/tui-bench.py` over an idle session |
+| Bash call overhead (fresh `true`, excluding model) | ≤20ms p95 | criterion bench through the shell manager |
+| Persistent-shell call overhead | ≤5ms p95 | criterion bench |
+| Hosted command round-trip (`hello` via shim) | ≤15ms p95 | `hyperfine` in a session shell |
+| Keypress to render | ≤16ms | the harness's write to the frame line's `at_unix_us` |
+| Delta arrival to render | ≤50ms p95 | the frame line's `since_delta_us` |
+| Resume of a 1k-event session | ≤300ms p95 | criterion bench on a generated log |
+| Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
+| `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
+
+Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 10` in a
+120x40 pty: cold start to first frame 14ms median and 14ms worst, keypress to render 0.2ms, idle
+resident set 7MB. Both are read from a frame's own `at_unix_us` stamp — cold start against the
+harness's spawn time and a keystroke against the harness's write — so the wait between the write and
+the loop reading the key is in the keystroke, and nothing the harness did after the frame landed is
+in either. The trace holds only lines written under the `servo_tui` target, so another crate logging
+at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
+harness does not cover it.
+
+The CLI reports the model-facing budgets (base prompt ≤400 tokens, soft
+total 2000) through `servo session inspect --system-prompt --json`. It warns
+on the soft limit. Wiring the base budget into `task verify` is separate work.
+
+## Failure Modes
+
+| Failure | Detection | Behavior | Recovery |
+|---|---|---|---|
+| Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
+| Mid-stream disconnect | Stream error | The text that arrived is committed as `model.response`, then the turn ends with an error | Rerun the task |
+| Malformed tool call | JSON parse or schema failure | Tool result `invalid arguments: …` | The model retries itself |
+| Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
+| Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
+| Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |
+| Process crash / `kill -9` | Next open: partial line, unfinished turn | Take the lock alone and reconcile `run/` first, then persist the truncation offset, tail length and running total, truncate, synthesize interrupted results, and warn about the dropped bytes | `servo run --resume`, or `servo session resume` in the frontend |
+| Corrupt log on resume | A complete record that does not parse | `run/` is reconciled before the log is read, so the command a killed process left running is stopped even though the resume then fails and reports the corruption | Repair or move the session directory |
+| A verdict that cannot be stored | `reaped` cannot be written | The pass stops where it is, the records not yet reached are left on disk, one warning says so, and the interrupted outcome is reported as unknown | Free space and resume again |
+| Concurrent open of a session | `flock` fails | `SessionLocked{pid}` error, exit 2 | User closes the other process or resumes another session |
+| Disk full on append | `ENOSPC` | Session stops before the next model request. The failure is reported on stderr, not in a log that cannot be written. | User frees space and retries the turn |
+| Plugin hook error/panic/timeout | Result, `catch_unwind`, timer | That plugin's hooks are disabled for the session, with one `plugin.error` | Fix the plugin. Other plugins are unaffected. |
+| Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
+| Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
+| Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
+| Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
+| Socket token misuse | Token mismatch | Request rejected, warning logged | — |
+| OTLP endpoint down | Exporter error | One warning per process, then spans are dropped without failing the turn (`F16`, planned). | — |
+| Runaway model loop | — | No automatic cap, by design | Ctrl-C; limits arrive with the budgeting plugin (`F12`, planned). |
+
+## Security
+
+- **Execution:** `none` executes model-chosen commands with the user's permissions. This risk is documented here and in the README. The seatbelt executor becomes the default on macOS once shipped.
+- **Prompt injection:** repository content can steer the model. With `none` the mitigation is human oversight, not containment. The planned sandbox limits writes and network access independently of approval prompts.
+- **Secrets:**
+  - Provider keys come from the environment. OS keychain support is planned.
+  - Keys are stripped from the bash env. Request records store a recipe and body fingerprint, not authorization headers.
+  - Config files must not contain keys. Config loading rejects an `api_key` field with a hint to use `api_key_env`.
+  - Project `.servo.json` files cannot set user-only keys (see Configuration), so a cloned repository cannot redirect the API key or telemetry, weaken the sandbox, or disable plugins.
+- **Dispatcher socket:**
+  - The socket directory is 0700 and the socket is 0600. The 256-bit token is per session, compared in constant time, and lives only in the session's process env.
+  - The directory has to be owned by the user and closed to group and other, which matters under the `/tmp` fallback: a directory anyone else can write to could have the socket swapped out from under a shim. A directory that fails the check refuses the start instead of using it.
+  - The socket does not outlive the attempt that bound it: a start that fails while installing shims unlinks it, so the next start does not find a socket nobody serves.
+  - A failed `accept` is retried, not fatal. One descriptor shortage must not leave every shim in the session connecting to a socket with no reader.
+  - Any process the session spawns can call hosted commands. That is the design.
+- **Tracing export:** planned and off by default. It excludes message content unless `include_content = true` and sends spans only to a configured endpoint.
+- **Plugins:**
+  - Compiled-in plugins are trusted code.
+  - The planned external plugin host trusts plugins listed in global config.
+  - Project-level config cannot define provider endpoints or change the sandbox (user-only keys). Letting it register commands or external plugins requires trusting the directory once.
+
+## Testing Strategy
+
+- **Unit:** the fold, the truncation, sentinel parsing, retry policy, prompt builder sizes, config validation, and the registry conflict rules.
+- **Planned property coverage:**
+  - Any event sequence cut at any byte and then recovered yields a valid snapshot where every tool call has exactly one result.
+  - `encode` is deterministic.
+- **Integration, in-process against `servo-testkit`:**
+  - Scripted providers drive real sessions in temp workspaces, with a fake executor where process behavior is not needed.
+  - Target: every non-human acceptance criterion whose behavior is not process-level.
+- **End-to-end, against the `servo-e2e` mock server:**
+  - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), a plugin command starting a child session and reading its answer, HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
+  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema, and a regex over the whole body, so the wire's `stream` field and similar are pinned) and reply with scripted deltas, tool calls, or HTTP errors, as whole messages or as SSE events (`--no-stream` pins the first kind).
+  - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
+  - Tests run the real `servo` binary with real bash.
+- **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, then runs `servo run --resume <follow-up>` headless and asserts the history and pairing. The same kill is used to check that the leftover command is stopped before anything that can fail: with the config broken, with the task empty, and with the log corrupted so the resume fails outright, the command is stopped first and the scenario watches a file the command writes to prove nothing is still writing after every Servo process has exited.
+- **Protocol validation:** representative `servo-protocol` types round-trip through JSON. A full scenario over an in-process JSON-RPC transport is planned.
+- **TUI:** ratatui `TestBackend` snapshot tests (`insta`) for the key screens, plus unit tests for the state machine's rules and for what the surface routes: the `/name args` split, the alias a name resolves through, `/help` never drifting from the registered list, and a picker answer counted from one. Interrupt is tested through the handle.
+- **TUI under a pty:** the surface is the one thing that only works under a real terminal, so `testing/e2e/tests/tui.rs` runs the real binary behind a pty and asserts on what a person would read. Terminal output carries frame *differences*, not screens, so `common/screen.rs` replays the cursor moves and erases onto a grid and the assertions are made against that grid. Covered there: a typed line reaching the model and the reply rendering, ctrl-c stopping a turn within two seconds, ctrl-c at an idle prompt leaving, a `/<name>` line running the command a plugin registered without the model hearing about it, and `/help` listing what the build has.
+- **Benches:** the Performance Targets above, run with `task bench`. A change that regresses a target by more than 20% is reverted or justified in the commit message.
+- **Evals (planned, manual):**
+  - The Harbor installed-agent adapter will copy the Linux musl `servo` binary into the task container and run `servo run --no-stream --events jsonl -`. It parses `usage` from events and prices tokens from a fixed table in the adapter config. `evals/benchmark` is currently a scaffold.
+  - Results go to JSON per run: pass/fail/errored per task, tokens, cost, and wall time.
+  - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with a fixed seed and stratified by difficulty. It is committed to `evals/benchmark/tasks.txt` before the first baseline and never changed after that. A new subset means a new file and a new baseline.
+- **Verification gate:** the gate is `task verify`: `fmt:check`, `clippy -D warnings`, `nextest` plus doctests (the doctest step searches for a fenced block in a doc comment first and only builds the rustdoc harnesses when one exists), `cargo deny`, and `task deps:rule`. It runs in CI (`.github/workflows/ci.yml`) on every PR as parallel jobs on Ubuntu — formatting and the non-compiling audits, clippy, unit tests with doctests, and the end-to-end suite — and the `Verification gate` job requires all of them, so it is green only when every gate ran and passed. Every job that runs as a PR check has a 10 minute hard cap (`timeout-minutes`) and an 8 minute soft cap reported from the run's job durations; a job that crosses the soft cap is optimized, parallelized, or sharded rather than given a longer timeout. Locally the rule is the minimum the change needs: `task verify:changed` maps the diff to the crates it touches plus their dependents and runs formatting, clippy, and `nextest` for that set, adding the end-to-end suite when the binary or the suite changed. The full `task verify` is for build and gate inputs (any workspace manifest, `Cargo.lock`, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) and for reproducing CI; `task build:musl` still runs before tagging. Spec-only changes run `task spec:validate` and no Rust gate.
+
+## Rollout and Observability
+
+- **Distribution:** `cargo install --git` plus planned GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64). The Linux binaries use `task build:musl`; attach verified builds to a tag manually.
+- **Versioning:**
+  - semver.
+  - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.
+- **Tracing:**
+  - Spans: `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook`. The `gen_ai.chat` span carries the GenAI semantic conventions: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, and `gen_ai.response.finish_reasons`.
+  - OTLP export is planned. The TUI's local frame trace writes to the file `SERVO_TUI_TRACE` names and writes nothing when the variable is unset.
+- **Personal SLO:** none formal. The success metrics in the PRD are the health signals.

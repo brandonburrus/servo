@@ -1,0 +1,135 @@
+---
+type: Feature Requirements
+title: Feature requirements
+description: "Acceptance-level requirements for each product area: the loop, plugins, the TUI, persistence, inspectability, jobs, and evaluation."
+tags: [spec, product, requirements]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+---
+
+# Feature requirements
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [PRD](../PRD.md) · **Delivery**: [Roadmap](../ROADMAP.md)
+
+Each area states what must be true for the area to be considered done. Slices that deliver them are in the [roadmap](../ROADMAP.md).
+
+These criteria describe intended behavior, not implementation status. Use the
+[deliverable checklist](../ROADMAP.md#deliverables) to see what is implemented.
+
+## Agent loop with a single bash tool
+- Serves: interactive session, headless task.
+- Independent test: with nothing else built, `servo run "create notes.txt containing hello"` against a scripted fake model creates the file and prints the model's final message.
+- Description: the model receives a short descriptive prompt and one tool, bash. It runs commands, sees their output, and continues until it replies without a command. Each command runs in a fresh process; the model may pass a directory to run it in. The model sets each command's timeout. Named persistent shells are separate from fresh calls; the tool exposes no parameter for them before they ship.
+- Acceptance criteria:
+  - The model can only act through bash; no other tool is offered to it.
+  - A directory change in one fresh command does not affect the next; the model can name a directory to run a single command in.
+  - A command exceeding its timeout is killed with its child processes, and the model is told it timed out.
+  - Output larger than the inline limit is shortened for the model, with the full output saved and its location given.
+  - Several commands requested in one model reply run in the order given.
+  - A malformed command request from the model is returned to the model as an error; the session continues.
+  - Works with any OpenAI-compatible Chat Completions endpoint configured by base URL, model name, and API key variable.
+  - The reply streams as the endpoint sends it, and `--no-stream` asks for the whole body instead.
+  - Transient endpoint failures (rate limits, server errors, network drops) are retried with increasing delay before failing.
+  - The API key is not visible to commands the model runs.
+- Inputs: task text, configuration (endpoint, model, key variable). Outputs: model messages, command results, file changes.
+- Business rules: with the `none` executor, commands run with the owner's permissions. The unsandboxed Terminal MVP documents that risk in this spec and in the README rather than displaying a dismissible first-run notice.
+- Edge cases: the model replies with text only → the turn ends; a command waits for input → it receives end-of-input immediately; a command prints binary data → shown as a short placeholder with the saved location.
+- Dependencies: none.
+
+## Plugin system and command index
+- Serves: add a command with a plugin, strip a built-in.
+- Independent test: build Servo with `--features fixtures`, which installs the test-only `servo-fixture-plugin` and its `hello` and `delegate` commands; `servo session inspect --system-prompt` lists them; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output; and `delegate read the tests` starts a child session, whose turn the scripted endpoint answers, and the parent's command prints the child's answer and logs the child it spawned. No core changes are needed to add any of it.
+- Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
+- Acceptance criteria:
+  - A plugin adds a command without any change to the core.
+  - Any optional plugin, including the TUI, can be disabled in configuration and then contributes nothing. Configuring the required `core` or `headless` plugin off is an error.
+  - Two plugins registering the same command name stop startup with an error naming both.
+  - Only each command's name and short description appear in the prompt; its help text does not.
+  - `servo session inspect --system-prompt` shows the full prompt, its estimated size, and each plugin's share.
+  - Exceeding the configurable soft prompt budget shows a warning but does not block the session.
+  - A plugin can block a command before it runs; the model receives the plugin's reason.
+  - A plugin can start a child session and read its result.
+  - A plugin listing shows each plugin, whether it is enabled, and what it contributes. A disabled plugin is still listed, with no contributions.
+- Inputs: plugin build and configuration. Outputs: commands, behaviors, and UI available in sessions.
+- Business rules: built-in plugins compile into the Servo binary; external plugins in other languages use the subprocess contract.
+- Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → Servo names the plugin and refuses to start.
+- Dependencies: the agent loop.
+
+## Interactive terminal UI
+- Serves: interactive session.
+- Independent test: launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
+- Description: a full-screen terminal interface modeled on Claude Code's interactive mode.
+- Acceptance criteria:
+  - Multi-line input with history recall.
+  - Model replies stream as rendered Markdown, including code blocks.
+  - Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
+  - A status line shows model, session id, and token usage from the last reply.
+  - `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was. Asked mid-turn, it says the model changes between turns instead of holding the screen, because interrupt keys stay live.
+  - Enter sends a turn and Shift-Enter starts a new line; Up and Down walk the input history at its first and last line.
+  - Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C at an empty idle prompt exits.
+  - Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
+  - Disabling the UI plugin leaves `servo run` fully working.
+- Inputs: keystrokes. Outputs: rendered conversation.
+- Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
+- Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
+- Deferred from the interactive baseline: the prompt and job views depend on inspectability and background jobs. The interrupt guarantee covers only the foreground turn; a child started by `delegate` can outlive its parent's cancel. The roadmap tracks nested cancellation, forks, and `serve` separately.
+- Not in this feature: mouse capture, tabs, `@`-mentions, tab completion, and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
+- Dependencies: the agent loop, plugin registry, frontend and slash-command contributions, and session store.
+
+## Session persistence and resume
+- Serves: resume after crash or close.
+- Independent test: start a headless task against a scripted model, kill the process during a command, then `servo run --resume` continues the stored session with every message before the kill plus an interrupted marker; `servo session resume` shows the same session in the frontend.
+- Description: every session is saved continuously and can be listed and resumed from the terminal UI or headless mode.
+- Acceptance criteria:
+  - Every committed message, command, and result is saved as it happens, not at exit.
+  - A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
+  - `servo session ls` lists sessions with their title and last activity, adds the directory under `--all`, and emits the whole record — start time included — under `--json`.
+  - `servo run --resume` with no id resumes the most recent session started in the current directory.
+  - A session open in one Servo process cannot be written by another at the same time.
+- Inputs: none beyond normal use. Outputs: stored sessions.
+- Business rules: sessions are kept until the owner deletes them.
+- Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the frontend shows an error and refuses to send until the session log can be appended to again.
+- Dependencies: the agent loop.
+
+## Inspectability
+- Serves: see what the model sees.
+- Independent test: after a scripted session, the stored log reproduces each request exactly as sent, verifiable against a fingerprint recorded at send time; with tracing enabled, a local trace collector receives a trace with session, turn, model call, and command spans.
+- Description: the exact model traffic is recorded; traces can be exported.
+- Acceptance criteria:
+  - Each request to the model can be reproduced byte-for-byte from the session log, and each parsed reply is stored alongside the request that produced it. Whether the original provider wire bytes are also kept is an open question, so nothing may claim the stored reply is the raw wire response.
+  - Credentials never appear in logs or traces.
+  - Traces are off by default and turned on by setting an endpoint in configuration.
+  - Message contents are excluded from traces unless explicitly enabled.
+  - `/system-prompt` in the terminal UI and `servo session inspect --system-prompt` print the exact rendered prompt, with the command index and per-contribution sizes.
+- Inputs: configuration. Outputs: session log, traces.
+- Business rules: everything stays local unless the owner configures an export endpoint.
+- Edge cases: trace endpoint down → session continues, one warning.
+- Dependencies: the agent loop and event store; the slash view also needs the TUI.
+
+## Background jobs
+- Serves: interactive session, headless task.
+- Independent test: in a scripted session the model starts a background job that sleeps and prints, lists jobs, reads its output, and stops it.
+- Description: the model can start a command in the background and later list jobs, read output, and stop them through a built-in command.
+- Acceptance criteria:
+  - Starting a background command returns immediately with a job id.
+  - The model can list jobs with status, read output, and stop a job.
+  - Jobs still running when the session ends are stopped.
+- Inputs: commands. Outputs: job ids, job output.
+- Business rules: implemented as a built-in plugin that can be disabled.
+- Edge cases: a job produces unbounded output → stored output is capped and the cap is reported.
+- Dependencies: the executor, plugin registry, and session lifecycle hooks.
+
+## Evaluation and test harness
+- Serves: run the benchmark subset; protects every other journey.
+- Independent test: the benchmark runner executes the 10-task subset with one frontier model and writes per-task and total score, tokens, cost, and time.
+- Description: an offline suite drives Servo against a scripted fake model; a benchmark runner runs Servo headless inside standard benchmark task containers.
+- Acceptance criteria:
+  - The offline suite never calls a real model and runs on every change.
+  - The offline suite covers acceptance criteria that do not need a human as their features land.
+  - The benchmark runner uses a fixed task list, fixed per-token prices, and non-streaming responses so runs are comparable.
+  - Results include per-task pass/fail/errored, tokens, cost, and wall time.
+- Inputs: model and credentials for benchmark runs. Outputs: results files.
+- Business rules: benchmark runs use a key from the environment, never a stored login.
+- Edge cases: task container failure → errored, excluded from the pass rate.
+- Dependencies: the benchmark runner needs the headless command. Offline acceptance coverage grows with the delivered features.

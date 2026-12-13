@@ -1,12 +1,22 @@
+---
+type: Technical Spec
+title: Protocols
+description: "Wire and log formats: the dispatcher protocol, the event schema, the planned serve protocol, and the external plugin protocol."
+tags: [spec, tech, protocols]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
+---
+
 # Protocols
 
-**Parent**: [../tech-spec.md](../tech-spec.md)
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0005](../adr/0005-process-per-session.md)
 
 All wire types live in `servo-protocol` (MIT). JSON field names are `snake_case`. Ids are ULID strings unless noted. Timestamps are RFC 3339 UTC with millisecond precision.
 
 ## Dispatcher protocol
 
-Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session process.
+Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session that hosts the command.
 
 - **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per invocation. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated).
 - **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. A mismatch returns error `-32001` and closes the connection.
@@ -28,7 +38,7 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 ```
 
 - `stdin_b64` is non-null only when the shim's stdin is not a TTY and not `/dev/null`. The shim reads it to EOF, capped at 8 MiB, which is also the server's cap; above it the shim refuses locally with exit 2 rather than growing the session's memory. A command that returns `Err` after reading stdin is answered `-32003`.
-- `env` contains the `SERVO_*` variables only. Commands needing more of the environment declare it in their spec (M1 `env_allowlist`).
+- `env` contains the `SERVO_*` variables only. A per-command `env_allowlist` for additional variables is planned.
 
 ### `command.output` (server → client, notification, 0..n)
 
@@ -78,19 +88,20 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `tool.output` | no | `call_id`, `data` (text chunk) |
 | `tool.vetoed` | yes | `call_id`, `plugin`, `reason` |
 | `tool.finished` | yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
-| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified). A command a killed servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). |
+| `command.reaped` | yes | `pid`, `outcome` (`stopped`\|`unverified`), `reason?` (present only when unverified). A command a killed Servo left running, recorded when a resume reconciles it ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). |
 | `command.invoked` | yes | `call_id?`, `invocation_id`, `name`, `argv` |
 | `command.finished` | yes | `invocation_id`, `exit_code`, `duration_ms` |
 | `turn.finished` | yes | `turn_id`, `reason` (`completed`\|`interrupted`\|`error`\|`stopped`), `stopped_by?` {`plugin`, `reason`} |
 | `child.spawned` | yes | `child_id`, `kind` (`child`\|`fork`), `spec` |
-| `context.edit` | yes | M1: `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids`, `text?` |
-| `approval.requested` | yes | M1: `approval_id`, `kind`, `detail` |
-| `approval.resolved` | yes | M1: `approval_id`, `decision` (`allow_once`\|`deny`), `by` (`user`\|`policy`) |
+| `context.edit` | yes | Planned: `op` (`drop`\|`summarize`\|`pin`\|`unpin`), `msg_ids`, `text?` |
+| `approval.requested` | yes | Planned: `approval_id`, `kind`, `detail` |
+| `approval.resolved` | yes | Planned: `approval_id`, `decision` (`allow_once`\|`deny`), `by` (`user`\|`policy`) |
 | `plugin.error` | yes | `plugin`, `point`, `message` |
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
 | `warning` | yes | `code`, `message` |
 
-`ContentPart` is `{"type":"text","text":…}`, or `{"type":"image","media_type":…,"blob":…}` (M1: image input in the TUI/desktop).
+`ContentPart` is `{"type":"text","text":…}`. The image form
+`{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
 
 ### Fold to messages
 
@@ -106,9 +117,11 @@ The default view (`core.identity` policy) builds the request messages in log ord
 
 The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded.
 
-## Serve protocol (M2)
+## Serve protocol
 
-`servo serve --stdio` exposes `SessionManager` and `SessionHandle` to an out-of-process client (the desktop app). The transport is JSON-RPC 2.0 NDJSON over stdin/stdout. The server writes logs only to stderr.
+This planned protocol exposes `SessionManager` and `SessionHandle` to an
+out-of-process client through `servo serve --stdio`. The transport is
+JSON-RPC 2.0 NDJSON over stdin/stdout. The server writes logs only to stderr.
 
 | Method | Params | Result |
 |---|---|---|
@@ -127,11 +140,16 @@ The system message is the session's current system prompt: from `session.resumed
 
 Notification `event`: `{session_id, event}`, where `event` is any event above, including transient ones.
 
-The M0 loopback test drives a full scenario through these exact method and notification types over an in-process duplex pipe.
+A planned loopback test drives a full scenario through these method and
+notification types over an in-process duplex pipe.
 
-## External plugin protocol (M1)
+<a id="external-plugin-protocol-m1"></a>
 
-The host spawns each configured external plugin as a subprocess. The transport is JSON-RPC 2.0 NDJSON over the plugin's stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
+## External plugin protocol
+
+Under this planned protocol, the host spawns each configured external plugin
+as a subprocess. The transport is JSON-RPC 2.0 NDJSON over the plugin's
+stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 
 **Host → plugin**
 
@@ -148,7 +166,7 @@ The host spawns each configured external plugin as a subprocess. The transport i
 
 | Method | Maps to |
 |---|---|
-| `session.spawn_child` | `SessionHandle::spawn_child` → `{child_id}` |
+| `session.spawn_child` | `SessionHandle::spawn` → `{child_id}` |
 | `session.fork` | `SessionHandle::fork` → `{child_id}` |
 | `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
 | `session.request_approval` | `SessionHandle::request_approval` |

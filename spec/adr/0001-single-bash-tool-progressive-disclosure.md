@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0001: Single bash tool with progressive command disclosure"
+description: Single bash tool with progressive command disclosure.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+---
+
 # ADR-0001: Single bash tool with progressive command disclosure
 
 **Status**: Proposed
@@ -6,7 +15,7 @@
 
 ## Context
 
-Mainstream harnesses (Claude Code, the Copilot app) expose dozens of native tools and long tool-use instructions. Each new capability then costs prompt tokens on every request and needs a new tool definition. FreeHand's benchmarks show that with frontier models, a single bash tool and a ~200-word prompt matched or beat first-party harnesses on score and cost. servo has to grow to Claude Code-level features (MCP, skills, subagents) through plugins without growing the model-facing surface.
+Mainstream harnesses (Claude Code, the Copilot app) expose dozens of native tools and long tool-use instructions. Each new capability then costs prompt tokens on every request and needs a new tool definition. FreeHand's benchmarks show that with frontier models, a single bash tool and a ~200-word prompt matched or beat first-party harnesses on score and cost. Servo has to grow to Claude Code-level features (MCP, skills, subagents) through plugins without growing the model-facing surface.
 
 ## Decision
 
@@ -36,10 +45,10 @@ The model gets exactly one tool, `bash` (`command`, `description`, `timeout`, `d
 
 ## Revisit When
 
-- The M0/M1 evals on the fixed 10-task subset fall below FreeHand's pass rate, and the run logs show the cause is command discovery or argument quoting.
+- The evals on the fixed 10-task subset fall below FreeHand's pass rate, and the run logs show the cause is command discovery or argument quoting.
 - A provider's models start refusing or degrading with a single generic tool.
 - The command index exceeds the 2000-token soft budget in the owner's normal configuration.
 
 ## Related
 
-[Tech spec: Bash tool, Commands](../tech-spec.md#bash-tool) · [PRD F1, F2](../product-spec.md#features-m0)
+[Tech spec: Bash tool, Commands](../tech/agent-loop.md#bash-tool) · [PRD F1, F2](../product/requirements.md#agent-loop-with-a-single-bash-tool)

@@ -1,6 +1,6 @@
 //! Session ids: a ULID, because the layout sorts by creation time for free.
 //!
-//! `spec/tech-spec.md` names `~/.servo/sessions/<ulid>/`, so the id has to be a
+//! `spec/tech/sessions.md` names `~/.servo/sessions/<ulid>/`, so the id has to be a
 //! ULID and not a counter: 48 bits of milliseconds, then 80 random bits, in
 //! Crockford's base32. The randomness is not a secret — it keeps two sessions
 //! started in the same millisecond apart — so a hash of the clock is enough.

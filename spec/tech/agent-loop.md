@@ -1,0 +1,227 @@
+---
+type: Technical Spec
+title: Agent loop
+description: The fixed agent loop, the bash tool, progressive command disclosure, and how the system prompt is assembled.
+tags: [spec, tech, agent-loop]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
+---
+
+# Agent loop
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md), [ADR-0005](../adr/0005-process-per-session.md)
+
+The loop is fixed and the model sees one tool. Everything else the model can do is a command reached through that tool, disclosed progressively because the index is prompt the model pays for on every request.
+
+## Process model
+
+One Servo process per session ([ADR-0005](../adr/0005-process-per-session.md)). The process contains:
+
+```mermaid
+flowchart TB
+  subgraph servo process
+    FE[Frontend<br/>tui / headless / serve] -->|SessionHandle| SM[SessionManager]
+    SM --> S[Session actor<br/>tokio task]
+    S --> LOOP[Agent loop]
+    LOOP --> PB[Prompt builder]
+    LOOP --> PROV[Provider]
+    LOOP --> HK[Hook chain]
+    LOOP --> SH[Shell manager]
+    SH --> EX[Executor]
+    S --> ES[Event store<br/>events.jsonl + blobs]
+    S --> BC[(broadcast: events)]
+    DS[Dispatcher server<br/>Unix socket] --> CR[Command registry]
+    CR --> CMDS[Hosted commands]
+    CMDS -->|SessionHandle| SM
+  end
+```
+
+- Each session is a tokio task owning its state; the session actor (`core/src/actor.rs`). All mutation goes through its mailbox (`send`, `ask`, `interrupt`, `set_model`, `end`). The task owns the `Session` for as long as any handle on it exists, which is what lets a handle be `Send + Sync` without a mutex over a session the running turn is inside of.
+  - A `send` while a turn runs queues and returns, so a person can type ahead; the queue drains one turn at a time.
+  - `set_model` waits for the turn to end, because switching mid-turn would change the model under a request already sent.
+  - An `ask` is answered by the turn it starts: its answer when the turn finished, its error when it did not. A turn that failed after the model had already said something is a failed turn, so the text it stopped at is not handed back as an answer the asker could take for one.
+  - `interrupt` cancels the turn in flight and is a no-op when nothing is running, so a cancel key lands the same way whatever the session was doing.
+  - `end` cancels the turn too: a frontend closing a session is not asking for its answer. Ending also stops the plugin commands still running and shuts the children down first, because a child left behind is a `session_end` hook that never ran, and a command left behind outlives the log its result would be written to.
+  - An `end` that arrives while a turn is finishing is answered before the turns already queued: a frontend that closed the session is not asking to start another one, so the queue is dropped rather than run. A close deferred behind the turn that is running marks the session over before that turn's last idle count is released, so a `wait_idle` woken by the release is told the session ended instead of being handed the turn the close was waiting for. A close still in the mailbox when the turn finishes counts the same way: the turn's completion and the close can be ready at the same moment, and the one that ends the session is not whichever the loop happened to read first.
+  - An unwind on the way through a turn — a plugin's provider panicking, say — is caught at the loop boundary and ends the session as `error`, so the teardown below runs rather than the task dying with its children still working. The turn the unwind was inside is finished first, as `error` with the calls its last reply announced answered, because the turn is what the loop outside it no longer knows: left open, a later resume would read it as a person interrupting the session and invent the results. The calls are the ones the log was handed, not the ones the transcript holds: a sink that panicked on the `model.response` it was given unwinds between the commit and the transcript entry, so the reply is carried from before that commit rather than read back out of a transcript that never got it. That reply's calls are answered whatever the transcript holds, because the results in it belong to the reply before it: a provider may reuse a call id, and the old result for that id already answered the old call. The same reasoning fixes which side of a commit the state moves on. The open turn is set before `turn.started` is committed and cleared before `turn.finished` is, so a sink that records either and then panics leaves the turn on the side that matches the log: opened, it is closed here as `error`; closed, it is not closed a second time and turned from what it was into an error. A `tool.finished` is in the transcript before it is committed, so the result the log has is one the transcript has too, and the abandonment does not synthesize a second for the same call. Finishing it starts by settling the command records the turn's call wrote, the way a resume settles a Servo that was killed: unwinding drops the turn's future, and a dropped child handle does not stop the group it started, so a command that was running would otherwise go on writing to the workspace while the session said the turn was over. A record that will not settle emits `warning{code: commands.left-running}` rather than closing quietly over a command that may still be running. A panic that escapes the teardown itself is still covered by the guard that releases the frontend's stream and its waiters.
+  - A close before the first turn has nothing to tear down: no `session_end` hook ran, and the dispatcher the session's commands run on is left listening, so a session that was closed before it started can still be used.
+  - The task ends when the last handle goes. A turn still running at that moment is cancelled instead of run to completion: nobody is left to read the answer, and the alternative is a session that outlives every reference to it.
+  - `snapshot` folds the events already committed rather than reading the session, for the same reason: the session belongs to the turn.
+- Events fan out on a `tokio::sync::broadcast` channel to frontends, plugins, and the tracing exporter, in this order: the log write, then the committed-event record and the broadcast, then the sink that draws. A frontend therefore never sees an event the log does not have, and one that refuses an event it is handed, or unwinds on it, costs the drawing rather than the event: the record and both ways of reading it back still have it, and a subscriber that names the last `seq` it saw is replayed everything committed since before the live tail starts — so a surface that was away learns how much it missed instead of losing it. A subscriber that falls further behind than the buffer holds is replayed the committed events it lost — never one at or before the cursor it named, which the replay already answered — and told only the remainder as dropped, because a delta has no log to come back from and saying nothing was lost when a delta was is the one answer that cannot be right. A refusal is not the log's failure either: only the durable write can fail a commit, because the emitter latches the first error it is handed, so a frontend whose writer is gone would otherwise stop the session recording its own end. An unwind still ends the session, and the fanout lets go of the sink before re-raising: the teardown that follows a caught unwind writes through the same fanout — the results for the calls the abandoned turn announced, then the turn's own finish — and those writes are outside the guard the turn's unwind was caught in, so a sink still installed there would panic again and take the task, the children it spawned and the session's end hooks with it. `Fanout::release` drops the forward sink for the same reason the log goes with it: a surface that still holds a handle must not keep a writer, or whatever it flushes on the way out, alive past the session that drew through it.
+- Child sessions are more session actors in the **same** process. Persisted children have their own event logs in sibling session directories, with lineage recorded in metadata and events (see Data). Ephemeral side questions are planned and will not have a persisted log.
+- The dispatcher server is one Unix socket per session that hosts commands, not one per process. A session a plugin starts is an ordinary session in the same process, and it gets its own dispatcher, its own socket and its own 256-bit token when it hosts commands of its own, so a shim a child runs reaches that child's session handle and never the parent's socket; a child with nothing to host gets no socket at all. Shutting a dispatcher down stops its listener first, then the commands it started, and removes its socket only once they are quiet, so a command a frontend asked for is never killed after the log it reports to has gone.
+  - Admission and the record of what is running are one decision: an invocation claims its place before its `command.invoked` is written and before its task is spawned, under the same lock a shutdown closes the door with. An invocation that arrives after the door has closed is refused rather than admitted, so a wait that finds nothing running is not one an invocation can slip in behind and outlive the session.
+  - A command that will not stop is reported, not passed over: the wait has a 5s grace period for a plugin blocking its own thread, and a shutdown that outlasts it returns the count of invocations that never recorded a completion. The session's teardown carries that failure to `close()`, so a session whose log was cut short does not close as though it were whole.
+  - Invocations run on a runtime of their own, because the session's is the one supervising its close: the deadline above and the watcher that answers Ctrl-C are futures on it, and a command that blocks its thread would stop them being polled at all. A session a command starts is not driven there. The child's driver, and the dispatcher supervising it, are spawned back on the runtime the process's registry of children was made on, which is the frontend's — a child left on the invocation runtime would be starved by the blocking command that started it, and the parent's shutdown would wait on a driver nothing polls.
+
+## Agent loop
+
+The loop is fixed ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)). Plugins change behavior only through hooks, the context policy, the provider, the executor, and commands.
+
+```text
+on session start (the first send, since a hook is async and a constructor is not):
+  hooks.session_start
+  emit session.created               (by whoever created the session)
+on user input:
+  hooks.turn_start(messages)      -> Continue | Stop(reason)
+  hooks.user_message(&mut input)  -> Continue | Stop(reason)
+    (Stop at either point commits no user.message: the turn gets turn.started and
+     turn.finished{stopped, stopped_by}, and the model is never asked)
+  emit user.message
+  emit turn.started
+  turn:
+    messages = context_policy.view(conversation)
+    req = ModelRequest{ system_prompt, messages, tools:[bash], params }
+    hooks.model_request(&mut req)  -> Continue | Stop(reason)
+    wire = provider.encode(req); emit model.request{hash, recipe}
+    resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted)
+    hooks.model_response(&resp)     (read-only, before the reply is committed)
+    emit model.response{text, tool_calls, usage, raw_blob}
+    (a reply that breaks off commits the text it did produce, then fails the turn)
+    if resp.tool_calls is empty: emit turn.finished(completed); return
+    for call in resp.tool_calls (sequential, in order):
+      args = parse(call)          -> on error: tool result "invalid arguments: …"
+      hooks.tool_before(&mut call) -> Continue | Deny(reason)
+        (Deny => emit tool.vetoed; no tool.started, nothing runs, and the result the
+         model reads is "denied by <plugin>: <reason>")
+      emit tool.started
+      out = shell_manager.run(args, cancel), streaming to broadcast (tool.output)
+      hooks.tool_after(&mut out)
+      emit tool.finished(out)     -> becomes the tool result message
+    goto turn
+on session end (the frontend's call, once, only if the session started):
+  children.shutdown()   (each child's session_end hooks, between turns)
+  stop_commands()       (plugin invocations still open record command.finished)
+  hooks.session_end(reason)
+on interrupt (Ctrl-C / SessionHandle::interrupt):
+  cancel token fires: HTTP stream aborted, running command's process group signalled
+  partial assistant text kept (marked interrupted); incomplete tool calls dropped
+  complete-but-unexecuted tool calls get synthesized results "interrupted by user"
+  emit turn.finished(interrupted)
+```
+
+- The loop has **no built-in spend limit**. The `budgeting` plugin (`F12`) uses `turn_start` and `model_request` to return `Stop`.
+- A text-only reply ends the turn, as in FreeHand. There is no "are you done?" nudge.
+- A command's output reaches the frontend while it runs, as transient `tool.output` events, and never enters the log: `tool.finished` carries the call's inline result, which is what the model reads, so recording each piece would write the same text twice. That result is the head and tail the inline limits allow, plus a marker naming what was left out and, when the output was cut or binary, the `outputs/<call_id>.txt` file that holds all of it, so the log never holds the full text of a spilled call. Pieces are coalesced by the shell — held for up to 50ms or until 16 KiB, whichever comes first — so a command that writes fast does not flood a frontend and one that writes slowly still shows what it wrote. A character split across two reads is held until it is whole rather than drawn as a replacement mark, and bytes that never become one are replaced when the call ends. A frontend that misses pieces loses nothing that matters: what the log records of the call is in `tool.finished`, and the full output of a spilled call is in the file that result names. Output a stopped command writes on its way out — a trap that cleans up and runs out the whole grace period — is read while the stop runs rather than after it, so the last thing a command says is drawn when it says it and not when the call already has its answer.
+- `finish_reason == "length"` with no tool calls ends the turn with a warning event. Continuation is the model's or the user's choice.
+
+## Bash tool
+
+The only tool the model sees ([ADR-0001](../adr/0001-single-bash-tool-progressive-disclosure.md)).
+The target schema below includes `session`; the current schema omits it until
+named shells ship.
+
+```json
+{
+  "type": "function",
+  "function": {
+    "name": "bash",
+    "description": "Run a bash command and return its combined stdout and stderr, then the exit code. …",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "command":     { "type": "string", "description": "Bash command to run." },
+        "description": { "type": "string", "description": "Required. One plain sentence, in the user's language, saying what this command does…" },
+        "timeout":     { "type": "integer", "description": "Seconds before the command is killed. Default 120." },
+        "dir":         { "type": "string", "description": "Directory to run in. `/x` is absolute, `~` is your home, anything else is appended to the cwd." },
+        "session":     { "type": "string", "description": "Name of a persistent shell. Omit for a fresh process." }
+      },
+      "required": ["command", "description"]
+    }
+  }
+}
+```
+
+`description` is required: a person reads it instead of the command, so it is also the one arg recorded in `tool.started` and shown by a frontend. A missing one is a model error, not a default, because a label the model did not write says nothing about what it is doing.
+
+The timeout argument is `timeout`, not `timeout_s`: the unit belongs in the description, where it costs nothing and is read by the model, rather than in a name the model has to decode. The `tool.started` event records it as `timeout_s`, matching the config keys that also name their unit.
+
+The bash tool's mechanics — one fresh process per call, `timeout`, truncation and the full-output path, detaching a long job — live in the tool description, not the system prompt. The model reads the tool definition when it decides how to call the tool, and the prompt stops paying for what that definition already says.
+
+`dir` is a bet to measure, not a settled feature: it costs about 57 tokens of schema and one more way to name a path the model can get wrong. The first benchmark run records how often it is used on tasks that need a second directory, and whether dropping it changes the pass rate. If a `cd` in the command or a plain absolute path does the same job, `dir` is deleted before the tool surface is frozen.
+
+`session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
+
+**Semantics**
+
+| Concern | Behavior |
+|---|---|
+| Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root, unless `dir` names another one. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
+| Persistent call (`session: "x"`) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
+| Shells per session | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
+| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
+| Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
+| Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
+| Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: <path>]`. The full output is written to `<session>/outputs/<call_id>.txt`, a path the model can read with bash. The counts in the marker are the command's own totals, not what survived the limit. When the full output cannot be stored, the same marker carries the reason instead of a path (`[… N lines / M bytes omitted; full output could not be saved: <error>]`, or the same suffix on `[binary output, N bytes…]`): the command still ran and still exits as it did, and the model is told the full text is gone rather than being pointed at a file that is not there. |
+| Environment | The user's environment, minus every variable named by a provider `api_key_env` and minus `bash.env_strip`. Plus `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. |
+| Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
+| Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
+
+These rows are two jobs, deliberately. The shell manager owns everything about a
+single call — spawn, the clamp, the process-group kill, the drain, decoding,
+truncation, the header — so no executor can change how a command looks to the model.
+The session supplies what a call inherits: `SERVO_SESSION_ID`, `SERVO_SOCKET`,
+`SERVO_TOKEN`, the `bin/` entry on `PATH`, and the `outputs/` directory the
+truncation marker points at. Persistent shell selection and its `shell=` and
+`cwd=` result fields are part of the named-shell contract.
+
+## Commands and progressive disclosure
+
+A command is the unit of model-facing capability. Plugins register `CommandSpec { name, summary, help, kind }`:
+
+- **summary**: one line in the prompt index, ≤60 words (soft cap, warned). It says *when* to use the command, in the style of a skill description.
+- **help**: full usage text. The core answers `<name> --help` and `<name> -h` from it with no plugin code involved.
+- **kind**:
+  - `Hosted`: the command is implemented in-process. The core creates `<session>/bin/<name>` as a symlink to the running `servo` executable. When invoked, the binary sees `argv[0] = <name>` and runs in **shim-client mode**: blocking std I/O and no tokio. It connects to `SERVO_SOCKET`, sends `command.invoke`, streams output, and exits with the returned code. Wire format: [protocols.md](protocols.md#dispatcher-protocol).
+  - `External { path }`: an existing executable, symlinked into `bin/` as-is. The plugin contributes only the index line and help. For example, a plugin can make `gh` discoverable with curated guidance.
+
+Rules:
+- **Duplicate names** across plugins are a startup error that names both plugins.
+- A command name that shadows a program on the user's `PATH` logs a warning at startup. The plugin command wins inside sessions.
+- `servo` and `bash` are reserved: a shim must not replace the harness binary or the shell every call uses.
+- Names match `^[a-z][a-z0-9-]{1,31}$`.
+- Index order is plugin priority, then name. The index is rendered into the system prompt under a `Commands` heading as `- <name>: <summary>`.
+
+MCP tools and `@tool` functions are planned adapters. MCP uses one command per server with tools as subcommands, so the index grows per server, not per tool. See [plugin-system.md](plugin-system.md#adapters).
+
+## System prompt
+
+Built by the prompt builder from ordered **prompt contributions**, each tagged `<plugin>.<id>` for the budget breakdown. The rendered result for a session with commands is the draft below. It is descriptive and states no rules.
+
+```text
+You are servo, a helpful coding agent.
+
+Environment:
+- os: {os}
+- arch: {arch}
+- cwd: {workspace_root}
+- date: {date}
+- shell: bash
+
+The commands below are installed on PATH for this session. Run `<name> --help`
+before first use.
+
+{command_index}
+
+When the task is complete, reply with an overview summary of what you did.
+```
+
+Three contributions produce it, and the split is what lets a plugin place its own block:
+
+- `core.base` — the opening and the `Environment:` list. Order 0.
+- `core.index` — the command section, heading included. Order 100, so a plugin block at a lower order renders between the base prompt and the index and one at a higher order renders just before the closing line. The index sorts at `i32::MAX` priority within its order, so a block that asks for 100 still renders above it.
+- The closing line is written by the builder after every contribution and counted toward `core.base`, so the per-contribution byte counts add up to the prompt's size exactly. Each contribution's token count is its own `bytes / 4`, which is an estimate per block rather than a share of the total, so the counts do not sum to `total_tokens`.
+
+- The base prompt says nothing about how `bash` works. The tool description carries that, so it is written once, next to the schema it applies to. A one-line introduction is a deliberate bet: how the model behaves is a benchmark question, not a wording question, and the top line is the cheapest thing to tune later.
+- Environment fields are one per line so a reader — the model included — can diff them, and so a long checkout path costs one line rather than wrapping the whole block.
+- The `session` clause appears in the tool description once persistent shells ship. Until then the tool schema has no `session` field, so no prompt or description names a parameter that would silently do nothing.
+- The index section is omitted entirely when no plugin contributes a command, headings included. The default build currently has no model-facing command contributions.
+- `inspect --system-prompt --json` reports those contributions by tag, and lists the same command index as `commands[]`, which is what a test reads to check that a plugin's command reached the model.
+
+The plugin-system spec owns the ordering rule, the duplicate-name and reserved-name errors, the builtin-name warning, and the contribution trait.
+- Budget:
+  - Base contribution: ≤400 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
+  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
+- `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. The planned `/system-prompt` brings inspection to the TUI.

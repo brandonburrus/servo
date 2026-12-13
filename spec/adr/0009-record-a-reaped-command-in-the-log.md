@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0009: Record a reaped command in the log, and say so in the interrupted result"
+description: Record a reaped command in the log and say so in the interrupted result.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+---
+
 # ADR-0009: Record a reaped command in the log, and say so in the interrupted result
 
 **Status**: Proposed
@@ -80,4 +89,4 @@ A call that never started keeps an empty result: nothing ran, so nothing is clai
 
 ## Related
 
-[Tech spec: Resume and recovery](../tech-spec.md#resume-and-recovery) · [Event schema](../tech/protocols.md#event-schema) · [ADR-0008](0008-reconcile-an-orphaned-command.md)
+[Tech spec: Resume and recovery](../tech/sessions.md#resume-and-recovery) · [Event schema](../tech/protocols.md#event-schema) · [ADR-0008](0008-reconcile-an-orphaned-command.md)

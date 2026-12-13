@@ -1,11 +1,11 @@
 # AGENTS.md
 
-servo is a personal AI coding agent harness: a minimal model-facing core (one
+Servo is a personal AI coding agent harness: a minimal model-facing core (one
 `bash` tool, progressive command disclosure, model-managed context) with Claude
 Code-level features shipped as removable plugins.
 
-Read `spec/README.md` first. It is the map: product spec, tech spec, and the
-decision records.
+Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
+specs, and decision records.
 
 ## Invariants
 
@@ -16,15 +16,16 @@ refactor, and needs an ADR in `spec/adr/`.
   reachable through it, never a second tool definition.
 - **The loop is fixed.** Plugins contribute commands, hooks, providers, executors,
   and frontends. They do not run their own loop or mutate conversation directly.
-- **Providers are thin encoders.** The canonical transcript is servo's own; a
+- **Providers are thin encoders.** The canonical transcript is Servo's own; a
   provider only encodes it for the wire (`encode` must be deterministic).
 - **Frontends are plugins.** `servo-core` must compile and pass its tests with no
   frontend linked; the desktop surface will never link `servo-tui`.
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
 - **Licenses split.** `servo-protocol` and `servo-plugin-api` are MIT; everything
-  else is FSL-1.1-MIT. Plugins may depend only on the two MIT crates
-  (`task deps:rule` enforces this).
+  else is FSL-1.1-MIT, except the vendored OKF scripts under `scripts/okf/`
+  (Apache-2.0, `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend
+  only on the two MIT crates (`task deps:rule` enforces this).
 
 ## Layout
 
@@ -52,6 +53,7 @@ task verify:changed   # fmt + clippy + nextest for the crates the diff touches
 task verify           # everything CI runs; for gate or toolchain changes
 task run -- ...       # run the binary
 task test:e2e         # end-to-end only
+task spec:validate    # OKF conformance for the spec bundle (needs PyYAML)
 ```
 
 Run the minimum the change needs locally; CI runs the whole gate. `task
@@ -59,15 +61,17 @@ verify:changed` takes the crates the working tree touches plus their dependents;
 add `task test:e2e` when process behavior is the thing under test. Reach for the
 full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
-when reproducing a CI failure. CI (`.github/workflows/ci.yml`) fans the gate out
-into parallel jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
-`End-to-end`), and the `Verification gate` job that requires all of them is the
-check to put in branch protection.
+when reproducing a CI failure, and before a commit whose code you did not
+otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
+jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`, `End-to-end`),
+and the `Verification gate` job that requires all of them is the check to put in
+branch protection. A change that touches only `spec/` runs `task spec:validate`
+and no Rust gate.
 
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target
-std, so a failure here usually means `~/.cargo/bin` is not first on `PATH` (see
-README).
+std, so a failure here usually means `~/.cargo/bin` is not first on `PATH`; that
+shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 
 ## Conventions
 
@@ -75,8 +79,9 @@ README).
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or
   nothing; do not leave a panicking placeholder.
-- Feature work reaches a milestone in `spec/product-spec.md` before it reaches
-  `main`. If a change is not on the M0 path, say so in the PR description.
+- Feature work has a deliverable ID in `spec/ROADMAP.md` before it reaches
+  `main`. If it is outside the Terminal MVP milestone, say so in the PR
+  description.
 - Update the spec in the same change as the code when behavior moves. The spec is
   the source of truth, not a historical record.
 - Resolve spec drift (spec vs code, or spec vs spec) directly and immediately when

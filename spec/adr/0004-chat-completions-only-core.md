@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0004: OpenAI-compatible Chat Completions is the only provider in core"
+description: "One provider implementation in core: OpenAI-compatible Chat Completions."
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+---
+
 # ADR-0004: OpenAI-compatible Chat Completions is the only provider in core
 
 **Status**: Proposed
@@ -6,11 +15,11 @@
 
 ## Context
 
-servo must work with frontier models from several vendors, but the core must stay minimal. Most vendors and gateways (OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, GitHub Models) expose an OpenAI-compatible `/v1/chat/completions` endpoint with tool calling. Anthropic's Messages API and OpenAI's Responses API offer features Chat Completions lacks, such as explicit cache control, encrypted reasoning items, and server state.
+Servo must work with frontier models from several vendors, but the core must stay minimal. Most vendors and gateways (OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, GitHub Models) expose an OpenAI-compatible `/v1/chat/completions` endpoint with tool calling. Anthropic's Messages API and OpenAI's Responses API offer features Chat Completions lacks, such as explicit cache control, encrypted reasoning items, and server state.
 
 ## Decision
 
-`servo-core` ships one provider, `chat-completions`, the OpenAI-compatible Chat Completions wire format, configurable by base URL, model, key variable, and extra body fields. Anthropic Messages, OpenAI Responses, and any others are provider plugins behind the same `Provider` trait (M1).
+`servo-core` ships one provider, `chat-completions`, the OpenAI-compatible Chat Completions wire format, configurable by base URL, model, key variable, and extra body fields. Anthropic Messages, OpenAI Responses, and any others are provider plugins behind the same `Provider` trait (`F9`).
 
 ## Alternatives Considered
 
@@ -31,8 +40,8 @@ servo must work with frontier models from several vendors, but the core must sta
 ## Consequences
 
 - **Easier**: Evals and tests run against one mock protocol. Any gateway works on day one.
-- **Harder**: Using Anthropic models directly, with full features, waits for the M1 plugin or goes through a gateway.
-- **Follow-ups**: The `Provider` trait with deterministic `encode` (for log verification); Anthropic and Responses plugins in M1.
+- **Harder**: Using Anthropic models directly, with full features, waits for the provider plugin or goes through a gateway.
+- **Follow-ups**: The `Provider` trait with deterministic `encode` (for log verification); Anthropic and Responses provider plugins (`F9`).
 
 ## Revisit When
 
@@ -41,4 +50,4 @@ servo must work with frontier models from several vendors, but the core must sta
 
 ## Related
 
-[Tech spec: Providers](../tech-spec.md#providers) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)
+[Tech spec: Providers](../tech/providers.md#providers) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)

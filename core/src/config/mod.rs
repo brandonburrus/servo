@@ -3,7 +3,7 @@
 //! Layers, lowest first: the user file, every project `.servo.json` from the
 //! repository root down to the working directory, the three `SERVO_*` overrides,
 //! and the `-m` flag. Objects merge key by key; scalars and arrays replace. The
-//! full rules are in `spec/tech-spec.md` under Configuration.
+//! full rules are in `spec/tech/config.md`.
 //!
 //! Two decisions are load-bearing and worth stating here:
 //!

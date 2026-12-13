@@ -1,3 +1,12 @@
+---
+type: Architecture Decision Record
+title: "ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional"
+description: Sandboxing as a pluggable executor, OS-native by default.
+tags: [spec, adr]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
+---
+
 # ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional
 
 **Status**: Proposed
@@ -6,18 +15,18 @@
 
 ## Context
 
-The model's only tool runs arbitrary bash, so containment is the main security control. M0 ships unsandboxed (like FreeHand) to reach dogfooding sooner. M1 needs a sandbox on macOS. M3 adds Linux and a container option. Persistent shells, background jobs, and hosted commands all spawn processes, and every one of those spawns must be contained the same way.
+The model's only tool runs arbitrary bash, so containment is the main security control. The terminal MVP ships unsandboxed (like FreeHand) to reach dogfooding sooner, so no milestone before containment depends on a sandbox being present. Containment arrives with macOS containment (`F35`); Linux containment (`F39`) and a container executor (`F40`) follow. Persistent shells, background jobs, and hosted commands all spawn processes, and every one of those spawns must be contained the same way.
 
 ## Decision
 
-Process spawning goes through an `Executor` trait, a spawn primitive with process-group signalling. The core ships `none` (no sandbox). Config selects one with `sandbox.mode`. Sandboxes are executor plugins: in M1, `seatbelt` (macOS `sandbox-exec`, Codex-style workspace-write policy, network off, escalation on denial); in M3, Linux and Docker (loop on the host, bash in a container).
+Process spawning goes through an `Executor` trait, a spawn primitive with process-group signalling. The core ships `none` (no sandbox). Config selects one with `sandbox.mode`. Sandboxes are executor plugins: `seatbelt` (macOS `sandbox-exec`, Codex-style workspace-write policy, network off, escalation on denial) in `F35`; Linux and Docker (loop on the host, bash in a container) in `F39` and `F40`.
 
 ## Alternatives Considered
 
 ### Docker-first sandbox
 - **Pros**: Strong isolation, and the same on every OS. Reproducible environments.
 - **Cons**: Requires Docker Desktop on macOS. File I/O on bind-mounts is slow. Toolchains have to be installed in the image. Startup latency per session.
-- **Why rejected** (as the default): Too much friction for the daily-driver use case. It is kept as an optional M3 executor.
+- **Why rejected** (as the default): Too much friction for the daily-driver use case. It is kept as an optional executor for `F40`.
 
 ### No sandbox, approvals only
 - **Pros**: The simplest option. Nothing breaks from policy.
@@ -37,7 +46,7 @@ Process spawning goes through an `Executor` trait, a spawn primitive with proces
 
 - **Easier**: Adding Linux (Landlock/seccomp or bubblewrap) or Docker means writing a new plugin, with no core change.
 - **Harder**: Sandbox denials must be recognized from command output to drive escalation. Hosted commands run in the session process, outside the sandbox, so each command is responsible for its own policy.
-- **Follow-ups**: Seatbelt profile generation and denial detection (M1); the Linux backend choice (M3); escalation UX in headless mode (`--approve`).
+- **Follow-ups**: Seatbelt profile generation and denial detection (`F35`); the Linux backend choice (`F39`); escalation UX in headless mode, `--approve` (`F36`).
 
 ## Revisit When
 
@@ -47,4 +56,4 @@ Process spawning goes through an `Executor` trait, a spawn primitive with proces
 
 ## Related
 
-[Tech spec: Executors and sandboxing, Security](../tech-spec.md#executors-and-sandboxing) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)
+[Tech spec: Executors and sandboxing, Security](../tech/executors.md#executors-and-sandboxing) · [ADR-0001](0001-single-bash-tool-progressive-disclosure.md)

@@ -1,6 +1,16 @@
-# Plugin System
+---
+type: Technical Spec
+title: Plugin system
+description: "The servo-plugin-api contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it."
+tags: [spec, tech, plugins]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+---
 
-**Parent**: [../tech-spec.md](../tech-spec.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)
+# Plugin system
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)
 
 This document defines `servo-plugin-api`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
 
@@ -74,9 +84,9 @@ impl Registry {
 }
 ```
 
-**Built now:** `command`, `hook`, `prompt`, `slash_command`, and `frontend`, plus `with_priority`, `plugin_id`, and `into_contributions`. The rest are the contract for the contribution kind they install, and no plugin may call one until its slice lands: `external_command` (hosting a command that is a separate executable), `provider`, `executor`, and `context_policy` (with context management, M1).
+**Built now:** `command`, `hook`, `prompt`, `slash_command`, and `frontend`, plus `with_priority`, `plugin_id`, and `into_contributions`. The other methods shown are planned: `external_command` (a separate executable), `provider`, `executor`, and `context_policy`.
 
-**Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. A frontend id is unique the same way, since the id is what the config and `--frontend` choose a surface by. Both use the command-name shape — lower case letters, digits, and hyphens, 2-32 characters, starting with a letter — so a name that could be registered is a name that can be typed. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
+**Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. Frontend IDs share a separate namespace. Each surface is a command rather than a flag or config key: bare `servo` and `servo session resume` request `tui`, `servo app` requests the desktop surface, and `servo web` requests the web surface. A `--frontend` option and a config key were both rejected, because a surface that does not exist is then a parse error instead of a runtime refusal. Both namespaces use the command-name shape — lower case letters, digits, and hyphens, 2-32 characters, starting with a letter — so a name that could be registered is a name that can be typed. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
 
 Each contribution is tagged with the registering plugin's id and with its `Manifest::priority`; `Registry::with_priority` is what the host sets the latter with, so a plugin never states its own. The prompt budget breakdown uses the id tag, and ordering uses both; `servo plugin ls` reads the same tags, so a contribution is listed under the plugin that registered it. That listing reads the installed list the registry was built from, not the registry, which is why a plugin the settings disabled is named there with nothing under it.
 
@@ -113,7 +123,7 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 - `servo` and `bash` cannot be installed as names. The shim directory is the first `PATH` entry the session's shell sees, so a `servo` shim would replace the harness binary the model is told to call, and a `bash` shim would replace the shell every tool call runs through. Both are startup errors.
 - A name `bash` answers itself — `echo`, `printf`, `test`, and the rest of its builtins, or a word it parses as syntax such as `if`, `for`, or `time` — is a startup warning, not an error. The shim is installed and unreachable: the shell answers the name itself, so the command looks hosted and never runs. A command that shadows an ordinary binary (`cat`, `git`) is allowed and does shadow it, which is the point of being able to install one.
 - A summary over 60 words is a warning, not a failure: the session starts and says so on stderr. The command still works; only the index line is over its budget. A summary with no words at all also warns, since the index then lists the name with nothing about when to reach for it.
-- Commands run on the session's tokio runtime. A command can call `session.spawn_child(...)` but must not call `send` on its **own** session: that would deadlock, since the turn is waiting on the command. Any handle naming that session returns `Error::Reentrant` if it tries.
+- Hosted invocations run on a separate runtime. A command can use `session.spawn(...)` but cannot drive its **own** session while its turn is waiting for that command. A reentrant `ask` returns `Error::Reentrant`.
 - Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span.
 - A shim holds its connection open until the answer arrives. If it disconnects first — killed, or the pipeline it was in ended — the invocation is aborted and its `command.finished` records exit code 1: the answer has nowhere to go, so the command must not keep running for a session that is not watching.
 - A resume closes an invocation a dead process left open: `command.finished` with exit code 1 is written before the `tool.finished` of the call that hosted it, so a repaired log never keeps an invocation open. Closing invocations does not depend on repairing the turn: a command started in the background outlives the call that started it, so a turn can be finished while its invocation is not.
@@ -149,9 +159,9 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 | Point | Mutable | Decisions allowed | Typical use |
 |---|---|---|---|
 | `SessionStart` / `SessionEnd` | no | none | Setup, teardown, job cleanup |
-| `TurnStart` | no | `Stop` | Caps |
-| `UserMessage` | input | `Stop` | Expanding `@file` mentions (M1) |
-| `ModelRequest` | request | `Stop` | Caps, request params injection |
+| `TurnStart` | no | `Stop` | Spend and length limits |
+| `UserMessage` | input | `Stop` | Expanding `@file` mentions |
+| `ModelRequest` | request | `Stop` | Spend and length limits, request params injection |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
 | `ToolAfter` | output | none | Context meter, sandbox-denial escalation |
@@ -224,8 +234,8 @@ pub struct FrontendStart {
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
 - **Separators are attributed to the block they introduce**, so the per-contribution byte counts add up to the prompt's size exactly.
 - **`PromptEnv` is the whole vocabulary a contribution may render.** Every field is fixed for the session's lifetime: the prompt is built once and hashed into `session.created`, so a contribution that rendered a clock or a live metric would make two identical sessions differ and defeat provider prompt caching. Anything time-varying belongs in a tool result or a user message.
-- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, `pick(title, items) -> Option<usize>`, `manager()`, `switch_to(session)`, `slash_commands()`, and `quit()`; `open_view(view)` arrives with M2. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/quit`, with `/exit` an alias of `/quit`) are registered by the TUI plugin itself. `/system-prompt` arrives with F5.
-- **Context policy:** exactly one is active. M0 has only `core.identity`. How a policy is selected is decided with the context management work (M1). Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
+- **Slash commands** are frontend-agnostic. `FrontendServices` gives them `print(markdown)`, `ask(question) -> answer`, `pick(title, items) -> Option<usize>`, `manager()`, `switch_to(session)`, `slash_commands()`, and `quit()`; `open_view(view)` is planned with canvases. Each frontend implements those its own way. A command prints to the person, not to the model, so nothing it shows is committed to the log. The TUI's built-ins (`/help`, `/new`, `/resume`, `/model`, `/quit`, with `/exit` an alias of `/quit`) are registered by the TUI plugin itself. `/system-prompt` is planned.
+- **Context policy:** exactly one is active. The current behavior is the identity view. Policy selection is part of the context management work. Policies compose by wrapping explicitly, not through the registry. An auto-compaction policy, for example, delegates to the edit-applying policy.
 
 ## Session API
 
@@ -318,7 +328,7 @@ pub struct ForkSpec {
 - **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing. Every event carries the moment the session handed it to the stream, because a surface that measures arrival-to-render would otherwise time its own queue as if it were the session's; an event read back out of the log carries none, because a replay never waited anywhere.
 - **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
-- **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is servo's own.
+- **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own.
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.
 - **`spawn` runs the task it was given.** A plugin asking a child for work almost always wants the answer to it, so `spawn` does not return until that first turn is over and hands back both the reply and a handle for later turns (`ask`). The turns of one child are serialized by the task that owns it, so two handles asking at once queue rather than interleave.
 - **The handle for the session a command runs inside cannot be asked.** A turn of that session is what is waiting for the command, so `ask` returns `Error::Reentrant` instead of deadlocking. The refusal follows the session rather than the handle: a plugin that kept the handle on a child it started, and whose command then runs inside that child, is asking the session it is already in, so that ask is refused the same way. The dispatcher puts the id of the session it hosts in scope for the command's task, which is what the handle compares against. `spawn` works either way, because a child is a different session.
@@ -331,7 +341,7 @@ pub struct ForkSpec {
 - **`ChildSpec::cwd` is resolved against the parent's directory before any config is read.** A child at `../../outside` is outside: the project layers are discovered from the resolved path, so a child that has left a repository does not load its `.servo.json`. Resolution is lexical except that a `..` after a symlink names the target's parent, which is the one case only the filesystem can answer. The directory is recorded in the child's session and read back as text, so one that is not valid UTF-8 is refused rather than replaced with a path that names nothing.
 - **A child's `session_end` reason is the last turn's.** A failed turn, or a cancelled one, ends the child with `EndReason::Error` or `EndReason::Interrupted`; only a child whose work finished is reported `Completed`, so a cleanup hook is not told failed work succeeded.
 - `SERVO_SESSION_ID`, `SERVO_SOCKET`, and `SERVO_TOKEN` describe the session whose turn is running the `bash` call — the child's, when a child is the one running commands. They never name a child that some other session started.
-- **Ephemeral forks** keep their events in memory only and are discarded on drop.
+- **Ephemeral forks** are planned. They keep their events in memory only and are discarded on drop.
 
 Known gaps in the child implementation, pending a decision:
 
@@ -340,26 +350,29 @@ Known gaps in the child implementation, pending a decision:
 
 ## Built-in plugins
 
-| Plugin id | Crate | Milestone | Contributes |
-|---|---|---|---|
-| `core.*` (not disableable) | servo-core | M0 | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, `core.identity` context policy |
-| `headless` (not disableable) | servo-cli | M0 | `headless` frontend |
-| `tui` | servo-tui | M0 | `tui` frontend, TUI slash commands |
-| `jobs` | servo-plugin-jobs | M0 | `job` command, `SessionEnd` hook (kills jobs) |
-| `seatbelt` | servo-plugin-seatbelt | M1 | `seatbelt` executor, escalation `ToolAfter` hook |
-| `agents-md` | servo-plugin-agents-md | M1 | Prompt contribution |
-| `skills` | servo-plugin-skills | M1 | `skill` command, per-skill index lines via a prompt contribution |
-| `mcp` | servo-plugin-mcp | M1 | `mcp-<server>` commands |
-| `context` | servo-plugin-context | M1 | `context` command, `core.edits` context policy, meter `ToolAfter` hook |
-| `agents` | servo-plugin-agents | M1 | `agent` command (subagents) |
-| `btw` | servo-plugin-btw | M1 | `/btw` slash command |
-| `caps` | servo-plugin-caps | M1 | `TurnStart`/`ModelRequest` hooks, `/cost` |
-| `hooks` | servo-plugin-hooks | M1 | User script hooks from config |
-| `checkpoint` | servo-plugin-checkpoint | M1 | `ToolAfter` snapshots, `/undo` |
-| `anthropic`, `openai-responses` | own crates | M1 | Providers |
-| `external` | servo-plugin-external | M1 | Loads subprocess plugins and adapts them to the traits above |
+This table includes planned contributions. `servo plugin ls` lists what the
+current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
-### `job` command (M0)
+| Plugin id | Crate | Contributes |
+|---|---|---|
+| `core` (not disableable) | servo-core | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
+| `headless` (not disableable) | servo-cli | `headless` frontend |
+| `tui` | servo-tui | `tui` frontend, TUI slash commands |
+| `jobs` | servo-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
+| `seatbelt` | servo-plugin-seatbelt | `seatbelt` executor, escalation `ToolAfter` hook |
+| `agents-md` | servo-plugin-agents-md | Prompt contribution |
+| `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
+| `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
+| `context` | servo-plugin-context | `context` command, `core.edits` context policy, meter `ToolAfter` hook |
+| `agents` | servo-plugin-agents | `agent` command (subagents) |
+| `btw` | servo-plugin-btw | `/btw` slash command |
+| `budgeting` | servo-plugin-budgeting | `TurnStart`/`ModelRequest` hooks, `/cost` |
+| `hooks` | servo-plugin-hooks | User script hooks from config |
+| `checkpoint` | servo-plugin-checkpoint | `ToolAfter` snapshots, `/undo` |
+| `anthropic`, `openai-responses` | own crates | Providers |
+| `external` | servo-plugin-external | Loads subprocess plugins and adapts them to the traits above |
+
+### `job` command (planned)
 
 ```text
 job start [--name N] -- <command…>    start in background (via executor, merged output to jobs/<id>.log); prints job id
@@ -377,7 +390,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`, which `servo-cli` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
 
-## Adapters (M1)
+## Adapters
 
 - **MCP:**
   - `mcp-<server>` with no arguments or `--help` lists tools with one-line descriptions.
@@ -386,11 +399,11 @@ Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`
   - Results print text content as-is and non-text content as JSON. MCP errors exit 1.
 - **External (subprocess) plugins:**
   - Declared in config as `[[external]] id, command, args`.
-  - Spawned once per servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
-  - Protocol: [protocols.md](protocols.md#external-plugin-protocol-m1).
+  - Spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
+  - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
 - **`@tool` functions:** the Python SDK's decorator turns a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.
 
 ## Compatibility rules
 
 - `servo-plugin-api` follows semver. `api_version` in the manifest must equal the host's major version, or startup fails naming the plugin.
-- After M0 ships, changes within a major version are additive only: new hook points, new optional trait methods with defaults, and new `HookEvent` variants. `HookEvent` is `#[non_exhaustive]`.
+- Within a published major version, changes are additive only: new hook points, new optional trait methods with defaults, and new `HookEvent` variants. `HookEvent` is `#[non_exhaustive]`.

@@ -5,7 +5,7 @@
 //! future desktop app, the headless `run` subcommand) drive a session through a
 //! single handle, which is the only entry point the harness exposes.
 //!
-//! The design lives in `spec/tech-spec.md`; this crate holds the module layout,
+//! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
 //! local executor and shell manager, the `chat-completions` encoder, and the retry
 //! wrapper so far.

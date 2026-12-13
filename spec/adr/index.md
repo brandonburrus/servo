@@ -2,14 +2,20 @@
 
 Accepted ADRs are immutable. A changed decision gets a new ADR that supersedes the old one.
 
+ADR prose is a record of the decision, not of the delivery plan. Milestone numbers
+inside an ADR mean what the plan meant on the ADR's date, and the plan has since
+been renumbered, so read them as "a later milestone" rather than as a live
+placement. Placement lives in the [roadmap](../ROADMAP.md); where an ADR names a
+deliverable, it cites the `F` ID instead of a milestone.
+
 | # | Title | Status | Date |
 |---|---|---|---|
 | 0001 | [Single bash tool with progressive command disclosure](0001-single-bash-tool-progressive-disclosure.md) | Proposed | 2026-12-08 |
-| 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins in M1](0002-compile-time-plugins-then-jsonrpc.md) | Proposed | 2026-12-08 |
+| 0002 | [Compile-time Rust plugins now, JSON-RPC subprocess plugins later](0002-compile-time-plugins-then-jsonrpc.md) | Proposed | 2026-12-08 |
 | 0003 | [Fixed agent loop with hooks and a drivable session API](0003-fixed-loop-drivable-sessions.md) | Proposed | 2026-12-08 |
 | 0004 | [OpenAI-compatible Chat Completions is the only provider in core](0004-chat-completions-only-core.md) | Proposed | 2026-12-08 |
 | 0005 | [One process per session, no daemon](0005-process-per-session.md) | Proposed | 2026-12-08 |
 | 0006 | [FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol](0006-licensing.md) | Proposed | 2026-12-08 |
 | 0007 | [Sandboxing is a pluggable executor; OS-native by default, Docker optional](0007-sandbox-as-pluggable-executor.md) | Proposed | 2026-12-08 |
-| 0008 | [Reconcile a command that outlives a killed servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
+| 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |

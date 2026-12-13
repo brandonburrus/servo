@@ -67,4 +67,4 @@ surface's rendering. Anything expressible against an in-process fake belongs in 
 unit test.
 
 Scenarios land with the features they cover; the list of required coverage is in
-`spec/tech-spec.md` under Testing Strategy.
+[`spec/tech/quality.md`](../../../spec/tech/quality.md) under Testing Strategy.

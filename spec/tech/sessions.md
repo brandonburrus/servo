@@ -1,0 +1,126 @@
+---
+type: Technical Spec
+title: Sessions and storage
+description: Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
+tags: [spec, tech, sessions]
+status: draft
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
+---
+
+# Sessions and storage
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0005](../adr/0005-process-per-session.md), [ADR-0008](../adr/0008-reconcile-an-orphaned-command.md), [ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)
+
+A session is a directory and its event log is the truth. `meta.json` is a cache the log rebuilds, and the lock and the sidecars beside it are bookkeeping that costs nothing to lose. The payloads are not: `blobs/<sha256>` holds content the log cites only by hash, and `outputs/<call_id>.txt` holds output the log only excerpts and then points at, so deleting either loses session data rather than costing a rebuild.
+
+## Session API
+
+The `SessionHandle` trait is the only way to drive a session. The TUI, the headless runner, and plugins use it; the planned `serve` frontend uses the same boundary ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)).
+
+The trait has two halves: what a command in a session asks for (`spawn`, `ask`), and what a
+frontend drives with (`send`, `subscribe`, `snapshot`, `interrupt`, `wait_idle`, `set_model`).
+The signatures and the rules behind them are in
+[tech/plugin-system.md](plugin-system.md#session-api); fork and approval
+methods are planned, not methods on today's handle.
+
+`SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
+plugins that need top-level sessions. `servo-cli` implements it once, over the same assembly
+`servo run` goes through, so a surface and a script cannot open a session differently. `list`
+returns the sessions it read together with the diagnostics for the ones it could not, so a
+directory left out of a listing is still named by every surface that shows one, not only by
+`servo session ls`: narrowing that report to the command that happens to print it would make the
+warning a detail of one frontend.
+
+A directory is what ties listing and resuming together: `list` filters by it before its limit,
+so a limit of one asks for the newest session *in that directory*, and `resume(Latest, cwd)` is
+that same session. Both are ordered by the same thing, the last timestamp in each session's own
+log, which is applied before the limit rather than after: a stale `meta.json` sorts its session
+below one it outranks, so ordering by the cache and truncating would name a different session than
+the resume that follows. A resume id whose prefix names more than one session is refused instead of
+resolved to the first match. The manager records the directory it was given in the only spelling
+the store can match: the absolute, UTF-8 form `assemble` writes for `servo run`. A directory that
+cannot be read that way is an error and never a dropped filter, which would list every workspace
+instead of the one asked for.
+
+How later features map onto the API (validation of "zero loop changes"):
+
+| Feature | Mechanism |
+|---|---|
+| Subagents | `agent` command → `spawn(ChildSpec)` with a task, optional model and command filter → print the returned reply |
+| `/btw` | slash command → `fork(ForkSpec{ ephemeral:true, tools:false })` → `send(question)` → render → drop |
+| Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
+| Model-managed context | `context` command emits `context.edit` events. The `ContextPolicy` applies them in `view()`. |
+| Auto-compaction (`F11`) | `ContextPolicy` plugin with a summarizing child session |
+| Dynamic workflows | Plugin that orchestrates multiple child sessions |
+| Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
+
+## Filesystem layout
+
+```text
+~/.servo/                         # SERVO_HOME overrides
+  config.json
+  history                         # TUI input history
+  logs/servo.log                  # planned (F104): tracing log, daily rotation, 7 kept
+  sessions/<ulid>/
+    meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
+                                  # parent_id, depth, status, servo_version
+    events.jsonl                  # append-only event log (authoritative)
+    lock                          # flock held by the owning process
+    dropped                       # the offset and length of the torn tail the count
+                                  # already accounts for, and the running total, until
+                                  # a resume records them
+    reaped                        # what a resume found running in run/, until it
+                                  # records it (ADR-0009)
+    blobs/<sha256>                # system prompts and persisted parsed replies
+    outputs/<call_id>.txt         # full bash outputs (model-readable); -N suffixed on
+                                  # a name collision, never overwritten
+    run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later
+                                  # process can stop it (ADR-0008)
+    jobs/<job_id>.log             # background job output (jobs plugin)
+    bin/                          # command shims, rebuilt at each process start
+<runtime_dir>/servo-<uid>/<ulid>.sock # a dispatcher socket, one per session that hosts
+                                      # commands; dir 0700, socket 0600
+```
+
+- A child session is a sibling of the session that started it, with the same
+  layout: `parent_id` and `depth` in its `meta.json` are what make it a child, and
+  a session started by a person has no `parent_id` and a `depth` of `0`. Its own
+  `session.created` carries both, so the cache rebuilt from the log keeps the
+  link: a child whose `meta.json` a crash lost is not read back as a session
+  someone started, and it cannot spawn deeper than it was allowed to.
+- `runtime_dir` is `$XDG_RUNTIME_DIR` when set, otherwise `$TMPDIR`. It falls back to `/tmp` if the socket path would exceed 100 bytes, which is the macOS `sun_path` limit.
+- `meta.json` is a cache rewritten atomically (write temp, rename) on `session.created`, title, status, or model change. It appears when the session gets its identity: a directory whose log holds no `session.created` is not a session, is left out of `session ls`, and is refused by a resume. `open` rebuilds the cache from `events.jsonl` whenever the two differ; a listing reads the cache and never writes it, because it holds no lock. A rebuilt cache reads a last turn that started and never finished as `Active`, so the cache a crash lost says what the cache the log would have produced says. A directory whose log cannot be read at all is left out of the listing with one diagnostic naming it instead of failing the walk, and `servo session ls` prints that diagnostic as a warning on stderr and still exits 0: one corrupt session does not cost the person the others. A log whose size cannot even be read joins that list rather than failing the walk, because a listing that stops at one unreadable directory is a listing the person cannot use to find the others.
+- **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session in the directory by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
+- **A working directory is the session's key**, so it has to be a string: a cwd that is not valid UTF-8 is refused with a message naming the path, because a key that cannot be printed is a session the person could not be shown, and two directories that differ only in bytes no terminal renders would list as one. It also has to be a directory: `canonicalize` succeeds for a regular file, and a session recorded under one is a session no turn can run in. Two spellings of the same directory are one key, because a session started through a symlink is a session in the directory the caller is standing in: `ls` and `resume` compare the strings first and then the resolved paths, so a removed directory still matches the name it was recorded under.
+- `servo session ls` never prints a control character from a session: a title, a cwd or a model that holds one has it spelled `\u{7f}`, and the width a column is padded to is the width of what prints, so an escape cannot misalign the table it is in.
+- Session directories are `0700` and the files in them `0600`, so under a shared `SERVO_HOME` one user's prompts, commands and output are not readable by another. Each `outputs/<call_id>.txt` spill is created `0600` and with `create_new`, so output that may contain anything is owner-only and an existing path is never reused.
+
+## Event log
+
+- The log has one JSON object per line: `{"seq":N,"ts":"RFC3339","type":"…",…}`. Full schema: [protocols.md](protocols.md#event-schema).
+- **Committed events** are appended and `fsync`ed one at a time, before they are broadcast. Streaming deltas are broadcast only, never persisted. The guarantee covers process crash and `kill -9`. It does not cover power loss, because `F_FULLFSYNC` is not used (cost).
+- **Single writer:** an exclusive `flock` on `lock`. A second writer gets `SessionLocked{pid}` and does not touch the log. The planned request inspector reads committed records without a writer lock.
+- **Conversation state** is a pure fold over events (`fold(events) -> SessionSnapshot`). The same fold runs live and on resume, so the two paths cannot diverge.
+- **Request recipe** (`model.request`): `provider` (the endpoint name), `api` (the implementation that encoded it), `encoder_version`, `model` (the wire model id), `message_ids`, `params`, `system_prompt_sha256`, `body_sha256`, and `body_len`. The recipe describes the request that was sent, not the one the turn meant to send: a `ModelRequest` hook that rewrote the prompt or the params is what `system_prompt_sha256` and `params` record. `servo session inspect request <session> <seq>` re-encodes and verifies the hash.
+- **Response:** the parsed reply is serialized and written to the blob store *before* the `model.response` that cites it is committed, and the event carries the blob reference. A reply that cannot be stored ends the turn with an error rather than leaving a reference nothing resolves.
+
+## Resume and recovery
+
+1. Take the lock, and nothing else. The lock alone gives the directory, it is held until step 3 finishes, and nothing else about the session is read here: an index that is missing and a log that is corrupt are both failures a resume reports, and reporting either one before step 2 would leave the command the killed process started running beside the next session. A resume by explicit id therefore reaches step 2 without having read a byte, and a missing `meta.json` no longer has a fallback to reading the log because that read is what step 3 is for.
+2. Reconcile `run/`: a command the previous process started may still be running, because a `kill -9` skips the group kill that every other exit path does on the way out. Each record names a process group; if the group still has a live member and the member leading it is still the one the record wrote, it is stopped, and `Stopped` is reported only once the group's membership is confirmed empty. It is stopped before anything else happens, because the turn is over and the commands this run is about to issue would otherwise race it ([ADR-0008](../adr/0008-reconcile-an-orphaned-command.md)). A group with live members but no recorded leader, a group whose leader's start time does not match the record, a group whose signal cannot be delivered, and a process table `ps` cannot read within its second are each reported `Unverified` and left running rather than claimed stopped, so a record that can never be signalled expires and is dropped like any other one with no verdict. A record that cannot be settled is kept for a later attempt, until it is a day old, at which point it is dropped and reported `Unverified` with a reason saying it was discarded unverified, rather than warned about on every resume; and a record written by a different executor — a resume under another `sandbox.mode` — is discarded unread. The record is deleted by the call that wrote it, so an empty `run/` is the normal state. Reconciliation runs as soon as the session is locked, before the index or the log is read, before the config is loaded, before the task is read, before the system prompt is stored, and before provider credentials are checked, because every one of those can fail and a run that dies there must not leave the previous command running unattended. The task comes after this pass rather than before it because a `-` task waits for stdin to reach its end, which takes as long as whatever is writing to it, and because a task that is empty or cannot be read ends the run: read early, it would hold the previous command's settling for the whole wait and then return without settling it at all. It needs nothing the config supplies: the records are under the session's own directory, and the shell it settles them with is built from the stored session alone, so a config that does not load cannot come first. That shell is the local executor because this build has no other, and a record is settled only by the executor that wrote it, so the executor a second one needs has to be chosen from the record rather than from the config. Those waits block, so a caller driving sessions rather than waiting on one runs the pass on the blocking pool: held in place it would stall every other session a current-thread runtime is driving, and the watcher that turns Ctrl-C into a cancel would never get a turn. A record the executor could not read or parse is one warning line, not a silent skip: a command that may still be running is the thing the person can act on, and the record is kept rather than deleted because an unreadable record still names it. `Shell::reconcile_with` hands each verdict to its caller as the executor reaches it and returns both the verdicts it reached and the records it could not settle (`reconcile` is the same pass with a sink that drops them), and the pass returns each record it could not settle rather than printing it: the frontend that asked owns the screen, so `servo run` prints one `warning: <record>: <error>` line per record, and a surface puts it wherever a line of that kind belongs without wrecking its layout. A record left unsettled, and equally a `reaped` file this run could not read, is a command that may still be running and cannot be attributed to a turn, so step 5 says the outcome is unknown rather than claiming the stopped verdict another record produced. The warning names the file to inspect; a record that does not parse is one of them, because nothing in it names a group the executor is responsible for, so it is dropped and said once rather than reported as a group that ended. The verdicts themselves, each with the file name of the record that settled it, are written to `reaped` in the session directory (temp file plus rename, `0600`) as each one is reached, before the next record is touched, for the same reason `dropped` exists: the executor deletes the record it settled, so a run that dies before step 7 commits them would otherwise lose them for good, and a pass cut short keeps everything already settled. A verdict that cannot be written stops the pass where it is rather than letting it settle records into nothing: the records not yet reached are left on disk for a later resume, the frontend is handed one message saying so, and step 5 then reports the outcome as unknown. One window remains: a run that dies between the executor's deletion of a record and the write of its verdict loses that one verdict, which only storage inside the executor could close. The next resume reads that file and applies what it holds together with what its own reconciliation found: a verdict is kept against the file name of the record that settled it, so a later run settles that same record rather than forming a second opinion about it, and a fresh verdict for that record replaces the pending one whatever process it names, while a verdict whose record is unnamed falls back to the process number. The file is removed only after the interrupted results and the `command.reaped` records are appended. A `reaped` file that exists but cannot be read or parsed is one warning line handed to the frontend with the others — the pass itself prints nothing — and is left exactly as it is — it may hold the only account of a group that is still running — so nothing is written over it and it is not removed; a missing file is simply no outcomes.
+3. Read `meta.json`, and scan `events.jsonl`. The index is read here and not before, because step 2 does not need it; a directory whose index is missing or names another session is rebuilt from the log, and one whose log holds no `session.created` is not a session at all, so the resume fails here with nothing left to reconcile. An incomplete final record (no trailing newline) is torn: truncate the file to the last good offset and record the dropped byte count. A complete record that fails to parse is corruption, not a torn tail: the open fails and the log is left untouched rather than truncated. The truncation offset, the length of the torn tail, and the new running total are written to `dropped` in the session directory (temp file plus rename) before the `set_len`, not after it, because the truncation destroys the only evidence of how long the tail was: a crash between the two would otherwise leave a log that lost bytes and a sidecar that never said how many. The recorded offset and length are what make a retried scan idempotent — a record naming the tail this scan found has already counted it, so it is not counted again, and a record holding a single bare number predates the offset and counts for no tail. Once the truncation succeeds the offset and length are cleared and only the total is kept, because the bytes they named are gone: the identity is written for the truncation it describes, never left behind as a claim about a tail a later scan might find. The sidecar survives so the loss outlives this process: an open that truncates nothing still reports what the sidecar holds, and the sidecar is removed only after the `session.resumed` record that carries the count is appended and synced. Because this runs after step 2, a log this process cannot read costs the resume its history, not the command the killed process left running.
+4. Fold the events.
+5. If the last turn has no `turn.finished`:
+   - append `tool.finished{interrupted}` for each started-but-unfinished call
+   - append synthetic results for each unexecuted tool call
+   - append `turn.finished{reason:"interrupted"}`
+
+   Step 2 answers the one question this repair cannot: what became of the command. When it stopped a group, left one alone, or found one already gone, the result of the call the log says was running — the last `tool.started` with no `tool.finished` after it, and the first unanswered occurrence of that id when a reply announced it more than once — says so in its `output_inline` instead of claiming nothing happened. When no verdict is available at all, the same result says its outcome is unknown and that the command should be checked rather than run again, because the record is deleted as the last thing a finished call does and a `kill -9` before that deletion leaves a started call nobody can settle. A verdict always wins over that note. A call that never started keeps an empty result, and the note survives the renderer: an interrupted result keeps whatever output it had, so `interrupted by user` no longer drops the sentence explaining it. When more than one record survives, the records cannot be told apart by turn, so the weakest verdict is used and a stopped group is never claimed beside an unverified one ([ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)). A record step 2 could not settle produces no verdict at all and is likewise unattributable, so it is ranked before every verdict: it leaves the outcome unknown while it might still be running.
+6. Rebuild the system prompt (A5), write it as a blob, and append `session.resumed{recovered_events, dropped_bytes, system_prompt_sha256, system_prompt_blob}`, plus `model` and `provider` when this run serves the session with a different model than the log recorded (`run --resume -m …`). Without the flags, a resume keeps the model the last run used.
+7. Append `command.reaped{pid, outcome, reason?}` for each group step 2 stopped or could not confirm stopped. Nothing is appended for a group that had already ended, and nothing is appended when there was no record. The frontend renders the line the person sees from these events, so the log and stderr cannot disagree.
+8. Rebuild `bin/` and the socket.
+
+The prompt blob goes out before the first request of the run, so the hash the log points at always resolves. A prompt that cannot be stored fails the run before the first event is committed: a record must never reference a blob that was not written. Prompt and model are the session that was stored, not the configuration: only an explicit `-m` moves them. The model that decides the endpoint is taken from the index after step 3 has rebuilt it from the log, so an index write that was dropped cannot point a resume at an endpoint the log says the session has left; a fresh session has no log to rebuild it from, so there the configured model decides.
+
+Tool-call/result pairing invariant: after step 5, every assistant `tool_call` id has exactly one tool result. Providers reject requests otherwise. Results are matched by id and occurrence, in order, because a provider may reuse an id inside one turn. Recovery tests exercise this invariant; broader property coverage is tracked on the roadmap.
