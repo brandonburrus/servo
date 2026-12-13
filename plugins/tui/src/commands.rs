@@ -249,7 +249,10 @@ fn when_at(stamp: &str, today: i64) -> String {
         return clock.get(..5).unwrap_or(clock).to_owned();
     }
     let month = MONTHS[month - 1];
-    match ago < 365 {
+    // The calendar year, not the last twelve months: a session from January says
+    // its day in December and its year in January, which is the year the reader is
+    // counting in, not a window counting back from today.
+    match year == year_of(today) {
         true => format!("{month} {date}"),
         false => format!("{month} {date} {year}"),
     }
@@ -262,6 +265,18 @@ fn today() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| (since.as_secs() / 86_400) as i64)
+}
+
+/// The calendar year a day count falls in.
+fn year_of(today: i64) -> i64 {
+    let mut year = 1970 + today.div_euclid(365);
+    while days(year + 1, 1, 1) <= today {
+        year += 1;
+    }
+    while days(year, 1, 1) > today {
+        year -= 1;
+    }
+    year
 }
 
 /// Days from the civil calendar, counted from the epoch.
@@ -680,6 +695,12 @@ mod tests {
         assert_eq!(when_at("2026-02-26T09:00:00.000Z", today), "Feb 26");
         assert_eq!(when_at("2024-02-26T09:00:00.000Z", today), "Feb 26 2024");
         assert_eq!(when_at("not a stamp", today), "not a stamp");
+        // Last year is last year however few days ago it was, and the same month a
+        // year ago is still this year's day.
+        assert_eq!(when_at("2025-12-31T23:00:00.000Z", today), "Dec 31 2025");
+        let later = days(2026, 1, 2);
+        assert_eq!(when_at("2025-12-31T23:00:00.000Z", later), "Dec 31 2025");
+        assert_eq!(when_at("2026-01-01T08:00:00.000Z", later), "Jan 1");
     }
 
     /// Switching the model is asked of the session, and asked of it only when it
