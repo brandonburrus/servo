@@ -461,18 +461,27 @@ impl App {
             // run's differs from the one the log recorded — that is what `-m` on a
             // resume does. Absent, the one already shown is right.
             EventPayload::SessionResumed {
-                model: Some(model), ..
+                model: Some(model),
+                provider,
+                ..
             } => {
-                self.model = model;
+                // The form the status row and `/model` both use: what config and
+                // `-m` call a model, so the two readouts never disagree.
+                self.model = provider
+                    .map_or_else(|| model.clone(), |provider| format!("{provider}/{model}"));
                 true
             }
             EventPayload::SessionResumed { model: None, .. } => false,
-            EventPayload::ModelChanged { model, .. } => {
-                self.model = model;
+            EventPayload::ModelChanged {
+                provider, model, ..
+            } => {
+                self.model = format!("{provider}/{model}");
                 true
             }
-            EventPayload::SessionCreated { model, .. } => {
-                self.model = model;
+            EventPayload::SessionCreated {
+                provider, model, ..
+            } => {
+                self.model = format!("{provider}/{model}");
                 false
             }
             EventPayload::UserMessage { content, .. } => {

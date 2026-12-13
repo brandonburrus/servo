@@ -320,18 +320,15 @@ impl SlashCommand for Model {
         let wanted = match args.trim() {
             // Asked for nothing, the command answers rather than prompting: the
             // model in use is a fact about the session, and the one place to read
-            // it should not be a menu that changes it.
+            // it should not be a menu that changes it. It is the session's answer
+            // and not the log's, so a session that has not sent a turn yet — the
+            // state every surface opens in — still reports the model it would ask.
             "" => {
-                let showing = session.snapshot().await?.session;
-                match showing {
-                    Some(shown) => services.print(&format!(
-                        "Model is currently set to `{}/{}`",
-                        shown.provider, shown.model
-                    )),
-                    None => {
-                        services.print("No model is set yet: this session has not asked for a turn")
-                    }
-                }
+                let model = session.model();
+                services.print(&match model.is_empty() {
+                    true => "No model is known for this session".to_owned(),
+                    false => format!("Model is currently set to `{model}`"),
+                });
                 return Ok(());
             }
             name => name.to_owned(),
@@ -408,7 +405,7 @@ mod tests {
     use servo_plugin_api::{
         ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
     };
-    use servo_protocol::{SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason};
+    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
 
     use super::*;
     use crate::surface::named;
@@ -434,8 +431,8 @@ mod tests {
             })
         }
 
-        /// An idle session that is already running a model, which is the one
-        /// `/model` with nothing after it reports.
+        /// An idle session that would ask a model and has sent no turn yet,
+        /// which is what `/model` with nothing after it reports.
         fn showing(provider: &str, model: &str) -> Arc<Self> {
             Arc::new(Self {
                 busy: false,
@@ -486,21 +483,19 @@ mod tests {
             Err(Error::Other("this session streams nothing".into()))
         }
 
+        fn model(&self) -> String {
+            self.current
+                .as_ref()
+                .map_or_else(String::new, |(provider, model)| {
+                    format!("{provider}/{model}")
+                })
+        }
+
+        // A session that has been opened and has not sent a turn, which is the
+        // state every surface opens in: it has committed no `session.created`
+        // yet, so the log names no model. What it would ask is still a fact.
         async fn snapshot(&self) -> Result<SessionSnapshot> {
-            let session = self.current.as_ref().map(|(provider, model)| SessionInfo {
-                session_id: SessionId::new("fake"),
-                cwd: "/work".to_owned(),
-                model: model.clone(),
-                provider: provider.clone(),
-                api: "fake".into(),
-                executor: "fake".into(),
-                servo_version: "0.0.0".into(),
-                system_prompt_sha256: Sha256Hex::new("abc"),
-            });
-            Ok(SessionSnapshot {
-                session,
-                ..SessionSnapshot::default()
-            })
+            Ok(SessionSnapshot::default())
         }
 
         async fn interrupt(&self) -> Result<()> {
@@ -773,7 +768,8 @@ mod tests {
 
     /// Asked for nothing, `/model` answers instead of prompting: which model a
     /// session runs is a fact about it, and the place to read that fact is not a
-    /// menu that changes it.
+    /// menu that changes it. It is the session's fact and not the log's, so a
+    /// session that has sent no turn yet still names the model it would ask.
     #[tokio::test]
     async fn a_bare_model_command_says_which_model_is_set() {
         let idle = Fake::showing("anthropic", "claude-sonnet-5");
@@ -796,10 +792,10 @@ mod tests {
         );
     }
 
-    /// A session that has not asked for a turn has no model to name, and says so
-    /// rather than naming an empty one.
+    /// A session that cannot say which model it would ask says that, rather than
+    /// naming an empty one.
     #[tokio::test]
-    async fn a_bare_model_command_before_the_first_turn_says_there_is_none() {
+    async fn a_bare_model_command_with_nothing_to_name_says_so() {
         let surface = Said::new();
         let commands = builtins();
         let command = named(&commands, "model").expect("`/model` is a command");
@@ -810,7 +806,7 @@ mod tests {
 
         assert_eq!(
             surface.said(),
-            vec!["No model is set yet: this session has not asked for a turn".to_owned()]
+            vec!["No model is known for this session".to_owned()]
         );
     }
 

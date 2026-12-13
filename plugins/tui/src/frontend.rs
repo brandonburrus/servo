@@ -190,11 +190,7 @@ impl Interactive {
         // needs: the title belongs to the session, not to the directory `servo`
         // was typed in.
         let info = info_of(&**session).await;
-        let model = info
-            .as_ref()
-            .map(|info| info.model.clone())
-            .or_else(|| start.model.clone())
-            .unwrap_or_default();
+        let model = asked(&**session, start.model.as_deref());
 
         // The view is rebuilt from the committed events, because the transcript
         // says what was said but not how each command ended or where its output
@@ -585,10 +581,7 @@ async fn switch(
     manager: &dyn SessionManager,
 ) -> Result<EventStream> {
     let info = info_of(&*next).await;
-    let model = info
-        .as_ref()
-        .map(|info| info.model.clone())
-        .unwrap_or_default();
+    let model = asked(&*next, None);
     let mut stream = next.subscribe(Some(0)).await?;
     // Taken off the app being replaced rather than loaded: a prompt typed into
     // this session and not yet written to the file is recall the person keeps,
@@ -694,11 +687,25 @@ fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
     items
 }
 
-/// The model a session is on, when it says.
 /// What the session's log says about the session itself: its model, and the
 /// workspace it runs in.
 async fn info_of(session: &dyn SessionHandle) -> Option<SessionInfo> {
     session.snapshot().await.ok()?.session
+}
+
+/// The model a session would ask, for the row that shows it.
+///
+/// The session answers for itself rather than the log: a session that has been
+/// opened and has not sent a turn has committed no `session.created`, and the
+/// model it is about to run with is exactly what a person opening that session
+/// wants to see. A handle that cannot say falls back to the one the command line
+/// named, and to nothing when neither knows.
+fn asked(session: &dyn SessionHandle, named: Option<&str>) -> String {
+    let said = session.model();
+    match said.is_empty() {
+        true => named.unwrap_or_default().to_owned(),
+        false => said,
+    }
 }
 
 /// The turn the surface exits on: the last one it saw, or the one it left running.
@@ -895,8 +902,11 @@ mod tests {
     /// resumed from answers instead.
     #[tokio::test]
     async fn a_switch_closes_on_the_turn_that_ended_not_the_log() {
-        let ended =
-            |outcome: Option<TurnReason>, logged: Option<TurnReason>| Finished { outcome, logged };
+        let ended = |outcome: Option<TurnReason>, logged: Option<TurnReason>| Finished {
+            outcome,
+            logged,
+            model: "",
+        };
         assert_eq!(
             ended_as(&ended(Some(TurnReason::Error), Some(TurnReason::Completed))).await,
             EndReason::Error,
@@ -914,11 +924,38 @@ mod tests {
         );
     }
 
+    /// The row that shows the model reads the session's own answer, which exists
+    /// before any turn is committed: a session that has sent none has no
+    /// `session.created` in its log, and the model it would use is still a fact.
+    /// A handle that cannot answer falls back to the one the command line named.
+    #[test]
+    fn the_model_a_session_would_ask_outlives_its_empty_log() {
+        let fresh = Finished {
+            outcome: None,
+            logged: None,
+            model: "anthropic/claude-sonnet-5",
+        };
+        assert_eq!(
+            asked(&fresh, Some("gpt-5")),
+            "anthropic/claude-sonnet-5",
+            "the session's own answer beats the command line's"
+        );
+        let muted = Finished {
+            outcome: None,
+            logged: None,
+            model: "",
+        };
+        assert_eq!(asked(&muted, Some("gpt-5")), "gpt-5");
+        assert_eq!(asked(&muted, None), "", "nothing is named by either");
+    }
+
     /// A session that answers about the last turn it ran and the last turn its log
     /// records, which a real session keeps in step until a write fails.
     struct Finished {
         outcome: Option<TurnReason>,
         logged: Option<TurnReason>,
+        /// The model it would ask, which no committed turn has named yet.
+        model: &'static str,
     }
 
     #[async_trait]
@@ -945,6 +982,10 @@ mod tests {
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
             Err(Error::Other("this session streams nothing".into()))
+        }
+
+        fn model(&self) -> String {
+            self.model.to_owned()
         }
 
         async fn snapshot(&self) -> Result<SessionSnapshot> {
