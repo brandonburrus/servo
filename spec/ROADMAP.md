@@ -94,6 +94,10 @@ land independently when their dependencies are ready.
     - [x] **S7** — Use `lock` to enforce one writer and rebuild the atomic `meta.json` cache from `events.jsonl` when it is stale or missing.
     - [x] **S8** — Repair and report a torn tail, reject complete corrupt records without truncating them, and retain all completed messages.
     - [x] **S9** — Restore tool-call/result pairing on interruption or resume; stop with an error if the event log cannot be written.
+    - [x] **S411** — Create a session's directory and identity at its first message rather than at `open`, and remove the
+      directory on a clean close if nothing was recorded: a surface that was opened and left, a `/new` that was
+      abandoned, and a headless run that said nothing all leave no session behind, while a run killed before it says
+      anything leaves one the next `open` removes (`S410`)
   - [x] **F4 — Session control** (M1) ([actor](../core/src/actor.rs), [handle tests](../testing/testkit/tests/actor.rs))
     - [x] **S10** — Expose `SessionHandle::send`, `interrupt`, `wait_idle`, `snapshot`, and `subscribe`; queue turns, replay committed events after the requested sequence, and report dropped transient items.
     - [x] **S11** — Stop queued work on close, release subscribers, and report failed turns without treating partial output as success.
@@ -252,8 +256,8 @@ land independently when their dependencies are ready.
   - [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../plugins/tui/src), [PTY tests](../testing/e2e/tests/tui.rs))
     - [x] **S62** — Start a removable ratatui frontend that renders streamed Markdown and highlighted code.
     - [x] **S63** — Persist input history in `~/.servo/history` (or `SERVO_HOME`); Up/Down recall it at the prompt's first/last line and move within multiline input otherwise.
-    - [x] **S64** — Show tool description, command, live output preview, exit status, and duration. Ctrl-O expands captured output, including output spilled to a file. How much of a block is drawn is `tui.commands` (`S384`), and the summary carries a nonzero exit code, the duration, and the preview's path (`S381`).
-    - [x] **S65** — Display the model on the status row and the working directory and branch on the title row (`S380`); keep scroll position and reflow on resize. The session ID moved to the exit hint (`S66`), and usage has no home on a row until the protocol carries a context window.
+    - [x] **S64** — Show tool description, command, live output preview, exit status, and duration. Ctrl-O expands captured output, including output spilled to a file. How much of a block is drawn is `tui.commands` (`S384`), and the summary carries a nonzero exit code and the duration. The capture's path stopped being drawn (`S406`): a keyboard route to the whole output (`S406`) costs the summary nothing, a path in the middle of a row costs it the cells the summary is for.
+    - [x] **S65** — Display the model on the status row and the working directory and branch on the title row (`S380`); keep scroll position and reflow on resize. The keys that move the view are the wheel, PageUp and PageDown, Shift+Arrow and Ctrl+Shift+Arrow (`S405`), and the mouse is captured because the alternate screen has no scrollback behind it. The session ID moved to the exit hint (`S66`), and usage has no home on a row until the protocol carries a context window.
     - [x] **S66** — Restore the terminal and print a resume hint on exit.
   - [x] **F106 — Surface visual system** (M1) (`plugins/tui/src/palette.rs`, `view.rs`, `neonchalk.rs`; `spec/DESIGN.md`)
     - [x] **S379** — Draw every terminal surface from one role table: thirteen roles with a dark and a light set, a 16-colour floor, and detection from `COLORTERM`, `SERVO_THEME` and `NO_COLOR`, so the prompt, the transcript, the code blocks and `servo run` agree on what a tone means. Choosing among palettes stays `S75`.
@@ -274,6 +278,23 @@ land independently when their dependencies are ready.
     - [x] **S401** — Colour the marks that name the workspace one tone: the title row's `⤷`, a command's `$` and the settled reply's `∘` take the accent, so the tone a reader learns from the `$` is the tone the branch and a finished turn wear. The spinner's wedge settles into the same ink it turned in, and the branch's glyph stays the only saturated cell in a row whose path, name and counts are metadata.
     - [x] **S400** — Say a failure the way the run says it: `!` in the alert tone in the mark column, `error:` and what failed beside it, and `hint:` with the next step under it in the metadata tone at the body's column, so one reading of the two words serves both surfaces. A note is not a failure. The turn whose line did not run takes the alert tone on its `◆`, set on the turn's own block by the call that prints the failure rather than read from the block beneath it.
     - [x] **S399** — Put every mark on the surface in one column: `$` and `↳` sit in the cell the turn's `◆` and the reply's `∘` sit in, with their bodies in the cell after it, so no block hangs off the left edge and the transcript has one edge rather than one per block type. `↳` replaces `>` as the command's continuation mark, because a line that comes down and turns away is the title row's `⤷` one step in, and the column is one constant every block derives its inset from so a further block type cannot drift.
+    - [x] **S404** — Say what the surface is doing on the status row and keep saying it: one word at the metadata tone —
+      `ready`, `thinking`, `writing`, `running`, `stopping`, `retrying, attempt N` in the warn tone — with the transcript's
+      own four-frame spinner before it whenever it is not `ready`, and the last non-empty line of a streaming reply beside it,
+      flattened, clamped and prefixed with `…`. A word alone is a label that happens to be there; a word that is also turning
+      is a surface at work, and a transcript scrolled away from a reply otherwise looks like a surface doing nothing
+    - [x] **S405** — Move the transcript with the wheel (three rows), PageUp and PageDown (a screen), Shift+Arrow (a half) and
+      Ctrl+Shift+Arrow (a row), restoring the follow when the view reaches the bottom again, and capture the mouse on the
+      alternate screen and give it back with the screen on every exit including the panic hook: there is no scrollback to
+      reach behind the screen, so a wheel the surface does not take moves nothing
+    - [x] **S406** — Expand the block the eye is on: `Ctrl+O` toggles the newest command block and Esc collapses all of them,
+      and no block draws its capture's path. A path in the middle of a row spends the summary's cells on the file's name
+      rather than on being the file, and the TUI keeps the path only so an expanded block can read it back
+    - [x] **S407** — Grow the field upward and keep five transcript rows: every row a wrapped line needs comes out of the
+      transcript down to that floor and out of the field past it, so a long prompt is written where it can be read and the
+      context above it never disappears entirely
+    - [x] **S408** — Set the title row's `⤷` one cell off the path instead of two: two cells is the gap between two groups,
+      and a path and the branch it is on are one answer to one question
   - [x] **F25 — Interactive controls** (M1) ([slash commands](../plugins/tui/src/commands.rs), [frontend](../plugins/tui/src/frontend.rs))
     - [x] **S67** — Enter sends input; Shift-Enter, Alt-Enter, and Ctrl-J insert a newline, and Ctrl-Enter is the alternate submit (`S298`). A line beginning with `/` routes to a frontend command instead of the model.
     - [x] **S390** — Mark whether a turn is running on the turn itself rather than on a row of its own: the reply's first line carries the wedge and it settles to a dot, so the surface reports the turn without spending a row and nothing shifts when a turn ends. The line the dock used to sit beside is gone (`S393`).
@@ -340,6 +361,12 @@ land independently when their dependencies are ready.
     - [x] **S85** — Clamp timeouts, stop the process group on timeout or interrupt, and report the outcome.
     - [x] **S86** — Stream bounded output; preserve head and tail or a binary marker, name the saved output, and report a capture failure.
     - [x] **S87** — Strip configured secrets from the command environment and identify the unsandboxed executor honestly.
+    - [x] **S409** — Name a spilled output `bash-<n>.txt` in the session's `outputs/` directory, numbered from one and
+      continuing after the highest number on disk, so a resume adds files instead of overwriting them and the name the
+      model reads is short enough to act on rather than an identifier it never uses
+    - [x] **S410** — Export `SESSION` as the session's directory for every command, and name a truncated result's spill
+      through it (`$SESSION/outputs/bash-1.txt`): the variable is both the shortest true name for the file and already
+      the argument that reads it back, and it is injected after the strip list so `bash.env_strip` cannot remove it
   - [x] **F32 — Orphaned process recovery** (M1) ([ADR-0008](adr/0008-reconcile-an-orphaned-command.md), [ADR-0009](adr/0009-record-a-reaped-command-in-the-log.md), [crash scenarios](../testing/e2e/tests/scenarios.rs))
     - [x] **S88** — Guard the process group on spawn and reconcile it on resume before reading config, task input, or history.
     - [x] **S89** — Stop verified groups, report uncertain outcomes instead of signalling unverified processes, and carry verdicts through a later interrupted resume.

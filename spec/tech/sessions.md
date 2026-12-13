@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0005](../adr/0005-process-per-session.md), [ADR-0008](../adr/0008-reconcile-an-orphaned-command.md), [ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)
 
-A session is a directory and its event log is the truth. `meta.json` is a cache the log rebuilds, and the lock and the sidecars beside it are bookkeeping that costs nothing to lose. The payloads are not: `blobs/<sha256>` holds content the log cites only by hash, and `outputs/<call_id>.txt` holds output the log only excerpts and then points at, so deleting either loses session data rather than costing a rebuild.
+A session is a directory and its event log is the truth. `meta.json` is a cache the log rebuilds, and the lock and the sidecars beside it are bookkeeping that costs nothing to lose. The payloads are not: `blobs/<sha256>` holds content the log cites only by hash, and `outputs/bash-<n>.txt` holds output the log only excerpts and then points at, so deleting either loses session data rather than costing a rebuild.
 
 ## Session API
 
@@ -73,8 +73,8 @@ How later features map onto the API (validation of "zero loop changes"):
     reaped                        # what a resume found running in run/, until it
                                   # records it (ADR-0009)
     blobs/<sha256>                # system prompts and persisted parsed replies
-    outputs/<call_id>.txt         # full bash outputs (model-readable); -N suffixed on
-                                  # a name collision, never overwritten
+    outputs/bash-<n>.txt          # full bash outputs (model-readable), counted from 1
+                                  # and never overwritten
     run/<servo_pid>-<ordinal>.guard  # a running command's process group, so a later
                                   # process can stop it (ADR-0008)
     jobs/<job_id>.log             # background job output (jobs plugin)
@@ -83,6 +83,11 @@ How later features map onto the API (validation of "zero loop changes"):
                                       # commands; dir 0700, socket 0600
 ```
 
+- `$SESSION` is that directory, and every command the session runs gets it. The
+  path is long enough that naming it costs a truncated result most of its width,
+  so the spill a result points at is named `$SESSION/outputs/bash-1.txt`: short
+  enough to read at a glance, and — because it is a variable the shell expands —
+  already the argument that reads it back.
 - A child session is a sibling of the session that started it, with the same
   layout: `parent_id` and `depth` in its `meta.json` are what make it a child, and
   a session started by a person has no `parent_id` and a `depth` of `0`. Its own
@@ -94,7 +99,7 @@ How later features map onto the API (validation of "zero loop changes"):
 - **A session is dated by its log**, not by the cache: `--resume` alone picks the latest session in the directory by the `ts` of the last event in `events.jsonl`, read from the tail of the file, and falls back to the cache's `updated_at` only when the log holds no record it can read. The cache is written on a title or model change as well as on an event, so ordering by it would let a change that happened during an older session outrank the answer that session never gave.
 - **A working directory is the session's key**, so it has to be a string: a cwd that is not valid UTF-8 is refused with a message naming the path, because a key that cannot be printed is a session the person could not be shown, and two directories that differ only in bytes no terminal renders would list as one. It also has to be a directory: `canonicalize` succeeds for a regular file, and a session recorded under one is a session no turn can run in. Two spellings of the same directory are one key, because a session started through a symlink is a session in the directory the caller is standing in: `ls` and `resume` compare the strings first and then the resolved paths, so a removed directory still matches the name it was recorded under.
 - `servo session ls` never prints a control character from a session: a title, a cwd or a model that holds one has it spelled `\u{7f}`, and the width a column is padded to is the width of what prints, so an escape cannot misalign the table it is in.
-- Session directories are `0700` and the files in them `0600`, so under a shared `SERVO_HOME` one user's prompts, commands and output are not readable by another. Each `outputs/<call_id>.txt` spill is created `0600` and with `create_new`, so output that may contain anything is owner-only and an existing path is never reused.
+- Session directories are `0700` and the files in them `0600`, so under a shared `SERVO_HOME` one user's prompts, commands and output are not readable by another. Each `outputs/bash-<n>.txt` spill is created `0600` and with `create_new`, so output that may contain anything is owner-only and an existing path is never reused; the number continues past the highest one already there, so a resumed session keeps counting rather than writing over a file an earlier result points at.
 
 ## Event log
 

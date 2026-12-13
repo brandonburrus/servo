@@ -227,7 +227,7 @@ transcript         min 3   turns, replies, command blocks — the band is full-w
 dock               0+      queued turns, while there are any
 completion list    0+      rows the field opens upward into
 field              2-5     rounded frame, caret, send control
-status row         1       the model on the left, the keys on the right
+status row         1       what the surface is doing, then the keys
 ```
 
 - **The transcript gives way first.** It yields rows to the dock, the list, the
@@ -235,7 +235,11 @@ status row         1       the model on the left, the keys on the right
   where it is or what the keys do.
 - **The field never moves for the list.** The completion list takes its rows from
   the transcript, so the line you are typing into stays where it is.
-- **The field grows to five rows and then scrolls**, keeping the caret's line.
+- **The field grows upward, not into the transcript.** It takes the rows a
+  wrapped line needs and stops where five transcript rows are left, so a long
+  prompt is written in a field you can see rather than in a two-row window, and
+  the context above it never disappears entirely. Past that floor the field
+  scrolls and keeps the caret's line.
 - **Width is measured in display cells**, never in characters.
 - **A turn's state takes no row.** The mark that says a turn is running sits on
   the turn's own first line, so a surface with no turn running draws every row it
@@ -492,7 +496,14 @@ inferred from the words, and the two never trade places.
   step in: the branch is the line the session came from, the command is a step
   down from it, and `↳` does not point at the words the way `→` does.
 - **Output:** indented under the `↳`, `DIM`, last four rows with `… N more lines`,
-  and shown in full when expanded.
+  and shown in full when expanded. **The capture is never named on the surface.**
+  The block keeps the path so an expanded one can read the file back, and draws
+  the output rather than a row saying where it went: a path in the middle of a
+  row is chrome that spends the summary's cells, and it names the file rather
+  than being it. `Ctrl+O` is the shorter way to the same output. **`Ctrl+O`
+  toggles the newest block**, the one the eye is already on, and Esc collapses
+  every block at once — one block at a time, because a reader who wants one
+  command's output is not asking to turn the transcript into a log.
 - **Level:** `tui.commands` = `description`, `command` (default) or `output`;
   `--commands LEVEL` overrides it. A failure always shows its output, because the
   output is the failure.
@@ -504,12 +515,31 @@ inferred from the words, and the two never trade places.
   cell, on purpose: it is the same tone as a command's `$` and a reply's `∘`, so
   the surface has one tone for "the thing the session is attached to", and it
   sits between the dim path and the dim name where it reads as a pointer rather
-  than as a label competing with the model. The rest of the row's colour belongs
-  to the retry or stop state and the token counts on its right.
-- **Status row:** the model on the left at `PROSE`; the keys on the right, each a
-  bright key cap and a dim verb.
+  than as a label competing with the model. **One cell** separates the path from
+  the glyph: two cells is the gap between two groups, and a path and the branch
+  it is on are one answer to one question. The rest of the row's colour belongs
+  to the token counts on its right, and to the retry or stop state when there is
+  one.
+- **Status row:** what the surface is doing on the left, the keys on the right.
+  The state is one word at `DIM` — `ready`, `thinking`, `writing`, `running`,
+  `stopping`, with `retrying, attempt N` in `WARN` — and a spinner in `ACCENT`
+  before it whenever it is not `ready`. **The spinner is the point.** A word is a
+  label that happens to be there; a word that is also turning is a surface at
+  work, and it is the only thing that tells a person watching a turn which has
+  produced nothing yet that nothing is wrong. The word stays coarse because the
+  stream is coarse: it carries deltas and command outcomes, so anything finer
+  would be invented.
+- **The preview is an excerpt, not a sentence.** While a reply is being written,
+  the last non-empty line of it rides on the row at `DIM`, flattened to one row,
+  clamped at forty cells, prefixed with `…` so it is never mistaken for a whole
+  line. It stays whatever row the reader has scrolled to, because a transcript
+  scrolled away from a reply looks exactly like a surface doing nothing. The
+  model name follows it at `PROSE` and is the first thing to go.
 - **Degradation:** a row that does not fit drops a whole group — position from
-  the outside in, whole hints, whole names — rather than clipping mid-word.
+  the outside in, whole hints, whole names — rather than clipping mid-word. The
+  status row drops its model and then its hints from the front while the spinner
+  is up, because a narrowed row that kept its keys and lost its state would be a
+  surface that looks idle while it works.
 - **Not on a row yet:** the session id is printed on exit, and usage has no
   progress bar because the protocol carries no context window. The six
   `tui.components.*` keys that will make these rows configurable are not
