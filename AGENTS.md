@@ -46,17 +46,28 @@ refactor, and needs an ADR in `spec/adr/`.
 `task --list` is authoritative. The ones used constantly:
 
 ```sh
-task setup      # toolchain, cargo tools, uv sync
-task check      # fast type-check
-task verify     # fmt:check + clippy + tests + deny + deps:rule
-task run -- ... # run the binary
-task test:e2e   # end-to-end only
+task setup            # toolchain, cargo tools, uv sync
+task check            # fast type-check
+task verify:changed   # fmt + clippy + nextest for the crates the diff touches
+task verify           # everything CI runs; for gate or toolchain changes
+task run -- ...       # run the binary
+task test:e2e         # end-to-end only
 ```
 
-Never bypass `task verify` before a commit. `task build:musl` needs `zig`
-(`brew install zig`) and a rustup-managed toolchain with the musl targets
-installed; Homebrew `rust` has no cross-target std, so a failure here usually
-means `~/.cargo/bin` is not first on `PATH` (see README).
+Run the minimum the change needs locally; CI runs the whole gate. `task
+verify:changed` takes the crates the working tree touches plus their dependents;
+add `task test:e2e` when process behavior is the thing under test. Reach for the
+full `task verify` when a build or gate input moves (any workspace manifest or
+the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
+when reproducing a CI failure. CI (`.github/workflows/ci.yml`) fans the gate out
+into parallel jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
+`End-to-end`), and the `Verification gate` job that requires all of them is the
+check to put in branch protection.
+
+`task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
+toolchain with the musl targets installed; Homebrew `rust` has no cross-target
+std, so a failure here usually means `~/.cargo/bin` is not first on `PATH` (see
+README).
 
 ## Conventions
 
@@ -83,6 +94,14 @@ means `~/.cargo/bin` is not first on `PATH` (see README).
   implements a decision. Breaking changes use `!` and a `BREAKING CHANGE:` footer.
 - PR titles follow the same `type(scope)!: summary` form, so the merge commit
   reads like the change it lands.
+- Every job that runs as a PR check has a **10 minute hard cap and an 8 minute
+  soft cap**. The hard cap is `timeout-minutes: 10` on every job in
+  `.github/workflows/ci.yml`, so the runner stops a runaway job. The
+  `Verification gate` job measures each job's duration from the Actions API and
+  warns in the PR past 8 minutes; crossing the soft cap means the job gets
+  optimized, parallelized, or sharded until it fits again — not a longer
+  timeout. The cap applies to the check, not the workflow: four 9 minute jobs
+  that run in parallel are fine.
 
 ## Testing
 

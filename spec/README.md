@@ -55,8 +55,8 @@ feature of its own. F6 follows F2 because jobs is a command plugin.
 ## Where the implementation is
 
 Every M0 *contract* below is decided. The walking skeleton along F1 and the F4
-store are built and pass `task verify` and `task test:e2e`; the rest of M0 is
-specified but not written. What exists today:
+store are built and pass `task verify` (the same gate CI runs) and
+`task test:e2e`; the rest of M0 is specified but not written. What exists today:
 
 - `servo run "task"` against any OpenAI-compatible Chat Completions endpoint, with retry on transient failures, `--events jsonl`, and exit codes 0/1/2/3. The request always asks for the whole reply: `--no-stream` is the only mode until SSE lands.
 - The single `bash` tool: a fresh process per call, a header line with the exit code and duration, a clamped timeout killed by process group, output truncated to a head and tail with the dropped counts and the full output saved under `<session>/outputs/`, an optional `dir`, and a required `description`.

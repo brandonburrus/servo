@@ -1,0 +1,240 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # `Verification gate` reads this run's job durations to enforce the time cap.
+  actions: read
+
+# A newer push to the same branch makes the previous run pointless. The
+# `Verification gate` job is the required check, so a cancelled run never leaves
+# a stale green behind.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing in CI benefits from incremental state, and it only makes the cache
+  # larger and the cold build slower.
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+# Cache policy, in one place:
+#
+# - Every compiling job restores and saves its own cache. The cache key includes
+#   the job name, so `Lint`, `Test`, and `End-to-end` never restore each other's
+#   target directory: the job that needs the artifacts is the job that fills
+#   them. One shared key would save a few megabytes and cost correctness, since
+#   three jobs would then race to save one entry of artifacts built for
+#   different flags.
+# - Only `main` saves. A PR restores `main`'s cache and stops there, so a branch
+#   cannot publish a cache that later warms an unrelated PR.
+# - Jobs that do not compile take no target cache at all (see each job below).
+
+jobs:
+  # rustfmt parses files, it does not build them: no cargo cache to restore and
+  # no registry to fetch, which makes this the cheapest job in the run.
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          cache: false
+          # The workspace lint gate already passes `-D warnings`; a second,
+          # dependency-wide warning gate has nothing to do with formatting.
+          build-warnings: ""
+      - name: Check formatting
+        run: task fmt:check
+
+  # Clippy owns a runner so it never waits on the test build for the target
+  # directory lock the way it does locally.
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Lint
+        run: task lint
+
+  # The advisories, licenses, and sources audit reads the lockfile and the
+  # manifests; the plugin dependency rule reads the manifests. Neither compiles a
+  # workspace target, so the registry is the only cache worth restoring.
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-targets: false
+          # cargo-deny comes from install-action below, so there is no binary
+          # worth restoring into ~/.cargo/bin.
+          cache-bin: false
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          # Keep this in step with CARGO_DENY in Taskfile.yml.
+          tool: cargo-deny@0.21
+      - name: Check plugin dependency rule
+        run: task deps:rule
+      - name: Check advisories, licenses, and sources
+        run: task deny
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Run unit and integration tests
+        run: task test:unit
+      - name: Run doctests
+        run: task test:doctests
+
+  # The end-to-end suite builds `servo-cli` with the test-only plugin, which is
+  # a different feature set from the unit run. Its own job means neither run
+  # rebuilds the binary underneath the other, and its own cache keeps the
+  # fixtures build out of the `Test` job's target directory.
+  e2e:
+    name: End-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Run end-to-end tests
+        run: task test:e2e
+
+  # The only check branch protection needs. It stays green only when every gate
+  # above ran and passed; a skipped or cancelled gate fails it. It also reports
+  # the time cap, because the rule is about how long this run took, which only a
+  # job that starts after the others finish can see.
+  verify:
+    name: Verification gate
+    if: always()
+    needs: [format, lint, audit, test, e2e]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require every gate
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          echo "$NEEDS" | jq -e 'all(.[]; .result == "success")'
+
+      # Repo rule: a job that runs as a PR check has a 10 minute hard cap and an
+      # 8 minute soft cap. The hard cap is `timeout-minutes` on every job above,
+      # so a runaway job is stopped by the runner. The soft cap is a warning
+      # here: crossing it means the job gets optimized, parallelized, or sharded
+      # rather than given a longer timeout, and the warning is the prompt.
+      - name: Enforce the 10 minute cap, warn past 8
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -uo pipefail
+
+          # `.jobs` includes skipped jobs with null timestamps, and the durations
+          # only exist once a job has finished. Reading them is best effort: a
+          # duration check that cannot read durations must not fail the gate.
+          payload=""
+          for attempt in 1 2 3; do
+            if payload=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100"); then
+              break
+            fi
+            echo "::warning::could not read job durations (attempt $attempt)"
+            sleep $((attempt * 5))
+          done
+          if [ -z "$payload" ]; then
+            echo "duration enforcement skipped: the Actions API was unavailable"
+            exit 0
+          fi
+
+          printf '| Job | Minutes | Cap |\n|---|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          while IFS=$'\t' read -r name seconds; do
+            minutes=$(awk -v s="$seconds" 'BEGIN { printf "%.1f", s / 60 }')
+            if [ "$seconds" -ge 600 ]; then
+              cap="hard cap exceeded"
+              status=1
+              echo "::error title=CI job over the 10 minute cap::$name took ${minutes}m"
+            elif [ "$seconds" -ge 480 ]; then
+              cap="past the 8 minute soft cap"
+              echo "::warning title=CI job past the 8 minute soft cap::$name took ${minutes}m; optimize, parallelize, or shard it"
+            else
+              cap="ok"
+            fi
+            printf '| `%s` | %s | %s |\n' "$name" "$minutes" "$cap" >> "$GITHUB_STEP_SUMMARY"
+            echo "$name: ${minutes}m ($cap)"
+          done < <(printf '%s' "$payload" | jq -r '.jobs[]
+            | select(.conclusion != "skipped" and .started_at != null and .completed_at != null)
+            | "\(.name)\t\((.completed_at | fromdate) - (.started_at | fromdate))"')
+          # A quick job leaves less than a second of slack between the two
+          # timestamps; 0 is a valid duration, not a failure.
+          exit "$status"
