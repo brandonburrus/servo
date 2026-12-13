@@ -2212,4 +2212,194 @@ mod tests {
         assert_eq!(outcome.status.code, Some(3));
         assert_eq!(outcome.header().split(' ').next(), Some("exit=3"));
     }
+
+    /// A result is the header and then the output: an empty result is the header
+    /// alone, with no trailing newline to draw an empty line under it.
+    #[test]
+    fn a_result_is_the_header_and_the_output_under_it() {
+        let bare = Outcome {
+            status: ExitStatus {
+                code: Some(0),
+                signal: None,
+            },
+            stopped: None,
+            duration: Duration::from_millis(1200),
+            cwd: PathBuf::from("/work"),
+            output: String::new(),
+            truncation: None,
+            output_path: None,
+            output_warning: None,
+            output_bytes: 0,
+            output_lines: 0,
+            binary: false,
+        };
+        assert_eq!(bare.result(), bare.header());
+        assert_eq!(bare.header(), "exit=0 1.2s");
+
+        let said_something = Outcome {
+            output: "hello\n".to_owned(),
+            ..bare
+        };
+        assert_eq!(
+            said_something.result(),
+            format!("{}\nhello\n", said_something.header()),
+            "the output follows the header on its own line"
+        );
+    }
+
+    /// Every failure a shell reports says what happened, and keeps the error it
+    /// came from so a caller can follow it: a directory that is not one came from
+    /// nothing, so it has no source.
+    #[test]
+    fn every_shell_failure_says_what_went_wrong_and_what_it_came_from() {
+        use std::error::Error as _;
+
+        let missing = ShellError::NoSuchDirectory(PathBuf::from("/nowhere"));
+        assert_eq!(
+            missing.to_string(),
+            "`/nowhere` is not a directory, so the command did not run"
+        );
+        assert!(missing.source().is_none());
+
+        let failed = ShellError::Executor(Error::Process("no executor started".to_owned()));
+        assert!(
+            failed.to_string().contains("no executor started"),
+            "{failed}"
+        );
+        assert!(failed.source().is_some());
+
+        let unrecorded = ShellError::NoProcessRecord {
+            path: PathBuf::from("/run/1-0.guard"),
+            error: Error::Process("the disk is full".to_owned()),
+        };
+        let message = unrecorded.to_string();
+        assert!(message.contains("/run/1-0.guard"), "{message}");
+        assert!(message.contains("the disk is full"), "{message}");
+        assert!(
+            message.contains("check before running it again"),
+            "a command that ran and was stopped may have had effects: {message}"
+        );
+        assert!(unrecorded.source().is_some());
+    }
+
+    /// A shell describes itself by the executor it runs commands through and the
+    /// settings it runs them with, which is what a log line needs.
+    #[test]
+    fn a_shell_describes_itself_by_its_executor_and_settings() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let described = format!("{:?}", shell(dir.path()));
+        assert!(described.starts_with("Shell"), "{described}");
+        assert!(described.contains("executor: \"none\""), "{described}");
+        assert!(described.contains("settings: ShellSettings"), "{described}");
+        assert_eq!(
+            shell(dir.path()).settings().workspace_root,
+            dir.path(),
+            "a shell runs where it was told to"
+        );
+    }
+
+    /// A shell with no output directory saves nothing and says so, rather than
+    /// failing a call whose result it was never asked to keep.
+    #[tokio::test]
+    async fn a_shell_with_no_output_directory_saves_nothing() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        assert_eq!(
+            shell(dir.path())
+                .save("call_x", b"output")
+                .await
+                .expect("not saving is not a failure"),
+            None
+        );
+    }
+
+    /// A call id is sanitized into a file name, and one with nothing usable in it
+    /// still gets a name rather than a file called `.txt`.
+    #[tokio::test]
+    async fn a_call_id_with_nothing_to_name_a_file_gets_one_anyway() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let outputs = dir.path().join("outputs");
+        let mut settings = ShellSettings::new(dir.path());
+        settings.outputs_dir = Some(outputs.clone());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let escaped = shell
+            .save("../../", b"kept")
+            .await
+            .expect("the output is saved")
+            .expect("there is a directory to save it in");
+        assert_eq!(
+            escaped,
+            outputs.join("______.txt"),
+            "nothing in a call id can lead outside the directory"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&escaped).expect("the saved output"),
+            "kept"
+        );
+
+        let unnamed = shell
+            .save("", b"also kept")
+            .await
+            .expect("the output is saved")
+            .expect("there is a directory to save it in");
+        assert_eq!(unnamed, outputs.join("call.txt"));
+    }
+
+    /// A reconcile pass settles the records it finds, leaves what is not a record
+    /// alone, and reports a record it could not settle instead of dropping the
+    /// command it names.
+    #[test]
+    fn a_reconcile_pass_settles_records_and_reports_the_ones_it_cannot() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let run = dir.path().join("run");
+        std::fs::create_dir(&run).expect("a run directory");
+        std::fs::write(run.join("notes.txt"), "not a record").expect("a note");
+        let broken = run.join("1-0.guard");
+        std::fs::write(&broken, "not a record\n").expect("a malformed record");
+        let foreign = run.join("2-0.guard");
+        std::fs::write(&foreign, "sandbox\t4711\t1700000000000\n").expect("a record");
+
+        let mut settings = ShellSettings::new(dir.path());
+        settings.guard_dir = Some(run.clone());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+        let found = shell.reconcile();
+
+        assert_eq!(
+            found.reaped,
+            vec![Reaped::Gone],
+            "the record from another executor is settled as nothing left to stop"
+        );
+        assert!(
+            run.join("notes.txt").exists(),
+            "a file that is not a record is left alone"
+        );
+        assert!(!foreign.exists(), "a settled record is deleted");
+        assert_eq!(found.failed.len(), 1, "{:?}", found.failed);
+        assert!(
+            found.failed[0].contains("could not be parsed"),
+            "{:?}",
+            found.failed
+        );
+        assert!(
+            found.failed[0].starts_with(&broken.display().to_string()),
+            "a failure names the record it could not settle: {:?}",
+            found.failed
+        );
+    }
+
+    /// Output held for a live view with no view to show it to is dropped rather
+    /// than kept until the call ends.
+    #[test]
+    fn output_held_with_nobody_to_show_it_to_is_dropped() {
+        let mut live: Live<'_> = Live {
+            tap: None,
+            pending: b"half a line".to_vec(),
+            at: Instant::now(),
+        };
+        live.flush(true);
+        assert!(
+            live.pending.is_empty(),
+            "held bytes with no tap are not kept"
+        );
+    }
 }

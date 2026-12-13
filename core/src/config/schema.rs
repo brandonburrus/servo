@@ -510,4 +510,23 @@ mod tests {
             error.hint()
         );
     }
+
+    /// A value of the wrong type is named as the kind of value it is, so the
+    /// message says what was written rather than only what was wanted.
+    #[test]
+    fn a_value_of_the_wrong_kind_is_named_as_the_kind_it_is() {
+        for (written, named) in [
+            (json!(null), "null"),
+            (json!(true), "a boolean"),
+            (json!({}), "an object"),
+        ] {
+            let error = check(json!({ "model": written })).expect_err("not a model id");
+            assert!(
+                error.problem().contains(named),
+                "{} is called {named} in {}",
+                written,
+                error.problem()
+            );
+        }
+    }
 }

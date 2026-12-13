@@ -786,4 +786,36 @@ mod tests {
             "another plugin's context read the counter"
         );
     }
+
+    /// A panic is reported with whatever it carried, and one that carried nothing
+    /// is still reported rather than left blank.
+    #[test]
+    fn a_panic_is_reported_with_what_it_carried() {
+        let text: Box<dyn std::any::Any + Send> = Box::new("raised a str");
+        assert_eq!(panic_message(&*text), "raised a str");
+        let owned: Box<dyn std::any::Any + Send> = Box::new(String::from("raised a string"));
+        assert_eq!(panic_message(&*owned), "raised a string");
+        let silent: Box<dyn std::any::Any + Send> = Box::new(5_u32);
+        assert_eq!(panic_message(&*silent), "a panic that carries no message");
+    }
+
+    /// A chain says which points it holds and how many hooks it has turned off,
+    /// which is what a stuck turn is diagnosed from.
+    #[test]
+    fn a_chain_describes_the_points_it_holds() {
+        let (chain, _log) = chain(
+            vec![(
+                "jobs",
+                Probe::new(
+                    HookPoint::TurnStart,
+                    0,
+                    Answer::Outcome(HookOutcome::Continue),
+                ),
+            )],
+            BTreeMap::new(),
+        );
+        let printed = format!("{chain:?}");
+        assert!(printed.contains("TurnStart"), "{printed}");
+        assert!(printed.contains("off: 0"), "{printed}");
+    }
 }

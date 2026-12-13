@@ -1548,4 +1548,24 @@ mod tests {
             }
         ));
     }
+
+    /// Both the emitter and the fanout describe themselves without exposing what
+    /// they are writing to, and name the numbers a stuck session would show.
+    #[test]
+    fn an_emitter_and_a_fanout_describe_themselves() {
+        let fanout = fanout(4);
+        let emitter = emitter_over(&fanout);
+        emitter.commit(payload());
+
+        let printed = format!("{emitter:?}");
+        assert!(
+            printed.starts_with("Emitter { next_seq: 2, .. }"),
+            "{printed}"
+        );
+        let printed = format!("{fanout:?}");
+        assert!(
+            printed.starts_with("Fanout { watchers: 0, .. }"),
+            "{printed}"
+        );
+    }
 }
