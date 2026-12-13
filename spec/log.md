@@ -2,6 +2,16 @@
 
 ## 2026-12-13
 
+- Added line coverage to the gate (`F107`). `cargo llvm-cov nextest` runs the
+  same selector as `task test:unit` and [`check-coverage.py`](../scripts/check-coverage.py)
+  gates each crate against its own floor — 95% for `servo-core`, 85% for the
+  rest — because a workspace total lets one crate's loss hide behind another's
+  growth. `servo-fixture-plugin` is reported without a floor: it exists to be
+  installed by tests, so its lines are the fakes its own tests have to declare
+  and its real behaviour belongs to the end-to-end suite. The report goes to the
+  run summary and an artifact rather than to a third-party service, and
+  `task coverage` reproduces it locally.
+
 - Answered the PR review on the delivery checklist: `/theme` is described as a
   slash convenience over `/config set theme <value>`, `M10` requires `F11` and
   `F12`, the config commands write every user-config key including the ones `S43`
