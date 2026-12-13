@@ -377,6 +377,8 @@ pub(crate) struct Rendered {
 /// are set once when the surface opens.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Ink {
+    /// The roles a reply's own chrome is drawn in.
+    chrome: crate::markdown::Chrome,
     band: Style,
     mark: Style,
     prose: Style,
@@ -390,6 +392,7 @@ impl Ink {
     /// Every role a transcript block draws with, resolved once for the frame.
     fn new(palette: &Palette) -> Self {
         Self {
+            chrome: crate::markdown::Chrome::new(palette),
             band: palette.style(Role::Band),
             mark: palette.style(Role::User),
             prose: palette.style(Role::Prose),
@@ -716,7 +719,7 @@ fn block_lines(
             out.push(band(width, ink.band));
         }
         Block::Reply { text, running } => {
-            out.extend(markdown::render(text, width));
+            out.extend(markdown::render(text, width, ink.chrome));
             // A reply that is still streaming is a reply that is still growing,
             // and that growth is the signal. A mark here would be a second thing
             // moving on a page being read, and the field's caret is not one: it
@@ -725,7 +728,7 @@ fn block_lines(
             out.push(Line::default());
         }
         Block::Output(text) => {
-            out.extend(markdown::render(text, width));
+            out.extend(markdown::render(text, width, ink.chrome));
             out.push(Line::default());
         }
         Block::Note(text) => {
