@@ -79,9 +79,10 @@ impl CommandSpec {
 
     /// Whether `name` is a spelling a slash command can answer to.
     ///
-    /// The same shape as a command name, one character shorter at the bottom: a
-    /// spelling is typed after a `/` and never lands on `PATH`, so `/q` is a
-    /// spelling `/quit` can carry while `q` is not a program name.
+    /// A spelling is typed after a `/` and never resolved on `PATH`, so it is not a
+    /// program name and has no reason to be shaped like one. It takes the character
+    /// set a person can type and nothing else: `/q` is a spelling `/quit` carries
+    /// while `q` is not a program name.
     #[must_use]
     pub fn is_valid_spelling(name: &str) -> bool {
         let mut chars = name.chars();
