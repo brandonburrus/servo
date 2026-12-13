@@ -15,7 +15,7 @@ reply:
       last_tool_result: "(?s)hello, world\\nhello, pipe\\npiped\\nusage: hello <name>"
     text: "the plugin command answered"
 actions:
-  - run: ["run", "--events", "jsonl", "run the hello command"]
+  - run: ["run", "--json", "run the hello command"]
 expect:
   requests: 2
   processes:

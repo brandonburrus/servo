@@ -254,7 +254,7 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
         retry_after_s: None,
         delay_ms: 0,
     }]);
-    let mut first = Surface::start_in(&stored, &home, &["run", "--events", "jsonl", "hi"], &mock);
+    let mut first = Surface::start_in(&stored, &home, &["run", "--json", "hi"], &mock);
     assert_eq!(
         first.wait_for_exit(),
         0,

@@ -18,6 +18,10 @@ use servo_protocol::TurnReason;
 use tokio::task::JoinHandle;
 
 use crate::manager;
+use crate::style;
+
+/// The one fix every failure that left the log short carries.
+const UNWRITABLE: &str = "check that the session directory is writable, then run it again";
 
 /// The non-interactive frontend.
 #[derive(Clone, Copy, Debug, Default)]
@@ -46,10 +50,11 @@ impl Frontend for Headless {
                 .close(Arc::clone(&session), EndReason::Completed)
                 .await
             {
-                eprintln!("error: the session could not be closed: {error}");
                 eprintln!(
-                    "  hint: check that the session directory is writable, then run it again"
+                    "{}",
+                    style::error(format_args!("the session could not be closed: {error}"))
                 );
+                eprintln!("{}", style::hint(UNWRITABLE));
                 return Ok(1);
             }
             eprintln!("resume with: servo session resume {id}");
@@ -72,7 +77,10 @@ impl Frontend for Headless {
             if let Err(error) = closed {
                 unclosed(&error);
             }
-            eprintln!("error: the turn could not be sent: {error}");
+            eprintln!(
+                "{}",
+                style::error(format_args!("the turn could not be sent: {error}"))
+            );
             eprintln!("resume with: servo session resume {id}");
             return Ok(1);
         }
@@ -96,9 +104,14 @@ impl Frontend for Headless {
                     unclosed(&error);
                 }
                 watcher.abort();
-                eprintln!("error: the session ended without answering the turn: {error}");
+                eprintln!(
+                    "{}",
+                    style::error(format_args!(
+                        "the session ended without answering the turn: {error}"
+                    ))
+                );
                 for error in messages(&session).await.into_iter().skip(before) {
-                    eprintln!("error: {error}");
+                    eprintln!("{}", style::error(&error));
                 }
                 for warning in warnings(&session).await.into_iter().skip(warned) {
                     eprintln!("warning: {warning}");
@@ -127,7 +140,7 @@ impl Frontend for Headless {
         // nothing to read. Printed before the resume line, which stays last.
         if outcome.reason == TurnReason::Error {
             for error in messages(&session).await.into_iter().skip(before) {
-                eprintln!("error: {error}");
+                eprintln!("{}", style::error(&error));
             }
         }
         for warning in warnings(&session).await.into_iter().skip(warned) {
@@ -329,8 +342,11 @@ const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(5);
 /// so the record of this run is short. Said rather than raised: the run is
 /// already over, and an error out of here reads as one that never started.
 fn unclosed(error: &Error) {
-    eprintln!("error: the session could not be closed: {error}");
-    eprintln!("  hint: check that the session directory is writable, then run it again");
+    eprintln!(
+        "{}",
+        style::error(format_args!("the session could not be closed: {error}"))
+    );
+    eprintln!("{}", style::hint(UNWRITABLE));
 }
 
 /// Write the answer to stdout, and say what to tell the caller when it did not.

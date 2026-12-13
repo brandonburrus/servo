@@ -16,6 +16,7 @@ mod list;
 mod markdown;
 mod menu;
 mod neonchalk;
+mod notice;
 pub mod palette;
 mod picker;
 mod plugin;

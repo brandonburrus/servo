@@ -187,11 +187,11 @@ land independently when their dependencies are ready.
     - [x] **S217** — Give topic help through `servo help <command> [subcommand...]` or that command's `--help`/`-h`; cover `run`, `session`, `session ls`, `session resume`, `session inspect`, `session inspect request`, `plugin`, and `plugin ls`.
   - [x] **F18 — Headless execution** (M1) ([runner](../cli/src/run.rs), [entry point](../cli/src/main.rs))
     - [x] **S46** — Run `servo run <task|->` headlessly; `-` reads the task from stdin. Print the final answer to stdout, diagnostics to stderr, and return `0` on completion, `1` on runtime failure, `2` on usage/config error, or `3` on interruption.
-    - [x] **S47** — With `servo run --events jsonl <task|->`, reserve stdout for JSONL events and leave diagnostics on stderr. Reject other formats.
-    - [x] **S48** — Use `servo run --resume[=ID] <task|->` to continue an explicit or latest workspace session; preserve the stored model unless overridden.
+    - [x] **S47** — With `servo run --json <task|->`, reserve stdout for JSON lines and leave diagnostics on stderr.
+    - [x] **S48** — Use `servo run [-r|--resume[=ID]] <task|->` to continue an explicit or latest workspace session; preserve the stored model unless overridden.
     - [x] **S49** — Run without invoking a TUI frontend, even when that plugin is disabled.
     - [x] **S218** — Use `servo run --no-stream <task|->` to request a complete response instead of SSE deltas.
-    - [x] **S397** — Draw the reply as it arrives: each `model.delta` reaches the answer stream as text, so a live run shows the answer growing while the turn is still going, and a round's end closes the line it left open so a two-round turn reads as two. `--no-stream` draws the same text once, when the turn ends. The reply carries no markdown or syntax chrome in either mode, because a line already on the terminal cannot be restyled (`S387` tints the block around it, not the answer). `--events jsonl` records the same deltas and the same final reply whichever mode is asked for, and a reply that already streamed is not drawn a second time when the turn's answer lands.
+    - [x] **S397** — Draw the reply as it arrives: each `model.delta` reaches the answer stream as text, so a live run shows the answer growing while the turn is still going, and a round's end closes the line it left open so a two-round turn reads as two. `--no-stream` draws the same text once, when the turn ends. The reply carries no markdown or syntax chrome in either mode, because a line already on the terminal cannot be restyled (`S387` tints the block around it, not the answer). `--json` records the same deltas and the same final reply whichever mode is asked for, and a reply that already streamed is not drawn a second time when the turn's answer lands.
     - [x] **S219** — Use `servo run -q <task|->` or `servo run --quiet <task|->` to suppress progress without suppressing failures.
     - [x] **S220** — Use `servo run -m <model> <task|->` or `servo run --model <model> <task|->` to select a configured model for a new or resumed task.
   - [x] **F19 — Session discovery and interactive entry points** (M1) ([sessions](../cli/src/sessions.rs), [manager](../cli/src/manager.rs))
@@ -201,7 +201,6 @@ land independently when their dependencies are ready.
     - [x] **S221** — Bare `servo` opens a fresh interactive terminal session. If the TUI is disabled, point to `servo run` rather than silently switching to a different frontend.
   - [x] **F20 — Plugin diagnostics** (M1) ([plugin listing and routing](../cli/src/plugins.rs), [scenarios](../testing/e2e/tests/scenarios.rs))
     - [x] **S53** — `servo plugin [ls] [--json]` lists installed plugins, enablement, and effective contributions with no model required. Disabled plugins remain visible with no contributions; `--json` emits one object per plugin.
-    - [x] **S54** — `servo run --cmd <name> [args...]` invokes an installed command without a model; `--` separates dash-prefixed command arguments. Return `127` for an unknown command.
   - [x] **F21 — Prompt inspection** (M1) ([CLI report](../cli/src/inspect.rs))
     - [x] **S55** — `servo session inspect --system-prompt [--json]` renders the prompt, command index, and tool schema without a configured model.
     - [x] **S56** — Report per-contribution sizes, budget estimates, and warnings in text and JSON.
@@ -501,7 +500,7 @@ land independently when their dependencies are ready.
     - [ ] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.
     - [ ] **S168** — Drive a full session through the stdio protocol types over an in-process transport, beyond individual wire round trips.
   - [ ] **F62 — Harbor benchmark and baseline** (M2) ([scaffold](../evals/benchmark/README.md), after `F18`)
-    - [ ] **S169** — Install a musl build in each Harbor container and invoke `servo run --no-stream --events jsonl -`, parsing the usage and completion events.
+    - [ ] **S169** — Install a musl build in each Harbor container and invoke `servo run --no-stream --json -`, parsing the usage and completion events.
     - [ ] **S170** — Commit the fixed stratified 10-task Terminal-Bench 2.0 subset in `evals/benchmark/tasks.txt` before recording the first baseline.
     - [ ] **S171** — Price tokens with fixed rates; report per-task outcomes, tokens, cost, and wall time and their totals.
     - [ ] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.

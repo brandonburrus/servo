@@ -33,7 +33,7 @@ pub const SUMMARY_MAX_WORDS: usize = 60;
 /// id, with one object of settings each.
 pub type PluginSettings = BTreeMap<String, Map<String, Value>>;
 
-/// A plugin loading problem, rendered as `error:` plus an indented `hint:`.
+/// A plugin loading problem, rendered as `error:` over a `hint:`.
 ///
 /// Kept in the same two-line shape as a [`ConfigError`](crate::ConfigError) because
 /// these are startup problems a person fixes in a config file or reports as a bug,

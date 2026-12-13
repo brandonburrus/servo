@@ -12,5 +12,7 @@ expect:
       stderr_contains:
         - "error: http 404: "
         - "/v1/chat/completions"
-        - "hint:"
+        # No indent and no escape before it: a piped stderr is plain text that
+        # starts the hint at the margin.
+        - "\nhint:"
         - "base_url"

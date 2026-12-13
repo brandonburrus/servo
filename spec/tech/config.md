@@ -127,5 +127,5 @@ so loading refuses the block with an error saying no plugin in this build is nam
 
 ```text
 error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
-  hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ```

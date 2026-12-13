@@ -1,6 +1,6 @@
 //! Where the process sends the events a session emits.
 //!
-//! `--events jsonl` writes each event to stdout as one JSON line, which is what
+//! `--json` writes each event to stdout as one JSON line, which is what
 //! the evals read; otherwise a person gets a short progress line per interesting
 //! event on stderr, and the answer alone on stdout. A tool call reads as a block
 //! of its own: the description, the command, and what it printed.
@@ -21,6 +21,7 @@ use servo_protocol::{Event, EventPayload, ReapOutcome, TurnReason};
 use servo_tui::palette::{Palette, Role};
 
 use crate::hint;
+use crate::style;
 
 /// What the sink does with each event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -443,15 +444,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 message,
                 ..
             } => {
-                // The pair that says what went wrong and what to do about it:
-                // the problem is the loud line, the way out is not.
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    ink.paint(Role::Alert, &format!("error: {message}"))
-                );
+                let _ = writeln!(out, "{}", style::error(message));
                 if let Some(hint) = hint::model_error(error_kind.as_str(), *status, &self.context) {
-                    let _ = writeln!(out, "{}", ink.paint(Role::Dim, &format!("  hint: {hint}")));
+                    let _ = writeln!(out, "{}", style::hint(&hint));
                 }
             }
             EventPayload::Warning { message, .. } => {

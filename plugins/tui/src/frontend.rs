@@ -33,6 +33,7 @@ use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
 use crate::app::{Action, App, Block};
 use crate::commands;
 use crate::history::History;
+use crate::notice;
 use crate::surface::{Shared, terminal_error};
 use crate::terminal::Screen;
 use crate::trace;
@@ -432,7 +433,7 @@ impl Interactive {
         // while the alternate screen is up is drawn over and then wiped by the drop.
         drop(shared);
         if let Some(error) = &failure {
-            eprintln!("error: {error}");
+            eprintln!("{}", notice::error(error));
         }
         Ok(finish(&id, reason, closed.as_ref()))
     }
@@ -447,8 +448,14 @@ impl Interactive {
 /// only pointer to what the session did keep.
 fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
     if let Some(error) = closed {
-        eprintln!("error: the session could not be closed: {error}");
-        eprintln!("  hint: check that the session directory is writable, then run it again");
+        eprintln!(
+            "{}",
+            notice::error(format_args!("the session could not be closed: {error}"))
+        );
+        eprintln!(
+            "{}",
+            notice::hint("check that the session directory is writable, then run it again")
+        );
     }
     eprintln!("resume with: servo session resume {id}");
     match closed {
