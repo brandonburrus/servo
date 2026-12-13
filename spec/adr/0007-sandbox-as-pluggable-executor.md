@@ -4,7 +4,7 @@ title: "ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Dock
 description: Sandboxing as a pluggable executor, OS-native by default.
 tags: [spec, adr]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # ADR-0007: Sandboxing is a pluggable executor; OS-native by default, Docker optional
@@ -15,18 +15,18 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 
 ## Context
 
-The model's only tool runs arbitrary bash, so containment is the main security control. The terminal MVP ships unsandboxed (like FreeHand) to reach dogfooding sooner, so no milestone before containment depends on a sandbox being present. Containment arrives in M3 with a macOS sandbox; M7 adds Linux and a container option. Persistent shells, background jobs, and hosted commands all spawn processes, and every one of those spawns must be contained the same way.
+The model's only tool runs arbitrary bash, so containment is the main security control. The terminal MVP ships unsandboxed (like FreeHand) to reach dogfooding sooner, so no milestone before containment depends on a sandbox being present. Containment arrives with macOS containment (`F35`); Linux containment (`F39`) and a container executor (`F40`) follow. Persistent shells, background jobs, and hosted commands all spawn processes, and every one of those spawns must be contained the same way.
 
 ## Decision
 
-Process spawning goes through an `Executor` trait, a spawn primitive with process-group signalling. The core ships `none` (no sandbox). Config selects one with `sandbox.mode`. Sandboxes are executor plugins: `seatbelt` (macOS `sandbox-exec`, Codex-style workspace-write policy, network off, escalation on denial) in M3; Linux and Docker (loop on the host, bash in a container) in M7.
+Process spawning goes through an `Executor` trait, a spawn primitive with process-group signalling. The core ships `none` (no sandbox). Config selects one with `sandbox.mode`. Sandboxes are executor plugins: `seatbelt` (macOS `sandbox-exec`, Codex-style workspace-write policy, network off, escalation on denial) in `F35`; Linux and Docker (loop on the host, bash in a container) in `F39` and `F40`.
 
 ## Alternatives Considered
 
 ### Docker-first sandbox
 - **Pros**: Strong isolation, and the same on every OS. Reproducible environments.
 - **Cons**: Requires Docker Desktop on macOS. File I/O on bind-mounts is slow. Toolchains have to be installed in the image. Startup latency per session.
-- **Why rejected** (as the default): Too much friction for the daily-driver use case. It is kept as an optional M7 executor.
+- **Why rejected** (as the default): Too much friction for the daily-driver use case. It is kept as an optional executor for `F40`.
 
 ### No sandbox, approvals only
 - **Pros**: The simplest option. Nothing breaks from policy.
@@ -46,7 +46,7 @@ Process spawning goes through an `Executor` trait, a spawn primitive with proces
 
 - **Easier**: Adding Linux (Landlock/seccomp or bubblewrap) or Docker means writing a new plugin, with no core change.
 - **Harder**: Sandbox denials must be recognized from command output to drive escalation. Hosted commands run in the session process, outside the sandbox, so each command is responsible for its own policy.
-- **Follow-ups**: Seatbelt profile generation and denial detection (M3); the Linux backend choice (M7); escalation UX in headless mode (`--approve`).
+- **Follow-ups**: Seatbelt profile generation and denial detection (`F35`); the Linux backend choice (`F39`); escalation UX in headless mode, `--approve` (`F36`).
 
 ## Revisit When
 

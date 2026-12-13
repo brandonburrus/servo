@@ -141,9 +141,9 @@ tasks:
       - python3 scripts/check-plugin-deps.py
 
   spec:validate:
-    desc: Check the spec bundle conforms to OKF v0.3 (needs PyYAML)
+    desc: Check the spec bundle conforms to OKF v0.3 (needs PyYAML; task spec:validate -- --strict)
     cmds:
-      - python3 scripts/okf/validate.py spec
+      - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
 
   verify:
     desc: Everything CI runs (task verify:changed for the local subset)

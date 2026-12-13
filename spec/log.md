@@ -2,6 +2,24 @@
 
 ## 2026-12-13
 
+- Answered the PR review on the delivery checklist: `/theme` is described as a
+  slash convenience over `/config set theme <value>`, `M10` requires `F11` and
+  `F12`, the config commands write every user-config key including the ones `S43`
+  refuses in a project override, the turn limit is the budgeting plugin's
+  (`F12`, exit code `4`) rather than a core cap, `Ctrl+Enter` is the inverse-mode
+  submit while `Shift+Enter` keeps inserting a newline, and `F78`/`S206` are
+  checked with the [CI workflow](../.github/workflows/ci.yml) as evidence.
+- Corrected four technical claims: the dispatcher is one socket per session that
+  hosts commands (a child gets its own, or none), the
+  [config](tech/config.md) example no longer configures the uninstalled `jobs`
+  plugin, `meta.json` is the rebuildable cache while blobs and spill files hold
+  the only copy of their content, and [`tool.finished`](tech/agent-loop.md) carries
+  the inline result rather than the whole output. [ADR-0007](adr/0007-sandbox-as-pluggable-executor.md)
+  cites `F35`, `F39`, `F40`, and `F36` instead of milestone numbers.
+- Fixed the surface conventions that the review caught: `task spec:validate` now
+  forwards `{{.CLI_ARGS}}`, and the [README](../README.md) separates frontends
+  from model-facing commands, calls the key handling environment filtering rather
+  than a boundary, and records the vendored `scripts/okf/` Apache-2.0 exception.
 - Applied the spec audit. Sandboxing is M3, never the MVP: [ADR-0007](adr/0007-sandbox-as-pluggable-executor.md)
   places `seatbelt` in M3 and Linux and containers in M7, and
   [M1](ROADMAP.md#milestones) still gates on an unsandboxed local executor.

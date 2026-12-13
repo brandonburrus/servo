@@ -4,7 +4,7 @@ title: Sessions and storage
 description: Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
 tags: [spec, tech, sessions]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # Sessions and storage
@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0005](../adr/0005-process-per-session.md), [ADR-0008](../adr/0008-reconcile-an-orphaned-command.md), [ADR-0009](../adr/0009-record-a-reaped-command-in-the-log.md)
 
-A session is a directory and its event log is the truth; everything else — the cache, the lock, the spill files — is recoverable from it.
+A session is a directory and its event log is the truth. `meta.json` is a cache the log rebuilds, and the lock and the sidecars beside it are bookkeeping that costs nothing to lose. The payloads are not: `blobs/<sha256>` holds content the log cites only by hash, and `outputs/<call_id>.txt` holds output the log only excerpts and then points at, so deleting either loses session data rather than costing a rebuild.
 
 ## Session API
 
@@ -79,7 +79,8 @@ How later features map onto the API (validation of "zero loop changes"):
                                   # process can stop it (ADR-0008)
     jobs/<job_id>.log             # background job output (jobs plugin)
     bin/                          # command shims, rebuilt at each process start
-<runtime_dir>/servo-<uid>/<ulid>.sock   # dispatcher socket, dir 0700, socket 0600
+<runtime_dir>/servo-<uid>/<ulid>.sock # a dispatcher socket, one per session that hosts
+                                      # commands; dir 0700, socket 0600
 ```
 
 - A child session is a sibling of the session that started it, with the same

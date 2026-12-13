@@ -4,7 +4,7 @@ title: Servo roadmap
 description: "The delivery checklist: milestones, epics, features, and slices, including completed work and planned surfaces."
 tags: [spec, roadmap]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # Servo roadmap
@@ -42,8 +42,11 @@ contract and a TUI-only handler is not.
 Most operations ship once. `run`, `serve`, `doctor`, and `update` are CLI verbs
 with no slash counterpart; `/clear`, `/compact`, `/undo`, `/copy`, and `/btw`
 are surface commands with no verb, because they act on the open conversation
-rather than on stored state. `/theme` is not a command at all: it is
-`servo config set theme <value>` with a picker. Duplicating everything at scale
+rather than on stored state. `/theme` is a slash convenience over
+`/config set theme <value>`: it lists the built-in palettes, switches live, and
+persists the choice to user config, while `servo config set theme <value>` is
+its CLI path. There is deliberately no `theme` verb, so the pair stays one
+command wide. Duplicating everything at scale
 would mean maintaining two inventories that drift, and most of the second one
 nobody would type.
 
@@ -74,7 +77,7 @@ land independently when their dependencies are ready.
 - [ ] **M7 — Portable execution (proposed).** Run with supported Linux and container executors. **Requires:** `F39`, `F40`. **Exit gate:** on each backend, demonstrate a run with workspace containment, interrupt, and resume. Native Windows (`F41`) follows separately.
 - [ ] **M8 — Web and editor access (proposed).** Drive the harness from a browser and an ACP editor client. **Requires:** `F71`, `F72`, `F73`. **Exit gate:** send a turn, inspect the result, and interrupt a turn from each client. This is separate from the desktop browser canvas.
 - [ ] **M9 — Reviewable automation (proposed).** Run repeatable workflows through standard sessions. **Requires:** `F36`, `F58`, `F59`. **Exit gate:** show a recorded workflow outcome and a PR run that the owner can review and stop, with no merge without explicit authorization. Local automations (`F100`) follow separately and need their own ADR first.
-- [ ] **M10 — Deferred capability plugins (proposed).** Revisit spend limits and automatic compaction once the daily driver is in use. **Requires:** `F10`. **Exit gate:** enable context compaction and spending limits as plugins and show the loop, transcript, and replay unchanged with both absent. Core keeps no default cap and no automatic compaction.
+- [ ] **M10 — Deferred capability plugins (proposed).** Revisit spend limits and automatic compaction once the daily driver is in use. **Requires:** `F10`, `F11`, `F12`. **Exit gate:** enable context compaction and spending limits as plugins and show the loop, transcript, and replay unchanged with both absent. Core keeps no default cap and no automatic compaction.
 
 ## Deliverables
 
@@ -219,11 +222,11 @@ land independently when their dependencies are ready.
     - [ ] **S377** — Every CLI verb and slash command carries its conventional aliases — `ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit` — resolved to the same operation and listed in that surface's help rather than hidden.
     - [ ] **S378** — One inventory test enumerates every CLI verb and slash command with its aliases and help line, so a command added without either fails CI instead of shipping an undocumented spelling.
   - [ ] **F89 — Configuration commands** (M4) (after `F17`)
-    - [ ] **S285** — `servo config get <key>`, `servo config set <key> <value>`, `servo config list [--json]`, and `servo config unset <key>` read and write user config, and refuse the protected keys from `S43` with the same file/key/remedy report.
-    - [ ] **S286** — Accept `-c <key>=<value>` as a per-invocation override and `--strict-config` to reject unknown or misspelled keys instead of ignoring them.
+    - [ ] **S285** — `servo config get <key>`, `servo config set <key> <value>`, `servo config list [--json]`, and `servo config unset <key>` read and write user config. Every key is writable there, including the user-only keys `S43` forbids in a project override; the command never writes a `.servo.json`.
+    - [ ] **S286** — Accept `-c <key>=<value>` as a per-invocation override. Unknown or misspelled keys are already rejected unconditionally by the config schema, so this slice adds no strict-mode flag.
     - [ ] **S287** — Report which values changed for this run, which apply to a new session, and which need a new process.
     - [ ] **S325** — `servo config edit` opens the user config in `$VISUAL` or `$EDITOR`, validates the result on save, and reports a nonzero editor exit without overwriting the file.
-    - [ ] **S352** — `/config get|set|list|unset` reads and writes the same keys from the TUI, refusing the protected keys from `S43`, and names whether a change applies now, to the next session, or after a restart. A value that would alter the running executor or provider mid-turn is deferred to the next turn rather than applied silently.
+    - [ ] **S352** — `/config get|set|list|unset` reads and writes the same user-config keys from the TUI, including the user-only keys `S43` forbids in a project override, and names whether a change applies now, to the next session, or after a restart. A value that would alter the running executor or provider mid-turn is deferred to the next turn rather than applied silently.
   - [ ] **F103 — Provider management** (M4) (after `F9`, `F13`, `F89`)
     - [ ] **S360** — `servo provider [ls|show|add|remove|test]` lists the providers the config resolves, shows one provider's API, endpoint, key source, and models without printing a secret, and adds or removes one by writing `providers.<name>`.
     - [ ] **S361** — `/provider [ls|show|add|remove|test]` gives the surface the same operations as `servo provider`, including which provider and model the current session is running and whether a change needs `/reload` or a new session.
@@ -236,7 +239,7 @@ land independently when their dependencies are ready.
     - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
     - [ ] **S372** — `servo --version` prints the version, commit, and build target without resolving config or credentials, and exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
   - [ ] **F91 — Headless run contract extensions** (M3) (after `F18`)
-    - [ ] **S290** — `servo run --max-turns <n>` stops at the turn limit, records why, and returns a distinct exit code rather than a model error.
+    - [ ] **S290** — `servo run --max-turns <n>` sets the turn limit the budgeting plugin (`F12`) enforces for that run: the plugin stops at it through its own hook, records the budget reason, and returns reserved exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
     - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
     - [ ] **S292** — Return a structured final result validated against a supplied schema, failing with a distinct exit code when the answer does not satisfy it.
   - [ ] **F100 — Local automations (proposed)** (M9)
@@ -295,7 +298,7 @@ land independently when their dependencies are ready.
     - [ ] **S296** — Review the pending diff file by file with accept, reject, and an explicit indication of what stays uncommitted; a base phase, not an inline editor.
   - [ ] **F92 — Turn delivery control** (M3) (after `F88`)
     - [ ] **S297** — Configure whether submitted input while a turn is running steers the turn or queues the next one; the TUI shows which will happen before submit.
-    - [ ] **S298** — `Shift+Enter` submits with the inverse of the configured mode and reports which mode it used.
+    - [ ] **S298** — `Ctrl+Enter` submits with the inverse of the configured mode and reports which mode it used; `Shift+Enter` keeps inserting a newline (`S67`), and neither binding changes the other's contract.
   - [ ] **F93 — Keybindings (proposed)** (M6)
     - [ ] **S299** — Load user keybinding overrides for the composer and navigation actions, and warn on conflicts rather than silently ignoring them.
     - [ ] **S300** — Offer a modal editing mode much later, after keybinding overrides are stable.
@@ -553,8 +556,8 @@ land independently when their dependencies are ready.
   - [ ] **F77 — Opt-in product telemetry** (M7)
     - [ ] **S204** — Define what is collected separately from user-configured OTLP tracing (`F16`).
     - [ ] **S205** — Verify collection is off by default and can be disabled without changing local operation.
-  - [ ] **F78 — Hosted verification (proposed)** (M2)
-    - [ ] **S206** — Run the existing offline gate on changes without live provider credentials.
+  - [x] **F78 — Hosted verification** (M2) ([CI workflow](../.github/workflows/ci.yml), [gate policy](tech/quality.md))
+    - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs, with the `Verification gate` job requiring all of them. No job reads a provider key, so a fork PR runs the same checks as a branch.
 - [ ] **E11 — Plugin SDK**
   - [x] **F79 — Public Rust API and wire crates** (M1) ([API](../sdk/plugin-api), [protocol](../sdk/protocol), [license decision](adr/0006-licensing.md))
     - [x] **S207** — Put plugin contracts and serializable wire types in the two MIT crates.

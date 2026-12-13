@@ -4,7 +4,7 @@ title: Protocols
 description: "Wire and log formats: the dispatcher protocol, the event schema, the planned serve protocol, and the external plugin protocol."
 tags: [spec, tech, protocols]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 ---
 
 # Protocols
@@ -16,7 +16,7 @@ All wire types live in `servo-protocol` (MIT). JSON field names are `snake_case`
 
 ## Dispatcher protocol
 
-Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session process.
+Carries hosted command invocations from the `servo` shim client, running inside a bash process, to the session that hosts the command.
 
 - **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per invocation. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated).
 - **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. A mismatch returns error `-32001` and closes the connection.

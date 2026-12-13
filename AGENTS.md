@@ -23,8 +23,9 @@ refactor, and needs an ADR in `spec/adr/`.
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
 - **Licenses split.** `servo-protocol` and `servo-plugin-api` are MIT; everything
-  else is FSL-1.1-MIT. Plugins may depend only on the two MIT crates
-  (`task deps:rule` enforces this).
+  else is FSL-1.1-MIT, except the vendored OKF scripts under `scripts/okf/`
+  (Apache-2.0, `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend
+  only on the two MIT crates (`task deps:rule` enforces this).
 
 ## Layout
 
