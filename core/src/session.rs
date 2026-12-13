@@ -177,6 +177,9 @@ pub struct Session {
     logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
+    /// Whether `session.created` has been committed. A session that is opened
+    /// and never used commits nothing, so it never becomes a session on disk.
+    created: bool,
     /// Whether `session.start` has been asked. A session that is opened and never
     /// used never announces itself, so its hooks set nothing up.
     announced: bool,
@@ -223,7 +226,7 @@ impl fmt::Debug for Session {
 }
 
 impl Session {
-    /// Open a session and commit its `session.created`.
+    /// Open a session, and commit its `session.created` when it is first used.
     pub fn start(
         settings: SessionSettings,
         prompt: Prompt,
@@ -232,21 +235,6 @@ impl Session {
         emitter: Emitter,
     ) -> Self {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
-        emitter.commit(EventPayload::SessionCreated {
-            schema_version: SCHEMA_VERSION,
-            session_id: settings.session_id.clone(),
-            parent_id: settings.parent_id.clone(),
-            depth: settings.depth,
-            cwd: settings.cwd.clone(),
-            model: settings.model.clone(),
-            provider: settings.provider.clone(),
-            api: settings.api.clone(),
-            executor: settings.executor.clone(),
-            servo_version: settings.servo_version.clone(),
-            plugins: settings.plugins.clone(),
-            system_prompt_sha256: prompt_sha256.clone(),
-            system_prompt_blob: blob_ref(&prompt_sha256),
-        });
         Self {
             hooks: chain_for(&settings, emitter.clone()),
             settings,
@@ -257,6 +245,7 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
+            created: false,
             announced: false,
             ended: false,
             selector: None,
@@ -362,6 +351,7 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
+            created: true,
             announced: false,
             ended: false,
             selector: None,
@@ -452,6 +442,10 @@ impl Session {
     /// cannot be written leaves the session on the model it was using, because
     /// otherwise a resume would come back on the old one and the switch would be
     /// undone without saying so.
+    ///
+    /// A session that has not started yet records nothing: picking a model before
+    /// saying anything is not a reason to bring a session into being, and the
+    /// `session.created` the first message commits names the model it chose.
     pub fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
@@ -460,13 +454,15 @@ impl Session {
         if choice == self.model_choice() {
             return Ok(choice);
         }
-        self.emitter.commit(EventPayload::ModelChanged {
-            provider: choice.provider.clone(),
-            model: choice.model.clone(),
-            api: choice.api.clone(),
-        });
-        if let Some(error) = self.emitter.failure() {
-            return Err(store_error(error));
+        if self.created {
+            self.emitter.commit(EventPayload::ModelChanged {
+                provider: choice.provider.clone(),
+                model: choice.model.clone(),
+                api: choice.api.clone(),
+            });
+            if let Some(error) = self.emitter.failure() {
+                return Err(store_error(error));
+            }
         }
         self.settings.model = choice.model.clone();
         self.settings.provider = choice.provider.clone();
@@ -546,6 +542,7 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.ensure_created();
         self.announce_start().await;
         let outcome = self.run_turn(turn_id, input, cancel).await;
         if let Some(error) = self.emitter.failure() {
@@ -558,6 +555,37 @@ impl Session {
     #[must_use]
     pub fn ids(&self) -> Ids {
         self.ids.clone()
+    }
+
+    /// Commit `session.created`, once, before anything else is recorded.
+    ///
+    /// A session is a session because it holds a message, not because a process
+    /// opened it, so its identity is written when it is first used rather than
+    /// when it is opened ([the spec says the same](../spec/tech/agent-loop.md)).
+    /// Until then nothing names it on disk: `meta.json` appears with this record,
+    /// a listing has no reason to show it, and a resume finds nothing to resume.
+    ///
+    /// It goes in ahead of the `session.start` hooks, because a hook may commit
+    /// and a log whose first record is not its identity is a log no fold can read.
+    fn ensure_created(&mut self) {
+        if std::mem::replace(&mut self.created, true) {
+            return;
+        }
+        self.emitter.commit(EventPayload::SessionCreated {
+            schema_version: SCHEMA_VERSION,
+            session_id: self.settings.session_id.clone(),
+            parent_id: self.settings.parent_id.clone(),
+            depth: self.settings.depth,
+            cwd: self.settings.cwd.clone(),
+            model: self.settings.model.clone(),
+            provider: self.settings.provider.clone(),
+            api: self.settings.api.clone(),
+            executor: self.settings.executor.clone(),
+            servo_version: self.settings.servo_version.clone(),
+            plugins: self.settings.plugins.clone(),
+            system_prompt_sha256: self.prompt_sha256.clone(),
+            system_prompt_blob: blob_ref(&self.prompt_sha256),
+        });
     }
 
     /// Ask the `session.start` hooks, once, before the first turn.
@@ -1941,11 +1969,12 @@ mod tests {
     }
 
     /// The frontend rendered whatever the sink said, so the session has to be
-    /// able to name the write failure that stopped the record.
-    #[test]
-    fn the_first_sink_failure_is_readable_from_the_session() {
+    /// able to name the write failure that stopped the record. Opening a session
+    /// writes nothing, so the failure comes from what it is first asked to do.
+    #[tokio::test]
+    async fn the_first_sink_failure_is_readable_from_the_session() {
         let cwd = std::env::temp_dir();
-        let session = Session::start(
+        let mut session = Session::start(
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
@@ -1957,6 +1986,13 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(FailingSink)),
         );
+        assert!(
+            session.log_failure().is_none(),
+            "an opened session wrote to its log"
+        );
+
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
 
         let failure = session.log_failure().expect("the sink failed");
         assert_eq!(failure.kind(), std::io::ErrorKind::StorageFull);
@@ -1993,8 +2029,8 @@ mod tests {
 
     /// The switch is a committed event, so the log says which model produced which
     /// turn, and the session asks the new one from the next turn on.
-    #[test]
-    fn a_model_switch_is_committed_and_used_from_the_next_turn() {
+    #[tokio::test]
+    async fn a_model_switch_is_committed_and_used_from_the_next_turn() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut set = settings(&cwd);
@@ -2014,6 +2050,10 @@ mod tests {
             Emitter::new(Arc::new(keeps.clone())),
         );
 
+        // Only a session that started can record a switch, so it starts first.
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
+
         let choice = session
             .set_model("beta/other")
             .expect("the switch resolves");
@@ -2028,6 +2068,59 @@ mod tests {
                     if provider == "beta" && model == "other"
             ),
             "{last:?}"
+        );
+    }
+
+    /// A switch made before the first message is not lost and not recorded
+    /// twice: the identity the first message writes carries the model it chose.
+    #[tokio::test]
+    async fn a_switch_before_the_first_message_is_what_the_identity_records() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+
+        session
+            .set_model("beta/other")
+            .expect("the switch resolves");
+        assert!(
+            keeps.events().is_empty(),
+            "an unstarted session recorded a switch"
+        );
+
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
+
+        match &committed(&keeps)[0].payload {
+            servo_protocol::EventPayload::SessionCreated {
+                provider, model, ..
+            } => {
+                assert_eq!(provider, "beta");
+                assert_eq!(model, "other");
+            }
+            other => panic!("expected the identity first, got {other:?}"),
+        }
+        assert!(
+            committed_of(&keeps, |payload| matches!(
+                payload,
+                servo_protocol::EventPayload::ModelChanged { .. }
+            ))
+            .is_empty(),
+            "the identity already says which model the session is on"
         );
     }
 
@@ -2272,8 +2365,8 @@ mod tests {
 
     /// A switch the log could not record is not a switch: a resume would come
     /// back on the old model and say nothing about the one that was asked for.
-    #[test]
-    fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
+    #[tokio::test]
+    async fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
         let cwd = std::env::temp_dir();
         let mut set = settings(&cwd);
         set.providers = Some(Arc::new(AnyModel {
@@ -2291,6 +2384,8 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(FailingSink)),
         );
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
 
         let error = session
             .set_model("beta/other")
