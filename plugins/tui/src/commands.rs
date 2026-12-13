@@ -45,7 +45,10 @@ impl SlashCommand for Help {
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        services.print(&listing(services.slash_commands(), services.slash_aliases()));
+        services.print(&listing(
+            services.slash_commands(),
+            services.slash_aliases(),
+        ));
         Ok(())
     }
 }

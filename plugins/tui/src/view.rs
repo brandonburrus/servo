@@ -905,8 +905,8 @@ fn block_lines(
                 true => ink.accent,
                 false => ink.faint,
             };
-            let mut body = markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome)
-                .into_iter();
+            let mut body =
+                markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome).into_iter();
             match body.next() {
                 Some(line) => out.push(marked_row(mark, style, line)),
                 // A turn that has said nothing yet is still a turn: the mark is on
@@ -948,7 +948,12 @@ const SPINNER: [char; 4] = ['◜', '◝', '◞', '◟'];
 fn turning(row: &Line<'_>) -> bool {
     row.spans
         .get(1)
-        .and_then(|span| span.content.chars().next().filter(|_| span.content.chars().count() == 1))
+        .and_then(|span| {
+            span.content
+                .chars()
+                .next()
+                .filter(|_| span.content.chars().count() == 1)
+        })
         .is_some_and(|mark| SPINNER.contains(&mark) || mark == FINISHED)
 }
 
@@ -2246,4 +2251,3 @@ mod tests {
         assert_eq!(count(345_678), "346k");
     }
 }
-

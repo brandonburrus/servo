@@ -2252,7 +2252,15 @@ last line\n",
         key(&mut app, KeyCode::Esc);
         assert_eq!(named(&app), None, "escape closes the list");
         key(&mut app, KeyCode::Backspace);
-        assert_eq!(named(&app), Some(vec!["help".to_owned(), "model".to_owned(), "new".to_owned(), "quit".to_owned()]));
+        assert_eq!(
+            named(&app),
+            Some(vec![
+                "help".to_owned(),
+                "model".to_owned(),
+                "new".to_owned(),
+                "quit".to_owned()
+            ])
+        );
         assert_eq!(app.input.text(), "/");
         key(&mut app, KeyCode::Esc);
         key(&mut app, KeyCode::Char('h'));

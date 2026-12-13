@@ -357,7 +357,11 @@ mod tests {
     fn every_edge_and_every_row_is_the_boxes_own_width() {
         let open = Picker::new("Resume which session?", sessions(41), 10);
         for width in 8..=200 {
-            assert_eq!(top(width, &open, palette()).width(), width, "top at {width}");
+            assert_eq!(
+                top(width, &open, palette()).width(),
+                width,
+                "top at {width}"
+            );
             assert_eq!(
                 bottom(width, open.range(0, 9), palette()).width(),
                 width,
