@@ -2,6 +2,6 @@
 source: cli/src/sessions.rs
 expression: "table(&[first, second], true)"
 ---
-ID                          LAST-ACTIVITY     STATUS  DIR                             TITLE
-01ARZ3NDEKTSV4RRFFQ69G5FAV  2026-01-02 03:04  idle    /work/servo                     write the store
-01ARZ3NDEKTSV4RRFFQ69G5FAW  2026-01-01 00:00  idle    /work/servo-with-a-longer-name
+LAST-ACTIVITY     STATUS  DIR                             TITLE            ID
+2026-01-02 03:04  idle    /work/servo                     write the store  01ARZ3NDEKTSV4RRFFQ69G5FAV
+2026-01-01 00:00  idle    /work/servo-with-a-longer-name                   01ARZ3NDEKTSV4RRFFQ69G5FAW
