@@ -29,7 +29,7 @@ The PRD defines M0 as features F1–F7: loop and bash, plugins and command index
 - Frontier models only. No prompt scaffolding for weaker models.
 - No PTY: commands run with stdin closed and no controlling terminal.
 - License split: `servo-protocol` and `servo-plugin-api` are MIT. Everything else is FSL-1.1-MIT ([ADR-0006](adr/0006-licensing.md)).
-- M0 runs commands unsandboxed with the user's permissions. The first interactive launch shows a one-time notice.
+- M0 runs commands unsandboxed with the user's permissions. Nothing in the UI says so; the risk is stated here and in the README.
 
 ### Assumptions made in autopilot (review these)
 
@@ -146,6 +146,7 @@ on user input:
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted)
     hooks.model_response(&resp)     (read-only, before the reply is committed)
     emit model.response{text, tool_calls, usage, raw_blob}
+    (a reply that breaks off commits the text it did produce, then fails the turn)
     if resp.tool_calls is empty: emit turn.finished(completed); return
     for call in resp.tool_calls (sequential, in order):
       args = parse(call)          -> on error: tool result "invalid arguments: …"
@@ -289,7 +290,7 @@ The plugin-system spec owns the ordering rule, the duplicate-name and reserved-n
 - Budget:
   - Base contribution: ≤400 tokens (checked by `servo session inspect --system-prompt --json` in `task verify`).
   - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
-- `servo session inspect --system-prompt` and `/prompt` print the exact rendered prompt and tool schema, with per-contribution size estimates.
+- `servo session inspect --system-prompt` and `/system-prompt` (F3's UI, F5's command) print the exact rendered prompt and tool schema, with per-contribution size estimates.
 
 ### Providers
 
@@ -315,11 +316,12 @@ Every async trait method in `servo-plugin-api` is written as `async fn` under `#
 - **Retry** (core, wrapping `send`):
   - Retries on connect/timeout errors and HTTP 408, 409, 429, 5xx, and 529.
   - Backoff is exponential: base 1s, factor 2, full jitter, at most 60s per wait, at most 6 attempts. `Retry-After` is honored.
-  - A stream error mid-response retries the whole request. The UI is told to discard the partial deltas.
-  - A stream that goes idle for 120s counts as a network error.
+  - A failure before the first delta reaches the loop retries the whole request. After that the turn fails instead: the transcript already holds text a retry would repeat, so the provider reports it as a non-retryable error ("the reply broke off").
+  - **Deltas are display-only; the text they spell out is not.** Broadcast deltas are never persisted, because a partial word is not a record of anything. When the reply breaks off, the loop commits the text it did accumulate as one `model.response` before the turn ends with an error: the unfinished tool calls in it are not executed, `finish` reason is the error, and a resume shows exactly what the model had said. Without that commit a resume would show a turn that produced nothing, which is not what happened.
 - **Malformed tool call:** if the arguments JSON is invalid or `command` is missing, the model gets a tool result `invalid arguments: <serde error>` and the turn continues.
-- **Non-streaming for now.** The provider sends `stream: false` and decodes the one reply body into ordinary deltas — the text, one delta per tool call, then `finish` — so the loop cannot tell which mode produced them. SSE streaming is deferred past M0; when it lands the field follows `--no-stream` and evals, and until then `stream` is always `false`.
-- A single request times out after 600s of wall clock, surfacing as a timeout (and so a retry). The 120s stream-idle rule applies once streaming exists.
+- **Streaming is the default.** The provider sends `stream: true` and reads the reply as it arrives, decoding each SSE event into the same deltas a whole body produces — text, one delta per tool call, then `finish` — so the loop cannot tell which mode produced them. It also sends `stream_options.include_usage` so the token counts still arrive, in the final chunk. `--no-stream` (and the evals) send `stream: false` and decode the one body at once. The encoder decides `stream`, so a hook or an endpoint's `extra_body` cannot turn it on or off by accident; the flag travels in `params`, which is also where the record of what was sent keeps it.
+- A streamed reply states `finish_reason` in one chunk and its usage in a later one, so `finish` is held back until the stream ends and is emitted once with both.
+- A single request times out after 600s of wall clock, covering the whole stream, surfacing as a timeout (and so a retry only if no delta arrived).
 
 ### Executors and sandboxing
 
@@ -649,7 +651,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 | Failure | Detection | Behavior | Recovery |
 |---|---|---|---|
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
-| Mid-stream disconnect | Stream error or 120s idle | Discard partial, retry whole request | As above |
+| Mid-stream disconnect | Stream error | The text that arrived is committed as `model.response`, then the turn ends with an error | Rerun the task |
 | Malformed tool call | JSON parse or schema failure | Tool result `invalid arguments: …` | The model retries itself |
 | Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
@@ -670,7 +672,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
 
 ## Security
 
-- **Execution:** M0 executes model-chosen commands with the user's permissions. This is a stated, accepted risk, shown as a notice on the first interactive run. M1's seatbelt executor becomes the default on macOS once shipped.
+- **Execution:** M0 executes model-chosen commands with the user's permissions. This is a stated, accepted risk, recorded here and in the README rather than shown as a dismissable notice. M1's seatbelt executor becomes the default on macOS once shipped.
 - **Prompt injection:** repository content can steer the model. In M0 the mitigation is human oversight, not containment. M1 adds containment (sandbox, network off) and escalation prompts.
 - **Secrets:**
   - Provider keys come from env (M0) or the OS keychain (M1).
@@ -714,7 +716,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - Coverage: every non-human F1–F7 acceptance criterion whose behavior is not process-level.
 - **End-to-end, against the `servo-e2e` mock server:**
   - Only where process behavior is the thing under test: signals and interrupt, kill and resume, sandboxing, the dispatcher socket and shims (including the `hello` extensibility test), a plugin command starting a child session and reading its answer, HTTP retry (scripted 429/500/disconnect), and a surface's rendering.
-  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema, and a regex over the whole body, so the wire's `stream` field and similar are pinned) and reply with scripted deltas, tool calls, or HTTP errors. Until the built-in provider streams, a scripted reply is one whole message; the deltas arrive with streaming.
+  - The mock server replays **scenario files** (YAML): ordered steps that assert on the incoming request (message count, last tool result regex, tool schema, and a regex over the whole body, so the wire's `stream` field and similar are pinned) and reply with scripted deltas, tool calls, or HTTP errors, as whole messages or as SSE events (`--no-stream` pins the first kind).
   - A scenario that sends a signal says what its countdown starts from. Interrupts start counting at the first request rather than at spawn, because a signal delivered before the frontend installs its handler kills the process with the default disposition, which would make the test a race instead of a proof.
   - Tests run the real `servo` binary with real bash.
 - **Kill-and-resume test:** a scenario issues `sleep 30`. The test `kill -9`s the process mid-call, then runs `servo run --resume <follow-up>` headless and asserts the history and pairing. The same kill is used to check that the leftover command is stopped before anything that can fail: with the config broken, with the task empty, and with the log corrupted so the resume fails outright, the command is stopped first and the scenario watches a file the command writes to prove nothing is still writing after every servo process has exited.
