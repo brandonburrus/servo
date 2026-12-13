@@ -50,6 +50,9 @@ enum Job {
     Event(Box<Event>),
     /// Draw the turn's answer, which is the last thing a run says.
     Answer(String),
+    /// Close a reply the model streamed: a line ends where the reply does, and a
+    /// reply that was never streamed leaves the answer stream as it was.
+    Break,
     /// Everything sent before has been written; say so and stop.
     Flush(SyncSender<()>),
 }
@@ -68,19 +71,32 @@ fn wants_colour(stream: impl IsTerminal) -> bool {
 pub(crate) struct StreamSink {
     /// Set once a problem has been shown, so the caller does not repeat it.
     told: AtomicBool,
+    /// Set once a piece of the answer has gone to the answer stream, so the turn
+    /// ending does not print the whole of it a second time.
+    streamed: AtomicBool,
+    /// What this run's stream is for, which is what decides whether a delta is a
+    /// piece of the answer or a line of the log.
+    mode: Mode,
+    /// Whether the reply is being drawn as it arrives. `--no-stream` fetches the
+    /// whole reply, so its deltas are the answer arriving in one piece behind the
+    /// turn rather than a line being written, and none of it is drawn here.
+    stream: bool,
     jobs: SyncSender<Job>,
 }
 
 impl StreamSink {
-    pub(crate) fn new(mode: Mode, context: hint::Context) -> Self {
+    pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
         let (jobs, queue) = sync_channel(QUEUE);
-        let writer = Writer::new(mode, context);
+        let writer = Writer::new(mode, stream, context);
         std::thread::Builder::new()
             .name("servo-events".to_owned())
             .spawn(move || writer.run(queue))
             .expect("the event writer thread");
         Self {
             told: AtomicBool::new(false),
+            streamed: AtomicBool::new(false),
+            mode,
+            stream,
             jobs,
         }
     }
@@ -92,6 +108,27 @@ impl StreamSink {
     /// command that produced it whenever the stream was behind.
     pub(crate) fn answer(&self, text: String) {
         let _ = self.jobs.send(Job::Answer(text));
+    }
+
+    /// Whether any of the answer reached the answer stream as it arrived.
+    ///
+    /// Read by the run once the turn is over: an answer already written piece by
+    /// piece is not written again, and `--no-stream` is the run that never set it.
+    pub(crate) fn streamed(&self) -> bool {
+        self.streamed.load(Ordering::Relaxed)
+    }
+
+    /// End a reply the model streamed.
+    ///
+    /// Queued like everything else so the newline lands behind the last piece of
+    /// text rather than in front of it. A reply that was never streamed is not
+    /// closed, because the answer the run hands over later is not open.
+    pub(crate) fn break_line(&self) {
+        let _ = self.jobs.send(Job::Break);
+        // Waited for, not just queued: whatever the run says next — a failure in
+        // words, the exit — goes to a different stream, and a line still open
+        // there would put the first word of it on the end of the reply.
+        settle(&self.jobs);
     }
 
     /// Whether the sink has already told the person what went wrong.
@@ -150,7 +187,7 @@ impl EventSink for StreamSink {
         if matches!(&event.payload, EventPayload::ModelError { .. }) {
             self.told.store(true, Ordering::Relaxed);
         }
-        if waits_for_room(&event) {
+        if waits_for_room(&event) || self.is_streamed_text(&event) {
             // Part of the turn's own record: the frontend gets it however far
             // behind it is.
             let _ = self.jobs.send(Job::Event(Box::new(event)));
@@ -160,6 +197,28 @@ impl EventSink for StreamSink {
             let _ = self.jobs.try_send(Job::Event(Box::new(event)));
         }
         Ok(())
+    }
+}
+
+impl StreamSink {
+    /// Whether this event is a piece of an answer being streamed to a person.
+    ///
+    /// Such a piece is not a record and it is not droppable either: a reader that
+    /// is behind would lose the middle of a sentence the run never repeats. In log
+    /// mode it stays what it already was, a line of the log, and nothing here is
+    /// owed.
+    fn is_streamed_text(&self, event: &Event) -> bool {
+        let streamed = match &event.payload {
+            EventPayload::ModelDelta { text, .. } => {
+                text.as_deref().is_some_and(|text| !text.is_empty())
+            }
+            _ => false,
+        };
+        if streamed && self.stream && matches!(self.mode, Mode::Human { .. }) {
+            self.streamed.store(true, Ordering::Relaxed);
+            return true;
+        }
+        streamed && matches!(self.mode, Mode::Jsonl)
     }
 }
 
@@ -177,6 +236,10 @@ fn waits_for_room(event: &Event) -> bool {
 /// Generic over where the lines go so the rendering can be tested without one.
 struct Writer<O: Write, E: Write, A: Write> {
     mode: Mode,
+    /// Whether a reply's deltas are a line being written to a person. Off for
+    /// `--no-stream`, whose deltas are one whole answer fetched behind the turn
+    /// and drawn from the turn's end instead.
+    stream: bool,
     context: hint::Context,
     /// The roles the block on each stream is drawn in. Asked per stream: the
     /// answer and the block can be redirected separately, and one of them being
@@ -186,6 +249,9 @@ struct Writer<O: Write, E: Write, A: Write> {
     out: O,
     err: E,
     answer: A,
+    /// Whether the answer being drawn is one the model streamed, which is what
+    /// tells the turn's end whether a line is still open.
+    open: bool,
 }
 
 impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>> {
@@ -193,7 +259,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
     /// — a failure, a command a dead process left behind — on stderr, so a reader
     /// parsing the log never has to skip a line of prose. A person's view is
     /// stderr entirely, and the answer alone is what reaches stdout.
-    fn new(mode: Mode, context: hint::Context) -> Self {
+    fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
         let out: Box<dyn Write + Send> = match mode {
             Mode::Jsonl => Box::new(std::io::stdout()),
             Mode::Human { .. } => Box::new(std::io::stderr()),
@@ -202,12 +268,14 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
         let out_colour = matches!(mode, Mode::Human { .. }) && wants_colour(std::io::stderr());
         Self {
             mode,
+            stream,
             context,
             out_ink: Ink::new(out_colour),
             err_ink: Ink::new(wants_colour(std::io::stderr())),
             out,
             err: Box::new(std::io::stderr()),
             answer: Box::new(std::io::stdout()),
+            open: false,
         }
     }
 }
@@ -219,6 +287,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
             match job {
                 Job::Event(event) => self.event(&event),
                 Job::Answer(text) => self.answer(&text),
+                Job::Break => self.break_line(),
                 Job::Flush(ack) => {
                     let _ = self.out.flush();
                     let _ = self.answer.flush();
@@ -251,8 +320,39 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         // Drawn only once what was queued before it is out, so the answer lands
         // under the block that produced it and never inside one.
         let _ = self.out.flush();
+        if self.open {
+            // The reply was written as it arrived, so this is the same text again:
+            // what is left to draw is the end of the line it is on.
+            self.break_line();
+            return;
+        }
         let _ = writeln!(self.answer, "{text}");
         let _ = self.answer.flush();
+    }
+
+    /// Put a streamed piece of the answer where the answer goes, as it arrives.
+    ///
+    /// No chrome: a line already on the terminal cannot be restyled, so a reply
+    /// drawn this way is what the model said, in the order it said it. It is also
+    /// all a person can be given before the turn ends — the formatted answer is
+    /// the `--no-stream` run's.
+    fn streamed_text(&mut self, text: &str) {
+        if !self.stream || !matches!(self.mode, Mode::Human { .. }) {
+            return;
+        }
+        let _ = self.out.flush();
+        let _ = write!(self.answer, "{text}");
+        let _ = self.answer.flush();
+        self.open = true;
+    }
+
+    /// End a line the streamed reply left open.
+    fn break_line(&mut self) {
+        if self.open {
+            let _ = writeln!(self.answer);
+            let _ = self.answer.flush();
+            self.open = false;
+        }
     }
 
     fn human(&mut self, event: &Event) {
@@ -265,6 +365,16 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 Mode::Human { quiet, commands } => (&mut self.out, &self.out_ink, quiet, commands),
             };
         match &event.payload {
+            // The answer's text, drawn between the blocks the turn ran rather than
+            // held back to the end: this is the whole of what streaming changes.
+            EventPayload::ModelDelta {
+                text: Some(text), ..
+            } if !text.is_empty() => {
+                self.streamed_text(text);
+            }
+            // One round of a turn is one reply: the next round starts on a line
+            // of its own, and this is what puts it there.
+            EventPayload::ModelResponse { .. } => self.break_line(),
             EventPayload::ToolStarted {
                 description,
                 command,
@@ -509,13 +619,27 @@ mod tests {
     fn writer(mode: Mode) -> Writer<Vec<u8>, Vec<u8>, Vec<u8>> {
         Writer {
             mode,
+            stream: true,
             context: context(),
             out_ink: Ink::of(Palette::none()),
             err_ink: Ink::of(Palette::none()),
             out: Vec::new(),
             err: Vec::new(),
             answer: Vec::new(),
+            open: false,
         }
+    }
+
+    fn delta(text: &str) -> Event {
+        Event::committed(
+            6,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ModelDelta {
+                req_id: "req_1".into(),
+                text: Some(text.to_owned()),
+                tool_call_delta: None,
+            },
+        )
     }
 
     /// A stream a writer writes to that reads back as one log of what it said.
@@ -588,6 +712,86 @@ mod tests {
         )
     }
 
+    /// A streamed reply is the model's own text, drawn where the answer goes as
+    /// each piece arrives, and it is still one line when it ends.
+    #[test]
+    fn a_streamed_reply_is_drawn_piece_by_piece() {
+        let mut writer = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Output,
+        });
+        writer.event(&delta("hello"));
+        assert_eq!(
+            writer.answer,
+            b"hello".to_vec(),
+            "the piece is written as it arrives, with no line break of its own"
+        );
+        writer.event(&delta(" world"));
+        writer.break_line();
+        assert_eq!(writer.answer, b"hello world\n".to_vec());
+    }
+
+    /// The turn's end hands over the same text the stream already carried. Drawn
+    /// again it would read as the model saying everything twice, so what is left
+    /// to draw is the end of the line.
+    #[test]
+    fn an_answer_already_streamed_is_not_drawn_twice() {
+        let mut writer = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Output,
+        });
+        writer.event(&delta("hello"));
+        writer.answer("hello");
+        assert_eq!(writer.answer, b"hello\n".to_vec());
+    }
+
+    /// `--no-stream` fetches the whole reply, so its delta is the answer arriving
+    /// in one piece behind the turn, not a line being written: nothing is drawn
+    /// twice, and nothing is drawn early.
+    #[test]
+    fn a_run_without_streaming_draws_no_delta() {
+        let mut writer = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Output,
+        });
+        writer.stream = false;
+        writer.event(&delta("hello"));
+        assert!(
+            writer.answer.is_empty(),
+            "the reply is not drawn as it arrives"
+        );
+        writer.answer("hello");
+        assert_eq!(writer.answer, b"hello\n".to_vec());
+    }
+
+    /// `--no-stream` is the run that never sent a piece, so its answer is the
+    /// whole of what the turn said, written once.
+    #[test]
+    fn an_answer_that_was_not_streamed_is_drawn_whole() {
+        let mut writer = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Output,
+        });
+        writer.answer("hello there\nsecond line");
+        assert_eq!(writer.answer, b"hello there\nsecond line\n".to_vec());
+    }
+
+    /// The log is the record: a delta is one line of json like any other event,
+    /// and none of it belongs in the answer stream a script is reading.
+    #[test]
+    fn a_log_keeps_its_delta_and_the_answer_stream_stays_empty() {
+        let mut writer = writer(Mode::Jsonl);
+        writer.event(&delta("hello"));
+        assert!(writer.answer.is_empty(), "a log has no answer to draw");
+        let line = String::from_utf8(writer.out).expect("the log is text");
+        assert_eq!(
+            serde_json::from_str::<Event>(line.trim())
+                .expect("the line is an event")
+                .payload,
+            delta("hello").payload
+        );
+    }
+
     /// The answer is the last line of a run, and queued progress is drawn by
     /// another thread: printing it directly would put it inside the block of the
     /// command that produced it whenever that stream was behind.
@@ -599,12 +803,14 @@ mod tests {
                 quiet: false,
                 commands: CommandLevel::Output,
             },
+            stream: true,
             context: context(),
             out_ink: Ink::of(Palette::none()),
             err_ink: Ink::of(Palette::none()),
             out: Slow(log.clone(), Duration::from_millis(20)),
             err: log.clone(),
             answer: log.clone(),
+            open: false,
         };
         let (jobs, queue) = sync_channel(QUEUE);
         jobs.send(Job::Event(Box::new(printed("what the command said"))))

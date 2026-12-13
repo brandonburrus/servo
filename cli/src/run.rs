@@ -126,6 +126,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         } else {
             Mode::Human { quiet, commands }
         },
+        !no_stream,
         hint::Context {
             provider: prepared.config.model.provider.clone(),
             api: prepared.config.endpoint.api.clone(),
@@ -178,6 +179,9 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             (exit_code(turn), reason, false)
         }
         Err(error) => {
+            if sink.streamed() {
+                sink.break_line();
+            }
             let failure = session.log_failure();
             for line in failure_lines(sink.told(), failure.as_ref(), &error) {
                 eprintln!("{line}");
@@ -419,7 +423,16 @@ fn read_task(task: Task) -> Result<String, Fail> {
 }
 
 /// The final assistant text, on stdout, where a script can read it.
+///
+/// A reply the writer already drew as it arrived is not drawn a second time: the
+/// text is on the stream, and the only thing the turn's end still owes it is the
+/// end of its line. `--no-stream` is the run that never drew any of it, and that
+/// one gets the whole answer here, once.
 fn print_answer(session: &Session, before: usize, sink: &StreamSink) {
+    if sink.streamed() {
+        sink.break_line();
+        return;
+    }
     if let Some(answer) =
         answer_since(&session.messages(), before).filter(|answer| !answer.is_empty())
     {

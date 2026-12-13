@@ -391,6 +391,14 @@ fn check_process(index: usize, process: &Finished, expected: &ProcessExpect) -> 
             ));
         }
     }
+    for text in &expected.stdout_absent {
+        if process.stdout.contains(text) {
+            problems.push(format!(
+                "process {which} stdout contains {text:?}; it was {:?}",
+                process.stdout
+            ));
+        }
+    }
     problems
 }
 

@@ -82,6 +82,14 @@ and eval exit codes.
 - **headless** (in `servo-cli`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
+  - The reply is drawn as it arrives: each delta is written to the answer stream when it reaches the
+    sink, so a run against a live endpoint shows the answer growing while the turn is still going,
+    and the round's end closes the line it left open. `--no-stream` asks for the whole body instead
+    and the answer is written once, when the turn ends; the text is the same either way. A reply
+    drawn this way carries no markdown or syntax chrome, because a line already on the terminal
+    cannot be restyled — what the block around it gets (`S387`) is the block's, not the answer's.
+    A reply that already streamed is not drawn again when the turn's answer lands, and `--events
+    jsonl` records the same deltas and the same final reply whichever mode is asked for.
   - A tool call is one block on stderr, set off by a blank line: `$ <description>`, then `> <command>` per command line. `--commands LEVEL` decides how much of it is drawn — `description` keeps the sentence alone, `command` adds the command and is the default, `output` adds the output indented under the command. A failed call always shows its output and then one `!` line saying how it failed (exit code, signal, timeout, interruption), whatever the level; a call that succeeded says nothing beyond what the level asks for. Nothing else stands in front of the block. `-q/--quiet` keeps the block and drops the output and the progress lines, so a quiet run still says what ran.
   - The block is drawn in the surface's roles — `$` in the accent, the command with its `>` and the output at the metadata tone, `!` and `error:` in the alert tone, `warning:` in the warn tone — resolved per stream: a stream that is not a terminal, or one under `NO_COLOR`, gets no escape at all, so a redirected log stays plain text and `servo run | tee` reads as it looks.
   - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.

@@ -412,6 +412,11 @@ keyword survives as a terminal attribute. `storage.type` is not split from
 - **Per stream, not per process:** stdout and stderr are each painted only when
   that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
   escape sequences at all.
+- **The reply is plain, and arrives early:** the answer stream gets the deltas as
+  they come, so the text grows while the turn runs. It carries no markdown or
+  syntax chrome — a line already written cannot be restyled — and `--no-stream`
+  is the same plain text written once at the end. The block around it is the
+  chrome; the answer is the model's words.
 
 ## Do's and Don'ts
 

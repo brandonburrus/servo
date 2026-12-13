@@ -524,7 +524,8 @@ Options:
                         no model in the loop
   --events jsonl        Write every event to stdout as JSON lines
   --no-stream           Ask for the whole reply at once instead of the deltas as
-                        they arrive
+                        they arrive, so the answer prints when the turn ends
+                        rather than as it comes
       --commands LEVEL  What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress

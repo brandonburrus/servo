@@ -191,6 +191,7 @@ land independently when their dependencies are ready.
     - [x] **S48** — Use `servo run --resume[=ID] <task|->` to continue an explicit or latest workspace session; preserve the stored model unless overridden.
     - [x] **S49** — Run without invoking a TUI frontend, even when that plugin is disabled.
     - [x] **S218** — Use `servo run --no-stream <task|->` to request a complete response instead of SSE deltas.
+    - [x] **S397** — Draw the reply as it arrives: each `model.delta` reaches the answer stream as text, so a live run shows the answer growing while the turn is still going, and a round's end closes the line it left open so a two-round turn reads as two. `--no-stream` draws the same text once, when the turn ends. The reply carries no markdown or syntax chrome in either mode, because a line already on the terminal cannot be restyled (`S387` tints the block around it, not the answer). `--events jsonl` records the same deltas and the same final reply whichever mode is asked for, and a reply that already streamed is not drawn a second time when the turn's answer lands.
     - [x] **S219** — Use `servo run -q <task|->` or `servo run --quiet <task|->` to suppress progress without suppressing failures.
     - [x] **S220** — Use `servo run -m <model> <task|->` or `servo run --model <model> <task|->` to select a configured model for a new or resumed task.
   - [x] **F19 — Session discovery and interactive entry points** (M1) ([sessions](../cli/src/sessions.rs), [manager](../cli/src/manager.rs))
