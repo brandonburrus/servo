@@ -67,6 +67,13 @@ struct Logical {
     spans: Vec<Span<'static>>,
     /// Whether the line is code, which wraps its cells rather than its words.
     literal: bool,
+    /// Where a row after the first starts, when the line is a table's.
+    ///
+    /// A table's cells are already placed, so a row too wide for the terminal
+    /// breaks inside its last cell: the rest of it belongs under that cell, not
+    /// under the table's first column. `None` continues at the indent, which is
+    /// what prose and code do.
+    hangs: Option<usize>,
 }
 
 /// A reply as lines that fit in `width` cells.
@@ -504,9 +511,9 @@ impl Lines {
     ///
     /// Every gap was one space while the rows were being collected. Column by
     /// column, the widest row says where the next column starts, and each row's
-    /// gap before that column grows to reach it. A table whose rows the terminal
-    /// had to break still breaks; what this keeps straight is the reading of a
-    /// table that fits, which is the case the ragged one was in.
+    /// gap before that column grows to reach it. A row the terminal has to break
+    /// still breaks, and it goes on under the cell it broke in, so the columns
+    /// keep their reading through the wrap as well as before it.
     fn align(&mut self, rows: &[TableRow]) {
         let columns = rows.iter().map(|row| row.gaps.len()).max().unwrap_or(0);
         if columns == 0 {
@@ -543,6 +550,11 @@ impl Lines {
                 reached += widths.get(column).copied().unwrap_or(0);
                 gap.content = " ".repeat(start.saturating_sub(reached)).into();
                 reached = start;
+            }
+            // A row too wide for the terminal breaks inside its cells, and what
+            // is left of it belongs under the cell it broke in: the last one.
+            if let Some(line) = self.out.get_mut(row.line) {
+                line.hangs = starts.get(row.gaps.len()).copied();
             }
         }
     }
@@ -603,6 +615,7 @@ impl Lines {
             indent: self.indent.min(MAX_INDENT),
             spans: std::mem::take(&mut self.spans),
             literal,
+            hangs: None,
         });
         self.last_blank = false;
         self.indent = 0;
@@ -616,6 +629,7 @@ impl Lines {
                 indent: 0,
                 spans: Vec::new(),
                 literal: false,
+                hangs: None,
             });
             self.last_blank = true;
         }
@@ -648,6 +662,7 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
                 indent: 0,
                 spans: Vec::new(),
                 literal: false,
+                hangs: None,
             });
             continue;
         }
@@ -655,7 +670,14 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
         // with nothing but spaces in it is a row nobody can read: the indent
         // gives way, and the nesting it lost is still the marker's.
         let indent_at = line.indent.min(width.saturating_sub(1));
-        let mut row = Row::new(&mut out, indent_at, line.indent, width, line.literal);
+        let mut row = Row::new(
+            &mut out,
+            indent_at,
+            line.indent,
+            line.hangs,
+            width,
+            line.literal,
+        );
         // The spaces after a word are the gap to the next one, drawn only where
         // there is a next one on the row: spaces left at the end of a row are
         // not a gap, and spaces carried to the start of one push the text off it.
@@ -785,6 +807,11 @@ struct Row<'a> {
     current: Vec<Span<'static>>,
     indent: String,
     line_indent: usize,
+    /// Where a row after the first starts, which is the indent unless the line
+    /// said otherwise: a table's continuation stays in the column it broke in.
+    hang: usize,
+    /// The width the rows are being broken at, so a hang narrows the room.
+    width: usize,
     /// Cells on this row beside the indent.
     used: usize,
     /// Cells a row has beside its indent.
@@ -799,6 +826,7 @@ impl Row<'_> {
         out: &mut Vec<Logical>,
         indent_at: usize,
         line_indent: usize,
+        hangs: Option<usize>,
         width: usize,
         literal: bool,
     ) -> Row<'_> {
@@ -812,22 +840,27 @@ impl Row<'_> {
             current,
             indent,
             line_indent,
+            hang: hangs.unwrap_or(line_indent).min(width.saturating_sub(1)),
+            width,
             used: 0,
             room: width - indent_at,
             literal,
         }
     }
 
-    /// Start the next row where this one started, so the indent is repeated
-    /// rather than lost.
+    /// Start the next row where the line said its rows go on, which is where
+    /// this one started unless the line named a column.
     fn break_row(&mut self) {
         self.out.push(Logical {
-            indent: self.line_indent,
+            indent: self.hang.min(MAX_INDENT),
             spans: std::mem::take(&mut self.current),
             literal: self.literal,
+            hangs: None,
         });
+        self.indent = " ".repeat(self.hang);
         self.current.push(Span::raw(self.indent.clone()));
         self.used = 0;
+        self.room = self.width - self.hang;
     }
 
     /// Fill this row with `span`'s cells, keeping every one of them.
@@ -862,6 +895,7 @@ impl Row<'_> {
             indent: self.line_indent,
             spans: self.current,
             literal: self.literal,
+            hangs: None,
         }
     }
 }
@@ -1117,6 +1151,7 @@ mod tests {
                 indent: MAX_INDENT,
                 spans: vec![Span::raw("a b")],
                 literal: false,
+                hangs: None,
             }],
             10,
         );
@@ -1361,6 +1396,28 @@ mod tests {
         assert_eq!(
             text(&lines),
             ["a     b     c", "aaaa  b     c", "a     bbbb  c"]
+        );
+    }
+
+    /// A row too wide for the terminal breaks, and what is left of it goes on
+    /// under the cell it broke in: a summary wraps in its own column instead of
+    /// running back under the names, which is the shape `/help` is drawn in.
+    #[test]
+    fn a_table_row_that_wraps_goes_on_under_the_cell_it_broke_in() {
+        let lines = render(
+            "| command | description |\n| - | - |\n| `/new` | Start a new session |\n| `/resume` | Resume a session, the list of which is drawn beside it |\n",
+            30,
+        );
+        let rows = text(&lines);
+        let summary = rows[0].find("description").expect("a header row");
+        assert_eq!(summary, 9, "the columns line up: {rows:?}");
+        assert_eq!(
+            rows[3..].to_vec(),
+            [
+                format!("{}list of which is", " ".repeat(summary)),
+                format!("{}drawn beside it", " ".repeat(summary)),
+            ],
+            "{rows:?}"
         );
     }
 }

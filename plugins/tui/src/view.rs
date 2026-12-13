@@ -3291,19 +3291,27 @@ mod tests {
         assert_eq!(view.dirty, app.dirty);
     }
 
-    /// A retry and a stop are states of the turn, and the status row is where the
-    /// surface says which one it is in: the title row names the session, and what
-    /// it is doing belongs beside the keys that act on it.
+    /// A retry and a stop are states of the turn, and the transcript is where the
+    /// surface says which one it is in: it says them under the newest block, in the
+    /// column the marks hang in, and the status row goes on naming the model and
+    /// the keys that act on the turn.
     #[test]
-    fn a_retry_and_a_stop_say_themselves_on_the_status_row() {
+    fn a_retry_and_a_stop_say_themselves_in_the_transcript() {
         for (status, said) in [
             (Status::Retrying(2), "retrying, attempt 2"),
             (Status::Stopping, "stopping"),
         ] {
             let view = view(&[], &status);
-            let drawn = drawn_at(&view, 80, 6);
-            let row = drawn.lines().next_back().unwrap_or_default();
-            assert!(row.contains(said), "{said:?} is on the row: {row:?}");
+            let drawn = drawn_at(&view, 80, 14);
+            let rows: Vec<&str> = drawn.lines().collect();
+            let at = rows
+                .iter()
+                .position(|row| row.contains(said))
+                .unwrap_or_else(|| panic!("{said:?} is drawn: {drawn:?}"));
+            assert!(
+                at + 1 < rows.len(),
+                "{said:?} is the turn's word rather than the status row's: {drawn:?}"
+            );
         }
     }
 

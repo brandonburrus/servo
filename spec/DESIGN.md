@@ -492,7 +492,9 @@ inferred from the words, and the two never trade places.
   whole table has been read, so the second column starts in the same place on
   every row and the space between them is the space the widest first cell asked
   for. The gap is one cell until the table ends, so a table too wide for the
-  surface still wraps rather than running past the edge.
+  surface still wraps rather than running past the edge, and the row goes on
+  under the cell it broke in — a summary too long for the row continues in the
+  summary's column instead of running back under the names.
 - **An alias is named at the end of the summary**: ``Leave the surface (alias:
   `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
   the left column stays one clean list of what you can type; backticked, so it
