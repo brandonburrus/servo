@@ -6,8 +6,8 @@ expression: "drawn_at(&view, 80, 24)"
 
  ◆ run the tests
 
-$ run the tests                                                        ◜ running
-> cargo test
+ $ run the tests                                                       ◜ running
+ ↳ cargo test
 
 
 

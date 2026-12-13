@@ -112,7 +112,7 @@ Servo draws one conversation in a full-screen terminal, read from its newest row
 upwards. Model prose is the document. Your own words are a turn: a green `◆` and the
 words on a band that is exactly those words, so the turn reads as one block
 without becoming a panel. A command is a `$` and what it was for, the
-command under a `>`, and a mark on its right edge that says how it ended. Every
+command under a `↳`, and a mark on its right edge that says how it ended. Every
 block is separated from the next by a blank row at the page's own background. The only rounded thing
 on screen is the field you type into, which is the one thing you look at while
 you wait.
@@ -240,7 +240,7 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 |---|---|
 | `◆` | your turn — green sent, orange queued |
 | `$` | a command block's description line |
-| `>` | the command that was run |
+| `↳` | the command that was run |
 | `◜◝◞◟` | a command is running |
 | `━` on `─` | the turn is running — the wide sweep |
 | `✓` | exited 0 |
@@ -388,17 +388,25 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Command block
 
-- **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping with the
-  `$` on its first row only.
+- **Every mark shares one column.** `$` and `↳` sit in the cell the turn's `◆`
+  and the reply's `∘` sit in, and their bodies start in the cell after it, so no
+  block on the surface hangs off the left edge and the transcript has one edge
+  rather than one per block type. The mark column is one constant and every
+  block derives its inset from it, so a fourth block type cannot drift.
+- **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
+  the body column with the `$` on its first row only.
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
   parentheses; `■ stopped` in `DIM`.
 - **Running:** the spinner in `ACCENT` and the word `running` in `DIM` — the mark
   is the only thing on the row that is coloured.
-- **Command:** `> ` and the command in `DIM`, one row, cut rather than wrapped so
-  a flag never moves to a row where it reads as a different command.
-- **Output:** indented under the `>`, `DIM`, last four rows with `… N more lines`,
+- **Command:** `↳` and the command in `DIM`, one row, cut rather than wrapped so
+  a flag never moves to a row where it reads as a different command. A line that
+  comes down and turns away is the same gesture the title row's `⤷` makes, one
+  step in: the branch is the line the session came from, the command is a step
+  down from it, and `↳` does not point at the words the way `→` does.
+- **Output:** indented under the `↳`, `DIM`, last four rows with `… N more lines`,
   and shown in full when expanded.
 - **Level:** `tui.commands` = `description`, `command` (default) or `output`;
   `--commands LEVEL` overrides it. A failure always shows its output, because the

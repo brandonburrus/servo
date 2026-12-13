@@ -256,6 +256,33 @@ fn draw_row(
 /// does not.
 const BRANCH: char = '⤷';
 
+/// The glyphs a command block is drawn with.
+///
+/// `$` starts the command's own row: what was asked for, in the surface's one
+/// accent for chrome that is not prose. `↳` (DOWNWARDS ARROW WITH TIP RIGHTWARDS,
+/// U+21B3) starts the second row, the command that was actually run — the branch
+/// glyph's gesture one weight lighter, a line that came down and turned away, so a
+/// command reads as a step below the turn that asked for it. Both are Narrow, so the
+/// mark's cell measures one column whichever glyph is in it.
+const CALL: char = '$';
+const COMMAND: char = '↳';
+
+/// The dot that starts a note: the surface talking about the turn rather than
+/// answering it. `·` (MIDDLE DOT, U+00B7) is East Asian **Ambiguous** — the second
+/// character on the surface that is not Narrow, after the field's `→` — so a note's
+/// marker is one cell on most terminals and two on one that widens ambiguous
+/// characters.
+const NOTE: char = '·';
+
+/// The cell every mark on the surface sits in, and the cells a block's words start
+/// after.
+///
+/// The turn's `◆`, the reply's wedge and ring, a command's `$` and `↳`, and a note's
+/// dot all take the same column, so the transcript has one ragged edge instead of
+/// one per block type. A body starts in the cell after the mark, which is what makes
+/// a wrapped row and its first row line up.
+const MARK: usize = 3;
+
 /// The title row: where the session runs, and the condition a person has to know
 /// about before it settles.
 ///
@@ -522,11 +549,6 @@ const DOCK_SHOWN: usize = 2;
 /// than a reply or a command.
 const BLOCK_GAP: usize = 1;
 
-/// The cells a turn's mark keeps for itself, counting the cell in front of it. The
-/// mark's column is the same for every row of a turn, so a wrapped line and the
-/// reply's body both start where the user's words start.
-const MARK: usize = 3;
-
 /// How long a wedge holds before it turns. Two ticks is long enough that the eye
 /// reads the turn as motion and short enough that a paused surface still looks
 /// awake.
@@ -776,7 +798,7 @@ fn turned(mark: Option<&str>, text: &str, width: usize, ink: Ink) -> Line<'stati
     // edge. Every row of a turn keeps that cell, whether or not it carries a mark,
     // so a wrapped line stays in the column its first row started in.
     let mut spans = Vec::with_capacity(5);
-    spans.push(Span::raw(" "));
+    spans.push(Span::raw(" ".repeat(MARK - 2)));
     match mark {
         Some(mark) => spans.push(Span::styled(mark.to_owned(), ink.mark)),
         None => spans.push(Span::raw(" ")),
@@ -818,13 +840,23 @@ fn waited(wait: Duration, ink: Ink) -> Line<'static> {
 /// the surface that says it has not stopped; when it ends the mark settles into a
 /// dot and stops asking to be looked at.
 fn marked_row(mark: char, style: Style, line: Line<'static>) -> Line<'static> {
-    let mut spans = vec![
-        Span::raw(" "),
-        Span::styled(mark.to_string(), style),
-        Span::raw(" "),
-    ];
+    let mut spans = lead(mark, style);
     spans.extend(line.spans);
     Line::from(spans).style(line.style)
+}
+
+/// The cells every block starts with: the mark's column, the mark, and the cell
+/// between the mark and the block's words.
+///
+/// One helper so a block cannot land its mark in a column of its own: a turn, a
+/// reply, a command and a note all begin here, and everything that draws a mark
+/// derives its inset from `MARK` rather than from a literal.
+fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
+    vec![
+        Span::raw(" ".repeat(MARK - 2)),
+        Span::styled(mark.to_string(), style),
+        Span::raw(" "),
+    ]
 }
 
 /// One block and the rows that separate it from the blocks around it.
@@ -946,8 +978,10 @@ fn block_lines(
             // sideways, so each of its lines is wrapped to what the row has left
             // after the marker. A provider's complaint is usually longer than the
             // terminal is wide, and its end is the part that says what to do.
-            for line in prompt_lines(text, width.saturating_sub(2).max(1)) {
-                out.push(Line::from(Span::styled(format!("· {line}"), ink.warn)));
+            for line in prompt_lines(text, width.saturating_sub(MARK).max(1)) {
+                let mut spans = lead(NOTE, ink.warn);
+                spans.push(Span::styled(line, ink.warn));
+                out.push(Line::from(spans));
             }
         }
         Block::Tool(tool) => tool_lines(out, tool, width, ink, commands),
@@ -989,10 +1023,14 @@ fn spinner(phase: u8) -> char {
 ///
 /// A command is drawn as three rows of evidence rather than one line of chrome.
 /// The `$` row is the description at prose weight, because it is what a reader
-/// scans; the `>` row is the command at metadata weight, because it is what they
+/// scans; the `↳` row is the command at metadata weight, because it is what they
 /// check when the description is not enough; the output sits under it, quieter
 /// still. The outcome is on the description's row, against the right edge, so the
 /// eye can run down one column of marks instead of reading every block.
+///
+/// The two marks sit in the transcript's mark column, and every row of the block
+/// starts its words in the body's — the same insets the turn and the reply use, so
+/// the block belongs to the turn above it rather than to the margin.
 fn tool_lines(
     out: &mut Vec<Line<'static>>,
     tool: &Tool,
@@ -1004,22 +1042,20 @@ fn tool_lines(
     let status_width: usize = status.iter().map(Span::width).sum();
     // The description wraps with the `$` on its first row only: the mark names
     // the block, and every row after it is the same sentence continuing.
-    let mut rows = wrap(&tool.description, width.saturating_sub(2).max(1)).into_iter();
+    let mut rows = wrap(&tool.description, width.saturating_sub(MARK).max(1)).into_iter();
     let first = rows.next().unwrap_or_default();
     let rest: Vec<String> = rows.collect();
     // The status shares the row only when the description is one row and the two
     // fit side by side. A clipped exit code is a different fact than the whole
     // one, so it moves to a row of its own rather than losing its last digit.
-    let beside = rest.is_empty() && 2 + cells(&first) + 2 + status_width <= width;
-    let mut line = vec![
-        Span::styled("$ ", ink.accent),
-        Span::styled(first.clone(), ink.prose),
-    ];
+    let beside = rest.is_empty() && MARK + cells(&first) + 2 + status_width <= width;
+    let mut line = lead(CALL, ink.accent);
+    line.push(Span::styled(first.clone(), ink.prose));
     if beside {
         line.push(Span::raw(
             " ".repeat(
                 width
-                    .saturating_sub(2 + cells(&first) + status_width)
+                    .saturating_sub(MARK + cells(&first) + status_width)
                     .max(2),
             ),
         ));
@@ -1028,7 +1064,7 @@ fn tool_lines(
     out.push(Line::from(line));
     for row in rest {
         out.push(Line::from(vec![
-            Span::raw("  "),
+            Span::raw(" ".repeat(MARK)),
             Span::styled(row, ink.prose),
         ]));
     }
@@ -1043,12 +1079,13 @@ fn tool_lines(
     let shows_command = tool.expanded || commands != CommandLevel::Description;
     if shows_command {
         for (at, line) in tool.command.lines().enumerate() {
-            let row = if at == 0 {
-                format!("> {line}")
+            let mut spans = if at == 0 {
+                lead(COMMAND, ink.dim)
             } else {
-                format!("  {line}")
+                vec![Span::raw(" ".repeat(MARK))]
             };
-            out.push(Line::from(Span::styled(row, ink.dim)));
+            spans.push(Span::styled(line.to_owned(), ink.dim));
+            out.push(Line::from(spans));
         }
     }
     // Output is what a reader opts into, except when there is something to
@@ -1059,8 +1096,9 @@ fn tool_lines(
     if !shows_output {
         return;
     }
-    // Under the `>` rather than the `$`, because it is the command's output.
-    let indent = if shows_command { 4 } else { 2 };
+    // Two cells under the command's words rather than under its mark, because it
+    // is the command's output rather than the command.
+    let indent = if shows_command { MARK + 2 } else { MARK };
     let room = width.saturating_sub(indent);
     let lines: Vec<&str> = tool.output.lines().collect();
     // An expanded command is meant to be read in full: the transcript's own
@@ -1815,15 +1853,15 @@ mod tests {
 
         let description = shown(CommandLevel::Description, finished("all good\n"));
         assert!(description.contains("$ run the tests"), "{description}");
-        assert!(!description.contains("> cargo test"), "{description}");
+        assert!(!description.contains("↳ cargo test"), "{description}");
         assert!(!description.contains("all good"), "{description}");
 
         let command = shown(CommandLevel::Command, finished("all good\n"));
-        assert!(command.contains("> cargo test"), "{command}");
+        assert!(command.contains("↳ cargo test"), "{command}");
         assert!(!command.contains("all good"), "{command}");
 
         let output = shown(CommandLevel::Output, finished("all good\n"));
-        assert!(output.contains("> cargo test"), "{output}");
+        assert!(output.contains("↳ cargo test"), "{output}");
         assert!(output.contains("all good"), "{output}");
 
         let mut failed = finished("boom\n");
@@ -2037,9 +2075,13 @@ mod tests {
     fn the_branch_glyph_measures_one_cell_at_every_width() {
         // `⤷` (U+2937) is Narrow, so the right group's edge stays on the edge whether
         // or not the terminal widens East Asian Ambiguous characters. The field's
-        // `→` (U+2192) is the surface's one ambiguous mark, and the field is drawn
-        // from its own inset rather than measured into this row.
+        // `→` (U+2192) and a note's `·` (U+00B7) are the surface's ambiguous marks,
+        // and neither is measured into this row.
         assert_eq!(Line::from("⤷").width(), 1);
+        // The command block's glyphs, one cell each so the mark column measures the
+        // same whether a command is being described, run, or stepped away from.
+        assert_eq!(Line::from("↳").width(), 1);
+        assert_eq!(Line::from("$").width(), 1);
         for width in [80, 60] {
             let probe = probe_at(&view(&[], &Status::Idle), width, 24);
             let row = probe.row(0);
@@ -2304,6 +2346,48 @@ mod tests {
         let drawn = drawn_at(&view(&waited, &status), 80, 16);
         assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
         assert!(!drawn.contains(FINISHED), "{drawn}");
+    }
+
+    /// Every mark on the surface sits in one column, on every block type: a fourth
+    /// kind of block cannot hang its mark off the left edge, and no body starts in a
+    /// column of its own.
+    #[test]
+    fn every_mark_shares_one_column() {
+        let blocks = vec![
+            Block::User("run the tests".to_owned()),
+            Block::Reply {
+                text: "the retry budget was never reset".to_owned(),
+                running: false,
+                thought: None,
+            },
+            Block::Tool(finished("ok\n")),
+            Block::Note("the provider said no".to_owned()),
+        ];
+        let status = Status::Idle;
+        let mut commands = view(&blocks, &status);
+        commands.commands = CommandLevel::Output;
+        let held = view(&blocks, &status);
+        let frame = probe_at(&held, 80, 20);
+        // The status row separates its fields with the same dot a note carries, so
+        // a mark is found on the row that holds the block's own words.
+        let column = |mark: char, words: &str| {
+            (0..20)
+                .filter(|y| frame.row(*y).contains(words))
+                .find_map(|y| frame.row(y).find(mark))
+                .unwrap_or_else(|| panic!("{mark:?} is drawn: {}", drawn_at(&held, 80, 20)))
+        };
+        let turn = column('◆', "run the tests");
+        assert_eq!(column(FINISHED, "retry budget"), turn, "the reply's mark");
+        assert_eq!(column(CALL, "run the tests"), turn, "the command's `$`");
+        assert_eq!(column(NOTE, "provider said no"), turn, "the note's dot");
+        // The stepped row only exists once the surface was asked for the command.
+        let stepped = probe_at(&commands, 80, 20);
+        let found = (0..20)
+            .find_map(|y| stepped.row(y).find(COMMAND))
+            .unwrap_or_else(|| panic!("the command is drawn: {}", drawn_at(&commands, 80, 20)));
+        assert_eq!(found, turn, "the command's `↳`");
+        // The body starts one cell after the mark, whichever block drew it.
+        assert_eq!(MARK, turn + 2, "the body's column");
     }
 
     /// The reply says how long it waited, in one dim italic line above it, and says
