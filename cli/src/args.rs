@@ -2,12 +2,14 @@
 //!
 //! `lexopt` only tells us which token came next; the grammar below is the
 //! product surface, so it is written out rather than generated. Every failure
-//! here is a usage error: two lines, `error:` and `hint:`, exit 2.
+//! here is a usage error: two lines, `error:` in red over a dim `hint:`, exit 2.
 
 use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
+
+use crate::style;
 
 /// What the user asked for, fully resolved.
 #[derive(Debug, PartialEq, Eq)]
@@ -119,8 +121,8 @@ impl Fail {
     }
 
     pub(crate) fn print(&self) {
-        eprintln!("error: {}", self.problem);
-        eprintln!("  hint: {}", self.hint);
+        eprintln!("{}", style::error(&self.problem));
+        eprintln!("{}", style::hint(&self.hint));
     }
 }
 

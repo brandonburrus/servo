@@ -19,6 +19,7 @@ use servo_core::EventSink;
 use servo_protocol::{Event, EventPayload, ReapOutcome, TurnReason};
 
 use crate::hint;
+use crate::style;
 
 /// What the sink does with each event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,9 +297,9 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 message,
                 ..
             } => {
-                let _ = writeln!(out, "error: {message}");
+                let _ = writeln!(out, "{}", style::error(message));
                 if let Some(hint) = hint::model_error(error_kind.as_str(), *status, &self.context) {
-                    let _ = writeln!(out, "  hint: {hint}");
+                    let _ = writeln!(out, "{}", style::hint(&hint));
                 }
             }
             EventPayload::Warning { message, .. } => {

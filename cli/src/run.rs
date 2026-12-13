@@ -17,6 +17,7 @@ use crate::assemble::{self, Opening};
 use crate::hint;
 use crate::sessions;
 use crate::sink::{Mode, StreamSink};
+use crate::style;
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -368,8 +369,8 @@ fn failure_lines(told: bool, log_failure: Option<&SinkError>, error: &Error) -> 
         return Vec::new();
     }
     vec![
-        format!("error: {error}"),
-        "  hint: run it again with `--json` to see the log".to_owned(),
+        style::error(error),
+        style::hint("run it again with `--json` to see the log"),
     ]
 }
 
@@ -461,8 +462,10 @@ fn turn_answer(messages: &[Message]) -> Option<String> {
 /// How a log the sink would not take is put to the person running it.
 fn log_failure_lines(failure: &SinkError) -> Vec<String> {
     vec![
-        format!("error: the session log could not be written: {failure}"),
-        "  hint: check that the session directory is writable, then run it again".to_owned(),
+        style::error(format_args!(
+            "the session log could not be written: {failure}"
+        )),
+        style::hint("check that the session directory is writable, then run it again"),
     ]
 }
 
@@ -489,7 +492,7 @@ fn report_teardown_failure(
     // it is said whether or not a write was already named: it is the other way a
     // run can end with a record that is short.
     if let Some(error) = stopping {
-        eprintln!("error: {error}");
+        eprintln!("{}", style::error(error));
     }
     if log_failure.is_some_and(|_| !named) || stopping.is_some() {
         return code.max(1);

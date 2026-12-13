@@ -13,6 +13,7 @@ mod frontend;
 mod history;
 mod input;
 mod markdown;
+mod notice;
 mod plugin;
 mod surface;
 mod terminal;

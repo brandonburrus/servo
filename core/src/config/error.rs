@@ -7,7 +7,7 @@
 use std::fmt;
 use std::path::Path;
 
-/// A configuration problem, rendered as `error:` plus an indented `hint:`.
+/// A configuration problem, rendered as `error:` over a `hint:`.
 ///
 /// The pieces are kept separate rather than pre-formatted so a caller can point at
 /// the key that failed without re-parsing a string.
@@ -84,7 +84,7 @@ impl fmt::Display for ConfigError {
             write!(f, "{source} ")?;
         }
         writeln!(f, "{}", self.problem)?;
-        write!(f, "  hint: {}", self.hint)
+        write!(f, "hint: {}", self.hint)
     }
 }
 
@@ -103,7 +103,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "error: /repo/.servo.json sets providers.openai.base_url, which only user config may set\n  \
+            "error: /repo/.servo.json sets providers.openai.base_url, which only user config may set\n\
              hint: move it to ~/.servo/config.json or set SERVO_BASE_URL"
         );
     }
@@ -111,10 +111,7 @@ mod tests {
     #[test]
     fn a_sourceless_error_opens_with_the_problem() {
         let error = ConfigError::global("model is not set", "pass -m");
-        assert_eq!(
-            error.to_string(),
-            "error: model is not set\n  hint: pass -m"
-        );
+        assert_eq!(error.to_string(), "error: model is not set\nhint: pass -m");
         assert_eq!(error.source(), None);
     }
 

@@ -19,6 +19,7 @@ mod run;
 mod sessions;
 mod shim;
 mod sink;
+mod style;
 mod table;
 
 use std::path::Path;
