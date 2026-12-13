@@ -53,6 +53,12 @@ impl SlashCommand for Help {
     }
 }
 
+/// The order `/help` lists commands in: what a session is started with, then what
+/// reads or changes it, then the way out. A command a plugin registers is none of
+/// these, so it keeps its registered place after them rather than being sorted
+/// among them by a name this file does not own.
+const LISTED: [&str; 5] = ["new", "resume", "model", "help", "quit"];
+
 /// What `/help` says, from the commands the build registered.
 ///
 /// It is written from the same list the loop routes against, so a command cannot
@@ -63,9 +69,15 @@ impl SlashCommand for Help {
 /// a reader who has already read what the command does learns the shorter way to
 /// say it.
 fn listing(commands: Vec<(String, String)>, aliases: Vec<(String, Vec<String>)>) -> String {
+    let mut commands = commands;
+    commands.sort_by_key(|(name, _)| {
+        LISTED
+            .iter()
+            .position(|listed| listed == name)
+            .unwrap_or(LISTED.len())
+    });
     // An empty header row is how a Markdown table says it has no headers: the
-    // surface draws the rows and the rule between the columns and nothing above
-    // them.
+    // surface draws the rows and nothing above them.
     let mut text = String::from("| | |\n| - | - |\n");
     for (name, summary) in commands {
         let spelled = aliases
@@ -698,11 +710,30 @@ mod tests {
         let rows: Vec<&str> = said.lines().take(3).collect();
         assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
         assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
-        assert!(rows[2].starts_with("| `/help` | "), "{:?}", rows[2]);
+        assert!(rows[2].starts_with("| `/new` | "), "{:?}", rows[2]);
         assert!(
             !said.contains(" — "),
             "a cell is the description, not an em dash: {said}"
         );
+    }
+
+    /// The rows a reader's eye walks in the order a session is used: starting
+    /// one, coming back to one, the model it asks, this list, and leaving. A
+    /// command no built-in owns keeps its registered place after them.
+    #[test]
+    fn help_lists_the_commands_in_the_order_a_session_uses_them() {
+        let commands = builtins();
+        let aliases = commands
+            .iter()
+            .map(|command| (command.name().to_owned(), Vec::new()))
+            .collect();
+        let said = listing(crate::surface::listed(&commands), aliases);
+        let named: Vec<&str> = said
+            .lines()
+            .skip(2)
+            .filter_map(|row| row.split('`').nth(1))
+            .collect();
+        assert_eq!(named, vec!["/new", "/resume", "/model", "/help", "/quit"]);
     }
 
     /// An alias is a second way to reach the same command, not a second command:
