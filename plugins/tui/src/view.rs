@@ -248,11 +248,13 @@ fn draw_row(
 
 /// The mark before the branch name on the title row.
 ///
-/// `⊷` (IMAGE OF) is a fork and nothing else, which is what makes it worth a cell.
-/// It is a Narrow character, like everything else the surface draws, so the title
-/// row measures the same on a terminal that widens ambiguous characters and one
-/// that does not.
-const BRANCH: char = '⊷';
+/// `⤷` (ARROW DOWN THEN RIGHT) is a line that comes down and turns away, which is
+/// the branch drawn rather than implied: the row's other arrow is the field's `→`,
+/// and a branch that pointed at the text would read as the same gesture. It is a
+/// Narrow character, like everything else the surface draws, so the title row
+/// measures the same on a terminal that widens ambiguous characters and one that
+/// does not.
+const BRANCH: char = '⤷';
 
 /// The title row: where the session runs, and the condition a person has to know
 /// about before it settles.
@@ -532,11 +534,11 @@ const WEDGE: u64 = 2;
 
 /// The mark a reply settles into when its turn ends.
 ///
-/// `∙` is Narrow, as the wedge that precedes it is, so the mark's cell measures the
-/// same whether the turn is running or over. `●` (U+25CF) is East Asian Ambiguous
-/// and a terminal that draws it wide would shift the reply's first word when the
-/// turn ended.
-const FINISHED: char = '∙';
+/// A finished turn is the spinner's own resting state: the wedge is a quarter arc,
+/// and the ring is that arc closed, so the mark never becomes a second symbol. `∘`
+/// (RING OPERATOR, U+2218) is Narrow, as the wedge is, so the cell measures the same
+/// whether the turn is running or over.
+const FINISHED: char = '∘';
 
 /// The shortest wait worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
@@ -2010,18 +2012,18 @@ mod tests {
     /// status row, and the field between them with a blank row each side.
     #[test]
     fn the_branch_glyph_measures_one_cell_at_every_width() {
-        // `⊷` (U+22B7) is Narrow, as every other mark on the surface is, so the
-        // right group's edge stays on the edge whether or not the terminal widens
-        // East Asian Ambiguous characters. It replaced `⎇` (U+2387), which is
-        // Ambiguous and so measured differently from one terminal to the next.
-        assert_eq!(Line::from("⊷").width(), 1);
+        // `⤷` (U+2937) is Narrow, so the right group's edge stays on the edge whether
+        // or not the terminal widens East Asian Ambiguous characters. The field's
+        // `→` (U+2192) is the surface's one ambiguous mark, and the field is drawn
+        // from its own inset rather than measured into this row.
+        assert_eq!(Line::from("⤷").width(), 1);
         for width in [80, 60] {
             let probe = probe_at(&view(&[], &Status::Idle), width, 24);
             let row = probe.row(0);
             // The row is a left group and a right group with a two-cell gap between
             // them; the cells it takes are the cells the row has, or the edge moves.
             assert_eq!(row.chars().count(), usize::from(width), "{row:?}");
-            assert!(row.contains('⊷'), "{row:?}");
+            assert!(row.contains('⤷'), "{row:?}");
         }
     }
 
@@ -2190,9 +2192,12 @@ mod tests {
                 thought: None,
             },
         ];
+        // Narrow, as the wedge is, so the cell measures the same whether the turn
+        // is turning or over.
+        assert_eq!(Line::from("∘").width(), 1);
         let frame = probe_at(&view(&done, &Status::Idle), 80, 16);
         let (settled, line) = (0..16)
-            .find_map(|y| frame.row(y).find('∙').map(|x| (x, y)))
+            .find_map(|y| frame.row(y).find('∘').map(|x| (x, y)))
             .expect("a finished reply closes with a dot");
         assert_eq!(settled, turn, "the dot takes the same column");
         assert!(

@@ -204,7 +204,7 @@ Nothing is ever larger than one cell tall.
 Rows, top to bottom, each at a fixed height except the transcript and the dock:
 
 ```
-title row          1 row   the directory, then `⊷` and the branch
+title row          1 row   the directory, then `⤷` and the branch
 transcript         min 3   turns, replies, command blocks — the band is full-width
 dock               0+      queued turns, while there are any
 completion list    0+      rows the field opens upward into
@@ -312,14 +312,16 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the field; the dock sits against the field again.
 - **One column, down the whole exchange.** The reply opens with a four-frame
   wedge (`◜◝◞◟`) in `ACCENT`, on the column the turn's `◆` occupies, and the
-  reply's first line of body follows it after one cell — `∙ 1 2 3` — so the mark
+  reply's first line of body follows it after one cell — `∘ 1 2 3` — so the mark
   and the words are one line, not a mark with a gap under it. The body's wrap
   width keeps the same inset, so the column never costs the prose a cell it
   would have had.
-- **It settles in place.** When the turn ends the wedge becomes a `∙` (U+2219)
-  in `FAINT` — the quietest ink a mark can take and still be seen. It punctuates
-  a finished turn; it does not report a status. It is Narrow, as the wedge is, so
-  the mark's cell measures the same whether the turn runs or is over.
+- **It settles in place.** When the turn ends the wedge becomes a `∘` (RING
+  OPERATOR, U+2218) in `FAINT` — the quietest ink a mark can take and still be
+  seen. It punctuates a finished turn; it does not report a status. The wedge is
+  a quarter arc and the ring is that arc closed, so the mark is the spinner's own
+  resting state rather than a second symbol, and being Narrow like the wedge, it
+  keeps the cell the same width either way.
 - **The thought sits above the body**, as one `DIM` italic line with no indent of
   its own: `Thought for 1.5s`, naming the measured window between submit and the
   first thing the turn produced. It is a duration and only a duration — no
@@ -397,7 +399,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Title row and status row
 
-- **Title row:** the working directory with `$HOME` folded to `~`, then a `⊷`
+- **Title row:** the working directory with `$HOME` folded to `~`, then a `⤷`
   and the branch — the path and the branch both at `DIM`, so colour in this row
   belongs to one thing only, the retry or stop state and the token counts on its
   right.
