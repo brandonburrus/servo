@@ -472,7 +472,9 @@ inferred from the words, and the two never trade places.
 
 - **A table with no header.** One row per command: the name in the first cell,
   typed exactly as it is typed — arguments included, `` `/resume [session-id]` ``
-  — and its summary in the second. The header row is empty on purpose — a command
+  — and its summary in the second. The name takes the accent and the arguments
+  after it take the dim tone, so the column still reads as one clean list of what
+  to type while what comes after the name stays visibly optional. The header row is empty on purpose — a command
   and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
@@ -612,8 +614,12 @@ inferred from the words, and the two never trade places.
   as wide as the widest cell in it plus one gutter, so the rows line up without a
   glyph standing in for the space. The header is not underlined, and a header row
   that is entirely empty is not drawn.
-- **Inline code:** `ACCENT`. **Links:** the text, then ` (url)` in `FAINT` when the
-  url is not the text.
+- **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
+  space — `` `/resume [session-id]` `` — which takes `DIM`: the name is what you
+  type and the placeholder is what it takes, so only the name wears the accent and
+  the arguments stop competing with it. Code that merely contains a bracket
+  (`` `arr[0]` ``) is still whole. **Links:** the text, then ` (url)` in `DIM` when
+  the url is not the text.
 - **Rules:** `─` × 40 in `FAINT`.
 - **Fenced code:** the author's editor scheme, thirteen groups, drawn from a Rust
   table because the bundled syntect has no plist loader.
