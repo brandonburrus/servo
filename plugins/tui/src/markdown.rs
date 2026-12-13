@@ -289,7 +289,17 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
             },
             Event::Code(code) => {
                 said |= !code.trim().is_empty();
-                out.push(&code, chrome.accent);
+                match usage(&code) {
+                    // The name is what is typed, so it is the accent the surface
+                    // marks what to type in; the arguments after it are what the
+                    // name takes rather than something to type literally, so they
+                    // take the machinery's dim tone instead of a second accent.
+                    Some((name, args)) => {
+                        out.push(name, chrome.accent);
+                        out.push(&format!(" [{args}]"), chrome.dim);
+                    }
+                    None => out.push(&code, chrome.accent),
+                }
             }
             Event::SoftBreak => out.push(" ", Style::new()),
             Event::HardBreak => out.continue_line(),
@@ -330,6 +340,19 @@ fn ended(emphases: &mut Vec<Modifier>, modifier: Modifier) {
     if let Some(at) = emphases.iter().rposition(|open| *open == modifier) {
         emphases.remove(at);
     }
+}
+
+/// Where an inline code span's name ends and its arguments begin.
+///
+/// A name carries its arguments the way `/help` spells them — a space and a
+/// bracketed placeholder, `` `/resume [session-id]` `` — and the two do not read
+/// the same way: the name is what is typed, the placeholder stands for what comes
+/// after it. Only a trailing bracket is a placeholder, so `` `arr[0]` `` and
+/// `` `grep [a-z] out` `` keep their accent whole.
+fn usage(code: &str) -> Option<(&str, &str)> {
+    let (name, args) = code.split_once(" [")?;
+    let args = args.strip_suffix(']')?;
+    (!name.is_empty() && !args.is_empty()).then_some((name, args))
 }
 
 /// The style a heading level is drawn in.
@@ -1124,6 +1147,33 @@ mod tests {
 
     fn hue(role: Role) -> Option<Color> {
         palette().style(role).fg
+    }
+
+    /// What an inline code span takes after its name is dim: the name is typed,
+    /// the placeholder stands for what is typed after it, so only the name is
+    /// the accent.
+    #[test]
+    fn an_arguments_placeholder_is_dim_where_the_name_is_the_accent() {
+        let lines = render("`/resume [session-id]`", 80);
+        let said: String = lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(said, "/resume [session-id]");
+        assert_eq!(span_of(&lines, "/resume").style.fg, hue(Role::Accent));
+        assert_eq!(
+            span_of(&lines, "[session-id]").style.fg,
+            hue(Role::Dim),
+            "the placeholder is machinery rather than something to type"
+        );
+        // Code that is not a name and a placeholder keeps its accent whole.
+        for code in ["arr[0]", "grep [a-z] out"] {
+            let lines = render(&format!("`{code}`"), 80);
+            for span in lines.iter().flat_map(|line| line.spans.iter()) {
+                assert_eq!(span.style.fg, hue(Role::Accent), "{}", span.content);
+            }
+        }
     }
 
     /// A reply's furniture is the surface's furniture: every piece of chrome
