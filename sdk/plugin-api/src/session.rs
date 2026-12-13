@@ -151,6 +151,20 @@ pub trait SessionHandle: Send + Sync {
     /// session the owner started is 0, its child is 1, and so on.
     fn depth(&self) -> u8;
 
+    /// The model the next turn asks, as `provider/model`.
+    ///
+    /// It is the session's own answer rather than the log's. A session that has
+    /// been opened and not yet sent a turn has committed no `session.created`, so
+    /// a reader of the log has nothing to show — and a surface shows the model it
+    /// is about to ask before it asks it. A switch updates this, so what a handle
+    /// reports is what the next turn will use.
+    ///
+    /// A handle that cannot say — one that only reproduces a stored log, or a
+    /// test's stub — answers with nothing rather than guessing.
+    fn model(&self) -> String {
+        String::new()
+    }
+
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt

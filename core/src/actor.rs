@@ -175,6 +175,13 @@ impl SessionHandle for Driven {
         self.hosted.depth()
     }
 
+    fn model(&self) -> String {
+        // The hosted handle shares the session's selector, so a switch reaches
+        // this without the mailbox: a frontend asks the model before a turn, and
+        // a question that waited behind a running turn would answer too late.
+        self.hosted.model()
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
     }

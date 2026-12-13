@@ -423,6 +423,10 @@ impl SessionHandle for CurrentSession {
         self.lineage.hosting.depth
     }
 
+    fn model(&self) -> String {
+        self.lineage.hosting.model().get()
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         spawn_child(&self.lineage, spec).await
     }
@@ -497,6 +501,10 @@ impl SessionHandle for ChildSession {
 
     fn depth(&self) -> u8 {
         self.lineage.hosting.depth
+    }
+
+    fn model(&self) -> String {
+        self.lineage.hosting.model().get()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {

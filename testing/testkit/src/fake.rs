@@ -536,6 +536,14 @@ impl SessionHandle for FakeSession {
         self.depth
     }
 
+    // The model this session would ask, which it knows before it has committed
+    // anything: a session that has sent no turn has no `session.created` in its
+    // log, and the surface opening it still has to name a model.
+    fn model(&self) -> String {
+        let info = self.model_info();
+        format!("{}/{}", info.provider, info.model)
+    }
+
     async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
         Err(Error::Invalid(
             "a fake session starts no children".to_owned(),
