@@ -1,0 +1,25 @@
+---
+source: plugins/tui/src/view.rs
+assertion_line: 821
+expression: "drawn(&view(&blocks, &Status::Idle), 20)"
+---
+›
+  run the tests
+
+Running them now.
+
+  cargo test --quiet
+
+✓ bash run the tests  exit 0 · 1.4s · 17b
+  all tests passed
+
+
+
+
+
+
+
+
+
+› run the tests
+claude-sonnet-5 · ready · 1.2k in · 340 out

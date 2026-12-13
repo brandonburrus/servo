@@ -1,0 +1,188 @@
+//! The terminal the surface owns, and giving it back.
+//!
+//! Raw mode and the alternate screen are process-wide, so the only safe number of
+//! owners is one, and the alternative to giving them back is a shell that echoes
+//! nothing after servo exits. Both the ordinary path and the panicking one restore:
+//! a panic while the alternate screen is up would otherwise leave the reason for it
+//! on a screen nobody can read. A panic that is caught upstream and survived leaves
+//! the screen to be taken back, which is what `Screen::reclaim` is for.
+
+use std::io::{self, stdout};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use crossterm::cursor::{Hide, Show};
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::execute;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
+};
+
+/// Whether this process pushed the keyboard flags, so the panic hook knows to pop
+/// them. The hook outlives the screen it was installed for.
+static ENHANCED: AtomicBool = AtomicBool::new(false);
+
+/// How many times the panic hook has given the terminal back.
+///
+/// A hook runs for every panic, and not every panic is the end of the process: one
+/// a plugin's hook raises is caught at the loop boundary and the turn goes on
+/// (`core/src/hooks.rs`). Restoring is still what the hook must do — nothing else
+/// knows a panic on another thread happened — so the count is how a surface that
+/// survived one finds that it is drawing on the shell's screen in cooked mode and
+/// takes the terminal back.
+static RESTORED: AtomicU64 = AtomicU64::new(0);
+
+/// How far taking the terminal got, so giving it back undoes what was taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taken {
+    /// Nothing, which is also what a screen already given back is.
+    Nothing,
+    /// Raw mode, and nothing on the screen yet.
+    Raw,
+    /// Raw mode and the alternate screen, with pastes as pastes.
+    Screen,
+}
+
+/// The terminal in raw mode on the alternate screen, restored when dropped.
+#[derive(Debug)]
+pub(crate) struct Screen {
+    taken: Taken,
+    /// The count of panic-hook restores that had happened when the terminal was
+    /// last taken, so one that happened since is one to take it back from.
+    epoch: u64,
+}
+
+impl Screen {
+    /// Take the terminal: raw input, the alternate screen, and pastes as pastes.
+    ///
+    /// Bracketed paste matters more than it looks: without it a pasted multi-line
+    /// block arrives as keystrokes, and the newline in the middle of it sends the
+    /// first line before the rest has been drawn.
+    ///
+    /// The guard exists before the terminal is taken, so a failure half way through
+    /// taking it is undone by the same restore an ordinary session ends with: raw
+    /// mode that was entered, and escapes that landed before a write after them
+    /// failed, are the terminal's state whatever the call answered, and only the
+    /// guard knows to give them back.
+    pub(crate) fn enter() -> io::Result<Self> {
+        let mut screen = Self {
+            taken: Taken::Nothing,
+            epoch: RESTORED.load(Ordering::SeqCst),
+        };
+        match screen.take() {
+            Ok(()) => {
+                install_hook();
+                Ok(screen)
+            }
+            Err(error) => {
+                screen.restore();
+                Err(error)
+            }
+        }
+    }
+
+    fn take(&mut self) -> io::Result<()> {
+        // Read before anything is taken: a restore that lands while this runs has
+        // to leave the count ahead of the epoch, so the surface takes the terminal
+        // back again rather than recording a restore that undid its own take.
+        let previous = self.epoch;
+        self.epoch = RESTORED.load(Ordering::SeqCst);
+        let taken = self.mark();
+        if taken.is_err() {
+            // A take that failed restored nothing, so the count now says the
+            // restore was dealt with when it was not: every later frame would see
+            // matching epochs and the surface would go on drawing in cooked mode.
+            // Keeping the epoch it had leaves the next frame a reason to retry.
+            self.epoch = previous;
+        }
+        taken
+    }
+
+    /// The terminal itself: raw mode, the alternate screen, and the flags a
+    /// shift-enter needs.
+    fn mark(&mut self) -> io::Result<()> {
+        enable_raw_mode()?;
+        self.taken = Taken::Raw;
+        // Marked taken before the escapes are written, not after: a write that
+        // lands only partly -- the alternate screen entered, the rest of it not --
+        // still changed the terminal, and `?` here would leave the guard thinking
+        // nothing past raw mode needs giving back.
+        self.taken = Taken::Screen;
+        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
+        // Shift-Enter is the line break a prompt is written with, and without
+        // these flags a terminal sends it as a plain Enter: the prompt is sent
+        // instead of the line being continued. A terminal that does not offer
+        // them keeps Ctrl-J, which needs no flags to be told apart.
+        if supports_keyboard_enhancement().unwrap_or(false) {
+            let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
+            if execute!(stdout(), PushKeyboardEnhancementFlags(flags)).is_ok() {
+                ENHANCED.store(true, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Take the terminal back after a panic gave it away, answering whether it did.
+    ///
+    /// A panic that was caught upstream — a plugin's hook panicking is one the turn
+    /// survives — leaves the surface drawing on the shell's screen, in cooked mode,
+    /// with nothing hidden. Nothing about the frame that was half drawn when it
+    /// happened survives either, so the caller draws in full rather than asking a
+    /// terminal whose alternate screen is empty to keep what it had.
+    pub(crate) fn reclaim(&mut self) -> bool {
+        // Read once, so a restore that completes between this and the re-take
+        // leaves the count ahead of the epoch and the next frame reclaims again.
+        let restored = RESTORED.load(Ordering::SeqCst);
+        if self.taken == Taken::Nothing || self.epoch == restored {
+            return false;
+        }
+        // A re-take that fails leaves the terminal as the panic left it, which is
+        // the cooked shell the surface was already drawing on: the next draw is
+        // wrong, and crashing the surface over it is worse.
+        self.take().is_ok()
+    }
+
+    fn restore(&mut self) {
+        let taken = std::mem::replace(&mut self.taken, Taken::Nothing);
+        if taken == Taken::Nothing {
+            return;
+        }
+        pop_keyboard_flags();
+        let _ = disable_raw_mode();
+        if taken == Taken::Screen {
+            let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+        }
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        self.restore();
+    }
+}
+
+/// Restore the terminal before a panic message is printed, then print it.
+fn install_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        pop_keyboard_flags();
+        let _ = disable_raw_mode();
+        let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+        // Counted once the terminal is the shell's again, not before: the count is
+        // what a surface compares to decide whether it has to take the terminal
+        // back, and one published at the start of a restore would let a surface
+        // that retook it in the meantime record the restore as dealt with.
+        RESTORED.fetch_add(1, Ordering::SeqCst);
+        previous(info);
+    }));
+}
+
+/// Give the keyboard flags back, once, on whichever path reaches them first.
+fn pop_keyboard_flags() {
+    if ENHANCED.swap(false, Ordering::Relaxed) {
+        let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
+    }
+}

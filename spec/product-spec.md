@@ -220,20 +220,20 @@ chain is a registry contribution.
 - Independent test: with F1, F2, and F4, launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
 - Description: a full-screen terminal interface modeled on Claude Code's interactive mode.
 - Acceptance criteria:
-  - [ ] Multi-line input with history recall.
-  - [ ] Model replies stream as rendered Markdown, including code blocks.
-  - [ ] Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
-  - [ ] A status line shows model, session id, and token usage from the last reply.
+  - [x] Multi-line input with history recall.
+  - [x] Model replies stream as rendered Markdown, including code blocks.
+  - [x] Each command shows as a block with the command, an output preview that grows while it runs, exit code, and duration; blocks expand to show the full captured output.
+  - [x] A status line shows model, session id, and token usage from the last reply.
   - [ ] `/model` switches the model for the next turn: the status line and every later reply name the new one, the session records the change, and a resume starts on the model the session ended on. A name that does not resolve leaves the session where it was.
-  - [ ] Enter sends a turn and Shift-Enter starts a new line; Up and Down walk the input history at its first and last line.
-  - [ ] Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C while idle exits.
+  - [x] Enter sends a turn and Shift-Enter starts a new line; Up and Down walk the input history at its first and last line.
+  - [x] Ctrl-C or Esc during a turn stops the foreground turn's model reply and any command it is running within 2 seconds; Ctrl-C while idle exits.
   - [ ] Slash commands: `/help`, `/new`, `/resume`, `/model`, `/quit` (with `/exit` as an alias); plugins can add more.
-  - [ ] Disabling the UI plugin leaves `servo run` fully working.
+  - [x] Disabling the UI plugin leaves `servo run` fully working.
 - Inputs: keystrokes. Outputs: rendered conversation.
 - Business rules: the UI shows only what the session reports; it holds no conversation state of its own.
 - Edge cases: terminal resized mid-stream → layout reflows without losing content; very long output → preview stays bounded and scrolling stays responsive.
 - Deferred, with what decides each: `/system-prompt` moves to F5, because it prints the prompt F5 is about; a job status line waits for F6, because there are no jobs to show; Ctrl-C reaching a nested turn waits for M1 agents: F2's `delegate` already starts a child whose turn outlives its parent's cancel, so the guarantee above holds for the foreground turn only; a session fork waits for M1's `/btw`; `serve` waits for M2.
-- Not in this feature: mouse capture, tabs, `@`-mentions, tab completion, and paste handling; `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
+- Not in this feature: mouse capture, tabs, `@`-mentions, tab completion, and paste markers (pasted text is inserted as it arrives); `/clear` and `/copy`; a read-only view of a locked session; the inline viewport; `plugin.tui.*` settings; and a one-time notice that there is no sandbox.
 - Dependencies: F1, F2 (the registry it registers a frontend and its slash commands through), F4 (`/resume` and `session resume` read the store). The frontend and slash-command contributions it needs are F3's own, added on top of F2's registry.
 
 ### F4. Session persistence and resume

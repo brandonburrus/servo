@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::stream::StreamExt as _;
 use servo_core::{
@@ -201,9 +202,29 @@ async fn a_subscriber_that_arrives_late_is_replayed_what_it_missed() {
 
 #[tokio::test]
 async fn a_second_turn_queues_behind_the_one_that_is_running() {
-    let driven = Driven::open(["first", "second"]).await;
-    driven.session.send("one").await.expect("the first starts");
-    driven.session.send("two").await.expect("the second starts");
+    // The first reply is held, so the second call is made while a turn is in
+    // flight rather than after it has already finished.
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let driven = Driven::scripted(vec![
+        Script::Gated(text_reply("first"), Arc::clone(&gate)),
+        Script::Deltas(text_reply("second")),
+    ])
+    .await;
+    let first = driven.session.send("one").await.expect("the first starts");
+    let second = tokio::time::timeout(Duration::from_secs(5), driven.session.send("two"))
+        .await
+        .expect("the second call returns without waiting for the turn ahead of it")
+        .expect("the second starts");
+    assert_ne!(first, second, "each call gets a turn of its own");
+    assert!(
+        !driven
+            .sink
+            .types()
+            .iter()
+            .any(|kind| kind == "turn.finished"),
+        "the first turn is still running when the second call returns"
+    );
+    gate.notify_one();
     let outcome = driven.session.wait_idle().await.expect("both end");
     assert!(
         outcome.text.contains("second"),
@@ -211,7 +232,15 @@ async fn a_second_turn_queues_behind_the_one_that_is_running() {
         outcome.text
     );
     let snapshot = driven.session.snapshot().await.expect("the log is folded");
-    assert_eq!(snapshot.turns.len(), 2, "both turns ran");
+    assert_eq!(
+        snapshot
+            .turns
+            .iter()
+            .map(|turn| turn.turn_id.clone())
+            .collect::<Vec<_>>(),
+        vec![first, second],
+        "both turns ran, in the order they were sent"
+    );
     driven.close().await;
 }
 

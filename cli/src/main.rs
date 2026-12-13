@@ -21,6 +21,7 @@ mod shim;
 mod sink;
 mod table;
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -161,8 +162,10 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 /// which plugin registered a frontend under that id, so a build that links the
 /// terminal frontend starts it with no change here.
 fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
-    let frontend = match plugins::frontend(id) {
-        Ok(Some(frontend)) => frontend,
+    // Asked of the static list first: a build that does not link the surface and
+    // settings that turned it off are two different answers.
+    let linked = match plugins::frontend(id) {
+        Ok(Some(linked)) => linked,
         Ok(None) => return missing(problem, hint),
         Err(error) => {
             return missing(
@@ -171,12 +174,35 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
             );
         }
     };
+    // A resume settles what a killed servo left running before anything that can
+    // fail: a config that will not load must not end the command with those
+    // processes still writing to the workspace. The resume itself is what commits
+    // the verdicts, so this pass only stops what is still running.
+    //
+    // It also says where the session was stored, and that is where the settings
+    // come from: a resume runs in the directory the session was started in, so
+    // resuming project A from project B must read A's config and not B's.
+    let at = start.resume.as_ref().and_then(manager::settle_leftovers);
+    let set = match app::load_plugins_at(at.as_deref().map(Path::new)) {
+        Ok(set) => set,
+        Err(fail) => return usage(fail),
+    };
+    let frontend = match plugins::enabled_frontend(&set, id) {
+        Some(frontend) => frontend,
+        None => {
+            let plugin = linked.plugin();
+            return missing(
+                &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
+                &format!("remove `plugin.{plugin}.disabled` to start it"),
+            );
+        }
+    };
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
     let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::new());
-    match runtime.block_on(frontend.run(manager, start)) {
+    match runtime.block_on(frontend.into_frontend().run(manager, start)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }

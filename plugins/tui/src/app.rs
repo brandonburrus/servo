@@ -1,0 +1,1820 @@
+//! What the surface is showing, and what a keypress does to it.
+//!
+//! The state is the transcript as blocks, the line being typed, and one status.
+//! Events from the session fold into it; keypresses ask it for an action. Drawing
+//! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
+//! everything here can be tested without either.
+
+use std::sync::Arc;
+
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use servo_plugin_api::{SessionHandle, StreamItem, TurnOutcome};
+use servo_protocol::{
+    CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
+};
+
+use crate::history::History;
+use crate::input::Input;
+
+/// How much of a running command's output is kept to draw.
+///
+/// A command can print megabytes and the terminal shows a screenful; what is kept
+/// is the tail, and the file the rest went to is what expansion reads.
+const TAIL: usize = 4096;
+
+/// How much of the saved output expanding a block reads back.
+///
+/// The file can be megabytes; a block that is open shows the end of it, which is
+/// the part a failure is in, and the read stops where a terminal stops being able
+/// to make use of it. The path the summary carries is the rest.
+const EXPAND: u64 = 64 * 1024;
+
+/// How many queued turns the status line counts before it stops counting.
+const QUEUE_LIMIT: usize = 9;
+
+/// One piece of the transcript.
+pub(crate) enum Block {
+    /// What the person asked for.
+    User(String),
+    /// What the model said, and whether it is still being said.
+    Reply { text: String, running: bool },
+    /// A command, its tail, and how it ended.
+    Tool(Tool),
+    /// Something the session could not do, or wants read.
+    Note(String),
+}
+
+pub(crate) struct Tool {
+    pub(crate) call_id: CallId,
+    pub(crate) description: String,
+    pub(crate) command: String,
+    pub(crate) output: String,
+    pub(crate) state: ToolState,
+    pub(crate) exit: Option<i32>,
+    pub(crate) duration_ms: Option<u64>,
+    pub(crate) output_bytes: Option<u64>,
+    pub(crate) output_path: Option<String>,
+    /// Whether `output` is the whole output rather than a preview of it.
+    ///
+    /// Counted rather than compared: a preview can be longer than the output it
+    /// previews (a rewritten result, or a line that carried an omission notice),
+    /// so its length says nothing about what is missing from it.
+    pub(crate) output_whole: bool,
+    pub(crate) binary: bool,
+    pub(crate) expanded: bool,
+}
+
+/// How a command ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolState {
+    Running,
+    Ok,
+    Failed,
+    Stopped,
+}
+
+/// What the session is doing, in one phrase.
+pub(crate) enum Status {
+    Idle,
+    Thinking,
+    Writing,
+    Running(String),
+    Retrying(u32),
+    Stopping,
+}
+
+impl Status {
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Status::Idle => "ready".to_owned(),
+            Status::Thinking => "waiting for the model".to_owned(),
+            Status::Writing => "writing".to_owned(),
+            Status::Running(what) => format!("running {what}"),
+            Status::Retrying(attempt) => format!("retrying, attempt {attempt}"),
+            Status::Stopping => "stopping".to_owned(),
+        }
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        !matches!(self, Status::Idle)
+    }
+}
+
+/// What a keypress asked the surface to do next.
+#[derive(PartialEq, Eq)]
+pub(crate) enum Action {
+    /// Nothing beyond a redraw.
+    None,
+    /// Send this line.
+    Send(String),
+    /// Stop the turn that is running.
+    Interrupt,
+    /// Leave.
+    Quit,
+}
+
+/// A surface's state for one session.
+pub(crate) struct App {
+    pub(crate) session: Arc<dyn SessionHandle>,
+    pub(crate) blocks: Vec<Block>,
+    pub(crate) input: Input,
+    pub(crate) history: History,
+    pub(crate) model: String,
+    /// What the last reply said it cost, which the status line shows.
+    pub(crate) usage: Option<Usage>,
+    pub(crate) status: Status,
+    /// The first row of the transcript the view shows, once it is scrolled up.
+    pub(crate) scroll: usize,
+    /// Whether the transcript follows the newest line.
+    ///
+    /// A reader who paged up keeps the rows they are reading while a turn streams
+    /// past them; only a view at the bottom follows what arrives.
+    pub(crate) follow: bool,
+    /// Turns sent that have not started yet.
+    pub(crate) queued: usize,
+    /// The turn whose events are the ones arriving.
+    turn: Option<TurnId>,
+    pub(crate) quit: bool,
+    /// How the last turn ended, which is what the process exits with.
+    pub(crate) last: Option<TurnReason>,
+    /// The first block whose lines the view has to build again.
+    ///
+    /// The view keeps the lines it built for every block and builds again only
+    /// from here on: a turn streams into the last block, so a redraw during one
+    /// costs that block rather than a Markdown parse and a highlight for every
+    /// reply the session has ever shown.
+    pub(crate) dirty: usize,
+    /// The transcript as the view last drew it.
+    pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
+    reply: Option<usize>,
+}
+
+impl App {
+    /// A surface over `session`, with whatever the session already said.
+    pub(crate) fn new(session: Arc<dyn SessionHandle>, model: String, history: History) -> Self {
+        Self {
+            session,
+            blocks: Vec::new(),
+            input: Input::default(),
+            history,
+            model,
+            usage: None,
+            status: Status::Idle,
+            scroll: 0,
+            follow: true,
+            queued: 0,
+            turn: None,
+            quit: false,
+            last: None,
+            dirty: 0,
+            rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            reply: None,
+        }
+    }
+
+    /// Say that the transcript changed from `from` on.
+    fn mark(&mut self, from: usize) {
+        self.dirty = self.dirty.min(from);
+    }
+
+    /// Keep `block` at the end of the transcript.
+    fn push_block(&mut self, block: Block) {
+        self.mark(self.blocks.len());
+        self.blocks.push(block);
+    }
+
+    /// Where the draw left the transcript, and that the lines it shows are current.
+    pub(crate) fn settle(&mut self, settled: crate::view::Settled) {
+        self.scroll = settled.top;
+        self.follow = settled.follow;
+        self.dirty = self.blocks.len();
+    }
+
+    /// The warnings a resumed session brings with it, and the settled state the
+    /// replay of its log leaves behind.
+    ///
+    /// The view is rebuilt from the committed events rather than from the
+    /// transcript: a message pair says what was said, but only the events say how
+    /// each command ended and where its output went.
+    pub(crate) fn replay(
+        &mut self,
+        items: impl IntoIterator<Item = StreamItem>,
+        warnings: &[String],
+    ) {
+        for item in items {
+            self.apply(item);
+        }
+        for warning in warnings {
+            self.push_block(Block::Note(warning.clone()));
+        }
+        // A log that ends with nothing in flight is a session at rest, whatever
+        // the last event left the status saying.
+        if !self.status.busy() || matches!(self.status, Status::Writing) {
+            self.status = Status::Idle;
+        }
+        self.mark(0);
+    }
+
+    /// Fold one stream item in.
+    pub(crate) fn apply(&mut self, item: StreamItem) -> bool {
+        self.fold(item)
+    }
+
+    fn fold(&mut self, item: StreamItem) -> bool {
+        match item {
+            StreamItem::Lagged { dropped } => {
+                self.push_block(Block::Note(format!(
+                    "{dropped} events were dropped: this surface could not keep up"
+                )));
+                true
+            }
+            StreamItem::Event(event) => self.event(*event),
+        }
+    }
+
+    fn event(&mut self, event: Event) -> bool {
+        match event.payload {
+            // A resume restates the model it is running with, and only when this
+            // run's differs from the one the log recorded — that is what `-m` on a
+            // resume does. Absent, the one already shown is right.
+            EventPayload::SessionResumed {
+                model: Some(model), ..
+            } => {
+                self.model = model;
+                true
+            }
+            EventPayload::SessionResumed { model: None, .. } => false,
+            EventPayload::ModelChanged { model, .. } => {
+                self.model = model;
+                true
+            }
+            EventPayload::SessionCreated { model, .. } => {
+                self.model = model;
+                false
+            }
+            EventPayload::UserMessage { content, .. } => {
+                let text = content
+                    .iter()
+                    .filter_map(|part| match part {
+                        ContentPart::Text { text } => Some(text.as_str()),
+                        ContentPart::Image { .. } => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !text.trim().is_empty() {
+                    self.push_block(Block::User(text));
+                }
+                self.reply = None;
+                true
+            }
+            EventPayload::TurnStarted { turn_id } => {
+                self.status = Status::Thinking;
+                self.turn = Some(turn_id);
+                self.queued = self.queued.saturating_sub(1);
+                true
+            }
+            EventPayload::ModelRetry { attempt, .. } => {
+                // Each attempt starts from nothing, the way the core resets its
+                // own partial reply: what the attempt before this one streamed is
+                // not part of the answer, so it goes with the block that held it.
+                self.restart_reply();
+                self.status = Status::Retrying(attempt);
+                true
+            }
+            EventPayload::ModelDelta { text, .. } => {
+                let Some(text) = text.filter(|text| !text.is_empty()) else {
+                    return false;
+                };
+                self.reply_text().push_str(&text);
+                self.status = Status::Writing;
+                // The scroll is left alone: a reader who paged up is anchored to
+                // the row they are on, so a delta does not pull them back to the
+                // bottom of the reply they are not reading.
+                true
+            }
+            EventPayload::ModelResponse { text, usage, .. } => {
+                self.usage = Some(usage);
+                // The reply is authoritative: a delta lost to a lag is made good by
+                // what the response says the message was, and a retry that ends
+                // with no text at all replaces what the attempt before it streamed.
+                let at = self.reply_slot();
+                self.mark(at);
+                if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at) {
+                    *said = text;
+                }
+                self.finish_reply();
+                true
+            }
+            EventPayload::ModelError { message, .. } => {
+                self.push_block(Block::Note(format!("the model failed: {message}")));
+                true
+            }
+            EventPayload::ToolStarted {
+                call_id,
+                description,
+                command,
+                ..
+            } => {
+                self.status = Status::Running(description.clone());
+                self.push_block(Block::Tool(Tool {
+                    call_id,
+                    description,
+                    command,
+                    output: String::new(),
+                    state: ToolState::Running,
+                    exit: None,
+                    duration_ms: None,
+                    output_bytes: None,
+                    output_path: None,
+                    output_whole: true,
+                    binary: false,
+                    expanded: false,
+                }));
+                self.finish_reply();
+                true
+            }
+            EventPayload::ToolOutput { call_id, data } => {
+                let Some(at) = self.tool(&call_id) else {
+                    return false;
+                };
+                let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+                    return false;
+                };
+                tool.output.push_str(&data);
+                // Counted as it arrives, not read back off the window: what the
+                // window holds is what is left after the cut, and the size of the
+                // output is the size it all came to.
+                let seen = tool.output_bytes.unwrap_or(0) + data.len() as u64;
+                tool.output_bytes = Some(seen);
+                // Cut the way a finished result is cut, so a line that ends on
+                // the window's edge is not what is left of the output.
+                if tool.output.len() > TAIL {
+                    tool.output = tail(&tool.output);
+                }
+                tool.output_whole = tool.output.len() as u64 == seen;
+                true
+            }
+            EventPayload::ToolFinished {
+                call_id,
+                exit_code,
+                timed_out,
+                interrupted,
+                duration_ms,
+                output_inline,
+                output_path,
+                output_bytes,
+                binary,
+                ..
+            } => {
+                // A call that never started can still finish: malformed arguments
+                // take that path, and what the executor said about them is the only
+                // record of why the command did not run.
+                if self.tool(&call_id).is_none() {
+                    let said = output_inline.trim();
+                    if !said.is_empty() {
+                        self.push_block(Block::Note(said.to_owned()));
+                    }
+                    self.status = Status::Thinking;
+                    return true;
+                }
+                let Some(at) = self.tool(&call_id) else {
+                    return false;
+                };
+                let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+                    return false;
+                };
+                tool.exit = exit_code;
+                tool.duration_ms = Some(duration_ms);
+                tool.output_path = output_path;
+                tool.output_bytes = Some(output_bytes);
+                tool.binary = binary;
+                // Core keeps a result inline whole when it fits its own budget and
+                // writes a capture when it does not: with nothing to point at, what
+                // arrived here is the only copy there is, so it is kept entire and
+                // the collapsed preview is what limits the drawing.
+                let captured = tool.output_path.is_some();
+                // A block expanded while its command ran reads the capture as soon
+                // as there is one: the preview it started with is the collapsed
+                // view, and it is not what the user asked to see.
+                let expanded = if tool.expanded {
+                    tool.output_path
+                        .as_deref()
+                        .and_then(|path| read_tail(path, EXPAND))
+                } else {
+                    None
+                };
+                // A result core could not keep inline whole is a capture plus a
+                // note, and a single line past the budget leaves the note as the
+                // only inline text: collapsing to it would show the notice where
+                // the streamed preview was. The capture is the output, so a bounded
+                // tail of it is what a collapsed block draws -- read only when the
+                // note is all there is, so a hook's rewrite and a binary's summary
+                // stay the text they were written as.
+                let collapsed = || match (captured, is_omission(&output_inline)) {
+                    (true, true) => tool
+                        .output_path
+                        .as_deref()
+                        .and_then(|path| read_tail(path, TAIL as u64))
+                        .unwrap_or_else(|| (tail(&output_inline), false)),
+                    // A capture holds the output and the preview is of it, so this
+                    // text is a preview however much of it a hook rewrote.
+                    (true, false) => (tail(&output_inline), false),
+                    (false, _) => (output_inline.clone(), true),
+                };
+                (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
+                // An exit code has to say zero to be a success: a command killed by
+                // a signal and one the executor could not launch have none.
+                tool.state = if interrupted {
+                    ToolState::Stopped
+                } else if timed_out || exit_code != Some(0) {
+                    ToolState::Failed
+                } else {
+                    ToolState::Ok
+                };
+                // The command is done, so the session is waiting on the model again
+                // even if the next response is slow to arrive.
+                self.status = Status::Thinking;
+                true
+            }
+            // A session that was closed mid-turn leaves a process group behind,
+            // and the next surface to open it either stopped it or could not say
+            // it did. Both are worth a line: the second one may still be changing
+            // the workspace, and nothing else in this transcript says so.
+            EventPayload::CommandReaped {
+                pid,
+                outcome,
+                reason,
+            } => {
+                let text = match outcome {
+                    ReapOutcome::Stopped => format!(
+                        "stopped the command the last session left running (process group {pid})"
+                    ),
+                    ReapOutcome::Unverified => {
+                        let reason = reason.as_deref().unwrap_or("it could not be confirmed");
+                        format!(
+                            "could not confirm the command the last session left was stopped ({reason}): process group {pid} may still be running"
+                        )
+                    }
+                };
+                self.push_block(Block::Note(text));
+                true
+            }
+            EventPayload::ToolVetoed {
+                call_id,
+                plugin,
+                reason,
+            } => {
+                self.push_block(Block::Note(format!("{plugin} refused a command: {reason}")));
+                let _ = call_id;
+                self.finish_reply();
+                true
+            }
+            EventPayload::PluginError {
+                plugin, message, ..
+            } => {
+                self.push_block(Block::Note(format!("{plugin} failed: {message}")));
+                true
+            }
+            EventPayload::ChildSpawned { child_id, .. } => {
+                self.push_block(Block::Note(format!("started session {child_id}")));
+                true
+            }
+            EventPayload::TurnFinished {
+                turn_id,
+                reason,
+                stopped_by,
+            } => {
+                // Queued turns are counted by their own `TurnStarted`, so finishing
+                // one must not decrement another turn's place in the queue. A turn
+                // that started before this one finished is already streaming, and
+                // closing its reply would split it in two.
+                self.last = Some(reason);
+                if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
+                    self.turn = None;
+                    self.finish_reply();
+                    // A turn accepted behind this one is still owed, so the
+                    // surface stays busy until that one starts.
+                    self.status = if self.queued > 0 {
+                        Status::Thinking
+                    } else {
+                        Status::Idle
+                    };
+                }
+                if let Some(stopped) = stopped_by {
+                    self.push_block(Block::Note(format!("the turn was stopped by {stopped:?}")));
+                }
+                true
+            }
+            EventPayload::Warning { message, .. } => {
+                self.push_block(Block::Note(message));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The reply being written, started if the model has begun one.
+    fn reply_text(&mut self) -> &mut String {
+        let at = self.reply_slot();
+        self.mark(at);
+        match &mut self.blocks[at] {
+            Block::Reply { text, running } => {
+                *running = true;
+                text
+            }
+            _ => unreachable!("the slot is a reply"),
+        }
+    }
+
+    /// The reply is over: it keeps its text, and the next one gets its own block.
+    fn finish_reply(&mut self) {
+        if let Some(at) = self.reply {
+            self.mark(at);
+            if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
+                *running = false;
+            }
+        }
+        self.reply = None;
+    }
+
+    /// Withdraw what an attempt streamed, so the next one starts from nothing.
+    fn restart_reply(&mut self) {
+        let Some(at) = self.reply.take() else {
+            return;
+        };
+        if !matches!(self.blocks.get(at), Some(Block::Reply { .. })) {
+            return;
+        }
+        self.mark(at);
+        if at + 1 == self.blocks.len() {
+            self.mark(at);
+            self.blocks.remove(at);
+        } else if let Some(Block::Reply { text, running }) = self.blocks.get_mut(at) {
+            // A command block was appended after the reply started, so the block
+            // keeps its place and loses its text.
+            text.clear();
+            *running = false;
+        }
+    }
+
+    /// Where the reply being written goes, appending one when it is not open.
+    fn reply_slot(&mut self) -> usize {
+        if let Some(at) = self.reply
+            && matches!(self.blocks.get(at), Some(Block::Reply { .. }))
+        {
+            return at;
+        }
+        self.mark(self.blocks.len());
+        self.blocks.push(Block::Reply {
+            text: String::new(),
+            running: true,
+        });
+        self.reply = Some(self.blocks.len() - 1);
+        self.blocks.len() - 1
+    }
+
+    /// The block `call_id` names, if the call it names is still running.
+    ///
+    /// An id can be used more than once in a session, so a finish that arrives
+    /// after a second call took the same id belongs to the second block. A call
+    /// that is not running is not a match: a finish for an id with nothing in
+    /// flight is one that never started, and the block an earlier call with that id
+    /// left behind is a finished command, not where its result belongs.
+    fn tool(&mut self, call_id: &CallId) -> Option<usize> {
+        let at = self.blocks.iter().rposition(|block| {
+            matches!(block, Block::Tool(tool)
+                if &tool.call_id == call_id && tool.state == ToolState::Running)
+        })?;
+        self.mark(at);
+        Some(at)
+    }
+
+    /// Send what is in the line, if anything is.
+    ///
+    /// A line typed while a reply is still arriving joins the queue: the reply it
+    /// was typed over stays where it is, and the next turn's events establish the
+    /// state of the next one.
+    pub(crate) fn sent(&mut self, line: String) {
+        self.history.push(&line).ok();
+        self.queued += 1;
+        // The session owes a turn from the moment it is accepted. Nothing else
+        // says so until its `TurnStarted` arrives, and until then ctrl-c would
+        // quit the surface instead of stopping the turn.
+        if !self.status.busy() {
+            self.status = Status::Thinking;
+        }
+        self.follow = true;
+    }
+
+    /// The turn the surface is showing, if one is running.
+    ///
+    /// Read either side of an event to see whether the surface moved on to
+    /// another turn: a prompt typed while one runs queues rather than starting a
+    /// turn, so this changes when the queued prompt's own turn does.
+    pub(crate) fn turn(&self) -> Option<TurnId> {
+        self.turn.clone()
+    }
+
+    /// The turn that is over, once it is.
+    pub(crate) fn finished(&mut self, outcome: &TurnOutcome) {
+        self.last = Some(outcome.reason);
+        self.turn = None;
+        self.status = Status::Idle;
+        self.abandoned();
+    }
+
+    /// The turn is over, and the session could not say how it went.
+    ///
+    /// Only the session reports an outcome, so a surface leaving while a turn is
+    /// still running has one answer when it cannot be asked: the turn is not known
+    /// to have gone well, and the exit code and the close reason say so.
+    pub(crate) fn unreported(&mut self) {
+        self.last = Some(TurnReason::Error);
+        self.turn = None;
+        self.status = Status::Idle;
+        self.abandoned();
+    }
+
+    /// Settle what a turn that ended without saying so left in flight.
+    ///
+    /// An outcome from the session is not the same as the events of the turn: a
+    /// log write that failed is latched, and the finish events of the turn it
+    /// failed in never arrive. What they would have closed is still drawn as open
+    /// — a reply with a cursor still on it, a command still counted as running —
+    /// so the status line would read ready over a transcript that says otherwise.
+    /// Nothing here claims a command succeeded: a block whose end was never
+    /// reported shows as stopped, which is the one thing that is known.
+    fn abandoned(&mut self) {
+        if let Some(at) = self.reply.take() {
+            self.mark(at);
+            if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
+                *running = false;
+            }
+        }
+        let mut from = self.blocks.len();
+        for (at, block) in self.blocks.iter_mut().enumerate() {
+            if let Block::Tool(tool) = block
+                && tool.state == ToolState::Running
+            {
+                tool.state = ToolState::Stopped;
+                from = from.min(at);
+            }
+        }
+        self.mark(from);
+        // A turn nothing is going to start is not owed any more, and counting it
+        // would keep the status line saying a queue is waiting on the next frame.
+        self.queued = 0;
+    }
+
+    /// What a keypress does.
+    pub(crate) fn key(&mut self, key: KeyEvent) -> Action {
+        // Typing, moving the cursor, and paging change no block, so the transcript
+        // the view keeps stays good: only the handlers that change one say so.
+        self.handle(key)
+    }
+
+    fn handle(&mut self, key: KeyEvent) -> Action {
+        if key.kind == KeyEventKind::Release {
+            return Action::None;
+        }
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match key.code {
+            KeyCode::Char('c') if ctrl => self.interrupt(),
+            KeyCode::Char('o') if ctrl => {
+                self.expand();
+                Action::None
+            }
+            KeyCode::Char('j') if ctrl => {
+                self.input.insert("\n");
+                Action::None
+            }
+            KeyCode::Char('a') if ctrl => {
+                self.input.line_start();
+                Action::None
+            }
+            KeyCode::Char('e') if ctrl => {
+                self.input.line_end();
+                Action::None
+            }
+            KeyCode::Char('u') if ctrl => {
+                self.input.clear();
+                self.history.reset();
+                Action::None
+            }
+            KeyCode::Char('w') if ctrl => {
+                self.input.delete_word();
+                Action::None
+            }
+            KeyCode::Char(ch) if !ctrl => {
+                self.input.insert(&ch.to_string());
+                Action::None
+            }
+            KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.input.insert("\n");
+                Action::None
+            }
+            KeyCode::Enter => {
+                if self.input.is_empty() {
+                    return Action::None;
+                }
+                Action::Send(self.input.take())
+            }
+            KeyCode::Backspace => {
+                self.input.backspace();
+                Action::None
+            }
+            KeyCode::Delete => {
+                self.input.delete();
+                Action::None
+            }
+            KeyCode::Left => {
+                self.input.left();
+                Action::None
+            }
+            KeyCode::Right => {
+                self.input.right();
+                Action::None
+            }
+            KeyCode::Home if ctrl => {
+                self.follow = false;
+                self.scroll = 0;
+                Action::None
+            }
+            KeyCode::End if ctrl => {
+                self.follow = true;
+                Action::None
+            }
+            KeyCode::Home => {
+                self.input.line_start();
+                Action::None
+            }
+            KeyCode::End => {
+                self.input.line_end();
+                Action::None
+            }
+            KeyCode::Up if self.input.on_first_line() => {
+                if let Some(previous) = self.history.previous(self.input.text()) {
+                    self.input.replace(previous);
+                }
+                Action::None
+            }
+            KeyCode::Down if self.input.on_last_line() => {
+                if let Some(next) = self.history.next() {
+                    self.input.replace(next);
+                }
+                Action::None
+            }
+            KeyCode::Up => {
+                self.input.up_line();
+                Action::None
+            }
+            KeyCode::Down => {
+                self.input.down_line();
+                Action::None
+            }
+            KeyCode::PageUp => {
+                // The draw leaves the row it settled on in `scroll`, so paging up
+                // counts from the row the reader is on: rows appended below do not
+                // move what they were reading.
+                self.follow = false;
+                self.scroll = self.scroll.saturating_sub(10);
+                Action::None
+            }
+            KeyCode::PageDown => {
+                self.scroll = self.scroll.saturating_add(10);
+                Action::None
+            }
+            KeyCode::Esc if self.status.busy() => self.interrupt(),
+            KeyCode::Esc => {
+                self.collapse();
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// What ctrl-c does, which depends on what is happening.
+    ///
+    /// A busy session is interrupted, a line with text in it is thrown away, and
+    /// otherwise the surface leaves. Leaving is safe because the session is closed
+    /// the way a turn that completed is, and the id to resume it by is printed.
+    pub(crate) fn interrupt(&mut self) -> Action {
+        if self.status.busy() {
+            self.status = Status::Stopping;
+            return Action::Interrupt;
+        }
+        if self.input.is_empty() {
+            return Action::Quit;
+        }
+        // The line is thrown away, and so is the walk that put a prompt in it: a
+        // draft left behind would come back on the next Down, and Up would recall
+        // from a place in the history this prompt no longer marks.
+        self.input.clear();
+        self.history.reset();
+        Action::None
+    }
+
+    /// Open every command block.
+    fn expand(&mut self) {
+        self.mark(0);
+        for block in &mut self.blocks {
+            let Block::Tool(tool) = block else { continue };
+            tool.expanded = true;
+            if !tool.output_whole
+                && let Some(path) = &tool.output_path
+                && let Some((more, read_whole)) = read_tail(path, EXPAND)
+            {
+                tool.output = more;
+                tool.output_whole = read_whole;
+            }
+        }
+    }
+
+    /// Close every command block.
+    fn collapse(&mut self) {
+        self.mark(0);
+        for block in &mut self.blocks {
+            if let Block::Tool(tool) = block {
+                tool.expanded = false;
+            }
+        }
+    }
+
+    /// The queue count as the status line says it.
+    pub(crate) fn queue_text(&self) -> Option<String> {
+        match self.queued {
+            0 => None,
+            queued if queued > QUEUE_LIMIT => Some(format!("{QUEUE_LIMIT}+ queued")),
+            queued => Some(format!("{queued} queued")),
+        }
+    }
+}
+
+/// Whether `text` is core's omission note and nothing else.
+///
+/// When a result does not fit inline, `core` keeps a note in the log's place of
+/// it -- `[… N lines / M bytes omitted; full output: ...]`. A result that had
+/// something to show keeps it beside the note, so only a note on its own means
+/// there is no inline output to draw.
+fn is_omission(text: &str) -> bool {
+    let text = text.trim();
+    text.starts_with("[… ") && text.ends_with(']') && text.contains(" omitted")
+}
+
+/// The end of a file, at most `max` bytes, cut at a line break, and whether that
+/// end is the whole file rather than the part after a read that started mid-file.
+///
+/// Reading it is best effort: the file belongs to the executor, and a block that
+/// cannot read one keeps the tail it already had.
+fn read_tail(path: &str, max: u64) -> Option<(String, bool)> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    let from = len.saturating_sub(max);
+    // A read that starts mid-file usually starts mid-line, but a window that
+    // happens to begin right after a break starts on a whole one, and that line is
+    // the oldest one there is room for.
+    let whole = from == 0 || starts_a_line(&mut file, from);
+    file.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    // The rest of the buffer is what expansion is for and must not be cut back to
+    // a preview.
+    Some(if from == 0 {
+        (text, true)
+    } else {
+        (whole_lines(&text, max as usize, whole), false)
+    })
+}
+
+/// Whether the byte before `at` ends a line, so a read that starts at `at` starts
+/// on a whole one.
+///
+/// Best effort like the read itself: a byte that cannot be looked at is treated as
+/// a partial line, which is what the read would have assumed anyway.
+fn starts_a_line(file: &mut std::fs::File, at: u64) -> bool {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let mut byte = [0u8; 1];
+    if file.seek(SeekFrom::Start(at - 1)).is_err() || file.read_exact(&mut byte).is_err() {
+        return false;
+    }
+    byte[0] == b'\n'
+}
+
+/// `text` from its first whole line, keeping at most `max` bytes.
+///
+/// The read this finishes started mid-file, so its first line is a partial one and
+/// is dropped — unless the read happened to start on a line break, or dropping it
+/// would leave nothing, which is what a read of one long line looks like.
+fn whole_lines(text: &str, max: usize, starts_whole: bool) -> String {
+    let body = match text.split_once('\n') {
+        Some((_, rest)) if !rest.is_empty() && !starts_whole => rest,
+        _ => text,
+    };
+    let cut = boundary(body, body.len().saturating_sub(max));
+    body[cut..].to_owned()
+}
+
+/// The last `TAIL` bytes of `text`, cut at a line break where there is one.
+fn tail(text: &str) -> String {
+    if text.len() <= TAIL {
+        return text.to_owned();
+    }
+    let cut = boundary(text, text.len() - TAIL);
+    // A window that begins right after a line break already begins on a whole
+    // line: skipping to the next one would drop a line it had room for.
+    if text[..cut].ends_with('\n') {
+        return text[cut..].to_owned();
+    }
+    let ahead = text[cut..].find('\n').map_or(cut, |at| cut + at + 1);
+    // Only once past the break when something follows it: a window that ends on
+    // its own last line break would otherwise show nothing at all.
+    if ahead < text.len() {
+        text[ahead..].to_owned()
+    } else {
+        text[cut..].to_owned()
+    }
+}
+
+/// `at`, moved forward to a character boundary.
+///
+/// A cut counted in bytes can land inside a character: 1,500 of them are 4,500
+/// bytes, and there is no such thing as the 404th byte of one.
+fn boundary(text: &str, at: usize) -> usize {
+    let mut at = at.min(text.len());
+    while at < text.len() && !text.is_char_boundary(at) {
+        at += 1;
+    }
+    at
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
+    use servo_protocol::{
+        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot,
+        Sha256Hex, TurnId,
+    };
+
+    /// A handle nothing is asked of: the surface shapes events, and the frontend
+    /// is what talks to the session.
+    struct NoSession;
+
+    fn unasked() -> servo_plugin_api::Error {
+        servo_plugin_api::Error::Other("the surface does not talk to the session".to_owned())
+    }
+
+    #[async_trait::async_trait]
+    impl SessionHandle for NoSession {
+        fn id(&self) -> SessionId {
+            "11111111-1111-1111-1111-111111111111".into()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> ApiResult<Spawned> {
+            Err(unasked())
+        }
+
+        async fn ask(&self, _task: &str) -> ApiResult<String> {
+            Err(unasked())
+        }
+
+        async fn send(&self, _input: &str) -> ApiResult<servo_protocol::TurnId> {
+            Err(unasked())
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> ApiResult<EventStream> {
+            Err(unasked())
+        }
+
+        async fn snapshot(&self) -> ApiResult<SessionSnapshot> {
+            Err(unasked())
+        }
+
+        async fn interrupt(&self) -> ApiResult<()> {
+            Err(unasked())
+        }
+
+        async fn wait_idle(&self) -> ApiResult<TurnOutcome> {
+            Err(unasked())
+        }
+
+        async fn set_model(&self, _spec: &str) -> ApiResult<ModelInfo> {
+            Err(unasked())
+        }
+    }
+
+    fn app() -> App {
+        App::new(Arc::new(NoSession), "a/model".to_owned(), History::at(None))
+    }
+
+    fn event(payload: EventPayload) -> StreamItem {
+        StreamItem::Event(Box::new(event_of(payload)))
+    }
+
+    fn tools(app: &App) -> Vec<&Tool> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Tool(tool) => Some(tool),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn replies(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Reply { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn notes(app: &App) -> Vec<&str> {
+        app.blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Note(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn call(id: &str) -> CallId {
+        CallId::from(id.to_owned())
+    }
+
+    fn event_of(payload: EventPayload) -> Event {
+        Event::committed(1, "1970-01-01T00:00:00.000Z", payload)
+    }
+
+    fn started_payload(id: &str) -> EventPayload {
+        EventPayload::ToolStarted {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            command: "ls".to_owned(),
+            timeout_s: 60,
+            shell: None,
+        }
+    }
+
+    fn session_resumed(model: Option<&str>) -> EventPayload {
+        EventPayload::SessionResumed {
+            recovered_events: 3,
+            dropped_bytes: 0,
+            servo_version: "0.1.0".to_owned(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+            model: model.map(ToOwned::to_owned),
+            provider: None,
+        }
+    }
+
+    fn finished_payload(id: &str, exit_code: Option<i32>, output: &str) -> EventPayload {
+        EventPayload::ToolFinished {
+            call_id: call(id),
+            exit_code,
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: output.to_owned(),
+            output_path: None,
+            output_bytes: output.len() as u64,
+            output_lines: 1,
+            binary: false,
+        }
+    }
+
+    fn started(id: &str) -> StreamItem {
+        event(started_payload(id))
+    }
+
+    fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
+        event(finished_payload(id, exit_code, output))
+    }
+
+    fn delta(text: &str) -> StreamItem {
+        event(EventPayload::ModelDelta {
+            req_id: ReqId::from("r1".to_owned()),
+            text: Some(text.to_owned()),
+            tool_call_delta: None,
+        })
+    }
+
+    /// A resumed surface is the only place the leftover process is mentioned: the
+    /// next turn reads the workspace it may still be changing, so what happened to
+    /// it belongs in the transcript rather than in a log nobody is reading.
+    #[test]
+    fn a_leftover_command_is_reported_with_what_happened_to_it() {
+        let mut app = app();
+        app.apply(event(EventPayload::CommandReaped {
+            pid: 4711,
+            outcome: ReapOutcome::Stopped,
+            reason: None,
+        }));
+        assert!(
+            notes(&app).iter().any(|note| note.contains("4711")
+                && note.contains("stopped the command the last session left running")),
+            "a stopped leftover is said: {:?}",
+            notes(&app)
+        );
+        app.apply(event(EventPayload::CommandReaped {
+            pid: 4712,
+            outcome: ReapOutcome::Unverified,
+            reason: Some("the group leader is not this pid".to_owned()),
+        }));
+        let said = notes(&app).join("\n");
+        assert!(
+            said.contains("4712") && said.contains("may still be running"),
+            "an unverified stop says the process may still be there: {said}"
+        );
+        assert!(
+            said.contains("the group leader is not this pid"),
+            "the reason the stop could not be confirmed is kept: {said}"
+        );
+    }
+
+    /// A log write that failed is latched, so the turn's finish events never
+    /// arrive. The status line reads ready on the session's word, and the
+    /// transcript has to agree: a reply with a cursor still on it or a command
+    /// still marked running would contradict it, and nothing may read as a
+    /// success the surface was never told about.
+    #[test]
+    fn a_turn_that_ended_without_saying_so_settles_what_it_left_open() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(delta("half a reply"));
+        app.sent("a queued line".to_owned());
+        app.unreported();
+        assert!(
+            matches!(app.status, Status::Idle),
+            "the surface leaves explaining a turn it could not report"
+        );
+        assert_eq!(app.queued, 0, "a turn nothing will start is not owed");
+        let tool = &tools(&app)[0];
+        assert!(
+            matches!(tool.state, ToolState::Stopped),
+            "a command nothing called back is not left running"
+        );
+        assert!(
+            !app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Reply { running: true, .. })),
+            "no cursor is left on a reply nothing is going to finish"
+        );
+        assert!(
+            app.reply.is_none(),
+            "the next reply gets a block of its own"
+        );
+        assert_eq!(app.dirty, 0, "every block is drawn again");
+    }
+
+    /// A window that happens to begin right after a break begins on a whole line,
+    /// and that line is the oldest one it has room for. Dropping it anyway lost the
+    /// first line of every preview that landed on a boundary.
+    #[test]
+    fn a_tail_that_begins_after_a_break_keeps_the_line_it_begins_with() {
+        let text = format!("{}\nsecond\nthird\n", "x".repeat(TAIL * 2));
+        let kept = tail(&text);
+        assert!(kept.starts_with("second\n"), "{kept:?}");
+    }
+
+    /// The same boundary one step earlier: the read starts mid-line, so the line it
+    /// starts in is partial and the whole one after it is the first that is kept.
+    #[test]
+    fn a_read_that_starts_mid_line_drops_the_line_it_starts_in() {
+        let path = std::env::temp_dir().join(format!("servo-tui-break-{}", std::process::id()));
+        let body = format!("first\n{}\nlast\n", "x".repeat(64));
+        std::fs::write(&path, &body).expect("the output file is written");
+        // A window that begins inside `first` keeps nothing of it.
+        let (more, whole) =
+            read_tail(path.to_str().unwrap(), (body.len() - 3) as u64).expect("read");
+        std::fs::remove_file(&path).ok();
+        assert!(!whole, "a read that starts mid-file is not the whole file");
+        assert!(!more.starts_with("first"), "{more:?}");
+        assert!(more.ends_with("last\n"), "{more:?}");
+    }
+
+    /// A window that begins exactly after `first`'s break keeps the whole line,
+    /// which is what the missing check cost.
+    #[test]
+    fn a_read_that_starts_after_a_break_keeps_the_line_after_it() {
+        let path = std::env::temp_dir().join(format!("servo-tui-whole-{}", std::process::id()));
+        let body = format!("first\n{}\nlast\n", "x".repeat(64));
+        std::fs::write(&path, &body).expect("the output file is written");
+        let max = (body.len() - "first\n".len()) as u64;
+        let (more, whole) = read_tail(path.to_str().unwrap(), max).expect("read");
+        std::fs::remove_file(&path).ok();
+        assert!(!whole, "a read that starts mid-file is not the whole file");
+        assert!(more.starts_with(&"x".repeat(64)), "{more:?}");
+        assert!(more.ends_with("last\n"), "{more:?}");
+    }
+
+    #[test]
+    fn a_long_tail_is_cut_at_a_line_break() {
+        let text = format!("{}\nlast line\n", "x".repeat(TAIL * 2));
+        let kept = tail(&text);
+        assert!(kept.len() <= TAIL);
+        assert!(kept.ends_with("last line\n"));
+    }
+
+    /// 1,500 of these are 4,500 bytes, so the tail cut lands inside one unless it
+    /// is moved to a character boundary.
+    #[test]
+    fn a_tail_is_cut_between_characters_rather_than_inside_one() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolOutput {
+            call_id: call("c1"),
+            data: "日".repeat(1_500),
+        }));
+        let output = tools(&app)[0].output.clone();
+        let kept = tools(&app)[0].output_bytes;
+        assert!(!output.is_empty(), "the tail is kept");
+        assert!(
+            "日".repeat(1_500).contains(&output),
+            "the tail is a run of whole characters: {} bytes kept, {kept:?} said",
+            output.len()
+        );
+    }
+
+    /// A provider may use one id twice; the second result belongs to the second
+    /// block, and the first keeps the one it was given.
+    #[test]
+    fn a_result_is_paired_once_so_a_reused_id_pairs_in_order() {
+        let mut app = app();
+        app.replay(
+            [
+                started("c1"),
+                finished("c1", Some(0), "first"),
+                started("c1"),
+                finished("c1", Some(0), "second"),
+            ],
+            &[],
+        );
+        let output: Vec<&str> = tools(&app)
+            .iter()
+            .map(|tool| tool.output.as_str())
+            .collect();
+        assert_eq!(output, vec!["first", "second"]);
+    }
+
+    #[test]
+    fn a_command_finalizes_the_reply_that_named_it() {
+        let mut app = app();
+        app.apply(delta("running it"));
+        app.apply(started("c1"));
+        app.apply(delta("the next one"));
+        let said = replies(&app);
+        assert_eq!(said.len(), 2, "each response gets its own block: {said:?}");
+        assert_eq!(said[0], "running it");
+        assert_eq!(said[1], "the next one");
+    }
+
+    #[test]
+    fn a_finish_that_never_started_says_what_the_executor_said() {
+        let mut app = app();
+        app.apply(finished("c1", None, "the arguments were not valid JSON"));
+        assert!(tools(&app).is_empty(), "there is no block to update");
+        assert!(
+            app.blocks.iter().any(|block| matches!(
+                block,
+                Block::Note(note) if note.contains("not valid JSON")
+            )),
+            "the executor's complaint is on screen"
+        );
+    }
+
+    #[test]
+    fn a_finish_for_an_id_an_earlier_call_used_leaves_that_call_alone() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "done"));
+        // A second call took the same id and its arguments did not parse, so there
+        // is a finish and no start: that is a call that never ran, not this one.
+        app.apply(finished("c1", None, "the arguments were not valid JSON"));
+        let tool = tools(&app)[0];
+        assert_eq!(tool.output, "done", "the command that ran keeps its result");
+        assert!(matches!(tool.state, ToolState::Ok), "and the way it ended");
+        assert!(
+            app.blocks.iter().any(|block| matches!(
+                block,
+                Block::Note(note) if note.contains("not valid JSON")
+            )),
+            "the executor's complaint is on screen"
+        );
+    }
+
+    #[test]
+    fn a_resume_shows_the_model_it_is_running_with_only_when_it_says_one() {
+        let mut app = app();
+        app.apply(event(session_resumed(Some("other/model"))));
+        assert_eq!(
+            app.model, "other/model",
+            "the model `-m` gave the resume is the one the status line shows"
+        );
+        app.apply(event(session_resumed(None)));
+        assert_eq!(
+            app.model, "other/model",
+            "a resume that names no model leaves the one already shown"
+        );
+    }
+
+    #[test]
+    fn a_command_with_no_exit_code_is_not_a_success() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", None, ""));
+        assert!(tools(&app)[0].state == ToolState::Failed);
+    }
+
+    #[test]
+    fn the_status_waits_for_the_model_again_once_a_command_ends() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), ""));
+        assert_eq!(app.status.text(), "waiting for the model");
+    }
+
+    #[test]
+    fn finishing_a_turn_leaves_the_turns_still_queued() {
+        let mut app = app();
+        app.sent("second".to_owned());
+        app.sent("third".to_owned());
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        assert_eq!(app.queue_text().as_deref(), Some("1 queued"));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: TurnId::from("t1".to_owned()),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert_eq!(
+            app.queue_text().as_deref(),
+            Some("1 queued"),
+            "the turn that has not started is still queued"
+        );
+    }
+
+    #[test]
+    fn output_belongs_to_the_newest_running_call_with_that_id() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(finished("c1", Some(0), "first"));
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolOutput {
+            call_id: call("c1"),
+            data: "second".to_owned(),
+        }));
+        let tools = tools(&app);
+        assert_eq!(tools[0].output, "first", "the finished block is untouched");
+        assert_eq!(tools[1].output, "second");
+    }
+
+    #[test]
+    fn a_line_sent_mid_reply_does_not_split_it() {
+        let mut app = app();
+        app.apply(delta("half an answer"));
+        app.sent("queued".to_owned());
+        app.apply(delta(", and the rest"));
+        assert_eq!(replies(&app), vec!["half an answer, and the rest"]);
+    }
+
+    #[test]
+    fn shift_enter_inserts_a_newline_instead_of_sending() {
+        let mut app = app();
+        app.input.insert("first");
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert!(action == Action::None, "the line is not sent");
+        assert_eq!(app.input.text(), "first\n");
+    }
+
+    fn reply_payload(text: &str) -> EventPayload {
+        EventPayload::ModelResponse {
+            req_id: ReqId::from("r1".to_owned()),
+            msg_id: MsgId::from("m1".to_owned()),
+            text: text.to_owned(),
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 1,
+            raw_blob: BlobRef::new(""),
+            interrupted: false,
+        }
+    }
+
+    #[test]
+    fn a_retry_with_no_text_clears_what_the_attempt_before_it_streamed() {
+        let mut app = app();
+        app.apply(delta("partial answer"));
+        app.apply(event(reply_payload("")));
+        assert_eq!(
+            replies(&app),
+            [""],
+            "the empty reply is what the model said, not what the failed attempt did"
+        );
+    }
+
+    /// A delta arrives mid-read: the reader stays anchored to the row they paged
+    /// to instead of being pulled back down to the newest line by every chunk.
+    #[test]
+    fn a_reader_paged_up_keeps_their_place_when_a_delta_arrives() {
+        let mut app = app();
+        app.sent("a question".to_owned());
+        app.apply(delta("the reply begins"));
+        app.settle(crate::view::Settled {
+            top: 30,
+            follow: false,
+        });
+        app.apply(delta(" and goes on"));
+        assert_eq!(app.scroll, 30, "the reader is left where they were reading");
+        assert!(
+            !app.follow,
+            "the view does not follow a reader who paged up"
+        );
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+        });
+        app.apply(delta(" and on"));
+        assert!(app.follow, "a reader at the bottom follows the reply");
+    }
+
+    /// The attempt that failed is not part of the reply: a retry starts empty
+    /// instead of streaming onto what the attempt before it had written.
+    #[test]
+    fn a_retry_starts_the_reply_from_nothing() {
+        let mut app = app();
+        app.apply(delta("Hello"));
+        app.apply(event(EventPayload::ModelRetry {
+            req_id: ReqId::from("r1".to_owned()),
+            attempt: 2,
+            error_kind: ErrorKind::new(ErrorKind::CONNECT),
+            status: None,
+            retry_in_ms: 1,
+        }));
+        app.apply(delta("Hi"));
+        assert_eq!(replies(&app), ["Hi"]);
+    }
+
+    /// A redraw during a stream builds the block that changed, not the session.
+    #[test]
+    fn a_delta_marks_only_the_reply_it_streams_into() {
+        let mut app = app();
+        app.apply(delta("an older reply"));
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+        });
+        app.apply(delta("the new reply"));
+        assert_eq!(
+            app.dirty,
+            app.blocks.len() - 1,
+            "only the reply being written is built again"
+        );
+    }
+
+    /// What the block reports it wrote is the whole output, not the window that
+    /// was left of it after the cut.
+    #[test]
+    fn the_size_reported_survives_the_cut() {
+        let mut app = app();
+        app.apply(started("c1"));
+        let chunk = format!("{}\n", "x".repeat(TAIL / 2));
+        for _ in 0..4 {
+            app.apply(event(EventPayload::ToolOutput {
+                call_id: call("c1"),
+                data: chunk.clone(),
+            }));
+        }
+        let tool = tools(&app)[0];
+        assert!(tool.output.len() <= TAIL, "the window is cut");
+        assert_eq!(
+            tool.output_bytes,
+            Some((chunk.len() * 4) as u64),
+            "every byte that arrived is counted"
+        );
+    }
+
+    #[test]
+    fn a_running_command_keeps_its_last_line_when_the_output_is_cut() {
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolOutput {
+            call_id: call("c1"),
+            data: format!("{}\n", "x".repeat(TAIL)),
+        }));
+        let output = tools(&app)[0].output.clone();
+        assert!(
+            output.len() > 1,
+            "a line that fills the window is not cut back to its newline"
+        );
+        assert!(output.len() <= TAIL);
+    }
+
+    #[test]
+    fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
+        let path = std::env::temp_dir().join(format!("servo-tui-capture-{}", std::process::id()));
+        let body = format!("{}\n", "y".repeat(TAIL * 2));
+        std::fs::write(&path, &body).expect("the capture is written");
+        let mut app = app();
+        app.apply(started("c1"));
+        app.expand();
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: "preview".to_owned(),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 2,
+            binary: false,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert!(tool.expanded);
+        assert!(
+            tool.output.len() > TAIL,
+            "the expanded block shows the capture, not the collapsed preview"
+        );
+    }
+
+    /// A preview can be longer than the output it previews — the note stands for
+    /// a little output in many cells — so the capture is read because there is
+    /// one, not because a count says it is bigger than the preview.
+    #[test]
+    fn a_capture_is_read_however_short_the_output_it_previews() {
+        let path =
+            std::env::temp_dir().join(format!("servo-tui-short-capture-{}", std::process::id()));
+        let body = "abc\n";
+        std::fs::write(&path, body).expect("the capture is written");
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: "[… 0 lines / 0b omitted]".to_owned(),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 1,
+            binary: false,
+        }));
+        app.expand();
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert!(tool.expanded);
+        assert_eq!(
+            tool.output, body,
+            "the capture is shown, not the longer note that previewed it"
+        );
+        assert!(tool.output_whole, "the read was the whole file");
+    }
+
+    /// A single line past the budget leaves core with nothing to keep inline but
+    /// its omission note. Collapsing to that note would throw away the output the
+    /// block was streaming, so the capture is what the block draws.
+    #[test]
+    fn a_collapsed_block_draws_the_capture_when_inline_holds_only_a_note() {
+        let path = std::env::temp_dir().join(format!(
+            "servo-tui-collapsed-capture-{}",
+            std::process::id()
+        ));
+        let body = format!(
+            "{}
+last line\n",
+            "z".repeat(TAIL * 2)
+        );
+        std::fs::write(&path, &body).expect("the capture is written");
+        let note = format!(
+            "[… 1 lines / {} bytes omitted; full output: {}]",
+            body.len(),
+            path.display()
+        );
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: note,
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 1,
+            binary: false,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert!(!tool.expanded);
+        assert!(
+            tool.output.ends_with("last line\n"),
+            "the collapsed block shows the output, not the note: {:?}",
+            tool.output
+        );
+        assert!(tool.output.len() <= TAIL);
+    }
+
+    /// A hook rewrote the result, and a binary was summarised by size: neither is
+    /// a note, so the inline text is the one to draw and the capture is not.
+    #[test]
+    fn a_rewritten_or_binary_result_is_not_replaced_by_its_capture() {
+        let path = std::env::temp_dir().join(format!(
+            "servo-tui-rewritten-capture-{}",
+            std::process::id()
+        ));
+        std::fs::write(&path, "the raw output\n").expect("the capture is written");
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: "the hook's rewrite".to_owned(),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: 16,
+            output_lines: 1,
+            binary: true,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert_eq!(tool.output, "the hook's rewrite");
+    }
+
+    /// The capture can be gone by the time the block draws, which is not a reason
+    /// to lose the note: it is what the log has.
+    #[test]
+    fn a_capture_that_cannot_be_read_leaves_the_note() {
+        let note = "[… 1 lines / 4097 bytes omitted]".to_owned();
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: note.clone(),
+            output_path: Some("/nonexistent/servo-capture".to_owned()),
+            output_bytes: 4097,
+            output_lines: 1,
+            binary: false,
+        }));
+        assert_eq!(tools(&app)[0].output, note);
+    }
+
+    #[test]
+    fn an_accepted_turn_is_busy_before_it_starts() {
+        let mut app = app();
+        app.sent("go".to_owned());
+        assert!(
+            app.status.busy(),
+            "a turn accepted but not started still stops ctrl-c from quitting"
+        );
+    }
+
+    #[test]
+    fn a_turn_the_session_could_not_report_on_does_not_exit_clean() {
+        let mut app = app();
+        app.sent("go".to_owned());
+        app.unreported();
+        assert!(
+            !app.status.busy(),
+            "the turn is over as far as the surface is"
+        );
+        assert_eq!(
+            app.last,
+            Some(TurnReason::Error),
+            "a turn nobody could ask about is not reported as one that went well"
+        );
+    }
+
+    #[test]
+    fn a_turn_finishing_keeps_the_surface_busy_for_the_one_behind_it() {
+        let mut app = app();
+        app.sent("first".to_owned());
+        app.sent("second".to_owned());
+        let turn = TurnId::from("t1".to_owned());
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        }));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert!(
+            app.status.busy(),
+            "the turn that has not started is still owed"
+        );
+    }
+
+    #[test]
+    fn a_finish_for_a_turn_already_overtaken_leaves_the_new_one_alone() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t2".to_owned()),
+        }));
+        app.apply(delta("the newer reply"));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: TurnId::from("t1".to_owned()),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert_eq!(replies(&app), ["the newer reply"]);
+        assert!(app.status.busy(), "the newer turn is still running");
+    }
+
+    /// ctrl-c throws the line away, and the walk that filled it with a prompt
+    /// went with it: left armed, it hands back the draft it was started from —
+    /// text that was just discarded — and Up recalls from a prompt that is no
+    /// longer in the line.
+    #[test]
+    fn a_ctrl_c_forgets_the_walk_that_filled_the_line() {
+        let mut app = app();
+        app.history.push("one").unwrap();
+        app.history.push("two").unwrap();
+        app.input.insert("half");
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "two");
+        let action = app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(
+            matches!(action, Action::None),
+            "a line with text is thrown away"
+        );
+        assert!(app.input.is_empty());
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(
+            app.input.text(),
+            "two",
+            "the newest prompt is recalled again"
+        );
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            app.input.is_empty(),
+            "the discarded line does not come back"
+        );
+    }
+
+    #[test]
+    fn a_keypress_leaves_the_transcript_alone() {
+        let mut app = app();
+        let before = app.dirty;
+        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+        assert_eq!(app.dirty, before, "typing changes no block");
+    }
+
+    #[test]
+    fn expanding_keeps_the_whole_file_that_was_read() {
+        let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
+        let body = "x".repeat((EXPAND as usize) * 2);
+        std::fs::write(&path, format!("{body}\n")).expect("the output file is written");
+        let (more, whole) = read_tail(path.to_str().unwrap(), EXPAND).expect("the file is read");
+        std::fs::remove_file(&path).ok();
+        assert!(!whole, "the file is longer than the read");
+        assert_eq!(more.len(), EXPAND as usize, "nothing past the read is kept");
+        assert!(
+            more.len() > TAIL,
+            "the read is shown in full, not cut back to a preview"
+        );
+    }
+}

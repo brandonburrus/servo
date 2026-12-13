@@ -12,9 +12,7 @@ use std::sync::Arc;
 
 use serde_json::Map;
 use servo_core::{CorePlugin, PluginSet};
-use servo_plugin_api::{
-    Frontend, Manifest, Plugin, PluginConfig, RegisteredFrontend, Registry, Result,
-};
+use servo_plugin_api::{Manifest, Plugin, PluginConfig, RegisteredFrontend, Registry, Result};
 
 use crate::args::Fail;
 #[cfg(test)]
@@ -29,7 +27,11 @@ pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Headless)];
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
+        Arc::new(CorePlugin),
+        Arc::new(Headless),
+        servo_tui::plugin(),
+    ];
     plugins.extend(fixtures());
     plugins
 }
@@ -73,10 +75,10 @@ impl Plugin for Headless {
 
 /// The frontend this build has under `id`, when it linked one.
 ///
-/// Read from the static list rather than from a loaded config: a surface is chosen
-/// before anything is assembled, so a broken config reports itself as a config
-/// problem rather than as a missing frontend.
-pub(crate) fn frontend(id: &str) -> Result<Option<Arc<dyn Frontend>>> {
+/// Read from the static list rather than from a loaded config, so a build that
+/// does not link the surface at all is told apart from settings that turned it
+/// off: the first is a missing surface and the second is one to turn back on.
+pub(crate) fn frontend(id: &str) -> Result<Option<RegisteredFrontend>> {
     for plugin in builtins() {
         let manifest = plugin.manifest();
         let mut registry = Registry::new(manifest.id);
@@ -86,13 +88,26 @@ pub(crate) fn frontend(id: &str) -> Result<Option<Arc<dyn Frontend>>> {
             .frontends()
             .iter()
             .find(|registered| registered.frontend().id() == id)
-            .cloned()
-            .map(RegisteredFrontend::into_frontend);
+            .cloned();
         if found.is_some() {
             return Ok(found);
         }
     }
     Ok(None)
+}
+
+/// The frontend `id` names, when the settings leave the plugin that contributes
+/// it on.
+///
+/// A linked frontend is not the same as one that runs: `plugin.<id>.disabled`
+/// takes a surface out of the set, and the surface chosen from the static list
+/// would start anyway.
+pub(crate) fn enabled_frontend(set: &PluginSet, id: &str) -> Option<RegisteredFrontend> {
+    set.contributions()
+        .frontends()
+        .iter()
+        .find(|registered| registered.frontend().id() == id)
+        .cloned()
 }
 
 /// One plugin as a listing shows it.
@@ -300,11 +315,30 @@ mod tests {
         let headless = frontend("headless")
             .expect("the build loads")
             .expect("the headless frontend is what this build has");
-        assert_eq!(headless.id(), "headless");
+        assert_eq!(headless.frontend().id(), "headless");
+        let tui = frontend("tui")
+            .expect("the build loads")
+            .expect("this build links the terminal surface");
+        assert_eq!(tui.frontend().id(), "tui");
+    }
+
+    /// A surface whose plugin was turned off is not one to start, and the plugin
+    /// that was turned off is the answer to why.
+    #[test]
+    fn a_turned_off_plugin_offers_no_frontend() {
+        let settings = PluginSettings::from([(
+            "tui".to_owned(),
+            serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
+        )]);
+        let set = PluginSet::load(&builtins(), &settings, REQUIRED).expect("the build loads");
         assert!(
-            frontend("tui").expect("the build loads").is_none(),
-            "this build links no terminal surface"
+            enabled_frontend(&set, "tui").is_none(),
+            "the terminal surface is turned off"
         );
+        let on = PluginSet::load(&builtins(), &PluginSettings::default(), REQUIRED)
+            .expect("the build loads");
+        let tui = enabled_frontend(&on, "tui").expect("the terminal surface is on by default");
+        assert_eq!(tui.plugin(), "tui");
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {

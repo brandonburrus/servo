@@ -1,0 +1,17 @@
+---
+source: plugins/tui/src/view.rs
+assertion_line: 881
+expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
+---
+› bash run the tests  21b
+  compiling servo-core
+
+
+
+
+
+
+
+
+› run the tests
+claude-sonnet-5 · running cargo · 1.2k in · 340 out
