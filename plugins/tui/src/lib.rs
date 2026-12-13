@@ -13,10 +13,12 @@ mod frontend;
 mod history;
 mod input;
 mod markdown;
+mod palette;
 mod plugin;
 mod surface;
 mod terminal;
 mod trace;
 mod view;
 
+pub use palette::{Palette, Role};
 pub use plugin::plugin;
