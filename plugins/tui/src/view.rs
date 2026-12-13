@@ -112,7 +112,7 @@ pub(crate) struct Settled {
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let area = frame.area();
-    let rows = prompt_rows(view.prompt, area.width as usize);
+    let rows = prompt_rows(view.prompt, area.width as usize, send(view).queues);
     // The title and status rows are always there, so the transcript gives way
     // first: a surface without its chrome would not say where it is or what the
     // keys do, and an idle screen has nothing to show but its own last rows. The
@@ -426,7 +426,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         height
     };
     let end = end.min(top + body);
-    let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top);
+    let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top + 1);
     if marker {
         visible.push(Line::from(Span::styled(
             format!("  ⋯ {top} earlier row{}", if top == 1 { "" } else { "s" }),
@@ -464,13 +464,21 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     if let Some((start, len)) = running
         && start >= top
     {
-        let end = (start + len - top).min(visible.len());
+        // Rows are counted from `top`, and `visible` may start with the marker that
+        // says the view is scrolled: without its row added to both ends of the slice
+        // the mark a one-row reply carries at the very bottom of the window falls
+        // just past where the slice stops, and the wedge sits at its first frame for
+        // as long as the transcript fills the viewport.
+        let lead = visible.len() - (end - top);
+        let from = start - top + lead;
+        let end = (start + len - top + lead).min(visible.len());
         // The mark is not always the block's first row — a thought row can sit above
         // it — so the row is found by the mark it already carries rather than by its
         // position in the block.
-        if let Some(row) = visible
-            .get_mut((start - top)..end)
-            .and_then(|rows| rows.iter_mut().find(|row| turning(row)))
+        if from <= end
+            && let Some(row) = visible
+                .get_mut(from..end)
+                .and_then(|rows| rows.iter_mut().find(|row| turning(row)))
             && let Some(mark) = row.spans.get_mut(1)
         {
             mark.content = spinner((view.ticks / WEDGE) as u8).to_string().into();
@@ -646,15 +654,14 @@ const FIELD_INSET: usize = 2;
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
     let width = area.width as usize;
-    let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
     let arrow = send(view);
     // The control shares the field's last row, and its cells are not the line's
     // on any row: the text is wrapped at what the control leaves, sized by it,
     // and the caret is placed in the room that is left. Reserving it only where
     // the control is drawn clipped the end of a line that was still submitted,
     // and put the caret under the control.
-    let tailed = if arrow.queues { 8 } else { 2 };
-    let room = inner.saturating_sub(tailed).max(1);
+    let tailed = field_tail(arrow.queues);
+    let room = field_room(width, arrow.queues);
     let lines = prompt_lines(view.prompt, room);
     let (row, column) = prompt_cursor(view.prompt, view.cursor, room);
     // The field scrolls rather than growing past what the layout lent it, so the
@@ -688,7 +695,11 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
                 .unwrap_or_default(),
             room,
         );
-        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + tailed + 1);
+        // Only the row the control is on gives up its cells to it: every other row
+        // runs to the right edge, and a row that stopped short of it put the field's
+        // border two cells inside itself.
+        let taken = if last { tailed } else { 0 };
+        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + taken + 1);
         let mut spans = vec![
             Span::styled("│", border),
             Span::raw(" "),
@@ -1335,9 +1346,29 @@ fn cells(line: &str) -> usize {
 }
 
 /// How many rows the prompt needs, capped at what the layout gives it.
-fn prompt_rows(prompt: &str, width: usize) -> usize {
-    let width = width.saturating_sub(FIELD_INSET * 2).max(1);
-    prompt_lines(prompt, width).len().clamp(1, PROMPT_ROWS)
+fn prompt_rows(prompt: &str, width: usize, queues: bool) -> usize {
+    let room = field_room(width, queues);
+    prompt_lines(prompt, room).len().clamp(1, PROMPT_ROWS)
+}
+
+/// The cells a line of the field has to itself: inside the edges, and short of the
+/// control that shares the last row.
+///
+/// The layout asks this for the field's height and the field asks it for its
+/// wrap, so a draft that wraps onto a second row is drawn on a second row: counting
+/// the edges and not the control put the last word of a long line under the arrow,
+/// or off the row it was laid out for.
+fn field_room(width: usize, queues: bool) -> usize {
+    let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
+    inner.saturating_sub(field_tail(queues)).max(1)
+}
+
+/// The cells the send control takes at the end of the field's last row.
+fn field_tail(queues: bool) -> usize {
+    match queues {
+        true => 8,
+        false => 2,
+    }
 }
 
 fn clamp(line: &str, width: usize) -> String {
@@ -1950,6 +1981,94 @@ mod tests {
         let mut lines = Vec::new();
         block_lines(&mut lines, &Block::Tool(tool), width, ink(), commands);
         lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// The window is as tall as the field needs, and the field wraps at what the
+    /// send control leaves.
+    ///
+    /// The two numbers come from one place now: a draft counted against the whole
+    /// inside of the field gets one row while the field wraps it onto two, and the
+    /// second one is cut off at the seam — with the end of the line, and the caret,
+    /// somewhere the reader cannot see.
+    #[test]
+    fn the_field_is_as_tall_as_the_line_the_control_leaves() {
+        let wide = "x".repeat(75);
+        assert_eq!(field_room(80, false), 74, "eighty columns, no control word");
+        assert_eq!(field_room(80, true), 68, "eighty columns, queueing");
+        assert_eq!(prompt_rows(&wide, 80, false), 2, "seventy-five cells wrap");
+        assert_eq!(prompt_rows(&wide, 80, true), 2, "and wrap while queueing");
+        assert_eq!(prompt_rows("run the tests", 80, false), 1);
+        // A field is never laid out with nothing to draw on: the narrowest window
+        // still gets one row and one cell.
+        assert_eq!(field_room(1, true), 1);
+    }
+
+    /// Every row of the field is the field's own width, and only the row with the
+    /// control gives its cells up to it.
+    ///
+    /// Only the last row draws the control, so only the last row may subtract its
+    /// cells from its own: a multiline draft used to end two cells (eight while
+    /// queueing) short of the right edge on every row but the last, which reads as
+    /// a field whose border is not one line.
+    #[test]
+    fn every_row_of_the_field_ends_on_its_own_border() {
+        let prompt =
+            "the first line of a draft that wraps onto a second line, and this one wraps again";
+        let mut view = view(&[], &Status::Thinking);
+        view.prompt = prompt;
+        view.cursor = prompt.len();
+        for width in [80u16, 60] {
+            let probe = probe_at(&view, width, 24);
+            let field: Vec<&str> = (0..24usize)
+                .map(|y| probe.row(y))
+                .filter(|row| "╭│╰".contains(row.chars().next().unwrap_or(' ')))
+                .collect();
+            assert!(field.len() > 3, "the draft did not wrap: {field:?}");
+            for row in field {
+                let right = row.chars().last().unwrap_or(' ');
+                assert!(
+                    "╮│╯".contains(right),
+                    "a row of a {width}-column field stops short: {row:?}"
+                );
+                assert_eq!(cells(row), width as usize, "{row:?}");
+            }
+        }
+    }
+
+    /// A scrolled view still finds the row its moving mark is on.
+    ///
+    /// The marker the window starts with is a row of the window and not of the
+    /// transcript, and the spawn patch counted from the transcript: a one-row
+    /// reply at the very bottom of the window fell one row past the slice, so the
+    /// wedge sat at its first frame for as long as the transcript filled the view.
+    #[test]
+    fn a_scrolled_view_still_turns_the_mark() {
+        let mut blocks: Vec<Block> = (0..12)
+            .map(|index| Block::Note {
+                kind: NoteKind::Remark,
+                text: format!("row {index}"),
+            })
+            .collect();
+        blocks.push(Block::Reply {
+            text: "the last word".to_owned(),
+            running: true,
+            thought: None,
+        });
+        let mut view = view(&blocks, &Status::Thinking);
+        for height in 8..14 {
+            for ticks in [0, WEDGE, WEDGE * 3] {
+                view.ticks = ticks;
+                let probe = probe_at(&view, 60, height);
+                let drawn: Vec<char> = (0..height as usize)
+                    .filter_map(|y| probe.row(y).chars().find(|ch| SPINNER.contains(ch)))
+                    .collect();
+                assert_eq!(
+                    drawn,
+                    [spinner((ticks / WEDGE) as u8)],
+                    "the mark at {height} rows, tick {ticks}"
+                );
+            }
+        }
     }
 
     /// The mark turns a quarter at a time and starts over, so one revolution is
