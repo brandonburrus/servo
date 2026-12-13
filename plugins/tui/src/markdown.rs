@@ -16,7 +16,7 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{Theme, ThemeSet};
+use syntect::highlighting::FontStyle;
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
 
@@ -37,6 +37,9 @@ pub(crate) struct Chrome {
     pub rule: Style,
     pub accent: Style,
     pub heading: Style,
+    /// Whether the frame has no colour at all, so a snippet keeps its shapes and
+    /// drops its hues.
+    pub plain: bool,
 }
 
 impl Chrome {
@@ -48,6 +51,7 @@ impl Chrome {
             rule: palette.style(Role::Rule),
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
+            plain: palette.plain(),
         }
     }
 }
@@ -196,7 +200,7 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                 }
                 TagEnd::CodeBlock => {
                     let language = code.take().unwrap_or_default();
-                    for line in highlight(&code_text, &language) {
+                    for line in highlight(&code_text, &language, chrome) {
                         out.code_line(quote * 2 + 2, line);
                     }
                     out.blank();
@@ -301,14 +305,14 @@ fn style_of(level: HeadingLevel, chrome: Chrome) -> Style {
 /// The syntax and theme sets are loaded once per process: they are a few
 /// milliseconds and a few hundred kilobytes, and a session with no fenced code in
 /// it should not pay for them at all.
-fn highlight(code: &str, language: &str) -> Vec<Vec<Span<'static>>> {
-    let plain = || {
+fn highlight(code: &str, language: &str, chrome: Chrome) -> Vec<Vec<Span<'static>>> {
+    let unhighlighted = || {
         code.lines()
             .map(|line| vec![Span::styled(line.to_owned(), Style::new())])
             .collect::<Vec<_>>()
     };
     let syntaxes = syntaxes();
-    let theme = theme();
+    let theme = crate::neonchalk::theme();
     let syntax = if language.is_empty() {
         syntaxes.find_syntax_plain_text()
     } else {
@@ -321,15 +325,29 @@ fn highlight(code: &str, language: &str) -> Vec<Vec<Span<'static>>> {
     for line in code.lines() {
         let ranges = match highlighter.highlight_line(line, syntaxes) {
             Ok(ranges) => ranges,
-            Err(_) => return plain(),
+            Err(_) => return unhighlighted(),
         };
         let mut spans = Vec::new();
         for (style, text) in ranges {
             let color = style.foreground;
-            spans.push(Span::styled(
-                text.to_owned(),
-                Style::new().fg(Color::Rgb(color.r, color.g, color.b)),
-            ));
+            let mut span = if chrome.plain {
+                Style::new()
+            } else {
+                Style::new().fg(Color::Rgb(color.r, color.g, color.b))
+            };
+            // The scheme carries two of its groups by attribute as well as hue —
+            // keyword and the marker that opens a comment are italic — and a
+            // no-colour terminal is the one place an attribute still reads.
+            if style.font_style.contains(FontStyle::ITALIC) {
+                span = span.add_modifier(Modifier::ITALIC);
+            }
+            if style.font_style.contains(FontStyle::BOLD) {
+                span = span.add_modifier(Modifier::BOLD);
+            }
+            if style.font_style.contains(FontStyle::UNDERLINE) {
+                span = span.add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(text.to_owned(), span));
         }
         out.push(spans);
     }
@@ -342,18 +360,6 @@ fn syntaxes() -> &'static SyntaxSet {
     // built for whole newline-terminated files lets a newline-delimited scope, a
     // line comment most of all, carry into the lines after the one that opened it.
     SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
-}
-
-fn theme() -> &'static Theme {
-    static THEME: OnceLock<Theme> = OnceLock::new();
-    THEME.get_or_init(|| {
-        let mut themes = ThemeSet::load_defaults();
-        themes
-            .themes
-            .remove("base16-ocean.dark")
-            .or_else(|| themes.themes.into_values().next())
-            .unwrap_or_default()
-    })
 }
 
 /// The line being built, and the lines already finished.
@@ -719,6 +725,11 @@ mod tests {
         super::render(text, width, Chrome::new(palette()))
     }
 
+    /// The frame's chrome, resolved the way a dark 24-bit terminal resolves it.
+    fn chrome() -> Chrome {
+        Chrome::new(palette())
+    }
+
     fn display_width(text: &str) -> usize {
         width_of(std::iter::once(text))
     }
@@ -743,7 +754,7 @@ mod tests {
     /// the code under it.
     #[test]
     fn a_line_comment_does_not_colour_the_line_after_it() {
-        let lines = highlight("// note\nlet x = 1;", "javascript");
+        let lines = highlight("// note\nlet x = 1;", "javascript", chrome());
         let colour = |line: &Vec<Span<'static>>, of: &str| {
             line.iter()
                 .find(|span| span.content.contains(of))
@@ -755,6 +766,46 @@ mod tests {
             comment, code,
             "the code under a comment is not comment-coloured"
         );
+    }
+
+    /// The scheme is the author's editor, not a stock theme: a keyword is its
+    /// own violet-pink and italic, a string is red, and no two groups share a
+    /// hue. A regression to a bundled theme fails this on the first token.
+    #[test]
+    fn a_fenced_block_is_highlighted_in_the_neonchalk_groups() {
+        let lines = highlight("let s = \"hi\"; // note", "rust", chrome());
+        let find = |of: &str| {
+            lines[0]
+                .iter()
+                .find(|span| span.content.contains(of))
+                .unwrap_or_else(|| panic!("`{of}` is on the line"))
+        };
+        let keyword = find("let").style;
+        let string = find("hi").style;
+        let comment = find("note").style;
+        assert_eq!(keyword.fg, Some(Color::Rgb(0xda, 0x0c, 0xaa)), "keyword");
+        assert_eq!(string.fg, Some(Color::Rgb(0xe8, 0x21, 0x2f)), "string");
+        assert_eq!(comment.fg, Some(Color::Rgb(0x41, 0xb6, 0x45)), "comment");
+        assert!(
+            keyword.add_modifier.contains(Modifier::ITALIC),
+            "the scheme carries its keyword weight as an attribute, which is the\
+             only half that survives a terminal with no colour"
+        );
+        assert_ne!(keyword, string);
+    }
+
+    /// A frame with no colour keeps the scheme's attributes, because an italic
+    /// keyword is still a keyword when the hue is gone.
+    #[test]
+    fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
+        let plain = Chrome::new(&crate::palette::Palette::new(false, false, true));
+        let lines = highlight("let s = 1;", "rust", plain);
+        let keyword = lines[0]
+            .iter()
+            .find(|span| span.content.contains("let"))
+            .expect("the keyword is on the line");
+        assert_eq!(keyword.style.fg, None, "no hue is asked for");
+        assert!(keyword.style.add_modifier.contains(Modifier::ITALIC));
     }
 
     /// Ending an inner emphasis puts back the one it was nested in, so the rest

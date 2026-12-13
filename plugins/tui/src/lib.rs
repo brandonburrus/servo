@@ -14,6 +14,7 @@ mod history;
 mod input;
 mod markdown;
 mod menu;
+mod neonchalk;
 mod palette;
 mod plugin;
 mod surface;
