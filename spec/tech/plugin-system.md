@@ -276,6 +276,8 @@ pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
 pub trait SessionHandle: Send + Sync {
     fn id(&self) -> SessionId;
     fn depth(&self) -> u8;                 // 0 is the session a person started
+    /// The model the next turn asks, as `provider/model`; empty when unsayable.
+    fn model(&self) -> String;
     /// Start a child, run `spec`'s task as its first turn, and report the answer.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     /// One more turn on a session that was already started.

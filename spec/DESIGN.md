@@ -150,7 +150,7 @@ except for two fills — the turn band and the row under the completion cursor.
 
 ## Colors
 
-Thirteen roles, each resolved once per process by
+Twelve roles, each resolved once per process by
 `Palette::detect` from `COLORTERM` (`truecolor`/`24bit`), `SERVO_THEME=light`,
 and the presence of `NO_COLOR`. Nothing behind a role's back picks a color: a new
 hue is a new role, and that is a decision.
@@ -160,7 +160,6 @@ hue is a new role, and that is a decision.
 | `Prose` | `#e8e8e8` | `#201d26` | the model's words, your words, the model's name |
 | `Dim` | `#bababa` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
-| `Rule` | `#dddddd` | `#b3ab96` | a table's cell boundary |
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
@@ -191,7 +190,7 @@ the selected completion row. A third fill is a design change.
 **The Floor Rule.** With 16 colours, roles fall back to the slot they belong to
 (`Prose` → `White`/`Black`, `Accent` → `Cyan`, `User` → `Green`, `Queued` →
 `Yellow`, `Steer` → `LightBlue`, `Alert` → `LightRed`, `Warn` → `LightYellow`,
-`Heading` → `LightGreen`, `Dim` → `Gray`, `Faint` → `DarkGray`, `Rule` → `Gray`).
+`Heading` → `LightGreen`, `Dim` → `Gray`, `Faint` → `DarkGray`).
 Where a slot cannot carry the job at all, a band and a selected row become an
 attribute instead of a different hue. With no colour at all, everything becomes
 an attribute and the glyphs carry the meaning.
@@ -275,7 +274,6 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | `■` | stopped by the session |
 | `→` | the send control |
 | `•` / `1. ` | an unordered / ordered list item |
-| `│` | a table's cell boundary |
 | `─` | a markdown horizontal rule, 40 cells |
 | `…` | content omitted or clipped |
 | `╭ ╮ ╰ ╯ ─ │ ├ ┤` | the field, and the seam it opens its list on |
@@ -470,6 +468,16 @@ inferred from the words, and the two never trade places.
   its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **The order is the order a session is used:** `/new`, `/resume`, `/model`,
+  `/help`, `/quit`. A command a plugin registered is none of these five, so it
+  keeps its registered place after them rather than being sorted among names this
+  file does not own.
+- **The columns line up without a rule.** No bar, no border and no `│`: each
+  column is as wide as the widest cell in it plus one gutter, measured once the
+  whole table has been read, so the second column starts in the same place on
+  every row and the space between them is the space the widest first cell asked
+  for. The gap is one cell until the table ends, so a table too wide for the
+  surface still wraps rather than running past the edge.
 - **An alias is named at the end of the summary**: ``Leave the surface (alias:
   `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
   the left column stays one clean list of what you can type; backticked, so it
@@ -559,10 +567,13 @@ inferred from the words, and the two never trade places.
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a
   surface that is no longer on screen.
-- **The model leads.** The left side names the model in `PROSE`, and nothing else
-  does — a status word like `ready` would be the row's loudest claim while saying
+- **The model leads.** The left side names the model in `PROSE`, and nothing
+  else does — a status word like `ready` would be the row's loudest claim while saying
   the least, and the surface's state is said on the transcript's last row where
-  the work is.
+  the work is. It is the session's own answer rather than its log's: a session is
+  created by its first message, so a session nobody has written to yet has no
+  `session.created` to read a model out of, and the model it is about to run with
+  is exactly what a person opening it needs to see.
 - **The preview is an excerpt, not a sentence.** While a reply is being written,
   the last non-empty line of it rides after the model at `DIM`, flattened to one
   row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
@@ -584,7 +595,10 @@ inferred from the words, and the two never trade places.
 - **Headings:** `HEADING`, `BOLD`, `UNDERLINED` at H1; a blank row before and after.
 - **Lists:** `• ` or `N. ` in `DIM`, two cells per level.
 - **Quotes:** two cells of indent per level, no bar glyph.
-- **Tables:** cells joined with ` │ ` in `RULE`; the header is not underlined.
+- **Tables:** no rule and no bar between the cells, only the gap: each column is
+  as wide as the widest cell in it plus one gutter, so the rows line up without a
+  glyph standing in for the space. The header is not underlined, and a header row
+  that is entirely empty is not drawn.
 - **Inline code:** `ACCENT`. **Links:** the text, then ` (url)` in `FAINT` when the
   url is not the text.
 - **Rules:** `─` × 40 in `FAINT`.
