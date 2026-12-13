@@ -965,4 +965,193 @@ mod tests {
             assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
         }
     }
+
+    /// A failure is two lines for a person and one for a caller that has to hand
+    /// it on, so [`Fail::message`] carries both.
+    #[test]
+    fn a_failure_can_be_passed_on_with_its_hint_attached() {
+        let error = Fail::new("`serve` is not a command", "run `servo --help`");
+        assert_eq!(
+            error.message(),
+            "`serve` is not a command (run `servo --help`)"
+        );
+        assert_eq!(error.to_string(), "`serve` is not a command");
+    }
+
+    #[test]
+    fn a_flag_that_wants_a_value_says_so() {
+        for argv in [
+            &["run", "--model"][..],
+            &["run", "--commands"][..],
+            &["run", "-m"][..],
+        ] {
+            let error = parse_args(argv).unwrap_err();
+            assert_eq!(error.hint, "give it a value", "{argv:?}");
+        }
+    }
+
+    /// Every argument eventually becomes a `String`, and a value that is not
+    /// text has to be refused where it was read rather than at the last moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_value_that_is_not_text_is_refused_where_it_was_read() {
+        use std::os::unix::ffi::OsStringExt as _;
+
+        let bad = || std::ffi::OsString::from_vec(b"not-\xff-utf8".to_vec());
+        let parse_os = |argv: Vec<std::ffi::OsString>| parse(argv);
+
+        let error = parse_os(vec![bad()]).unwrap_err();
+        assert_eq!(error.problem, "a command has to be text");
+
+        let error = parse_os(vec!["run".into(), "-m".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "`--model` takes text");
+
+        let error = parse_os(vec!["run".into(), "--commands".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "`--commands` takes a level");
+
+        let mut resume = std::ffi::OsString::from("--resume=");
+        resume.push(bad());
+        let error = parse_os(vec!["run".into(), resume]).unwrap_err();
+        assert_eq!(error.problem, "the session id has to be text");
+
+        let error = parse_os(vec!["run".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "the task has to be text");
+
+        let error = parse_os(vec!["session".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "a sub-command has to be text");
+
+        let error = parse_os(vec!["session".into(), "resume".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "a session id has to be text");
+
+        let error = parse_os(vec!["plugin".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "a sub-command has to be text");
+
+        let error = parse_os(vec!["session".into(), "inspect".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "an inspect subject has to be text");
+
+        let error = parse_os(vec![
+            "session".into(),
+            "inspect".into(),
+            "request".into(),
+            bad(),
+        ])
+        .unwrap_err();
+        assert_eq!(error.problem, "arguments have to be text");
+
+        let error = parse_os(vec!["help".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "arguments have to be text");
+    }
+
+    #[test]
+    fn an_option_at_the_root_is_refused_before_a_command() {
+        let error = parse_args(&["--json"]).unwrap_err();
+        assert!(error.problem.contains("--json"), "{}", error.problem);
+        assert!(error.hint.contains("--help"));
+    }
+
+    #[test]
+    fn an_option_at_the_wrong_level_points_at_the_sub_command_help() {
+        let error = parse_args(&["session", "-q"]).unwrap_err();
+        assert!(error.hint.contains("sub-command"), "{}", error.hint);
+
+        let error = parse_args(&["plugin", "-q"]).unwrap_err();
+        assert!(error.hint.contains("sub-command"), "{}", error.hint);
+    }
+
+    #[test]
+    fn a_session_sub_command_that_is_not_one_is_refused() {
+        let error = parse_args(&["session", "rm"]).unwrap_err();
+        assert_eq!(error.problem, "`session rm` is not a sub-command");
+        assert_eq!(
+            error.hint,
+            "the sub-commands are `ls`, `resume`, and `inspect`"
+        );
+    }
+
+    #[test]
+    fn resume_takes_one_session_id() {
+        assert_eq!(
+            parse_args(&["session", "resume", "01ABC"]).unwrap(),
+            Command::Session(SessionArgs::Resume {
+                id: Some("01ABC".to_owned())
+            })
+        );
+        assert_eq!(
+            parse_args(&["session", "resume"]).unwrap(),
+            Command::Session(SessionArgs::Resume { id: None })
+        );
+        let error = parse_args(&["session", "resume", "01ABC", "01DEF"]).unwrap_err();
+        assert_eq!(error.problem, "`session resume` takes one session id");
+    }
+
+    #[test]
+    fn inspect_refuses_a_subject_it_does_not_know() {
+        let error = parse_args(&["session", "inspect", "transcript"]).unwrap_err();
+        assert_eq!(
+            error.problem,
+            "`session inspect transcript` is not a subject"
+        );
+        assert!(error.hint.contains("--system-prompt"));
+
+        let error = parse_args(&["session", "inspect", "--bogus"]).unwrap_err();
+        assert!(error.problem.contains("--bogus"), "{}", error.problem);
+    }
+
+    #[test]
+    fn inspect_request_refuses_arguments_that_are_not_just_two() {
+        let error =
+            parse_args(&["session", "inspect", "request", "01ABC", "7", "extra"]).unwrap_err();
+        assert!(
+            error.problem.contains("takes a session"),
+            "{}",
+            error.problem
+        );
+
+        let error = parse_args(&["session", "inspect", "request", "01ABC", "-q"]).unwrap_err();
+        assert!(error.problem.contains("-q"), "{}", error.problem);
+    }
+
+    #[test]
+    fn the_session_help_of_each_sub_command_is_reachable() {
+        assert_eq!(
+            parse_args(&["session", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Session)
+        );
+        assert_eq!(
+            parse_args(&["session", "ls", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionLs)
+        );
+        assert_eq!(
+            parse_args(&["session", "resume", "-h"]).unwrap(),
+            Command::Help(HelpTopic::SessionResume)
+        );
+        assert_eq!(
+            parse_args(&["session", "inspect", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionInspect)
+        );
+        assert_eq!(
+            parse_args(&["session", "inspect", "--system-prompt", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionInspect)
+        );
+        assert_eq!(
+            parse_args(&["session", "inspect", "request", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionInspectRequest)
+        );
+        assert_eq!(
+            parse_args(&["plugin", "ls", "--help"]).unwrap(),
+            Command::Help(HelpTopic::PluginLs)
+        );
+    }
+
+    #[test]
+    fn help_refuses_a_subject_of_a_command_that_has_none() {
+        let error = parse_args(&["help", "run", "ls"]).unwrap_err();
+        assert_eq!(
+            error.problem,
+            "`ls` is not a subject of the command before it"
+        );
+
+        let error = parse_args(&["help", "--json"]).unwrap_err();
+        assert!(error.problem.contains("--json"), "{}", error.problem);
+    }
 }

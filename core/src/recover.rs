@@ -884,4 +884,13 @@ mod tests {
         }
         assert_eq!(snapshot.turns[0].reason, Some(TurnReason::Interrupted));
     }
+
+    /// A store that hands over a slice rather than a vector is read the same way,
+    /// with nothing dropped.
+    #[test]
+    fn a_stored_log_built_from_a_slice_keeps_its_events() {
+        let log = StoredLog::from_slice(&[committed(1, started("turn_1"))]);
+        assert_eq!(log.events.len(), 1);
+        assert_eq!(log.dropped_bytes, 0);
+    }
 }

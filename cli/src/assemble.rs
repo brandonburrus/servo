@@ -511,15 +511,382 @@ pub(crate) fn start_dispatcher(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use serde_json::json;
     use servo_core::StoreError;
+    use servo_core::{
+        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
+    };
     use servo_plugin_api::Error;
     use servo_protocol::SessionId;
 
-    use super::{NO_SESSION, missing};
+    use crate::app::Prepared;
+    use crate::args::Resume;
+    use crate::plugins;
+
+    use super::{NO_SESSION, Request, build, hook_timeouts, lock, missing, scan, spec, workspace};
 
     fn id() -> SessionId {
         SessionId::from("20260101-120000-dead".to_owned())
+    }
+
+    /// The config a prepared session is built from: one endpoint naming the
+    /// variable its key is in.
+    ///
+    /// The variable is `PATH` because two different environments have to agree:
+    /// `load` checks the key against the `Sources`, and `Prepared::provider`
+    /// reads it out of the process. Rust 2024 makes writing the process
+    /// environment unsafe, so the test names one every shell already has and
+    /// gives the `Sources` a value of its own. The test is that the endpoint is
+    /// set up at all, not what the key holds.
+    const CONFIG: &str = r#"{
+        "model": "openai/gpt-5",
+        "providers": {
+            "openai": {
+                "base_url": "https://api.example.test/v1",
+                "api_key_env": "PATH"
+            }
+        }
+    }"#;
+
+    /// A prepared session for `dir`, assembled the way `app::prepare` does but
+    /// from sources the test owns: the environment a session sees is not the one
+    /// the person running the suite happens to have.
+    pub(crate) fn prepared(dir: &std::path::Path) -> Prepared {
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, CONFIG).expect("write the config");
+        let sources = Sources::new(dir)
+            .with_user_config(config_path)
+            .with_env("PATH", "sk-test");
+        let config = load(&sources, None).expect("a usable config");
+        let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
+            .expect("the required plugins");
+        Prepared {
+            config,
+            cwd: dir.to_path_buf(),
+            plugins,
+            env: sources.env,
+        }
+    }
+
+    pub(crate) fn new_session(cwd: &str) -> NewSession {
+        NewSession {
+            cwd: cwd.to_owned(),
+            model: "gpt-5".to_owned(),
+            provider: "openai".to_owned(),
+            api: "chat-completions".to_owned(),
+            servo_version: "0.1.0".to_owned(),
+        }
+    }
+
+    fn request(store: &SessionStore, prepared: Prepared, open: Arc<OpenSession>) -> Request {
+        Request {
+            store: store.clone(),
+            open,
+            workspace: "/work".to_owned(),
+            resuming: false,
+            left_behind: Vec::new(),
+            rewrite: true,
+            unsettled: false,
+            prepared,
+            params: serde_json::Map::new(),
+            forward: Arc::new(DiscardEvents),
+        }
+    }
+
+    /// A session that has already run, so a resume has a log to pick up.
+    fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
+        let store = SessionStore::new(dir.join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let built = build(request(&store, prepared(dir), open)).expect("a session");
+        let id = built.session.id().clone();
+        drop(built);
+        (store, id)
+    }
+
+    /// A fresh session gets a log with its first event and a stored prompt, which
+    /// is what makes the record it commits resolvable afterwards.
+    #[test]
+    fn a_fresh_session_is_built_with_its_prompt_stored() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let prepared = prepared(dir.path());
+        let workspace = dir.path().to_string_lossy().into_owned();
+        let built = build(Request {
+            workspace: workspace.clone(),
+            ..request(&store, prepared, open.clone())
+        })
+        .expect("a session");
+
+        assert_eq!(built.session.id(), &open.meta().id);
+        assert!(
+            built.warnings.is_empty(),
+            "nothing was wrong with it: {:?}",
+            built.warnings
+        );
+        assert!(built.shadowed.is_empty(), "{:?}", built.shadowed);
+
+        let log = fs::read_to_string(open.dir().join(servo_core::EVENTS_FILE)).expect("the log");
+        assert!(log.contains("session.created"), "{log}");
+        // The record names the workspace the session runs in, not the store's.
+        assert!(log.contains(&workspace), "{log}");
+        let blobs: Vec<_> = fs::read_dir(open.dir().join(servo_core::BLOBS_DIR))
+            .expect("the blob directory")
+            .collect();
+        assert_eq!(blobs.len(), 1, "the system prompt is stored with the log");
+    }
+
+    /// A resume reads the log it locked through `scan`, and the events it commits
+    /// continue from where the stored ones stopped.
+    #[test]
+    fn a_resumed_session_is_built_from_the_log_it_locked() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, id) = stored(dir.path());
+        let prepared = prepared(dir.path());
+        let locked = store.lock_only(&id).expect("the lock");
+        let (open, torn) = match scan(locked) {
+            Ok(scanned) => scanned,
+            Err(error) => panic!("the log reads: {}", error.into_fail()),
+        };
+        assert!(torn.is_none(), "the log is whole: {torn:?}");
+        let dir = open.dir().to_path_buf();
+
+        let built = build(Request {
+            resuming: true,
+            ..request(&store, prepared, Arc::new(open))
+        })
+        .expect("a resumed session");
+
+        assert_eq!(built.session.id(), &id);
+        let log = fs::read_to_string(dir.join(servo_core::EVENTS_FILE)).expect("the log");
+        assert!(log.contains("session.resumed"), "{log}");
+        assert!(
+            log.contains("session.created"),
+            "the earlier events are still there: {log}"
+        );
+    }
+
+    /// `--resume` with no id means the newest session in the directory the
+    /// command was typed in, and an id is resolved to the one it names before
+    /// anything is locked.
+    #[test]
+    fn a_resume_resolves_the_session_it_names_before_locking_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, id) = stored(dir.path());
+        let mut skipped = Vec::new();
+
+        let latest = match lock(&store, &Resume::Latest, "/work", &mut skipped) {
+            Ok(locked) => locked,
+            Err(error) => panic!("the newest session in the workspace: {}", error.into_fail()),
+        };
+        let opened = match latest.into_session() {
+            Ok(opened) => opened,
+            Err(error) => panic!("its index reads: {}", missing(error).into_fail()),
+        };
+        assert_eq!(opened.meta().id, id, "the newest one is the one resumed");
+        drop(opened);
+
+        // A prefix names the one id it matches, which is what a person typing
+        // the first characters of an id expects.
+        let prefix = id.as_str()[..8].to_owned();
+        let by_prefix = match lock(&store, &Resume::Id(prefix), "/work", &mut skipped) {
+            Ok(locked) => locked,
+            Err(error) => panic!("a prefix of a stored id: {}", error.into_fail()),
+        };
+        let opened = match by_prefix.into_session() {
+            Ok(opened) => opened,
+            Err(error) => panic!("its index reads: {}", missing(error).into_fail()),
+        };
+        assert_eq!(opened.meta().id, id);
+        assert!(
+            skipped.is_empty(),
+            "nothing had to be left out: {skipped:?}"
+        );
+    }
+
+    /// A resume with no id takes the newest session started in this directory, and
+    /// what it had to bypass arrives as a warning rather than as a refusal: one
+    /// directory whose log cannot be read must not cost the person the session the
+    /// resume was actually after.
+    #[test]
+    fn a_resume_with_no_id_takes_the_newest_session_and_reports_what_it_bypassed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, id) = stored(dir.path());
+        let broken = store.root().join("20260101-115900-dead");
+        fs::create_dir_all(&broken).expect("a session directory");
+        fs::write(broken.join("events.jsonl"), [0xff, 0xfe, b'\n'])
+            .expect("a log nothing can read");
+
+        let mut skipped = Vec::new();
+        let locked = lock(&store, &Resume::Latest, "/work", &mut skipped)
+            .unwrap_or_else(|error| panic!("a session to resume: {}", error.into_fail().message()));
+        let opened = locked.into_session().expect("the session it locked");
+        assert_eq!(opened.meta().id, id, "the newest session in this directory");
+        assert_eq!(skipped.len(), 1, "{skipped:?}");
+        assert!(
+            skipped[0].contains("20260101-115900-dead"),
+            "{}",
+            skipped[0]
+        );
+    }
+
+    /// A resume that names a session the store does not have is an absence, and a
+    /// session another process holds is a lock: a frontend says different things
+    /// about them, so the two cannot arrive as the same failure.
+    #[test]
+    fn a_session_that_is_not_there_is_not_a_session_that_is_locked() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, id) = stored(dir.path());
+        let mut skipped = Vec::new();
+
+        let absent = lock(
+            &store,
+            &Resume::Id("nosuchid".to_owned()),
+            "/work",
+            &mut skipped,
+        )
+        .expect_err("an id the store never wrote");
+        assert!(
+            matches!(absent, super::OpenError::Absent(_)),
+            "a session that is not there is an absence"
+        );
+
+        let held = store.lock_only(&id).expect("the lock this process holds");
+        let locked = lock(
+            &store,
+            &Resume::Id(id.as_str().to_owned()),
+            "/work",
+            &mut skipped,
+        )
+        .expect_err("a session this process already holds");
+        assert!(
+            matches!(locked, super::OpenError::Locked(_)),
+            "a lock that cannot be taken is not an absence"
+        );
+        drop(held);
+    }
+
+    /// A build with nothing to host starts no socket: an empty command table is a
+    /// session with no plugin commands, not a dispatcher with no commands in it.
+    #[test]
+    fn a_session_that_hosts_no_commands_starts_no_dispatcher() {
+        let started = super::start_dispatcher(
+            None,
+            None,
+            &[],
+            servo_core::Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        );
+        assert!(
+            matches!(started, Ok(None)),
+            "there is nothing to dispatch to"
+        );
+    }
+
+    /// The command line's answer is the store's own words, whatever class the
+    /// refusal was put in for a frontend.
+    #[test]
+    fn every_refusal_prints_the_failure_it_was_classified_from() {
+        assert!(
+            missing(StoreError::NotFound(id()))
+                .into_fail()
+                .to_string()
+                .contains(id().as_str())
+        );
+        assert!(
+            missing(StoreError::Corrupt {
+                path: "/store/events.jsonl".into(),
+                reason: "not json".to_owned(),
+            })
+            .into_fail()
+            .to_string()
+            .contains("not json")
+        );
+    }
+
+    /// A `-m` flag is the session's model, and without one the stored model is,
+    /// spelled the way config parses an endpoint out of it.
+    #[test]
+    fn the_model_is_the_flag_or_the_one_the_log_was_written_with() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+
+        assert_eq!(
+            spec(None, Some(&open)).as_deref(),
+            Some("openai/gpt-5"),
+            "a resume keeps the endpoint the session was stored with"
+        );
+        assert_eq!(
+            spec(Some("anthropic/claude"), Some(&open)).as_deref(),
+            Some("anthropic/claude"),
+            "a flag asked for a different model"
+        );
+        assert_eq!(spec(None, None), None, "a fresh run names no model");
+    }
+
+    /// A resumed session runs where it was stored; a fresh one runs where the
+    /// config was found, and a directory with no spelling falls back to the one
+    /// the store accepted.
+    #[test]
+    fn a_session_runs_in_the_directory_it_was_stored_in() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let prepared = prepared(dir.path());
+        assert_eq!(
+            workspace(Some("/stored".to_owned()), &prepared, "/here"),
+            "/stored",
+            "a resume keeps the directory its index was written with"
+        );
+        assert_eq!(
+            workspace(None, &prepared, "/here"),
+            dir.path().to_string_lossy(),
+            "a fresh session runs where the config was read"
+        );
+
+        use std::os::unix::ffi::OsStringExt as _;
+        let mut unreadable = prepared;
+        unreadable.cwd = PathBuf::from(OsString::from_vec(b"/work/\xff".to_vec()));
+        assert_eq!(
+            workspace(None, &unreadable, "/accepted"),
+            "/accepted",
+            "a directory that has no spelling is not recorded lossily"
+        );
+    }
+
+    /// A zero would switch every hook off, so the floor is one second.
+    #[test]
+    fn a_hook_timeout_is_never_shorter_than_a_second() {
+        let settings = |value: serde_json::Value| {
+            let map: BTreeMap<String, serde_json::Map<String, _>> =
+                serde_json::from_value(json!({ "tui": value })).expect("settings");
+            hook_timeouts(&map)
+        };
+
+        assert_eq!(
+            settings(json!({ "hook_timeout_s": 30 })).get("tui"),
+            Some(&Duration::from_secs(30))
+        );
+        assert_eq!(
+            settings(json!({ "hook_timeout_s": 0 })).get("tui"),
+            Some(&Duration::from_secs(1)),
+            "a zero would time every hook out instantly"
+        );
+        assert!(
+            settings(json!({ "other": true })).is_empty(),
+            "a plugin that configured no timeout has none"
+        );
+        assert!(
+            settings(json!({ "hook_timeout_s": "30" })).is_empty(),
+            "a timeout that is not a number is not a timeout"
+        );
     }
 
     #[test]

@@ -3044,4 +3044,277 @@ mod tests {
             .expect("write");
         assert_eq!(open.meta().status, SessionStatus::Interrupted);
     }
+
+    /// Every way the store can refuse a caller says what went wrong in one line,
+    /// and only the failure that wraps the operating system's own keeps it as its
+    /// source: everything else is the store's own answer.
+    #[test]
+    fn every_failure_the_store_reports_says_what_went_wrong() {
+        let id = SessionId::from("01J0000000000000000000000A");
+        let other = SessionId::from("01J0000000000000000000000B");
+        let path = PathBuf::from("/work/sessions/01J/events.jsonl");
+        let cases = [
+            (StoreError::NotFound(id.clone()), id.as_str()),
+            (StoreError::InvalidId(id.clone()), "is not a session id"),
+            (
+                StoreError::SessionLocked {
+                    id: id.clone(),
+                    pid: Some(4242),
+                },
+                "is open in another servo process (pid 4242)",
+            ),
+            (
+                StoreError::SessionLocked {
+                    id: id.clone(),
+                    pid: None,
+                },
+                "is open in another servo process",
+            ),
+            (
+                StoreError::NotInitialized(id.clone()),
+                "was never started: its log has no session.created",
+            ),
+            (
+                StoreError::NothingToResume("/work".to_owned()),
+                "no stored session in /work",
+            ),
+            (
+                StoreError::Ambiguous {
+                    prefix: "01J".to_owned(),
+                    matches: vec![id.clone(), other.clone()],
+                },
+                "names more than one session",
+            ),
+            (
+                StoreError::Corrupt {
+                    path: path.clone(),
+                    reason: "a torn line".to_owned(),
+                },
+                "a torn line",
+            ),
+        ];
+        for (error, expected) in cases {
+            let said = error.to_string();
+            assert!(
+                said.contains(expected),
+                "{said:?} does not say {expected:?}"
+            );
+            assert!(
+                std::error::Error::source(&error).is_none(),
+                "{said} is the store's own answer"
+            );
+        }
+        assert!(
+            StoreError::Ambiguous {
+                prefix: "01J".to_owned(),
+                matches: vec![id.clone(), other.clone()],
+            }
+            .to_string()
+            .contains(&format!("{id}, {other}")),
+            "a person is told every id the prefix could mean"
+        );
+
+        let wrapped = StoreError::io(&path, io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(
+            wrapped.to_string().contains(&path.display().to_string()),
+            "{wrapped} names the file it could not touch"
+        );
+        assert!(
+            std::error::Error::source(&wrapped).is_some(),
+            "the operating system's reason is kept rather than flattened"
+        );
+    }
+
+    /// A prefix is answered from the directory names alone, so a file that starts
+    /// the same way is not a session and does not make the prefix ambiguous.
+    #[test]
+    fn a_prefix_names_a_directory_and_ignores_a_file_beside_it() {
+        let (home, store) = store();
+        match store.resolve("01J") {
+            Err(StoreError::NotFound(id)) => assert_eq!(id.as_str(), "01J"),
+            other => panic!("expected NotFound, got {other:?}"),
+        }
+
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        drop(open);
+        let prefix = &id.as_str()[..8];
+        assert_eq!(
+            store
+                .resolve(prefix)
+                .expect("the one session it starts")
+                .as_str(),
+            id.as_str()
+        );
+
+        // A file whose name starts with the same prefix is skipped rather than
+        // counted, so the prefix still names exactly one session.
+        fs::write(store.root().join(format!("{id}zzz")), b"not a session").expect("write");
+        assert_eq!(
+            store.resolve(prefix).expect("still one session").as_str(),
+            id.as_str()
+        );
+        assert!(home.path().exists());
+    }
+
+    /// A session says where it keeps everything it owns, and the outcomes a
+    /// resume reached can be read, written and forgotten before the log is.
+    #[test]
+    fn a_session_says_where_it_keeps_what_it_owns() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        assert_eq!(open.outputs_dir(), dir.join(OUTPUTS_DIR));
+        assert_eq!(open.run_dir(), dir.join(RUN_DIR));
+        assert_eq!(open.bin_dir(), dir.join(BIN_DIR));
+
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        assert_eq!(
+            store.committed(&id).expect("read without the lock").len(),
+            1,
+            "a reader that must not disturb the session reads the log it wrote"
+        );
+
+        assert!(
+            open.log().events == open.events(),
+            "the handle can say what a resume would be given"
+        );
+
+        // The append half of the sink records without handing the event on.
+        let only = Arc::clone(&open).append_only();
+        only.write(user(2, "kept")).expect("write");
+        assert_eq!(
+            store.committed(&id).expect("read").len(),
+            2,
+            "the log took it"
+        );
+        drop(only);
+        drop(open);
+
+        // The same questions asked of a session that has not been read yet.
+        let locked = store.lock_only(&id).expect("lock");
+        assert_eq!(locked.dir(), dir.as_path());
+        assert_eq!(locked.run_dir(), dir.join(RUN_DIR));
+        assert!(
+            locked.pending_reaped().expect("read").is_empty(),
+            "nothing has been left running yet"
+        );
+        locked
+            .remember_reaped(&[(Reaped::Gone, None)])
+            .expect("remember");
+        let remembered = locked.pending_reaped().expect("read");
+        assert!(
+            matches!(remembered.as_slice(), [(Reaped::Gone, None)]),
+            "what this process reached is written where the next resume looks: {remembered:?}"
+        );
+        locked.forget_reaped();
+        assert!(
+            locked.pending_reaped().expect("read").is_empty(),
+            "and is forgotten once it has been recorded"
+        );
+    }
+
+    /// Every reason a turn ends moves the index, and a model switch replaces the
+    /// one the session started on: a listing shows where the session is now.
+    #[test]
+    fn every_turn_outcome_and_model_switch_reaches_the_index() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let events = open.sink(Arc::new(DiscardEvents));
+        let turn = || servo_protocol::TurnId::from("turn_1");
+
+        for (seq, reason, expected) in [
+            (2, TurnReason::Completed, SessionStatus::Idle),
+            (4, TurnReason::Stopped, SessionStatus::Idle),
+            (6, TurnReason::Interrupted, SessionStatus::Interrupted),
+            (8, TurnReason::Error, SessionStatus::Error),
+        ] {
+            events
+                .write(Event::committed(
+                    seq,
+                    "2026-12-09T10:00:01.000Z",
+                    EventPayload::TurnStarted { turn_id: turn() },
+                ))
+                .expect("write");
+            events
+                .write(Event::committed(
+                    seq + 1,
+                    "2026-12-09T10:00:02.000Z",
+                    EventPayload::TurnFinished {
+                        turn_id: turn(),
+                        reason,
+                        stopped_by: None,
+                    },
+                ))
+                .expect("write");
+            assert_eq!(open.meta().status, expected, "after a turn that {reason:?}");
+        }
+
+        events
+            .write(Event::committed(
+                10,
+                "2026-12-09T10:00:03.000Z",
+                EventPayload::ModelChanged {
+                    api: "chat-completions".to_owned(),
+                    provider: "other".to_owned(),
+                    model: "other/model".to_owned(),
+                },
+            ))
+            .expect("write");
+        assert_eq!(
+            open.meta().model,
+            "other/model",
+            "the list shows the model the session is on, not the one it started on"
+        );
+        assert_eq!(open.meta().provider, "other");
+    }
+
+    /// A cache rebuilt from a log whose last turn was cut short reads the same way
+    /// the incremental path left it: the ending the turn recorded is the status.
+    #[test]
+    fn a_rebuilt_cache_says_how_the_last_turn_ended() {
+        for (reason, expected) in [
+            (TurnReason::Interrupted, SessionStatus::Interrupted),
+            (TurnReason::Error, SessionStatus::Error),
+        ] {
+            let (_home, store) = store();
+            let open = store.create(new_session("/work")).expect("create");
+            let id = open.meta().id.clone();
+            let dir = open.dir().to_path_buf();
+            drop(open);
+
+            append(
+                &dir,
+                &jsonl(&[
+                    created(&id, "/work"),
+                    Event::committed(
+                        2,
+                        "2026-12-09T10:00:01.000Z",
+                        EventPayload::TurnStarted {
+                            turn_id: servo_protocol::TurnId::from("turn_1"),
+                        },
+                    ),
+                    Event::committed(
+                        3,
+                        "2026-12-09T10:00:02.000Z",
+                        EventPayload::TurnFinished {
+                            turn_id: servo_protocol::TurnId::from("turn_1"),
+                            reason,
+                            stopped_by: None,
+                        },
+                    ),
+                ]),
+            );
+
+            let rebuilt = store.open(&id).expect("open");
+            assert_eq!(
+                rebuilt.meta().status,
+                expected,
+                "a turn that ended {reason:?}"
+            );
+        }
+    }
 }

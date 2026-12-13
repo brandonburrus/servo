@@ -632,12 +632,16 @@ fn failure_line(
 #[cfg(test)]
 mod tests {
     use super::{
-        AtomicUsize, Ink, Job, Mode, Ordering, QUEUE, SETTLE, Writer, channel, commits,
+        AtomicUsize, Ink, Job, Mode, Ordering, QUEUE, SETTLE, StreamSink, Writer, channel, commits,
         failure_line, reaped, settle,
     };
     use crate::hint;
+    use servo_core::EventSink;
     use servo_plugin_api::CommandLevel;
-    use servo_protocol::{ErrorKind, Event, EventPayload, ReapOutcome, ReqId, TurnId, TurnReason};
+    use servo_protocol::{
+        BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId, TurnId,
+        TurnReason, Usage,
+    };
     use servo_tui::palette::{Palette, Role};
     use std::io::Write;
     use std::sync::{Arc, Mutex};
@@ -1209,5 +1213,315 @@ mod tests {
         out.event(&failed());
         let answer = String::from_utf8(out.answer.clone()).expect("the reply is text");
         assert_eq!(answer, "Hel\n");
+    }
+
+    fn responded() -> Event {
+        Event::committed(
+            8,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ModelResponse {
+                req_id: ReqId::from("req_1"),
+                msg_id: MsgId::from("msg_1"),
+                text: "Hello again".to_owned(),
+                tool_calls: Vec::new(),
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage::default(),
+                latency_ms: 1,
+                raw_blob: BlobRef::new("blob_1"),
+                interrupted: false,
+            },
+        )
+    }
+
+    /// One round of a turn is one reply, so the round's end is what puts the next
+    /// reply on a line of its own instead of running the two together.
+    #[test]
+    fn a_finished_round_ends_the_line_it_streamed() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&delta("Hello"));
+        out.event(&responded());
+        out.event(&delta(" again"));
+        out.event(&responded());
+        let answer = String::from_utf8(out.answer).expect("the reply is text");
+        assert_eq!(answer, "Hello\n again\n");
+    }
+
+    /// Some providers send a piece with no text in it — the role, or the frame
+    /// before a tool call. It is not a line being written, so the answer that
+    /// follows it is written whole rather than closed as if one was open.
+    #[test]
+    fn a_delta_with_no_text_leaves_no_line_open() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&delta(""));
+        assert!(out.answer.is_empty(), "the empty piece was drawn");
+        out.answer("hello");
+        assert_eq!(out.answer, b"hello\n".to_vec());
+    }
+
+    fn warned() -> Event {
+        Event::committed(
+            9,
+            "2026-01-01T00:00:00Z",
+            EventPayload::Warning {
+                code: "truncated".to_owned(),
+                message: "the reply hit the token limit".to_owned(),
+            },
+        )
+    }
+
+    /// A warning is the run's own note about what it did, not a failure: it is
+    /// drawn in the role that reads as a caution and named as a warning.
+    #[test]
+    fn a_warning_is_drawn_as_a_warning() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&warned());
+        let text = String::from_utf8(out.out).expect("the note is text");
+        assert!(
+            text.contains("warning: the reply hit the token limit"),
+            "{text:?}"
+        );
+    }
+
+    fn abandoned() -> Event {
+        Event::committed(
+            10,
+            "2026-01-01T00:00:00Z",
+            EventPayload::CommandReaped {
+                pid: 4711,
+                outcome: ReapOutcome::Stopped,
+                reason: None,
+            },
+        )
+    }
+
+    /// The workspace may have changed under a resumed turn and every other event
+    /// is the turn's own record, so the reaped command is said in words rather
+    /// than left for a reader who knows which log line to look for.
+    #[test]
+    fn a_command_a_dead_process_left_behind_is_said_out_loud() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&abandoned());
+        let text = String::from_utf8(out.out).expect("the note is text");
+        assert!(
+            text.contains("warning: a command from the interrupted turn"),
+            "{text:?}"
+        );
+        assert!(text.contains("4711"), "{text:?}");
+    }
+
+    /// A turn that stopped where the person stopped it produced no answer, and a
+    /// run that then exited silently would look like one that finished.
+    #[test]
+    fn a_turn_stopped_where_the_person_stopped_it_says_so() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&finished_early());
+        let text = String::from_utf8(out.out).expect("the note is text");
+        assert!(text.contains("interrupted"), "{text:?}");
+    }
+
+    fn finished_early() -> Event {
+        Event::committed(
+            11,
+            "2026-01-01T00:00:00Z",
+            EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn_1"),
+                reason: TurnReason::Interrupted,
+                stopped_by: None,
+            },
+        )
+    }
+
+    /// Quiet mode is the block without the chatter around it: how the retry went,
+    /// the status line under a call, and the note that the turn was interrupted
+    /// are progress, and progress is what was turned off.
+    #[test]
+    fn a_quiet_run_drops_the_progress_lines() {
+        let mut out = writer(Mode::Human {
+            quiet: true,
+            commands: CommandLevel::Command,
+        });
+        out.event(&retry(1));
+        out.event(&started());
+        out.event(&failed_command());
+        out.event(&finished_early());
+        let text = String::from_utf8(out.out).expect("the prose is text");
+        assert!(text.contains("$ Print a line"), "{text:?}");
+        assert!(!text.contains("retry 1"), "{text:?}");
+        assert!(!text.contains("the reason it died"), "{text:?}");
+        assert!(!text.contains("! exit 1"), "{text:?}");
+        assert!(!text.contains("interrupted"), "{text:?}");
+    }
+
+    /// A warning and a command a dead process left behind are not progress: they
+    /// are the run saying what it did, so quiet mode is not what turns them off.
+    #[test]
+    fn a_quiet_run_still_says_what_it_did() {
+        let mut out = writer(Mode::Human {
+            quiet: true,
+            commands: CommandLevel::Command,
+        });
+        out.event(&warned());
+        out.event(&abandoned());
+        let text = String::from_utf8(out.out).expect("the prose is text");
+        assert!(text.contains("the reply hit the token limit"), "{text:?}");
+        assert!(text.contains("4711"), "{text:?}");
+    }
+
+    /// At `commands = description` the block is the sentence the model wrote
+    /// about the call: the command under it is exactly what was not asked for.
+    #[test]
+    fn a_description_level_block_names_the_call_and_hides_its_command() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Description,
+        });
+        out.event(&started());
+        out.event(&printed("hi from bash\n"));
+        let text = String::from_utf8(out.out).expect("the block is text");
+        assert!(text.contains("$ Print a line"), "{text:?}");
+        assert!(!text.contains("echo hi from bash"), "{text:?}");
+        assert!(
+            !text.contains("hi from bash\n"),
+            "output is opt-in at this level: {text:?}"
+        );
+    }
+
+    /// A failure's output is the failure at every level, and with no command
+    /// drawn above it it sits under the description at the indent that says so.
+    #[test]
+    fn a_description_level_failure_sits_under_the_sentence_it_belongs_to() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Description,
+        });
+        out.event(&started());
+        out.event(&failed_command());
+        let text = String::from_utf8(out.out).expect("the block is text");
+        assert!(text.contains("\n  the reason it died\n"), "{text:?}");
+        assert!(!text.contains("    the reason it died"), "{text:?}");
+        assert!(text.contains("! exit 1"), "{text:?}");
+    }
+
+    fn unreachable() -> Event {
+        Event::committed(
+            12,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ModelError {
+                req_id: ReqId::from("req_1"),
+                error_kind: ErrorKind::new(ErrorKind::CONNECT),
+                status: None,
+                message: "connection refused".to_owned(),
+            },
+        )
+    }
+
+    /// The message names the symptom and nothing the person can act on; the hint
+    /// names the config key that decided where the request went.
+    #[test]
+    fn a_failure_with_a_next_step_prints_the_hint_under_it() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&unreachable());
+        let text = String::from_utf8(out.out).expect("the prose is text");
+        let message = text.find("connection refused").expect("the failure line");
+        let hint = text.find("providers.test.base_url").expect("the hint");
+        assert!(message < hint, "the hint came before the failure: {text:?}");
+    }
+
+    /// The sink a run uses: the same queue and the same writer thread the binary
+    /// has, so what these tests read is the state it keeps for the run rather
+    /// than a stub standing in for it.
+    fn sink(mode: Mode, stream: bool) -> StreamSink {
+        StreamSink::new(mode, stream, context())
+    }
+
+    /// A piece of the reply as the session emits one: unnumbered, because it is
+    /// drawn and never part of the record the transcript is rebuilt from.
+    fn piece(text: &str) -> Event {
+        Event::transient(EventPayload::ModelDelta {
+            req_id: "req_1".into(),
+            text: Some(text.to_owned()),
+            tool_call_delta: None,
+        })
+    }
+
+    /// A reply drawn as it arrives is already on the screen when the turn ends.
+    /// The run asks before it prints the answer again, so this is the whole of
+    /// what keeps a streamed reply from being said twice.
+    #[test]
+    fn a_piece_of_the_answer_tells_the_run_it_was_streamed() {
+        let sink = sink(
+            Mode::Human {
+                quiet: false,
+                commands: CommandLevel::Command,
+            },
+            true,
+        );
+        assert!(!sink.streamed(), "nothing had been drawn yet");
+        sink.write(piece("hello"))
+            .expect("a viewer never fails a turn");
+        assert!(sink.streamed(), "the piece was not counted as the answer");
+        sink.answer("hello".to_owned());
+        sink.break_line();
+        assert!(sink.streamed(), "closing the line forgot what was drawn");
+    }
+
+    /// In log mode the delta is a line of the log and there is no answer stream
+    /// it reached, so the run still prints the answer.
+    #[test]
+    fn a_log_run_never_calls_its_delta_an_answer() {
+        let sink = sink(Mode::Jsonl, true);
+        sink.write(piece("hello"))
+            .expect("a viewer never fails a turn");
+        assert!(!sink.streamed(), "a log called its delta an answer");
+    }
+
+    /// `--no-stream` fetches the whole reply behind the turn, so no piece was
+    /// drawn and the answer is still the run's to print.
+    #[test]
+    fn a_run_without_streaming_has_its_answer_left_to_print() {
+        let sink = sink(
+            Mode::Human {
+                quiet: false,
+                commands: CommandLevel::Command,
+            },
+            false,
+        );
+        sink.write(piece("hello"))
+            .expect("a viewer never fails a turn");
+        assert!(!sink.streamed(), "an unstreamed run called itself streamed");
+    }
+
+    /// The sink says what went wrong when it happens, which is what lets the run
+    /// exit without saying it a second time.
+    #[test]
+    fn a_failure_said_when_it_happened_is_not_repeated_at_the_end() {
+        let sink = sink(
+            Mode::Human {
+                quiet: false,
+                commands: CommandLevel::Command,
+            },
+            true,
+        );
+        assert!(!sink.told(), "nothing had gone wrong yet");
+        sink.write(failed()).expect("a viewer never fails a turn");
+        assert!(sink.told(), "the run would say the failure twice");
     }
 }

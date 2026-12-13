@@ -1358,4 +1358,147 @@ mod tests {
         assert_eq!(error(&sources, None).problem(), "model is not set");
         assert!(load(&sources, Some("openai/gpt-5")).is_err());
     }
+
+    /// The resolved model is named the way the flag names it, so a child session
+    /// can be started from what its parent asked for rather than from its own file.
+    #[test]
+    fn a_resolved_model_is_named_the_way_the_flag_names_it() {
+        let (_dir, sources) = ready();
+        let config = load(&sources, Some("openai/gpt-5")).expect("loads");
+        assert_eq!(config.model_selector(), "openai/gpt-5");
+        assert_eq!(
+            SandboxConfig::default().mode,
+            DEFAULT_SANDBOX_MODE,
+            "an unconfigured sandbox is the one executor this build has"
+        );
+    }
+
+    /// A surface reads its one setting without a model, and a level that does not
+    /// exist is still refused: a surface opened on the default after being asked
+    /// for another one would be quietly wrong.
+    #[test]
+    fn a_tui_level_is_read_without_a_model_and_a_wrong_one_is_refused() {
+        let dir = tree(&[("home/config.json", r#"{"tui": {"commands": "output"}}"#)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let tui = load_tui_config(&sources).expect("a surface needs no model");
+        assert_eq!(tui.commands.as_str(), "output");
+
+        let dir = tree(&[("home/config.json", r#"{"tui": {"commands": "everything"}}"#)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_tui_config(&sources).expect_err("no such level");
+        assert!(
+            error
+                .problem()
+                .contains("tui.commands is `everything`, which is not a command level"),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            error.hint().contains("description"),
+            "the hint lists the levels there are: {}",
+            error.hint()
+        );
+
+        let dir = tree(&[("home/config.json", "{}")]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        assert_eq!(
+            load_tui_config(&sources)
+                .expect("no tui table is the default")
+                .commands,
+            CommandLevel::default()
+        );
+    }
+
+    /// An inline budget of zero is refused where it is read, because a command
+    /// that showed nothing of its output would be indistinguishable from one that
+    /// printed nothing.
+    #[test]
+    fn an_inline_output_budget_of_zero_is_refused_and_a_positive_one_is_taken() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "bash": {"inline_output_bytes": 0}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let refused = error(&sources, None);
+        assert!(
+            refused.problem().contains(
+                "bash.inline_output_bytes and bash.inline_output_lines must be at least 1"
+            ),
+            "{}",
+            refused.problem()
+        );
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "bash": {"inline_output_bytes": 4096, "inline_output_lines": 40}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let config = load(&sources, None).expect("a budget of one or more is fine");
+        assert_eq!(config.bash.inline_output_bytes, 4096);
+        assert_eq!(config.bash.inline_output_lines, 40);
+    }
+
+    /// A provider that is defined but incomplete says which field is missing and
+    /// where it goes, rather than one generic "not defined".
+    #[test]
+    fn a_provider_missing_a_field_is_told_which_one_and_where_it_goes() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "providers": {"openai": {"api_key_env": "K"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let missing = error(&sources, None);
+        assert_eq!(missing.problem(), "provider `openai` has no base_url");
+        assert!(
+            missing.hint().contains("providers.openai.base_url"),
+            "{}",
+            missing.hint()
+        );
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": "openai/gpt-5", "providers": {"openai": {"base_url": "u"}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let missing = error(&sources, None);
+        assert_eq!(missing.problem(), "provider `openai` has no api_key_env");
+        assert!(
+            missing.hint().contains("SERVO_API_KEY_ENV"),
+            "{}",
+            missing.hint()
+        );
+    }
+
+    /// The real sources are the environment and the directory servo was started
+    /// in, and the home a session is stored under comes from the environment
+    /// rather than from the process's own.
+    #[test]
+    fn the_process_sources_are_the_directory_and_environment_servo_runs_in() {
+        let sources = Sources::from_process().expect("a test runs in a directory");
+        assert_eq!(
+            std::fs::canonicalize(&sources.cwd).expect("the directory servo is in"),
+            std::fs::canonicalize(std::env::current_dir().expect("a directory")).expect("the same"),
+        );
+        assert!(
+            sources.servo_home().is_some(),
+            "the environment names a home to keep sessions under"
+        );
+        assert_eq!(
+            Sources::new(".")
+                .with_env("SERVO_HOME", "/opt/servo")
+                .servo_home(),
+            Some(PathBuf::from("/opt/servo")),
+            "SERVO_HOME is the home a session is stored under"
+        );
+    }
 }

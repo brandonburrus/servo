@@ -211,8 +211,8 @@ mod tests {
     use std::task::{Context, Poll};
 
     use servo_plugin_api::{
-        API_VERSION, Contributions, Error, EventStream, ModelInfo, SessionHandle, Spawned,
-        TurnOutcome,
+        API_VERSION, Contributions, CreateOpts, EndReason, Error, EventStream, ListFilter,
+        ModelInfo, PickItem, ResumeOpts, SessionManager, Spawned, TurnOutcome,
     };
 
     use super::*;
@@ -436,6 +436,96 @@ mod tests {
             .expect("the command reports its own failure");
         assert_eq!(code, 2);
         assert_eq!(err.text(), "usage: delegate <task>\n");
+    }
+
+    /// A manager that opens nothing: a slash command never reaches it.
+    #[derive(Debug)]
+    struct NoManager;
+
+    #[async_trait]
+    impl SessionManager for NoManager {
+        async fn create(&self, _opts: CreateOpts) -> Result<servo_plugin_api::Opened> {
+            Err(Error::Other("this manager opens nothing".to_owned()))
+        }
+
+        async fn resume(&self, _opts: ResumeOpts) -> Result<servo_plugin_api::Opened> {
+            Err(Error::Other("this manager resumes nothing".to_owned()))
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<servo_plugin_api::Listing> {
+            Ok(servo_plugin_api::Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, _session: Arc<dyn SessionHandle>, _reason: EndReason) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A surface that only records what it was told, so the marker a slash
+    /// command prints can be read back.
+    #[derive(Debug, Default)]
+    struct Said(Shared<Mutex<Vec<String>>>);
+
+    impl Said {
+        fn said(&self) -> Vec<String> {
+            self.0.lock().expect("the record is not poisoned").clone()
+        }
+    }
+
+    #[async_trait]
+    impl FrontendServices for Said {
+        fn print(&self, markdown: &str) {
+            self.0
+                .lock()
+                .expect("the record is not poisoned")
+                .push(markdown.to_owned());
+        }
+
+        async fn ask(&self, _question: &str) -> Result<String> {
+            Ok(String::new())
+        }
+
+        async fn pick(&self, _title: &str, _items: Vec<PickItem>) -> Result<Option<usize>> {
+            Ok(None)
+        }
+
+        fn manager(&self) -> Arc<dyn SessionManager> {
+            Arc::new(NoManager)
+        }
+
+        async fn switch_to(&self, _session: Arc<dyn SessionHandle>) -> Result<()> {
+            Ok(())
+        }
+
+        fn slash_commands(&self) -> Vec<(String, String)> {
+            Vec::new()
+        }
+
+        fn quit(&self) {}
+    }
+
+    #[tokio::test]
+    async fn the_slash_command_shows_its_marker_in_the_surface() {
+        let surface = Said::default();
+        Thing
+            .run("", &surface, Arc::new(Stub(Shared::default())))
+            .await
+            .expect("the surface takes the block");
+        assert_eq!(surface.said(), [SLASH_MARKER]);
+    }
+
+    #[tokio::test]
+    async fn the_slash_command_shows_the_argument_it_was_given() {
+        let surface = Said::default();
+        Thing
+            .run("now", &surface, Arc::new(Stub(Shared::default())))
+            .await
+            .expect("the surface takes the block");
+        assert_eq!(surface.said(), [format!("{SLASH_MARKER}: now")]);
     }
 
     #[test]

@@ -907,12 +907,14 @@ mod tests {
     use servo_plugin_api::{Contributions, EndReason, Provider};
     use servo_protocol::{
         ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
+        TurnReason,
     };
     use tokio_util::sync::CancellationToken;
 
     use super::{
-        ChildHost, ChildRequest, Children, CurrentSession, EXECUTING, Hosting, SessionHandle,
-        answer_since, commands_from, commands_json, granted_from, spec_json,
+        ChildHost, ChildRequest, ChildSession, Children, CurrentSession, EXECUTING, Hosting,
+        Lineage, ModelSelector, SessionHandle, answer_since, answered, commands_from,
+        commands_json, end_reason, granted_from, spec_json, turn,
     };
     use crate::{
         DiscardEvents, Emitter, EventSink, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
@@ -1761,6 +1763,338 @@ mod tests {
             granted_from(&serde_json::json!({"granted": ["hello", 1]})),
             None,
             "a grant this build cannot read is not read as an empty one"
+        );
+    }
+
+    /// The message a handle that may not be driven gives for any call that would
+    /// drive it.
+    fn reentrant<T>(result: servo_plugin_api::Result<T>) -> String {
+        match result {
+            Err(servo_plugin_api::Error::Reentrant(message)) => message,
+            other => panic!("expected a reentrant refusal, got {:?}", other.is_ok()),
+        }
+    }
+
+    /// The message a child handle gives, which is a different refusal: a child is
+    /// driven by its ask, not by a surface.
+    fn not_a_surface<T>(result: servo_plugin_api::Result<T>) -> String {
+        match result {
+            Err(servo_plugin_api::Error::Invalid(message)) => message,
+            other => panic!("expected a refusal, got {:?}", other.is_ok()),
+        }
+    }
+
+    /// A lineage out of the pieces a handle is made of, so a test can hold the
+    /// concrete handle rather than only the trait object a session hands out.
+    fn lineage(cwd: &Path) -> Lineage {
+        Lineage {
+            hosting: Hosting::new("sess_parent".into(), 1, cwd),
+            host: std::sync::Arc::new(Host {
+                cwd: cwd.to_path_buf(),
+                asked: Mutex::new(Vec::new()),
+                ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            }),
+            emitter: Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            children: Children::new(),
+        }
+    }
+
+    /// A record is what a session hands on rather than reads back: the id it is,
+    /// how deep it sits, the commands it hosts, and the model a switch landed on.
+    #[test]
+    fn a_hosting_record_is_what_a_child_inherits_from_its_parent() {
+        let model = ModelSelector::new("before");
+        let hosting = Hosting::new("sess_host".into(), 3, "/work")
+            .with_commands(vec!["hello".to_owned()])
+            .with_model(model.clone());
+
+        assert_eq!(hosting.id().as_str(), "sess_host");
+        assert_eq!(hosting.depth(), 3);
+        assert_eq!(hosting.commands, vec!["hello".to_owned()]);
+        assert_eq!(hosting.model().get(), "before");
+
+        // The selector is shared, so a switch that lands after the child was
+        // started is what a later grandchild inherits.
+        model.set("after");
+        assert_eq!(hosting.model().get(), "after");
+        assert_eq!(
+            Hosting::new("sess_plain".into(), 0, "/work").model().get(),
+            "",
+            "a record built by hand asks the default model"
+        );
+    }
+
+    /// A registry made where no runtime was current has none to hand on, and a
+    /// driver it starts runs on the runtime of whoever asked.
+    #[test]
+    fn a_registry_made_without_a_runtime_has_none_to_hand_on() {
+        let children = Children::new();
+        assert!(children.runtime().is_none(), "no runtime was current");
+        assert_eq!(
+            format!("{children:?}"),
+            "Children { .. }",
+            "a registry describes nothing but itself"
+        );
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("the test's runtime starts");
+        let answer = runtime.block_on(async {
+            children
+                .spawn_driver(async { 7u8 })
+                .await
+                .expect("the task runs where it was started")
+        });
+        assert_eq!(answer, 7);
+
+        let _: Children = Children::default();
+    }
+
+    /// A handle inside a command names the session it runs in and cannot drive it:
+    /// every call that would need the session's own turn is the same reentrancy
+    /// the ask is refused for.
+    #[tokio::test]
+    async fn a_handle_inside_a_command_names_its_session_and_cannot_drive_it() {
+        let dir = tempdir("child-names");
+        let current = CurrentSession {
+            lineage: lineage(&dir),
+        };
+        assert_eq!(current.id().as_str(), "sess_parent");
+        assert_eq!(current.depth(), 1);
+        assert_eq!(
+            format!("{current:?}"),
+            "CurrentSession { id: SessionId(\"sess_parent\"), depth: 1, .. }"
+        );
+
+        for refusal in [
+            reentrant(current.send("hi").await),
+            reentrant(current.subscribe(None).await),
+            reentrant(current.snapshot().await),
+            reentrant(current.interrupt().await),
+            reentrant(current.wait_idle().await),
+            reentrant(current.set_model("other/model").await),
+        ] {
+            assert!(
+                refusal.starts_with("session sess_parent is running the command that asked"),
+                "{refusal}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A child a plugin started has no surface to drive: every call a frontend
+    /// would make is refused, and the handle says which session it names.
+    #[tokio::test]
+    async fn a_child_handle_is_no_surface_to_drive() {
+        let dir = tempdir("child-surface");
+        let (asks, _kept) = tokio::sync::mpsc::unbounded_channel();
+        let child = ChildSession {
+            lineage: lineage(&dir),
+            asks,
+        };
+        assert_eq!(child.id().as_str(), "sess_parent");
+        assert_eq!(child.depth(), 1);
+        assert_eq!(
+            format!("{child:?}"),
+            "ChildSession { id: SessionId(\"sess_parent\"), depth: 1, .. }"
+        );
+
+        for message in [
+            not_a_surface(child.send("hi").await),
+            not_a_surface(child.subscribe(None).await),
+            not_a_surface(child.snapshot().await),
+            not_a_surface(child.interrupt().await),
+            not_a_surface(child.wait_idle().await),
+            not_a_surface(child.set_model("other/model").await),
+        ] {
+            assert!(
+                message.contains("driven by the ask that started it"),
+                "{message}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A plugin that asked a child and then gave up gets an answer that says the
+    /// session is over rather than one that is never delivered.
+    #[tokio::test]
+    async fn an_ask_nobody_answers_says_the_session_is_gone() {
+        let dir = tempdir("child-gone");
+        let (asks, mut rx) = tokio::sync::mpsc::unbounded_channel::<super::Ask>();
+        let child = ChildSession {
+            lineage: lineage(&dir),
+            asks,
+        };
+        let answering = tokio::spawn(async move {
+            let (_task, reply) = rx.recv().await.expect("the ask arrives");
+            drop(reply);
+        });
+        assert_eq!(
+            child.ask("anybody there").await.unwrap_err().to_string(),
+            "session sess_parent is gone"
+        );
+        answering.await.expect("the task finishes");
+
+        let (gone, closed) = tokio::sync::mpsc::unbounded_channel();
+        drop(closed);
+        let closed = ChildSession {
+            lineage: lineage(&dir),
+            asks: gone,
+        };
+        assert_eq!(
+            closed.ask("anybody there").await.unwrap_err().to_string(),
+            "session sess_parent is gone",
+            "a child that is already over answers nothing"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A build that finishes while the process is shutting down ends the child it
+    /// just built rather than starting a driver for it.
+    #[tokio::test]
+    async fn a_child_built_while_the_process_shuts_down_is_ended_instead_of_started() {
+        let dir = tempdir("child-built-late");
+        let children = Children::new();
+        let host = std::sync::Arc::new(StopsDuringBuild {
+            cwd: dir.clone(),
+            children: children.clone(),
+        });
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir),
+            host,
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            children,
+        );
+        let error = handle
+            .spawn(servo_plugin_api::ChildSpec::new("too late"))
+            .await
+            .expect_err("a shutdown does not start children");
+        assert!(
+            error.to_string().contains("the process is shutting down"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Builds the child and starts the shutdown before `spawn` gets back to it.
+    struct StopsDuringBuild {
+        cwd: std::path::PathBuf,
+        children: Children,
+    }
+
+    #[async_trait]
+    impl ChildHost for StopsDuringBuild {
+        async fn build(
+            self: std::sync::Arc<Self>,
+            request: ChildRequest<'_>,
+        ) -> servo_plugin_api::Result<Session> {
+            // A shutdown that begins now does not wait for this build, so the
+            // check that follows it is the one that has to stop the child.
+            self.children.stopping.send_replace(true);
+            Ok(session_with(
+                &self.cwd.join(request.depth.to_string()),
+                Vec::new(),
+                std::sync::Arc::new(DiscardEvents),
+            ))
+        }
+    }
+
+    /// A turn that could not run ends the child on an error, which is what its
+    /// `session.end` hooks are told.
+    #[tokio::test]
+    async fn a_turn_that_could_not_run_ends_the_child_on_an_error() {
+        let dir = tempdir("child-broken-turn");
+        // A log that refuses everything: the turn runs, and the answer cannot be
+        // written back to it.
+        let mut session = session_with(&dir, Vec::new(), std::sync::Arc::new(Refuses));
+        let (outcome, reason) =
+            turn(&mut session, "read the tests", &CancellationToken::new()).await;
+        assert_eq!(reason, TurnReason::Error);
+        let error = outcome.expect_err("a turn whose log was closed has no answer");
+        assert!(error.to_string().contains("log"), "{error}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// How a child ended is read from the turn that ended it: only a turn that
+    /// failed is an error, and a stopped turn is still one that finished.
+    #[test]
+    fn how_a_child_ended_follows_the_turn_that_ended_it() {
+        assert_eq!(end_reason(TurnReason::Completed), EndReason::Completed);
+        assert_eq!(end_reason(TurnReason::Stopped), EndReason::Completed);
+        assert_eq!(end_reason(TurnReason::Interrupted), EndReason::Interrupted);
+        assert_eq!(end_reason(TurnReason::Error), EndReason::Error);
+    }
+
+    /// A turn that finished without a reply is reported rather than answered with
+    /// the empty string.
+    #[test]
+    fn a_finished_turn_with_no_reply_says_so() {
+        let id = servo_protocol::SessionId::from("sess_child");
+        let error = answered(&id, None, TurnReason::Completed).expect_err("there is no answer");
+        assert_eq!(
+            error.to_string(),
+            "session sess_child finished the turn (Completed) without a reply"
+        );
+        assert_eq!(
+            answered(&id, Some("the answer".to_owned()), TurnReason::Completed)
+                .expect("the answer is passed on"),
+            "the answer"
+        );
+    }
+
+    /// The answer is the last thing the model said in the turn that was asked, and
+    /// a turn that was stopped before the model said anything has none of its own
+    /// to report.
+    #[test]
+    fn an_answer_is_the_last_thing_said_after_the_question() {
+        let messages = vec![
+            Message::user("first"),
+            Message::assistant("first answer"),
+            Message::user("second"),
+            Message::assistant("second answer"),
+        ];
+        assert_eq!(
+            answer_since(&messages, 2).as_deref(),
+            Some("second answer"),
+            "an earlier turn's answer is not this turn's"
+        );
+        assert_eq!(answer_since(&messages, 0).as_deref(), Some("second answer"));
+
+        let asked_nothing = vec![
+            Message::user("first"),
+            Message::assistant("first answer"),
+            Message::user("second"),
+        ];
+        assert_eq!(
+            answer_since(&asked_nothing, 2),
+            None,
+            "a turn the model has not answered has no answer yet"
+        );
+        assert_eq!(
+            answer_since(&messages, 9),
+            None,
+            "a turn that is not in the transcript has no answer"
+        );
+    }
+
+    /// What a child was started with is written down as the log records it,
+    /// including the model and directory it was given.
+    #[test]
+    fn a_child_started_with_a_model_records_it() {
+        let spec = servo_plugin_api::ChildSpec::new("go")
+            .with_model("local/qwen3")
+            .with_cwd("/tmp/child");
+        let logged = spec_json(&spec, &[]);
+        assert_eq!(logged["task"], "go");
+        assert_eq!(logged["model"], "local/qwen3");
+        assert_eq!(logged["cwd"], "/tmp/child");
+
+        let bare = spec_json(&servo_plugin_api::ChildSpec::new("go"), &[]);
+        assert_eq!(
+            bare.get("model"),
+            None,
+            "a child that inherited the model records none of its own"
         );
     }
 }

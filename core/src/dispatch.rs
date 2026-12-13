@@ -1464,6 +1464,26 @@ mod tests {
         }
     }
 
+    /// Says where it was started, then closes its own output, which is how a
+    /// command that is done early tells the shim there is nothing more coming.
+    struct Here;
+
+    #[async_trait::async_trait]
+    impl Command for Here {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("here", "says where it runs", "here")
+        }
+
+        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+            use tokio::io::AsyncWriteExt as _;
+            let cwd = invocation.cwd.display().to_string();
+            io.stdout().write_all(cwd.as_bytes()).await.unwrap();
+            io.stdout().flush().await.unwrap();
+            io.stdout().shutdown().await.unwrap();
+            Ok(0)
+        }
+    }
+
     /// A command that runs until something stops it, having first said it
     /// started.
     struct Blocks(Arc<Notify>);
@@ -1700,6 +1720,51 @@ mod tests {
         text.lines()
             .map(|line| serde_json::from_str(line).expect("every line is a frame"))
             .collect()
+    }
+
+    fn invoke_params(name: &str, token: &str) -> InvokeParams {
+        let mut params = InvokeParams::new(token, name);
+        params.cwd = "/tmp".to_owned();
+        params
+    }
+
+    fn request_line(params: InvokeParams) -> String {
+        serde_json::to_string(&Request {
+            jsonrpc: VERSION.to_owned(),
+            id: 7,
+            method: METHOD_INVOKE.to_owned(),
+            params,
+        })
+        .expect("a request")
+    }
+
+    /// Writes one line to the socket and reads whatever comes back, so a test can
+    /// say something the helper above would never build.
+    async fn raw(dispatcher: &Dispatcher, line: &str) -> String {
+        let stream = UnixStream::connect(dispatcher.socket())
+            .await
+            .expect("the socket is listening");
+        let (mut read, mut write) = stream.into_split();
+        write
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .expect("write");
+        let mut text = String::new();
+        read.read_to_string(&mut text).await.expect("read");
+        text
+    }
+
+    /// What one refusal says, from the reply a connection answered with.
+    fn refusal(text: &str) -> String {
+        let line = text
+            .lines()
+            .next()
+            .unwrap_or_else(|| panic!("no frame in {text:?}"));
+        let frame: serde_json::Value = serde_json::from_str(line).expect("a frame");
+        frame["error"]["message"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no refusal in {text:?}"))
+            .to_owned()
     }
 
     fn outputs(frames: &[serde_json::Value]) -> Vec<(String, String)> {
@@ -2570,5 +2635,360 @@ mod tests {
         assert_eq!(RUNS.load(Ordering::SeqCst), 0);
         let _ = call(&dispatcher, "counts", &[], &token).await;
         assert_eq!(RUNS.load(Ordering::SeqCst), 1);
+    }
+
+    /// A call in flight is what a shutdown can name, and dropping it is what says
+    /// no call is running any more.
+    #[tokio::test]
+    async fn a_call_in_flight_is_what_a_shutdown_can_name() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let dispatcher = Arc::new(dispatcher);
+        let scope = CallScope::new(Arc::clone(&dispatcher), &CallId::from("call_1"));
+        assert!(
+            format!("{scope:?}").contains("call_1"),
+            "a call that is running says which one: {scope:?}"
+        );
+        assert!(
+            format!("{dispatcher:?}").contains("01J0000000000000000000000A"),
+            "and the session can say where its commands arrive: {dispatcher:?}"
+        );
+        drop(scope);
+        assert!(
+            dispatcher
+                .active
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "dropping the scope is what says no call is running"
+        );
+    }
+
+    /// A dispatcher says where its commands arrive, which ones it hosts, and which
+    /// of those names it takes from something a person already has on `PATH`.
+    #[tokio::test]
+    async fn a_dispatcher_says_where_it_listens_and_what_it_hosts() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        assert_eq!(
+            dispatcher
+                .socket()
+                .extension()
+                .and_then(std::ffi::OsStr::to_str),
+            Some("sock"),
+            "the shims connect to a socket named per session"
+        );
+        assert_eq!(dispatcher.token().len(), 64, "a 256-bit token, as hex");
+        assert_eq!(dispatcher.commands(), ["echo".to_owned()]);
+        let bin = dispatcher.bin().expect("a session with shims");
+        assert_eq!(
+            bin.read_dir().expect("read the shims").count(),
+            1,
+            "one symlink per hosted command"
+        );
+
+        // `echo` is a name this machine already answers to, so replacing it inside
+        // the session is worth saying out loud.
+        let warnings = dispatcher.warnings();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("`echo`"), "{}", warnings[0]);
+        assert!(warnings[0].contains("shadows"), "{}", warnings[0]);
+
+        let env = dispatcher.shell_env();
+        let path = env
+            .iter()
+            .find(|(key, _)| key == "PATH")
+            .map(|(_, value)| value.as_str())
+            .expect("the shell is told where the shims are");
+        assert!(path.starts_with(bin.to_str().expect("utf-8")), "{path}");
+        assert!(
+            env.iter().any(|(key, _)| key == "SERVO_TOKEN"),
+            "and how to be believed: {env:?}"
+        );
+    }
+
+    /// A line this socket cannot read as a request is answered with nothing at
+    /// all: the shim is not speaking the protocol and nothing it gets back would
+    /// be understood either.
+    #[tokio::test]
+    async fn a_line_that_is_not_a_request_is_answered_with_nothing() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        assert!(
+            raw(&dispatcher, "not json at all").await.is_empty(),
+            "nothing to answer, so nothing is sent"
+        );
+        assert!(
+            raw(
+                &dispatcher,
+                r#"{"jsonrpc":"2.0","method":"command.invoke"}"#
+            )
+            .await
+            .is_empty(),
+            "a request with no id cannot be answered either"
+        );
+    }
+
+    /// A request that names another protocol, another method, or params that are
+    /// not a `command.invoke` is refused with the reason, so the shim's own
+    /// version of the contract is what gets fixed.
+    #[tokio::test]
+    async fn a_request_that_is_not_this_protocol_is_refused_with_the_reason() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let params = invoke_params("echo", dispatcher.token());
+        let body = request_line(params.clone());
+
+        let older = body.replace(r#""jsonrpc":"2.0""#, r#""jsonrpc":"1.0""#);
+        assert!(older != body);
+        assert!(
+            refusal(&raw(&dispatcher, &older).await).contains("this socket speaks JSON-RPC"),
+            "a shim speaking another version is told which one this is"
+        );
+
+        let elsewhere = body.replace(METHOD_INVOKE, "command.other");
+        assert!(
+            refusal(&raw(&dispatcher, &elsewhere).await)
+                .contains("is not the method this socket answers"),
+            "a request for a method nobody here answers is refused by name"
+        );
+
+        // Params with no token: a well-formed request carrying something else.
+        let thin = format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"{METHOD_INVOKE}","params":{{"name":"echo"}}}}"#
+        );
+        assert!(
+            refusal(&raw(&dispatcher, &thin).await).contains("not a well-formed command.invoke"),
+            "params that cannot be read are refused before anything runs"
+        );
+    }
+
+    /// The host answers `--help` itself, so asking costs the plugin nothing and
+    /// the text is the summary the prompt already showed.
+    #[tokio::test]
+    async fn asking_for_help_prints_the_spec_without_running_the_command() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let token = dispatcher.token().to_owned();
+        let frames = call(&dispatcher, "echo", &["--help"], &token).await;
+        assert_eq!(exit_of(&frames), 0);
+        assert_eq!(
+            outputs(&frames),
+            vec![("stdout".to_owned(), "echo [text]...\n".to_owned())],
+            "the usage line, ended with a newline the spec left off"
+        );
+    }
+
+    /// Stdin is decoded before anything runs, so a shim that encoded it wrongly or
+    /// sent more than a session will hold in memory is told which it did.
+    #[tokio::test]
+    async fn stdin_that_is_not_base64_or_too_large_is_refused() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+
+        let mut garbled = invoke_params("echo", dispatcher.token());
+        garbled.stdin_b64 = Some("not base64!".to_owned());
+        assert!(
+            refusal(&raw(&dispatcher, &request_line(garbled)).await).contains("was not base64"),
+            "a shim that sent something else as base64 is told so"
+        );
+
+        let mut oversized = invoke_params("echo", dispatcher.token());
+        oversized.stdin_b64 = Some(BASE64.encode(vec![b'a'; STDIN_LIMIT + 1]));
+        let said = refusal(&raw(&dispatcher, &request_line(oversized)).await);
+        assert!(
+            said.contains(&STDIN_LIMIT.to_string()),
+            "and one over the limit is told how much a session takes: {said}"
+        );
+
+        // The same bytes one short of the limit are taken and passed through.
+        let mut largest = invoke_params("echo", dispatcher.token());
+        largest.stdin_b64 = Some(BASE64.encode(vec![b'a'; STDIN_LIMIT]));
+        let frames: Vec<serde_json::Value> = raw(&dispatcher, &request_line(largest))
+            .await
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a frame"))
+            .collect();
+        // Frames are as long as a chunk of output, so the answer is read whole.
+        let received: String = outputs(&frames)
+            .into_iter()
+            .filter(|(stream, _)| stream == "stdout")
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(
+            received
+                .strip_prefix(' ')
+                .expect("Echo parts argv from stdin")
+                .len(),
+            STDIN_LIMIT,
+            "exactly the limit is taken and passed on whole"
+        );
+    }
+
+    /// A connection opened before the close is still served, so a call that
+    /// arrives once the session has stopped waiting for one is answered `busy`
+    /// instead of left hanging.
+    #[tokio::test]
+    async fn a_call_that_arrives_while_the_session_is_closing_is_refused() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
+        let stream = UnixStream::connect(dispatcher.socket())
+            .await
+            .expect("the socket is listening");
+        let (mut read, mut write) = stream.into_split();
+        // The connection is accepted and waiting on its request before the close,
+        // which is the only window a shim can be in when the session stops.
+        let line = request_line(invoke_params("echo", dispatcher.token()));
+        write.write_all(line.as_bytes()).await.expect("write");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown())
+            .await
+            .expect("nothing was running to wait for")
+            .expect("every command it stopped recorded its completion");
+        write.write_all(b"\n").await.expect("write");
+        let mut text = String::new();
+        read.read_to_string(&mut text).await.expect("read");
+        assert!(
+            refusal(&text).contains("the session is closing"),
+            "a session on its way out says so: {text:?}"
+        );
+    }
+
+    /// A command the caller did not tell where to run starts in the session's own
+    /// directory, and a command that is done closes its own output rather than
+    /// leaving the shim waiting on it.
+    #[tokio::test]
+    async fn a_command_that_is_not_told_where_to_run_starts_in_the_session_directory() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(Here)]);
+        let mut params = invoke_params("here", dispatcher.token());
+        params.cwd = String::new();
+        let frames: Vec<serde_json::Value> = raw(&dispatcher, &request_line(params))
+            .await
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("a frame"))
+            .collect();
+        assert_eq!(exit_of(&frames), 0, "{frames:?}");
+        assert_eq!(
+            outputs(&frames),
+            vec![(
+                "stdout".to_owned(),
+                std::env::current_dir()
+                    .expect("a directory")
+                    .display()
+                    .to_string()
+            )],
+            "an empty cwd is the honest answer, not an error"
+        );
+
+        // And a caller that did say gets the directory it asked for.
+        let frames = call(&dispatcher, "here", &[], dispatcher.token()).await;
+        assert_eq!(outputs(&frames)[0].1, "/tmp");
+    }
+
+    /// A runtime directory anyone else can write to is one whose socket could be
+    /// swapped out under the shims, so it is refused before anything is bound.
+    #[test]
+    fn a_runtime_directory_shared_with_anyone_else_is_refused() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let home = tempfile::tempdir().expect("temp dir");
+        let private = home.path().join("private");
+        std::fs::create_dir(&private).expect("create");
+        std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        check_private_dir(&private).expect("only this user can reach it");
+
+        let shared = home.path().join("shared");
+        std::fs::create_dir(&shared).expect("create");
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o777)).expect("mode");
+        let refused = check_private_dir(&shared).expect_err("anyone can replace the socket");
+        assert!(
+            refused.to_string().contains("its mode is 777"),
+            "the reason names what is wrong: {refused}"
+        );
+
+        let file = home.path().join("file");
+        std::fs::write(&file, b"").expect("write");
+        let refused = check_private_dir(&file).expect_err("a file is not a directory");
+        assert!(refused.to_string().contains("not a directory"), "{refused}");
+    }
+
+    /// Installing shims leaves what a person put in the directory alone, replaces a
+    /// link that points somewhere else, drops one for a command this build no
+    /// longer has, and says which names it takes from `PATH`.
+    #[test]
+    fn a_shim_replaces_what_it_finds_and_says_which_names_it_shadows() {
+        let home = tempfile::tempdir().expect("temp dir");
+        let bin = home.path().join("bin");
+        std::fs::create_dir(&bin).expect("create");
+        let stale = bin.join("gone");
+        std::os::unix::fs::symlink("/nonexistent", &stale).expect("link");
+        let kept = bin.join("notes.txt");
+        std::fs::write(&kept, b"a file a person put here").expect("write");
+        let elsewhere = bin.join("echo");
+        std::os::unix::fs::symlink("/bin/echo", &elsewhere).expect("link");
+
+        let warnings = install_shims(&bin, &["echo".to_owned()]).expect("install");
+        assert!(
+            std::fs::read_link(&stale).is_err(),
+            "a link for a command this build no longer has is dropped"
+        );
+        assert!(kept.is_file(), "a file that is not a link is left alone");
+        assert_eq!(
+            std::fs::read_link(&elsewhere).expect("a link"),
+            std::env::current_exe().expect("this binary"),
+            "a link pointing somewhere else is replaced"
+        );
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("`echo`"), "{}", warnings[0]);
+        assert!(warnings[0].contains("shadows"), "{}", warnings[0]);
+
+        // Installing the same shim twice keeps the link it made and says the same
+        // thing about it, and a name nothing on `PATH` answers to is not called out.
+        let again = install_shims(&bin, &["echo".to_owned(), "servo-only-name".to_owned()])
+            .expect("install again");
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!(
+            std::fs::read_link(&elsewhere).expect("a link"),
+            std::env::current_exe().expect("this binary")
+        );
+    }
+
+    /// The handle a command is given answers for the parts of the contract a
+    /// command may use on its own and refuses the rest, so a command runs the
+    /// session it is inside rather than one it reached for.
+    #[tokio::test]
+    async fn a_scoped_handle_answers_only_for_what_a_command_may_ask() {
+        let scoped = Scoped(SessionId::from("01J0000000000000000000000B"));
+        assert_eq!(scoped.id().as_str(), "01J0000000000000000000000B");
+        assert_eq!(scoped.depth(), 0, "a command runs in its own session");
+        assert_eq!(
+            scoped.ask("anything").await.expect("a command may ask"),
+            "none",
+            "and is not inside a child, so nothing is executing"
+        );
+
+        assert!(matches!(
+            scoped
+                .spawn(servo_plugin_api::ChildSpec::new("do it"))
+                .await,
+            Err(servo_plugin_api::Error::Other(_))
+        ));
+        assert!(matches!(
+            scoped.send("go on").await,
+            Err(servo_plugin_api::Error::Reentrant(_))
+        ));
+        assert!(matches!(
+            scoped.subscribe(None).await,
+            Err(servo_plugin_api::Error::Reentrant(_))
+        ));
+        assert!(matches!(
+            scoped.snapshot().await,
+            Err(servo_plugin_api::Error::Reentrant(_))
+        ));
+        assert!(matches!(
+            scoped.interrupt().await,
+            Err(servo_plugin_api::Error::Reentrant(_))
+        ));
+        assert!(matches!(
+            scoped.wait_idle().await,
+            Err(servo_plugin_api::Error::Reentrant(_))
+        ));
+        assert!(matches!(
+            scoped.set_model("other/model").await,
+            Err(servo_plugin_api::Error::Reentrant(_))
+        ));
     }
 }
