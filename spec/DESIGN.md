@@ -313,8 +313,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   submit; the arrow does not turn orange from a keypress.
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
-- **Keys:** `Enter` steer · `Ctrl+J` newline (also `Shift+Enter`, `Alt+Enter`) ·
-  `Ctrl+Enter` queue · `Ctrl+C` stop. What the status row advertises is the
+- **Keys:** `Enter` steer · `Shift+Enter` newline · `Ctrl+Enter` queue ·
+  `Ctrl+C` stop. The newline is the shift-enter alone; `Alt+Enter` and `Ctrl+J`
+  answer nothing. What the status row advertises is the
   `control_hints` component's business, not this one's; the field only answers
   the keys.
 
