@@ -73,6 +73,9 @@ components:
     marker: "! in {colors.alert-red}"
     problem: "error: … in {colors.alert-red}"
     hint: "hint: … in {colors.dim}"
+  resume-line:
+    text: "resume with: … in {colors.dim}"
+    command: "servo session resume <id> in {colors.accent-cyan}"
   field:
     textColor: "{colors.prose}"
     borderColor: "{colors.dim}"
@@ -371,6 +374,21 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   a child process started, a command reaped, a question the surface is asking. A
   note that is really a failure is a failure block, not an amber line.
 
+### The line that names what to type
+
+- **The thing you type is `ACCENT`.** Any line that names a command to run next
+  marks that command, and only that command, in `ACCENT`: the parting
+  `resume with: servo session resume <id>` is the shape, and a second line of the
+  same kind reads the same way. The words around it stay as they were — this is a
+  sentence with something to type in it, not a highlighted block.
+- **The id is part of the command.** It sits inside the same span, not dimmer and
+  not wrapped: the whole of what a reader has to copy is one run of text.
+- **One decision, two writers.** The run draws it from `cli/src/style.rs` and the
+  surface from `plugins/tui/src/notice.rs`, each through a single function, so no
+  site spells the line itself. Both take the same colour decision the failure
+  lines take — a pipe, `NO_COLOR`, `dumb`, or a test binary gets no escape — and
+  the accent is the cyan the surface's `ACCENT` already degrades to.
+
 ### Picker
 
 - **A box over the transcript**: the field's rounded, dim border language at a
@@ -501,7 +519,9 @@ keyword survives as a terminal attribute. `storage.type` is not split from
 - **Colour:** the same roles, per stream. `$` is `ACCENT`, the command, the output
   and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
   and a retry is `DIM`. The transcript's failure block is these two lines with a
-  `!` in the mark column, so the shape is the same in both surfaces.
+  `!` in the mark column, so the shape is the same in both surfaces. The parting
+  `resume with: servo session resume <id>` keeps its words plain and puts the
+  command — id included — in `ACCENT`.
 - **Per stream, not per process:** stdout and stderr are each painted only when
   that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
   escape sequences at all.

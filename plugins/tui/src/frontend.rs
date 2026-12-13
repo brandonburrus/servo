@@ -457,7 +457,7 @@ fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
             notice::hint("check that the session directory is writable, then run it again")
         );
     }
-    eprintln!("resume with: servo session resume {id}");
+    eprintln!("{}", notice::resume(id));
     match closed {
         Some(_) => exit_code(reason).max(1),
         None => exit_code(reason),

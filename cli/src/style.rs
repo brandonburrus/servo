@@ -1,9 +1,10 @@
-//! The color of the two-line error shape.
+//! The color of the lines a run says on its way out.
 //!
 //! `error:` is red and `hint:` is dim, so a failure reads as one block and the
-//! fix steps back behind the problem. Color is decided once, from the stream
-//! every one of these lines goes to: a pipe, `NO_COLOR`, or a `dumb` terminal
-//! gets the plain text it can parse.
+//! fix steps back behind the problem. A command a reader is meant to type takes
+//! the accent tone, the same cyan the surface gives a `$`. Color is decided once,
+//! from the stream every one of these lines goes to: a pipe, `NO_COLOR`, or a
+//! `dumb` terminal gets the plain text it can parse.
 
 use std::ffi::OsStr;
 use std::fmt::Display;
@@ -12,6 +13,7 @@ use std::sync::OnceLock;
 
 const RED: &str = "\x1b[31m";
 const DIM: &str = "\x1b[2m";
+const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
 /// The problem line: `error:` and the text, red on a terminal that takes color.
@@ -22,6 +24,26 @@ pub(crate) fn error(text: impl Display) -> String {
 /// The fix line: `hint:` and the text, dim on a terminal that takes color.
 pub(crate) fn hint(text: impl Display) -> String {
     line("hint: ", DIM, &text)
+}
+
+/// The line that names where the session went: `resume with:` and the command to
+/// type, the command in the accent.
+pub(crate) fn resume(id: impl Display) -> String {
+    naming("resume with: ", format_args!("servo session resume {id}"))
+}
+
+/// A line that ends by naming a command to type: the prose stays plain and the
+/// command takes the accent, so the one thing a reader has to copy is not the
+/// least marked thing on the line.
+pub(crate) fn naming(words: &str, command: impl Display) -> String {
+    render_naming(words, &command, color_on())
+}
+
+fn render_naming(words: &str, command: &dyn Display, color_on: bool) -> String {
+    match color_on {
+        true => format!("{words}{CYAN}{command}{RESET}"),
+        false => format!("{words}{command}"),
+    }
 }
 
 fn line(label: &str, color: &str, text: &dyn Display) -> String {
@@ -70,6 +92,38 @@ mod tests {
             "error: no model"
         );
         assert_eq!(render("hint: ", DIM, &"pass -m", false), "hint: pass -m");
+    }
+
+    /// The command takes the accent and the words around it do not, so the line
+    /// reads as a sentence with something in it to type. Stripped of the escapes
+    /// it is the plain sentence, and the id is inside the same span as the
+    /// command rather than dimmer than it.
+    #[test]
+    fn a_line_that_names_a_command_marks_the_command_only() {
+        let plain = render_naming("resume with: ", &"servo session resume 01H", false);
+        assert_eq!(plain, "resume with: servo session resume 01H");
+        let styled = render_naming("resume with: ", &"servo session resume 01H", true);
+        assert_eq!(
+            styled,
+            "resume with: \x1b[36mservo session resume 01H\x1b[0m"
+        );
+        let stripped: String = styled
+            .chars()
+            .scan(false, |escaped, c| match (c, *escaped) {
+                ('\x1b', _) => {
+                    *escaped = true;
+                    Some(None)
+                }
+                (_, true) if c == 'm' => {
+                    *escaped = false;
+                    Some(None)
+                }
+                (_, true) => Some(None),
+                (c, false) => Some(Some(c)),
+            })
+            .flatten()
+            .collect();
+        assert_eq!(stripped, plain);
     }
 
     #[test]

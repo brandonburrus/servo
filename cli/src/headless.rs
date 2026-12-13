@@ -57,7 +57,7 @@ impl Frontend for Headless {
                 eprintln!("{}", style::hint(UNWRITABLE));
                 return Ok(1);
             }
-            eprintln!("resume with: servo session resume {id}");
+            eprintln!("{}", style::resume(&id));
             return Ok(0);
         };
         // What the log held before the turn: a resume can carry the failures of
@@ -81,7 +81,7 @@ impl Frontend for Headless {
                 "{}",
                 style::error(format_args!("the turn could not be sent: {error}"))
             );
-            eprintln!("resume with: servo session resume {id}");
+            eprintln!("{}", style::resume(&id));
             return Ok(1);
         }
         // A turn nothing can stop runs until the process is killed, which is not
@@ -154,7 +154,7 @@ impl Frontend for Headless {
             unclosed(&error);
             return Ok(exit_code(outcome.reason).max(1));
         }
-        eprintln!("resume with: servo session resume {id}");
+        eprintln!("{}", style::resume(&id));
         Ok(exit_code(outcome.reason))
     }
 }
