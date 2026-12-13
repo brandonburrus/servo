@@ -13,7 +13,7 @@ vars:
   # cargo-deny 0.22+ requires rustc 1.95, which is ahead of the pinned
   # toolchain. Drop the pin once rust-toolchain.toml moves.
   CARGO_DENY: cargo-deny@^0.21
-  # Keep this in step with the pin in the Test and coverage job of
+  # Keep this in step with the pin in the Test job of
   # .github/workflows/ci.yml.
   CARGO_LLVM_COV: cargo-llvm-cov@0.9.4
 
@@ -125,7 +125,7 @@ tasks:
       - cargo build -p servo-cli --features fixtures
       - cargo nextest run -p servo-e2e --no-tests=pass
 
-  coverage:collect:
+  coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation
     preconditions:
       - sh: command -v cargo-llvm-cov >/dev/null
@@ -144,10 +144,26 @@ tasks:
       # The same selector as `test:unit`: the end-to-end suite drives a separate
       # binary and reads a feature set the unit run does not build, so it is not
       # part of the measurement.
+      #
+      # `--no-report` leaves the profile data in the target directory instead of
+      # writing a report, so the report can be produced even when a test fails.
+      # That matters in CI: a red suite is exactly when the numbers are wanted.
+      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)' --no-report
+
+  coverage:report:
+    desc: Write the lcov and HTML reports from the profile data of a run
+    cmds:
       - mkdir -p target/coverage
-      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)' --lcov --output-path target/coverage/lcov.info
-      # A second pass over the profile data, not a second run of the tests.
+      # Two passes over the profile data, not two runs of the tests: llvm-cov
+      # cannot write both formats in one invocation.
+      - cargo llvm-cov report --lcov --output-path target/coverage/lcov.info
       - cargo llvm-cov report --html --output-dir target/coverage/html
+
+  coverage:collect:
+    desc: Run the suite under coverage instrumentation, then write the reports
+    cmds:
+      - task: coverage:run
+      - task: coverage:report
 
   coverage:
     desc: Enforce the per-crate coverage floors (what the CI test job runs)

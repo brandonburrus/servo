@@ -73,7 +73,7 @@ full `task verify` when a build or gate input moves (any workspace manifest or
 the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
-jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test and coverage`,
+jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
 `End-to-end`), and the `Verification gate` job that requires all of them is the
 check to put in branch protection. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.

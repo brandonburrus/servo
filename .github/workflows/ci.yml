@@ -28,7 +28,7 @@ env:
 # Cache policy, in one place:
 #
 # - Every compiling job restores and saves its own cache. The cache key includes
-#   the job name, so `Lint`, `Test and coverage`, and `End-to-end` never restore
+#   the job name, so `Lint`, `Test`, and `End-to-end` never restore
 #   each other's target directory: the job that needs the artifacts is the job
 #   that fills them. One shared key would save a few megabytes and cost
 #   correctness, since three jobs would then race to save one entry of artifacts
@@ -123,7 +123,7 @@ jobs:
   # assertions. Instrumented artifacts cannot share a target directory with a
   # plain build, which is why the plain build is gone rather than kept alongside.
   test:
-    name: Test and coverage
+    name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -145,13 +145,19 @@ jobs:
           tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
       - name: Add llvm-tools
         run: rustup component add llvm-tools-preview
-      # Writes lcov and the HTML report. `--no-fail-fast` keeps the whole suite
-      # running after a failure, so the report below still describes it fully.
+      # `--no-fail-fast` keeps the whole suite running after a failure, so the
+      # profile data covers it; this step writes no report, which is what lets
+      # the report still be produced when a test fails.
       - name: Run unit and integration tests under coverage
-        run: task coverage:collect
-      # `if: always()` so a failing test still produces the table: the numbers
-      # are how the failure gets diagnosed, and the floors are enforced from the
-      # same file.
+        run: task coverage:run
+      # `if: always()`: a red suite is exactly when the numbers are wanted, and
+      # `coverage:run` has already left the profile data behind. `coverage:report`
+      # only merges it, so it cannot re-run a test.
+      - name: Write the coverage reports
+        if: always()
+        run: task coverage:report
+      # Also `if: always()`: the table is how a floor failure gets diagnosed, and
+      # the floors are enforced from the same file the artifact carries.
       - name: Enforce the per-crate floors
         if: always()
         run: python3 scripts/check-coverage.py target/coverage/lcov.info --summary "$GITHUB_STEP_SUMMARY"
@@ -170,7 +176,7 @@ jobs:
   # The end-to-end suite builds `servo-cli` with the test-only plugin, which is
   # a different feature set from the unit run. Its own job means neither run
   # rebuilds the binary underneath the other, and its own cache keeps the
-  # fixtures build out of the `Test and coverage` job's target directory.
+  # fixtures build out of the `Test` job's target directory.
   e2e:
     name: End-to-end
     runs-on: ubuntu-latest

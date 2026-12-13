@@ -13,7 +13,8 @@
   `task coverage` reproduces it locally. The measurement replaced the plain test
   job instead of joining it: it runs the suite the `Test` job already ran, so a
   separate uninstrumented job would build the workspace twice to run the same
-  assertions.
+  assertions. The run leaves profile data and a separate step writes the reports
+  from it, so a failing test still lands a table and an artifact.
 
 - Answered the PR review on the delivery checklist: `/theme` is described as a
   slash convenience over `/config set theme <value>`, `M10` requires `F11` and
