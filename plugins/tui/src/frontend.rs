@@ -434,6 +434,7 @@ impl Interactive {
             Some(_) => TurnReason::Error,
             None => last_turn(left, busy, shared.app().last),
         };
+        let committed = shared.app().committed;
         let id = session.id();
         let closed = manager
             .close(Arc::clone(session), end_reason(reason))
@@ -446,7 +447,7 @@ impl Interactive {
         if let Some(error) = &failure {
             eprintln!("{}", notice::error(error));
         }
-        Ok(finish(&id, reason, closed.as_ref()))
+        Ok(finish(&id, committed, reason, closed.as_ref()))
     }
 }
 
@@ -457,7 +458,7 @@ impl Interactive {
 /// starting, so it is said and counted rather than raised: an error out of here
 /// reads as a surface that never appeared, and drops the resume line that is the
 /// only pointer to what the session did keep.
-fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
+fn finish(id: &SessionId, committed: bool, reason: TurnReason, closed: Option<&Error>) -> u8 {
     if let Some(error) = closed {
         eprintln!(
             "{}",
@@ -468,7 +469,12 @@ fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
             notice::hint("check that the session directory is writable, then run it again")
         );
     }
-    eprintln!("{}", notice::resume(id));
+    // A session that committed nothing is one the store discards as it closes, so
+    // the command that would bring it back names a directory that is already gone:
+    // a parting line that cannot be followed is worse than none.
+    if committed {
+        eprintln!("{}", notice::resume(id));
+    }
     match closed {
         Some(_) => exit_code(reason).max(1),
         None => exit_code(reason),
@@ -535,6 +541,14 @@ async fn slash(
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);
+    }
+    // A command can be the thing that changed the model, and the session is asked
+    // rather than the log: a switch made before the first turn commits no
+    // `model.changed`, and the row and `/model` must not disagree with the model
+    // the next turn will ask. A handle that cannot say leaves what is shown alone.
+    let model = asked(&**session, None);
+    if !model.is_empty() {
+        shared.app().model = model;
     }
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
@@ -1140,14 +1154,14 @@ mod tests {
     fn a_close_that_failed_fails_the_run_rather_than_the_start() {
         let id = SessionId::from("s1".to_owned());
         let failed = servo_plugin_api::Error::Other("the log is not writable".to_owned());
-        assert_eq!(finish(&id, TurnReason::Completed, Some(&failed)), 1);
+        assert_eq!(finish(&id, true, TurnReason::Completed, Some(&failed)), 1);
         assert_eq!(
-            finish(&id, TurnReason::Completed, None),
+            finish(&id, true, TurnReason::Completed, None),
             0,
             "a session that closed cleanly exits clean"
         );
         assert_eq!(
-            finish(&id, TurnReason::Interrupted, Some(&failed)),
+            finish(&id, true, TurnReason::Interrupted, Some(&failed)),
             3,
             "the turn's own reason still decides the code when it says more"
         );
