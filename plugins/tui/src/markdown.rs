@@ -439,6 +439,22 @@ struct TableRow {
     gaps: Vec<(usize, usize)>,
 }
 
+impl TableRow {
+    /// How wide each cell is, read back off the one-space gaps the row was
+    /// collected with: each gap said how far the cells before it had reached, so
+    /// the cell before a gap is what the line grew between that gap and the one
+    /// before it.
+    fn widths(&self) -> Vec<usize> {
+        let mut widths = Vec::with_capacity(self.gaps.len());
+        let mut reached = 0;
+        for &(_, at) in &self.gaps {
+            widths.push(at.saturating_sub(reached));
+            reached = at + 1;
+        }
+        widths
+    }
+}
+
 /// The line being built, and the lines already finished.
 #[derive(Default)]
 struct Lines {
@@ -493,15 +509,28 @@ impl Lines {
     /// table that fits, which is the case the ragged one was in.
     fn align(&mut self, rows: &[TableRow]) {
         let columns = rows.iter().map(|row| row.gaps.len()).max().unwrap_or(0);
+        if columns == 0 {
+            return;
+        }
+        // Every row's cells first, because a column's start depends on the widths
+        // of the cells before it rather than on how far into the line a row's gaps
+        // reached: the gaps of the earlier columns are widened as this goes, so a
+        // row measured again in place would report a position no other row shares.
+        let widths: Vec<Vec<usize>> = rows.iter().map(TableRow::widths).collect();
+        let mut starts = vec![0usize];
         for column in 0..columns {
-            let widest = rows
+            let widest = widths
                 .iter()
-                .filter_map(|row| row.gaps.get(column))
-                .map(|(_, reached)| *reached)
-                .max();
-            let Some(widest) = widest else { continue };
-            for row in rows {
-                let Some(&(span, reached)) = row.gaps.get(column) else {
+                .filter_map(|row| row.get(column))
+                .copied()
+                .max()
+                .unwrap_or(0);
+            starts.push(starts[column] + widest + CELL_GUTTER);
+        }
+        for (row, widths) in rows.iter().zip(&widths) {
+            let mut reached = 0;
+            for (column, &(span, _)) in row.gaps.iter().enumerate() {
+                let Some(&start) = starts.get(column + 1) else {
                     continue;
                 };
                 let Some(gap) = self
@@ -511,7 +540,9 @@ impl Lines {
                 else {
                     continue;
                 };
-                gap.content = " ".repeat(widest + CELL_GUTTER - reached).into();
+                reached += widths.get(column).copied().unwrap_or(0);
+                gap.content = " ".repeat(start.saturating_sub(reached)).into();
+                reached = start;
             }
         }
     }
@@ -1314,6 +1345,22 @@ mod tests {
                 .style
                 .add_modifier
                 .contains(Modifier::BOLD)
+        );
+    }
+
+    /// Every column starts where the widest row of the columns before it ends, so
+    /// a cell is measured from its own row rather than from how far the row had
+    /// reached: a third column whose row narrows in the middle still lines up with
+    /// the third column of a row that widens there.
+    #[test]
+    fn a_table_lines_up_a_column_after_a_cell_that_changed_width() {
+        let lines = render(
+            "| a | b | c |\n| - | - | - |\n| aaaa | b | c |\n| a | bbbb | c |\n",
+            80,
+        );
+        assert_eq!(
+            text(&lines),
+            ["a     b     c", "aaaa  b     c", "a     bbbb  c"]
         );
     }
 }
