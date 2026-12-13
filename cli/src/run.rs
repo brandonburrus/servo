@@ -577,16 +577,18 @@ mod tests {
     use std::fs;
     use std::io;
 
-    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
+    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
     use servo_plugin_api::{CommandLevel, Error, Reaped};
 
+    use crate::args::Task;
     use crate::assemble::store_prompt;
 
     use super::{
-        Pending, StoreError, answer_since, command_level, failure_lines, merge_verdict,
-        pending_outcomes, report_teardown_failure, torn_log_warning, turn_answer,
+        Pending, StoreError, answer_since, command_level, exit_code, failure_lines, merge_verdict,
+        pending_outcomes, read_task, reconcile, report_teardown_failure, same_pid,
+        torn_log_warning, turn_answer,
     };
-    use servo_protocol::Message;
+    use servo_protocol::{CallId, Message, TurnReason};
 
     /// A run with no `--commands` shows what `tui.commands` asked for, and a run
     /// that was given the flag shows that instead. The flag's default is not an
@@ -1063,6 +1065,208 @@ mod tests {
         assert!(
             locked.into_session().is_err(),
             "the log is still unreadable, and the resume still says so"
+        );
+    }
+
+    /// A turn that finished did what was asked, and a plugin that stopped one on
+    /// purpose is not a failure either: it ended the turn and said why, and the
+    /// reason is on the turn in the log.
+    #[test]
+    fn a_turn_that_finished_or_was_stopped_on_purpose_exits_clean() {
+        assert_eq!(
+            exit_code(Turn {
+                reason: TurnReason::Completed,
+            }),
+            0
+        );
+        assert_eq!(
+            exit_code(Turn {
+                reason: TurnReason::Stopped,
+            }),
+            0
+        );
+    }
+
+    /// A signal and a model error are different outcomes, and a script wrapping
+    /// `servo run` tells them apart by the code rather than by its stderr.
+    #[test]
+    fn an_interrupted_turn_exits_three_and_a_failed_one_exits_one() {
+        assert_eq!(
+            exit_code(Turn {
+                reason: TurnReason::Interrupted,
+            }),
+            3
+        );
+        assert_eq!(
+            exit_code(Turn {
+                reason: TurnReason::Error,
+            }),
+            1
+        );
+    }
+
+    /// `run` with nothing to do names both ways to give it a task, rather than
+    /// sending the model an empty prompt and failing somewhere less clear.
+    #[test]
+    fn a_task_that_was_not_given_is_refused_with_both_ways_to_give_one() {
+        let failure = read_task(Task::Missing).expect_err("nothing to run");
+        assert!(
+            failure.message().contains("`run` needs a task"),
+            "{failure}"
+        );
+        assert!(
+            failure.message().contains("`-`"),
+            "the stdin form is the one a script needs: {failure}"
+        );
+    }
+
+    /// Whitespace is not a task: the turn it would start is one the model has
+    /// nothing to do with.
+    #[test]
+    fn a_task_that_is_only_space_is_refused() {
+        let failure = read_task(Task::Text("  \n\t".to_owned())).expect_err("no task");
+        assert!(failure.message().contains("the task is empty"), "{failure}");
+    }
+
+    /// The task reaches the model as it was written, leading space included: the
+    /// text is the person's, and trimming it would be an edit they did not ask for.
+    #[test]
+    fn a_task_that_was_given_is_passed_through_untouched() {
+        assert_eq!(
+            read_task(Task::Text("  say hello".to_owned())).expect("a task"),
+            "  say hello"
+        );
+    }
+
+    /// Only `Gone` names no process, so two of those are one fact; a number on one
+    /// side and none on the other is never a match.
+    #[test]
+    fn two_verdicts_that_name_no_process_are_one_fact() {
+        assert!(same_pid(&Reaped::Gone, &Reaped::Gone));
+        assert!(!same_pid(&Reaped::Gone, &Reaped::Stopped { pid: 1 }));
+        assert!(!same_pid(&Reaped::Stopped { pid: 1 }, &Reaped::Gone));
+    }
+
+    /// A tool result left after the reply is not the model's answer: only an
+    /// assistant message is, whatever else the turn put in the transcript.
+    #[test]
+    fn a_tool_result_left_after_the_reply_is_not_the_answer() {
+        let transcript = [
+            Message::user("the question"),
+            Message::assistant("the answer"),
+            Message::Tool {
+                tool_call_id: CallId::from("call_1"),
+                content: "the output".to_owned(),
+            },
+        ];
+        assert_eq!(turn_answer(&transcript).as_deref(), Some("the answer"));
+    }
+
+    /// A record another executor wrote names a group this one must not signal, so
+    /// it is settled as `Gone` — and the verdict is stored before the session is
+    /// read, because the file it came from is gone by now.
+    #[test]
+    fn a_record_from_another_executor_is_settled_and_remembered() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, session_dir) = indexed_session(&store);
+        let locked = store.lock_only(&id).expect("the lock");
+        let run = locked.run_dir();
+        fs::create_dir_all(&run).expect("the run directory");
+        fs::write(run.join("5000-0.guard"), b"another-executor\t4242\t1000\n").expect("a record");
+
+        let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
+        assert_eq!(
+            left_behind,
+            vec![Reaped::Gone],
+            "another executor's group is not this one's to stop"
+        );
+        assert!(
+            rewrite,
+            "the outcome file could be read, so it can be written"
+        );
+        assert!(recovery.is_empty(), "{recovery:?}");
+        assert!(!unsettled, "{recovery:?}");
+        assert!(
+            !run.join("5000-0.guard").exists(),
+            "a record the executor settled is deleted"
+        );
+        assert_eq!(
+            locked.pending_reaped().expect("the outcomes"),
+            vec![(Reaped::Gone, Some("5000-0.guard".to_owned()))],
+            "a process dying before the commit still leaves the verdict for the next resume"
+        );
+        assert_eq!(locked.dir(), session_dir.as_path());
+    }
+
+    /// A record that does not parse names no group that can be signalled or shown
+    /// to be gone, so it is dropped — and the resume says so instead of leaving a
+    /// command that may still be running unmentioned.
+    #[test]
+    fn a_record_that_does_not_parse_is_dropped_and_named() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, _session_dir) = indexed_session(&store);
+        let locked = store.lock_only(&id).expect("the lock");
+        let run = locked.run_dir();
+        fs::create_dir_all(&run).expect("the run directory");
+        fs::write(run.join("5000-0.guard"), b"not a record\n").expect("a record");
+
+        let (left_behind, _, unsettled, recovery) = reconcile(&locked);
+        assert!(left_behind.is_empty(), "{left_behind:?}");
+        assert!(
+            unsettled,
+            "a record that could not be settled leaves a command possibly running"
+        );
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(recovery[0].contains("could not be parsed"), "{recovery:?}");
+        assert!(!run.join("5000-0.guard").exists(), "the record is dropped");
+    }
+
+    /// A store that cannot take one verdict cannot take the rest either, so the
+    /// pass stops where it is: the records it never reached stay on disk for the
+    /// next resume instead of being settled into nothing, and the person is told a
+    /// command may still be running.
+    #[test]
+    fn a_verdict_that_cannot_be_stored_stops_the_pass_and_says_so() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path());
+        let (id, session_dir) = indexed_session(&store);
+        let locked = store.lock_only(&id).expect("the lock");
+        let run = locked.run_dir();
+        fs::create_dir_all(&run).expect("the run directory");
+        for ordinal in 0..2 {
+            fs::write(
+                run.join(format!("5000-{ordinal}.guard")),
+                b"another-executor\t4242\t1000\n",
+            )
+            .expect("a record");
+        }
+        fs::set_permissions(
+            &session_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o500),
+        )
+        .expect("a session directory that takes no new file");
+
+        let (left_behind, _, unsettled, recovery) = reconcile(&locked);
+        fs::set_permissions(
+            &session_dir,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .expect("restore the directory");
+
+        assert_eq!(
+            left_behind.len(),
+            1,
+            "the pass stops after the verdict it could not store"
+        );
+        assert!(unsettled, "{recovery:?}");
+        assert_eq!(recovery.len(), 1, "{recovery:?}");
+        assert!(recovery[0].contains("could not be stored"), "{recovery:?}");
+        assert_eq!(
+            fs::read_dir(&run).expect("the run directory").count(),
+            1,
+            "the record the pass never reached is left for the next resume"
         );
     }
 }

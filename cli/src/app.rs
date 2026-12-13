@@ -320,6 +320,13 @@ fn fail_from(error: ConfigError) -> Fail {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use servo_plugin_api::{
+        Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, Registry,
+        Result as PluginResult,
+    };
 
     use super::*;
 
@@ -490,5 +497,321 @@ mod tests {
         let prepared = prepare_from(sources, Some("openai/gpt-5"), None).expect("loads");
         assert_eq!(prepared.config.bash.default_timeout_s, 11);
         assert_eq!(prepared.cwd, b);
+    }
+
+    /// A `Prepared` from the shared user layer, plus project layers of the
+    /// caller's choosing. The directory comes back with it because a project
+    /// layer is read from it.
+    fn configured(project: &[(&str, &str)]) -> (tempfile::TempDir, Prepared) {
+        let mut files = vec![("home/config.json", USER_CONFIG)];
+        files.extend_from_slice(project);
+        let dir = tree(&files);
+        let prepared = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
+            .expect("the shared user layer loads");
+        (dir, prepared)
+    }
+
+    /// The same `Prepared`, with a plugin that hosts two commands.
+    ///
+    /// The build's own plugins register no model-facing command, and a prompt with
+    /// an empty index cannot show what a child's filter left out.
+    fn with_commands(mut prepared: Prepared) -> Prepared {
+        let mut builtins = plugins::builtins();
+        builtins.push(Arc::new(Hosts));
+        prepared.plugins = PluginSet::load(&builtins, &prepared.config.plugin, plugins::REQUIRED)
+            .expect("the test plugin registers");
+        prepared
+    }
+
+    #[derive(Debug)]
+    struct Hosts;
+
+    #[async_trait]
+    impl servo_plugin_api::Plugin for Hosts {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
+        }
+
+        fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+            config.expect_no_settings()?;
+            registry.command(Arc::new(Delegate));
+            registry.command(Arc::new(Hello));
+            Ok(())
+        }
+    }
+
+    #[derive(Debug)]
+    struct Delegate;
+
+    #[async_trait]
+    impl Command for Delegate {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("delegate", "starts a child session", "delegate <task>")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> PluginResult<i32> {
+            Ok(0)
+        }
+    }
+
+    #[derive(Debug)]
+    struct Hello;
+
+    #[async_trait]
+    impl Command for Hello {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("hello", "greets", "hello")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> PluginResult<i32> {
+            Ok(0)
+        }
+    }
+
+    /// A prompt describes the directory it is rendered for. A resumed session
+    /// keeps the one it was started in, which is not where the resume was typed.
+    #[test]
+    fn a_prompt_describes_the_directory_it_is_rendered_for() {
+        let (_dir, prepared) = configured(&[]);
+        let here = prepared.prompt_for("/work/here");
+        let there = prepared.prompt_for("/work/there");
+        assert!(here.text().contains("/work/here"), "{}", here.text());
+        assert!(
+            !here.text().contains("/work/there") && !there.text().contains("/work/here"),
+            "one workspace's prompt describes the other"
+        );
+        assert_ne!(here.text(), there.text());
+    }
+
+    /// A child is told about the commands it was given and no others: the index is
+    /// also the list of shims its dispatcher installs, so advertising a command the
+    /// child cannot run is an invitation to a failure it cannot see coming.
+    #[test]
+    fn a_childs_prompt_lists_only_the_commands_it_was_given() {
+        let (_dir, prepared) = configured(&[]);
+        let prepared = with_commands(prepared);
+        let index = prepared.plugins.index();
+        let (given, withheld) = (&index[0].name, &index[1].name);
+
+        let narrowed = prepared.child_prompt("/work", std::slice::from_ref(given), None);
+        assert!(
+            narrowed.text().contains(&format!("- {given}:")),
+            "{}",
+            narrowed.text()
+        );
+        assert!(
+            !narrowed.text().contains(&format!("- {withheld}:")),
+            "a command the child was not given is still advertised: {}",
+            narrowed.text()
+        );
+
+        let nothing = prepared.child_prompt("/work", &[], None);
+        assert!(
+            !nothing.text().contains(&format!("- {given}:")),
+            "{}",
+            nothing.text()
+        );
+    }
+
+    /// A spawn that named a system prompt hands the child exactly that, in the
+    /// place the registered base would have taken.
+    #[test]
+    fn a_child_named_a_base_prompt_runs_on_that_instead_of_the_registered_one() {
+        let (_dir, prepared) = configured(&[]);
+        let chosen = prepared.child_prompt("/work", &[], Some("be brief and never explain"));
+        let registered = prepared.child_prompt("/work", &[], None);
+        assert!(chosen.text().contains("be brief and never explain"));
+        assert!(!registered.text().contains("be brief and never explain"));
+        assert_ne!(chosen.text(), registered.text());
+    }
+
+    /// A model named after startup resolves against the environment startup read,
+    /// so a switch sees the keys and overrides the endpoint was resolved with.
+    #[test]
+    fn a_model_switch_resolves_against_the_environment_startup_read() {
+        use servo_core::Providers;
+
+        let (_dir, prepared) = configured(&[]);
+        // The key is only ever in the environment startup read, never in the
+        // process environment a test runs in, so a switch that resolved here
+        // resolved against the read and not against `std::env`.
+        assert_eq!(prepared.env.get("K").map(String::as_str), Some("sk-test"));
+        let (_, choice) = prepared
+            .providers()
+            .resolve("openai/gpt-5-mini")
+            .expect("the key came from the environment startup read");
+        assert_eq!(choice.model, "gpt-5-mini");
+        assert_eq!(choice.provider, "openai");
+        assert_eq!(choice.api, servo_core::DEFAULT_API);
+    }
+
+    /// A build with no encoder for the api the endpoint names says so and lists
+    /// the ones it has.
+    ///
+    /// Load refuses an api outside `AVAILABLE_APIS`, so the only way to reach this
+    /// is a config mutated after the load — which is what a future api, or a
+    /// surface that resolves one late, would be.
+    #[test]
+    fn an_api_this_build_has_no_provider_for_is_refused_by_name() {
+        let (_dir, mut prepared) = configured(&[]);
+        prepared.config.endpoint.api = "messages".to_owned();
+        let fail = prepared.provider().expect_err("no encoder for it");
+        assert_eq!(
+            fail.to_string(),
+            "this build has no provider for `messages`"
+        );
+        assert!(
+            fail.message()
+                .contains(&servo_core::AVAILABLE_APIS.join(", ")),
+            "{}",
+            fail.message()
+        );
+    }
+
+    /// A provider that cannot be set up names the variable the person has to set,
+    /// which is the only thing about it they can act on.
+    #[test]
+    fn a_provider_whose_key_is_missing_names_the_variable_to_set() {
+        let (_dir, mut prepared) = configured(&[]);
+        // Nothing in a test environment sets this one, so the key is missing.
+        prepared.config.endpoint.api_key_env = "SERVO_TEST_KEY_NOBODY_SETS".to_owned();
+        let fail = prepared.provider().expect_err("the key is not there");
+        assert!(
+            fail.message()
+                .contains("check `providers.openai.api_key_env`"),
+            "{}",
+            fail.message()
+        );
+    }
+
+    /// A command inherits the environment, so the variable servo reads its own key
+    /// from is withheld from everything it runs.
+    #[test]
+    fn a_shell_withholds_the_variable_the_endpoint_reads_its_key_from() {
+        let (_dir, prepared) = configured(&[]);
+        let shell = prepared
+            .shell(
+                Path::new("/work"),
+                None,
+                &[("SERVO_SOCK".to_owned(), "u".to_owned())],
+            )
+            .expect("the local executor is this build's");
+        let settings = shell.settings();
+        assert_eq!(settings.workspace_root, Path::new("/work"));
+        assert!(
+            settings.strip.contains(&"K".to_owned()),
+            "the key's variable reached the commands: {:?}",
+            settings.strip
+        );
+        assert_eq!(
+            settings.extra_env,
+            vec![("SERVO_SOCK".to_owned(), "u".to_owned())],
+            "what a plugin command needs to be reachable was dropped"
+        );
+        assert_eq!(settings.outputs_dir, None, "a fresh run has no session");
+        assert_eq!(settings.guard_dir, None, "a fresh run has no session");
+    }
+
+    /// A sandbox mode this build has no executor for is refused by name rather
+    /// than run unconfined under the name of a confinement.
+    ///
+    /// Load refuses a mode outside `AVAILABLE_SANDBOX_MODES`, so reaching this
+    /// takes a config mutated after the load.
+    #[test]
+    fn an_executor_this_build_lacks_is_refused_by_name() {
+        let (_dir, mut prepared) = configured(&[]);
+        prepared.config.sandbox.mode = "docker".to_owned();
+        let fail = prepared
+            .shell(Path::new("/work"), None, &[])
+            .expect_err("no executor for it");
+        assert_eq!(fail.to_string(), "this build has no executor for `docker`");
+        assert!(
+            fail.message()
+                .contains("use `none` until the next sandbox lands"),
+            "{}",
+            fail.message()
+        );
+    }
+
+    /// A reconcile shell is built from the `run/` directory alone: it settles what
+    /// a killed servo left running before any config, index or log was read.
+    #[test]
+    fn a_reconcile_shell_roots_itself_at_the_sessions_directory() {
+        let shell = reconcile_shell(Path::new("/state/sessions/s/run"));
+        let settings = shell.settings();
+        assert_eq!(settings.workspace_root, Path::new("/state/sessions/s"));
+        assert_eq!(
+            settings.guard_dir.as_deref(),
+            Some(Path::new("/state/sessions/s/run")),
+            "the records it settles live under `run/`"
+        );
+    }
+
+    /// A prompt past its soft budget says what it cost and what the largest
+    /// contributors were, and one under its budget says nothing.
+    #[test]
+    fn a_prompt_past_its_soft_budget_says_what_it_cost() {
+        let (_dir, prepared) =
+            configured(&[(".servo.json", r#"{"prompt": {"soft_budget_tokens": 4}}"#)]);
+        let warning = budget_warning(&prepared.prompt_for("/work")).expect("the prompt is over 4");
+        assert!(warning.contains("over the soft budget of 4"), "{warning}");
+
+        let (_dir, prepared) = configured(&[(
+            ".servo.json",
+            r#"{"prompt": {"soft_budget_tokens": 100000}}"#,
+        )]);
+        assert_eq!(
+            budget_warning(&prepared.prompt_for("/work")),
+            None,
+            "a prompt that fits its budget warned anyway"
+        );
+    }
+
+    /// Nothing else checks the base block's own budget, and it is the part that
+    /// grows with edits to `servo-core`: a base past it is reported even when the
+    /// whole prompt fits.
+    #[test]
+    fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {
+        let (_dir, prepared) = configured(&[(
+            ".servo.json",
+            r#"{"prompt": {"soft_budget_tokens": 100000}}"#,
+        )]);
+        let long = "spend it on the task at hand. ".repeat(200);
+        let prompt = prepared.child_prompt("/work", &[], Some(&long));
+        assert!(
+            prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS,
+            "the base chosen for the test is not over the budget"
+        );
+        let warning = budget_warning(&prompt).expect("the base alone is over its budget");
+        assert!(warning.starts_with(CORE_BASE), "{warning}");
+        assert!(
+            warning.contains(&servo_core::BASE_PROMPT_MAX_TOKENS.to_string()),
+            "{warning}"
+        );
+    }
+
+    /// A config failure names the layer it came from, and one with no single
+    /// source opens with the problem alone: a message that starts with a path is
+    /// the difference between "your file" and "this build".
+    #[test]
+    fn a_config_failure_names_the_layer_it_came_from() {
+        let file = fail_from(ConfigError::file(
+            Path::new("/repo/.servo.json"),
+            "names a model this build has no provider for",
+            "set `model` to one of the configured providers",
+        ));
+        assert_eq!(
+            file.to_string(),
+            "/repo/.servo.json names a model this build has no provider for"
+        );
+        assert_eq!(
+            file.message(),
+            "/repo/.servo.json names a model this build has no provider for \
+             (set `model` to one of the configured providers)"
+        );
+
+        let global = fail_from(ConfigError::global("model is not set", "pass -m"));
+        assert_eq!(global.to_string(), "model is not set");
+        assert_eq!(global.message(), "model is not set (pass -m)");
     }
 }

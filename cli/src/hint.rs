@@ -112,6 +112,25 @@ mod tests {
     }
 
     #[test]
+    fn a_retry_that_already_failed_says_where_to_look_next() {
+        let limited = hint("http_status", Some(429));
+        assert!(limited.contains("rate limiting"), "{limited}");
+        assert!(limited.contains("already retried"), "{limited}");
+
+        let failed = hint("http_status", Some(503));
+        assert!(failed.contains("provider's status page"), "{failed}");
+    }
+
+    #[test]
+    fn an_answer_outside_the_dialect_names_the_api_and_the_base_url() {
+        for kind in ["decode", "stream"] {
+            let hint = hint(kind, None);
+            assert!(hint.contains("chat-completions"), "{hint}");
+            assert!(hint.contains("providers.gw.base_url"), "{hint}");
+        }
+    }
+
+    #[test]
     fn an_unexplained_failure_gets_no_hint_rather_than_a_wrong_one() {
         assert_eq!(model_error("http_status", Some(418), &context()), None);
         assert_eq!(model_error("other", None, &context()), None);

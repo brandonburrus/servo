@@ -548,4 +548,17 @@ mod tests {
         assert_eq!(end_reason(TurnReason::Interrupted), EndReason::Interrupted);
         assert_eq!(exit_code(TurnReason::Interrupted), 3);
     }
+
+    /// `servo run` answers for a turn the same way, so a script that reads its
+    /// exit code reads this one: only an error is 1, and a stopped turn is a turn
+    /// that ended rather than one that failed.
+    #[test]
+    fn the_exit_code_is_the_one_servo_run_gives_the_same_turn() {
+        for reason in [TurnReason::Completed, TurnReason::Stopped] {
+            assert_eq!(end_reason(reason), EndReason::Completed, "{reason:?}");
+            assert_eq!(exit_code(reason), 0, "{reason:?}");
+        }
+        assert_eq!(end_reason(TurnReason::Error), EndReason::Error);
+        assert_eq!(exit_code(TurnReason::Error), 1);
+    }
 }
