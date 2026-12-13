@@ -1,0 +1,24 @@
+# The terminal frontend is optional. Turning its plugin off in the user config
+# must leave a headless run working, and asking for the surface must say why it
+# is absent rather than starting another one.
+#
+# `HOME` is the scratch directory, so `.servo/config.json` is the user layer.
+# The second process inherits the same config from the first.
+reply:
+  - text: "headless with the tui off"
+actions:
+  - run: ["run", "say hello"]
+    write:
+      .servo/config.json: |
+        { "plugin": { "tui": { "disabled": true } } }
+  - run: []
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "headless with the tui off"
+    - exit: 2
+      stderr_contains:
+        - "the `tui` frontend is off"
+        - "remove `plugin.tui.disabled`"

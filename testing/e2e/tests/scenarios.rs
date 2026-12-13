@@ -93,6 +93,13 @@ fn a_build_lists_its_plugins_and_what_they_contribute() {
     common::run("plugin-listing");
 }
 
+/// Disabling the terminal frontend leaves the headless run working, and the
+/// surface that is off says so instead of starting something else.
+#[test]
+fn a_headless_run_works_with_the_tui_plugin_disabled() {
+    common::run("tui-disabled");
+}
+
 #[test]
 fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
     common::run("child-session");
