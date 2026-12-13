@@ -1264,6 +1264,11 @@ mod tests {
             /// Says something and then fails, the way a stream that dies part way
             /// through does.
             SaysThenFails,
+            /// Answers with one tool call and finishes, so the turn has a call the
+            /// log names. What it does not have is a result for it, unless the
+            /// session repairs the turn: a frontend that unwinds on the reply is
+            /// the way the call is announced and never run.
+            Calls,
         }
 
         /// A provider that plays the script and tells the test when a turn got as
@@ -1336,6 +1341,20 @@ mod tests {
                             usage: Usage::default(),
                         }),
                     ]))),
+                    Some(Reply::Calls) => Ok(Box::pin(futures::stream::iter(vec![
+                        Ok(ModelDelta::ToolCall {
+                            index: 0,
+                            id: Some(servo_protocol::CallId::from("call_1")),
+                            name: Some("bash".to_owned()),
+                            arguments: Some(
+                                r#"{"command":"true","description":"check"}"#.to_owned(),
+                            ),
+                        }),
+                        Ok(ModelDelta::Finish {
+                            finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                            usage: Usage::default(),
+                        }),
+                    ]))),
                     Some(Reply::SaysThenFails) => Ok(Box::pin(futures::stream::iter(vec![
                         Ok(ModelDelta::Text {
                             text: "half an answer".to_owned(),
@@ -1392,8 +1411,9 @@ mod tests {
         }
 
         /// A sink that keeps the events, and that can be told to fall over the
-        /// way a frontend bug does — once, after the event it died on, so the
-        /// session's teardown can still write the end of the log.
+        /// way a frontend bug does — once, after the event it died on — so a test
+        /// can watch what the session does with a frontend that is still there to
+        /// unwind on the next event.
         #[derive(Default)]
         struct Kept {
             events: Mutex<Vec<Event>>,
@@ -1478,13 +1498,24 @@ mod tests {
         }
 
         fn driven(provider: Arc<Scripted>, ended: Arc<Ended>) -> Driven {
+            driven_through(provider, ended, None)
+        }
+
+        /// The same session drawn through a frontend a test picks: what the fanout
+        /// hands each event to once the log has it. `None` is the log's own sink,
+        /// which is what a test that is not about the frontend wants.
+        fn driven_through(
+            provider: Arc<Scripted>,
+            ended: Arc<Ended>,
+            frontend: Option<Arc<dyn EventSink>>,
+        ) -> Driven {
             let cwd = std::env::temp_dir();
             let keeps = Arc::new(Kept::default());
             // The session writes through the fanout the driver releases, so the
             // stream a test reads is the one a frontend would have read.
             let fanout = Fanout::new(
                 Arc::clone(&keeps) as Arc<dyn EventSink>,
-                Arc::clone(&keeps) as Arc<dyn EventSink>,
+                frontend.unwrap_or_else(|| Arc::clone(&keeps) as Arc<dyn EventSink>),
                 8,
                 Vec::new(),
             );
@@ -1720,14 +1751,70 @@ mod tests {
             let closer = driven.closer.clone();
             let closing = tokio::spawn(async move { closer.close(EndReason::Completed).await });
 
+            // Answered either way: by the ending, or by the actor telling a
+            // closer that arrived after it that the session is no longer
+            // running. What matters below is that the ending itself ran.
             let answered = tokio::time::timeout(Duration::from_secs(5), closing)
                 .await
                 .expect("the close is answered rather than left hanging")
                 .expect("the closing task did not panic");
+            let _ = answered;
             assert!(
-                answered.is_ok(),
-                "the teardown it asked for finished: {answered:?}"
+                driven.ended.0.load(Ordering::SeqCst),
+                "the session's end ran, which is where the children are torn down"
             );
+        }
+
+        /// A frontend bug does not go away on the next draw. The reply it
+        /// unwound on announced a call that was never run, so the repair after the
+        /// unwind writes a result for it -- through the same fanout, outside the
+        /// guard the turn's unwind was caught in. A sink that is asked again takes
+        /// the ending with it: the children are never torn down, the session's end
+        /// hooks never run, and the close that was waiting is never answered.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_frontend_that_keeps_unwinding_still_answers_the_close() {
+            /// A sink that falls over while the call runs and stays down: the
+            /// reply reaches the log, the call starts, and every drawing after that
+            /// unwinds. The deltas before it are the live broadcast rather than
+            /// records, so it lets those through.
+            #[derive(Default)]
+            struct AlwaysFalls(AtomicBool);
+
+            impl EventSink for AlwaysFalls {
+                fn write(&self, event: Event) -> io::Result<()> {
+                    if matches!(event.payload, EventPayload::ToolStarted { .. }) {
+                        self.0.store(true, Ordering::SeqCst);
+                    }
+                    if event.is_committed() && self.0.load(Ordering::SeqCst) {
+                        panic!("the frontend fell over")
+                    }
+                    Ok(())
+                }
+            }
+
+            let ended = Arc::new(Ended::default());
+            let frontend = Arc::new(AlwaysFalls::default());
+            let driven = driven_through(
+                Scripted::new([Reply::Calls]),
+                Arc::clone(&ended),
+                Some(Arc::clone(&frontend) as Arc<dyn EventSink>),
+            );
+            driven
+                .session
+                .send("hello")
+                .await
+                .expect("the turn is queued");
+            let closer = driven.closer.clone();
+            let closing = tokio::spawn(async move { closer.close(EndReason::Completed).await });
+
+            // Answered either way: by the ending, or by the actor telling a
+            // closer that arrived after it that the session is no longer
+            // running. What matters below is that the ending itself ran.
+            let answered = tokio::time::timeout(Duration::from_secs(5), closing)
+                .await
+                .expect("the close is answered rather than left hanging")
+                .expect("the closing task did not panic");
+            let _ = answered;
             assert!(
                 driven.ended.0.load(Ordering::SeqCst),
                 "the session's end ran, which is where the children are torn down"

@@ -297,7 +297,10 @@ pub struct Fanout {
     inner: Mutex<Option<Arc<dyn EventSink>>>,
     /// What the event is handed to once it is durable and recorded, or nothing
     /// for a fanout nobody draws through. Let go of with `inner`, so a frontend
-    /// the session has finished with is dropped with the log it drew.
+    /// the session has finished with is dropped with the log it drew. A frontend
+    /// that unwinds on an event is let go of at once: the teardown that follows
+    /// writes through this fanout too, and a sink that panicked once will panic
+    /// again, which would take the ending with it.
     forward: Mutex<Option<Arc<dyn EventSink>>>,
     live: broadcast::Sender<Live>,
     /// Set when the session ends, so every watcher's stream ends rather than
@@ -426,6 +429,13 @@ impl Fanout {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
+        // The frontend goes with the log: a handle or a subscription a surface
+        // still holds must not keep its writer, and whatever that writer flushes
+        // on the way out, alive past the session that drew through it.
+        self.forward
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
         // `send_replace` rather than `send`: with no watcher yet the value is
         // still stored, so a handle that subscribes after the session ended sees
         // that it did instead of waiting on a stream nobody will write to.
@@ -524,11 +534,42 @@ impl EventSink for Fanout {
         // Last, and after the record: a frontend that refuses this event, or
         // unwinds on it, is a surface that missed a drawing. The log has the
         // event, and both the snapshot and a replay still hand it back.
-        let forward = self.forward.lock().unwrap_or_else(PoisonError::into_inner);
-        match forward.as_ref() {
-            Some(forward) => forward.write(event),
-            None => Ok(()),
-        }
+        //
+        // A refusal is not an error here. This write already happened, and the
+        // emitter latches the first error it is given as the log's failure: a
+        // frontend whose writer is gone would stop the session recording its own
+        // end. An unwind is not swallowed either -- it still ends the session,
+        // which is what a bug in a frontend means -- but the sink is let go of
+        // first, because the teardown that follows writes through this fanout and
+        // a sink that panicked on the way in will panic on the way out.
+        // One drawing at a time, so the hold stays across the write; the hold is
+        // what has to be gone before the sink is taken, because the unwind below
+        // re-enters this lock.
+        let unwound = {
+            let slot = self.forward.lock().unwrap_or_else(PoisonError::into_inner);
+            match slot.as_ref() {
+                Some(forward) => {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| forward.write(event)))
+                        .err()
+                }
+                None => None,
+            }
+        };
+        let Some(unwound) = unwound else {
+            return Ok(());
+        };
+        // Let go of the sink before re-raising: `drive` answers the unwind by
+        // finishing the turn it was in, and that repair writes through this
+        // fanout to name the calls the log announced but never ran. A sink that
+        // panicked on the way in would panic on the way out, and that second
+        // unwind is outside the guard the turn's own was caught in -- it would
+        // take the task with it, and the children it spawned and the session's
+        // end hooks with it.
+        self.forward
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        std::panic::resume_unwind(unwound)
     }
 }
 
@@ -661,6 +702,7 @@ async fn next_watched(mut watching: Watching) -> Option<(StreamItem, Watching)> 
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
     use std::sync::{Mutex, mpsc};
     use std::thread;
     use std::time::Duration;
@@ -875,6 +917,35 @@ mod tests {
         }
     }
 
+    /// A frontend that records the event and then unwinds on it, standing in for
+    /// a drawing bug on the loop's own path.
+    struct Interrupts {
+        inner: Arc<dyn EventSink>,
+    }
+
+    impl EventSink for Interrupts {
+        fn write(&self, event: Event) -> io::Result<()> {
+            self.inner.write(event)?;
+            panic!("the frontend unwound after drawing")
+        }
+    }
+
+    /// A frontend that says it is gone when it is dropped, so a test can see
+    /// whether the session let go of it.
+    struct Vanishing(Arc<AtomicBool>);
+
+    impl EventSink for Vanishing {
+        fn write(&self, _event: Event) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Vanishing {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
     /// The log first and the frontend last, so a frontend that unwinds costs the
     /// drawing, not the event: the record and both ways of reading it back still
     /// have it.
@@ -901,10 +972,90 @@ mod tests {
         assert_eq!(replayed.len(), 1, "the replay lost the event");
 
         // The frontend's unwind does not end the record for what follows it.
+        emitter.commit(payload());
+        assert_eq!(fanout.committed().len(), 2, "a later event was lost");
+    }
+
+    /// A frontend that unwinds is let go of, not asked again: the teardown that
+    /// follows a failure writes through the same fanout, and a sink that panicked
+    /// on the way in would panic on the way out, taking the ending with it.
+    #[test]
+    fn a_frontend_that_unwinds_is_not_asked_again() {
+        let log = recorder();
+        let frontend = recorder();
+        let fanout = Fanout::new(
+            Arc::clone(&log) as Arc<dyn EventSink>,
+            Arc::new(Interrupts {
+                inner: Arc::clone(&frontend) as Arc<dyn EventSink>,
+            }),
+            8,
+            Vec::new(),
+        );
+        let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
+
         let unwound =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| emitter.commit(payload())));
-        assert!(unwound.is_err());
-        assert_eq!(fanout.committed().len(), 2, "a later event was lost");
+        assert!(unwound.is_err(), "the frontend did not unwind");
+        assert_eq!(frontend.events().len(), 1);
+
+        // The write the teardown makes must not reach the sink again.
+        emitter.commit(payload());
+        assert_eq!(frontend.events().len(), 1, "the frontend was asked again");
+        assert_eq!(
+            log.events().len(),
+            2,
+            "the record lost the teardown's event"
+        );
+    }
+
+    /// A frontend whose writer is gone stops the drawings, not the record: an
+    /// error here would latch as the log's failure and the session would never
+    /// record its own end.
+    #[test]
+    fn a_frontend_that_refuses_an_event_does_not_fail_the_log() {
+        let log = recorder();
+        let full = Arc::new(Full(Mutex::new(0)));
+        let fanout = Fanout::new(
+            Arc::clone(&log) as Arc<dyn EventSink>,
+            Arc::clone(&full) as Arc<dyn EventSink>,
+            8,
+            Vec::new(),
+        );
+        let emitter = Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>);
+
+        emitter.commit(payload());
+        emitter.commit(payload());
+
+        assert_eq!(*full.0.lock().unwrap(), 2, "the frontend was not offered");
+        assert_eq!(log.events().len(), 2, "the log stopped taking events");
+        assert!(
+            emitter.failure().is_none(),
+            "the frontend was taken for the log"
+        );
+    }
+
+    /// A closed session lets go of the frontend it drew through, whatever else
+    /// still holds the fanout: a surface's writer must not outlive the log it
+    /// was drawing, or the resume that follows writes through a session that is
+    /// over.
+    #[test]
+    fn a_close_lets_go_of_the_frontend_it_drew_through() {
+        let gone = Arc::new(AtomicBool::new(false));
+        let fanout = Fanout::new(
+            recorder() as Arc<dyn EventSink>,
+            Arc::new(Vanishing(Arc::clone(&gone))),
+            8,
+            Vec::new(),
+        );
+        let held = Arc::clone(&fanout);
+
+        fanout.release();
+
+        assert!(
+            gone.load(Ordering::SeqCst),
+            "the frontend outlived the session"
+        );
+        drop(held);
     }
 
     #[test]
