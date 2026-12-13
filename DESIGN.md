@@ -24,8 +24,8 @@ colors:
   warn-amber-paper: "#7d5c0a"
   heading-green: "#70b950"
   heading-green-paper: "#446c1d"
-  turn-band: "#2a2632"
-  turn-band-paper: "#f2ecdc"
+  turn-band: "#26222d"
+  turn-band-paper: "#f7f1e1"
   selected-fill: "#332d3f"
   selected-fill-paper: "#efe5cd"
   page: "#201d26"
@@ -111,8 +111,8 @@ components:
 
 Servo draws one conversation in a full-screen terminal, read from its newest row
 upwards. Model prose is the document. Your own words are a turn: a green `◆`, the
-words, and a band that takes the blank rows above and below them so the turn
-reads as one block. A command is a `$` and what it was for, the command under a
+words, and a band that takes the blank rows around them so the turn reads as
+one block. A command is a `$` and what it was for, the command under a
 `>`, and a mark on its right edge that says how it ended. The only rounded thing
 on screen is the field you type into, which is the one thing you look at while
 you wait.
@@ -150,14 +150,16 @@ hue is a new role, and that is a decision.
 | `Alert` | `#ff5050` | `#b3261e` | a failure |
 | `Warn` | `#e0b050` | `#7d5c0a` | something to read before it is a failure |
 | `Heading` | `#70b950` | `#446c1d` | a heading in a reply |
-| `Band` | `#2a2632` | `#f2ecdc` | the fill behind a turn |
+| `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
 
 **Contrast.** Against `#201d26` / `#fdf6e3`: prose 13.55 / 15.39, dim 8.55 / 6.20,
 faint 3.60 / 4.97, accent 7.51 / 5.13, user 8.38 / 5.78, queued 7.12 / 5.46, steer
 6.30 / 6.38, alert 5.15 / 6.06, warn 8.30 / 5.71, heading 6.91 / 5.71. Faint is
 metadata and holds the 3:1 floor rather than the 4.5:1 text floor; prose on the
-band is 12.05 and on the selected row 10.79.
+band is 12.52 and on the selected row 10.79. The band holds a lower light than
+the page it sits beside by design: it is a grouping hint, so it is the page plus
+a step, not a second surface competing with the words on it.
 
 ### Named Rules
 
@@ -202,10 +204,9 @@ Nothing is ever larger than one cell tall.
 Rows, top to bottom, each at a fixed height except the transcript and the dock:
 
 ```
-title row          1 row   the directory, then the branch
+title row          1 row   the directory, then `⎇` and the branch
 transcript         min 3   turns, replies, command blocks — the band is full-width
 dock               0+      queued turns, while there are any
-working line       0-1     `Working…` left, the wide sweep right — only while a turn runs
 completion list    0+      rows the field opens upward into
 field              2-5     rounded frame, caret, send control
 status row         1       the model on the left, the keys on the right
@@ -218,15 +219,14 @@ status row         1       the model on the left, the keys on the right
   the transcript, so the line you are typing into stays where it is.
 - **The field grows to five rows and then scrolls**, keeping the caret's line.
 - **Width is measured in display cells**, never in characters.
-- **The working line takes nothing when idle.** It is a row only while a turn
-  runs, so the steady surface keeps the rows it always had and nothing shifts
-  when a turn ends.
+- **A turn's state takes no row.** The mark that says a turn is running sits on
+  the turn's own first line, so a surface with no turn running draws every row it
+  would draw with one, and nothing shifts when a turn ends.
 
 ## Elevation & Depth
 
 There is no elevation: the terminal has one plane. Depth is two fills — the turn
-band, which spans every row of a turn including the blank rows above and below
-it, and the selected row in the completion list — and it is used for exactly
+band, which spans every row of a turn including the blank rows around it, and the selected row in the completion list — and it is used for exactly
 those two jobs. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
 
@@ -259,9 +259,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Your turn
 
-- **Shape:** the full width, `◆` and the words at a two-cell inset, on the band.
-- **The band takes the blank rows**: a turn is one block from its `◆` to the row
-  before the reply, so a scroll reads as turns rather than as loose text.
+- **Shape:** the full width — one cell of band, then `◆` and the words. The mark
+  never touches the edge of the screen.
+- **The band takes the blank rows**: two above a turn and one below it, so a turn
+  is one block and a scroll reads as turns rather than as loose text.
 - **Queued:** a turn typed while another runs docks above the field under an
   orange `Queued Messages` heading — the two that run next behind an orange `◆`,
   on the same band, then `+ N more`. The count is real.
@@ -291,33 +292,52 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   fill and a bright left edge, and its right edge stays plain like every other
   row. The left edge marks the row; the right edge stays quiet.
 
-### Working line
+### The reply's state mark and its thought
 
-- **One row, between the dock and the field.** The state word at the left in
-  `DIM`, the spinner against the right edge.
-- **`Thinking…` until the model says anything, `Working…` after**: the surface
-  only knows that nothing has arrived yet, so that is what the first word claims.
-- **The sweep is seven cells wide and one element of it is lit.** The lit cell is
-  `#49c0b6` and steps two per tick, so motion reads across cells instead of a
-  glyph cycling in place. The word stays `DIM`; only the sweep is coloured.
+- **The turn's state lives on the turn.** There is no state row between the dock
+  and the field; the dock sits against the field again.
+- **One column, down the whole exchange.** The reply opens with a four-frame
+  wedge (`◜◝◞◟`) in `ACCENT`, on the column the turn's `◆` occupies, and the
+  reply's body is indented into that same column. A turn reads as one object down
+  one edge of the screen, and nothing moves when it ends, because the mark
+  settles in place to a `●` in `DIM`.
+- **The thought sits above the body**, as one `DIM` italic line with no indent of
+  its own: `Thought for 1.5s`, naming the measured window between submit and the
+  first thing the turn produced. It is a duration and only a duration — no
+  reasoning text reaches the surface, so the line never implies thought content.
+  Under a hundred milliseconds it is not drawn at all.
 - **It is the turn's state, not a command's.** A command block keeps its own
-  narrow `◜`.
+  narrow `◜` and its own wording (`running`).
 
 ### Picker
 
 - **A box over the transcript**: the field's rounded, dim border language at a
   smaller size, the question on its top edge (`╭ Resume which session? ─────╮`),
   cleared underneath so nothing shows through.
-- **Rows** carry the label at the left and a trailing column against the right
-  edge in `DIM` — `/resume` puts the session id there — and the trailing column
-  gives up its cells before the label truncates. A second line under a row holds
-  the update time and the model in `FAINT`.
+- **The question carries the keys**, on the top edge: `╭ Resume which session?
+  ↑↓ choose · Enter select · Esc cancel ──╮`. At 60 columns the key group is what
+  gives way, not the question.
+- **One line per row.** The label at the left, the row's detail beside it in
+  `FAINT`, and the trailing column against the right edge in `DIM` — `/resume`
+  puts the session id there. Nothing doubles the height of a row.
+- **The detail is a date and a model, once.** Today reads as a time (`14:02`),
+  this year as a date (`Feb 26`), older with its year (`Feb 26 2024`). When a row
+  has no room for a date and a few cells of model, the detail is dropped rather
+  than cut down to a dangling separator.
+- **The trailing column gives up its cells before the label does**, capped at a
+  third of the row and middle-truncated keeping both ends, because a cut id still
+  reads as an id. A column wider than that is a column of ids with nothing beside
+  it.
 - **The selection is the completion list's**, from the same code: `#332d3f` fill
-  and a bright left edge, plain right edge. The second line keeps the fill and
-  not the bright edge.
+  and a bright left edge, plain right edge — one row, not two.
+- **It never takes the screen.** At most ten rows, and a longer list puts its
+  window on the bottom edge as `1–10 of 24` in `FAINT`. The box is drawn over the
+  transcript and never over the status row.
 - **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc. Nothing else.
 - **It scrolls** rather than growing past the terminal, and the field's caret is
   not drawn while it is up.
+- **A row with no title of its own reads `untitled session`.** That is the store
+  saying the session has no first message yet, not a label the surface invents.
 - `/resume` and `/model` are both this box; a command hands over rows and waits,
   the surface draws and moves it.
 
@@ -325,8 +345,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping with the
   `$` on its first row only.
-- **Status on the right edge:** `DIM`, one row if it fits beside a one-row
-  description, otherwise its own row. `✓ 1.4s`, `✗ exit 101`, `■ stopped`.
+- **Status on the right edge:** one row if it fits beside a one-row description,
+  otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
+  duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
+  parentheses; `■ stopped` in `DIM`.
 - **Running:** the spinner in `ACCENT` and the word `running` in `DIM` — the mark
   is the only thing on the row that is coloured.
 - **Command:** `> ` and the command in `DIM`, one row, cut rather than wrapped so
@@ -339,9 +361,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Title row and status row
 
-- **Title row:** the working directory with `$HOME` folded to `~`, then the
-  branch — both at `PROSE`, uncoloured. A retry or a stop, and the token counts
-  when there are any, sit on its right in `DIM`/`WARN`.
+- **Title row:** the working directory with `$HOME` folded to `~`, then a `⎇`
+  and the branch — the path and the branch both at `DIM`, so colour in this row
+  belongs to one thing only, the retry or stop state and the token counts on its
+  right.
 - **Status row:** the model on the left at `PROSE`; the keys on the right, each a
   bright key cap and a dim verb.
 - **Degradation:** a row that does not fit drops a whole group — position from
@@ -398,10 +421,12 @@ keyword survives as a terminal attribute. `storage.type` is not split from
   `Color` is a bug even when the color is right.
 - **Do** carry meaning in a glyph as well as a hue, so 16 colours and no colour
   both read correctly.
-- **Do** let the band span the blank rows above and below a turn; a band that
-  hugs the text reads as a stray highlight.
+- **Do** let the band span the two blank rows above a turn and the one below; a
+  band that hugs the text reads as a stray highlight.
 - **Do** keep the model's prose and your own words at `PROSE`; the mark and the
   band are what make a turn a turn.
+- **Do** leave one blank row above and below every block, from the one helper
+  that draws them, so the transcript can be skimmed rather than read.
 - **Do** measure in display cells, and wrap what must be finished reading while
   clipping only metadata, with `…`.
 

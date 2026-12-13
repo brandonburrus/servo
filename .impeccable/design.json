@@ -139,8 +139,8 @@
       "turn-band": {
         "role": "surface",
         "displayName": "Band",
-        "canonical": "#2a2632",
-        "paper": "#f2ecdc",
+        "canonical": "#26222d",
+        "paper": "#f7f1e1",
         "purpose": "The fill behind a turn.",
         "runtime": "Role::Band (bg)",
         "contrast": {
