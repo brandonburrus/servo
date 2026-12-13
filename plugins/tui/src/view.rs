@@ -52,6 +52,9 @@ pub(crate) struct View<'a> {
     pub(crate) menu: Option<&'a Menu>,
     /// The list a command is asking a person to choose from, while it waits.
     pub(crate) picker: Option<&'a Picker>,
+    /// How many ticks the surface has counted, which is where the wide spinner's
+    /// position comes from.
+    pub(crate) ticks: u64,
     /// The tones every mark on the surface is drawn from.
     pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
@@ -77,6 +80,7 @@ impl<'a> From<&'a App> for View<'a> {
             commands: app.commands,
             menu: app.menu.as_ref(),
             picker: app.picker.as_ref(),
+            ticks: app.ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
@@ -112,6 +116,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(dock_rows(view.queued)),
+        // A row that is nothing when nothing is running: the steady state keeps
+        // the four rows it has always had.
+        Constraint::Length(work_rows(view)),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
         Constraint::Length(1),
@@ -122,16 +129,17 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     draw_title(frame, layout[0], view);
     let settled = draw_transcript(frame, layout[1], view);
     draw_dock(frame, layout[3], view);
+    draw_work(frame, layout[4], view);
     if let Some(open) = view.menu {
-        crate::menu::draw(frame, layout[4], open, view.palette);
+        crate::menu::draw(frame, layout[5], open, view.palette);
     }
-    draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+    draw_prompt(frame, layout[6], view, rows, view.picker.is_none());
     // Over the transcript and everything under it: while a command is choosing for
     // the person, the keys are the box's and the surface behind it is context.
     if let Some(open) = view.picker {
         crate::picker::draw(frame, area, open, view.palette);
     }
-    draw_status(frame, layout[7], view);
+    draw_status(frame, layout[8], view);
     settled
 }
 
@@ -518,6 +526,60 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         )));
     }
     frame.render_widget(Paragraph::new(drawn), area);
+}
+
+/// How many cells the working spinner sweeps across.
+const SWEEP: usize = 7;
+
+/// How many ticks each cell of the sweep holds for.
+const STEP: u64 = 2;
+
+/// The row the working line takes: one while a turn is running, none otherwise.
+///
+/// Nothing about the surface above it moves when a turn starts, because the row is
+/// only there while it has something to say.
+fn work_rows(view: &View<'_>) -> u16 {
+    u16::from(view.status.busy())
+}
+
+/// The line above the field that says a turn has not stopped.
+///
+/// The word and the motion report two different things. The word is what the
+/// surface can see of the turn — `Thinking…` while it waits for the model to say
+/// anything, `Working…` once it has — and the wide spinner is the turn still being
+/// alive, which is the thing a person looking at a still screen cannot otherwise
+/// tell. The narrow `◜` in a command block is the command's state; this is the
+/// turn's.
+fn draw_work(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    if !view.status.busy() {
+        return;
+    }
+    let palette = view.palette;
+    let word = match view.status {
+        Status::Thinking => "Thinking…",
+        _ => "Working…",
+    };
+    let left = vec![vec![Span::styled(
+        word.to_owned(),
+        palette.style(Role::Dim),
+    )]];
+    // The lit cell travels the width of the run rather than blinking in place:
+    // motion across cells is what reads as "still going" at a glance, and a single
+    // mark that blinked would read as a cursor. Its tone is the turn's, so the word
+    // that reports the state stays quiet while the motion carries the accent.
+    let at = (view.ticks / STEP) as usize % SWEEP;
+    let sweep: Piece = (0..SWEEP)
+        .map(|cell| {
+            let lit = cell == at;
+            let style = if lit {
+                palette.style(Role::Accent)
+            } else {
+                palette.style(Role::Rule)
+            };
+            Span::styled(if lit { "━" } else { "─" }.to_owned(), style)
+        })
+        .collect();
+    draw_row(frame, area, Bias::Left, left, vec![sweep]);
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.
@@ -1157,6 +1219,7 @@ mod tests {
             commands: CommandLevel::Command,
             menu: None,
             picker: None,
+            ticks: 0,
             palette: palette(),
             cache: None,
             dirty: 0,
@@ -1845,6 +1908,60 @@ mod tests {
         let status = Status::Idle;
         let view = picking(&blocks, &status, &open);
         insta::assert_snapshot!(drawn_at(&view, 60, 24));
+    }
+
+    /// `Thinking…` is the surface waiting for the model to say anything, `Working…`
+    /// is it having said something: two facts, and only the first is the wait.
+    #[test]
+    fn the_working_line_says_whether_the_model_has_started() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let thinking = Status::Thinking;
+        assert!(drawn_at(&view(&blocks, &thinking), 80, 12).contains("Thinking…"));
+        let writing = Status::Writing;
+        assert!(drawn_at(&view(&blocks, &writing), 80, 12).contains("Working…"));
+    }
+
+    /// The row is nothing when nothing is running, so the steady state keeps the
+    /// four rows it had and the transcript keeps the row it was drawing.
+    #[test]
+    fn an_idle_surface_has_no_working_line() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let idle = Status::Idle;
+        let drawn = drawn_at(&view(&blocks, &idle), 80, 12);
+        assert!(!drawn.contains("Working…") && !drawn.contains("Thinking…"));
+        let running = Status::Running("cargo".to_owned());
+        assert!(drawn_at(&view(&blocks, &running), 80, 12).contains("Working…"));
+    }
+
+    /// The sweep is the only motion on the surface, so it is the only thing in the
+    /// accent while the word that reports the state stays quiet.
+    #[test]
+    fn the_working_sweep_carries_the_accent_and_the_word_stays_dim() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let status = Status::Writing;
+        let view = view(&blocks, &status);
+        let frame = probe_at(&view, 80, 12);
+        let y = (0..12)
+            .find(|y| frame.row(*y).contains("Working…"))
+            .expect("the line is drawn");
+        let row = frame.row(y);
+        let word = row.chars().position(|cell| cell == 'W').unwrap();
+        assert_eq!(frame.hue(word, y), hue(Role::Dim));
+        let lit = row
+            .chars()
+            .position(|cell| cell == '━')
+            .expect("a lit cell");
+        assert_eq!(frame.hue(lit, y), hue(Role::Accent));
+        assert_ne!(frame.hue(word, y), frame.hue(lit, y));
+    }
+
+    /// The sweep is still a run of cells at sixty columns: the word and the motion
+    /// both survive, and neither is pushed off the row.
+    #[test]
+    fn the_working_line_reads_at_sixty_columns() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let status = Status::Writing;
+        insta::assert_snapshot!(drawn_at(&view(&blocks, &status), 60, 12));
     }
 
     #[test]

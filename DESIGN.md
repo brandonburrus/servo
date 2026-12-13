@@ -205,6 +205,7 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 title row          1 row   the directory, then the branch
 transcript         min 3   turns, replies, command blocks — the band is full-width
 dock               0+      queued turns, while there are any
+working line       0-1     `Working…` left, the wide sweep right — only while a turn runs
 completion list    0+      rows the field opens upward into
 field              2-5     rounded frame, caret, send control
 status row         1       the model on the left, the keys on the right
@@ -217,6 +218,9 @@ status row         1       the model on the left, the keys on the right
   the transcript, so the line you are typing into stays where it is.
 - **The field grows to five rows and then scrolls**, keeping the caret's line.
 - **Width is measured in display cells**, never in characters.
+- **The working line takes nothing when idle.** It is a row only while a turn
+  runs, so the steady surface keeps the rows it always had and nothing shifts
+  when a turn ends.
 
 ## Elevation & Depth
 
@@ -237,6 +241,7 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | `$` | a command block's description line |
 | `>` | the command that was run |
 | `◜◝◞◟` | a command is running |
+| `━` on `─` | the turn is running — the wide sweep |
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
 | `■` | stopped by the session |
@@ -285,6 +290,18 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The selection is asymmetric on purpose**: the picked row takes the selected
   fill and a bright left edge, and its right edge stays plain like every other
   row. The left edge marks the row; the right edge stays quiet.
+
+### Working line
+
+- **One row, between the dock and the field.** The state word at the left in
+  `DIM`, the spinner against the right edge.
+- **`Thinking…` until the model says anything, `Working…` after**: the surface
+  only knows that nothing has arrived yet, so that is what the first word claims.
+- **The sweep is seven cells wide and one element of it is lit.** The lit cell is
+  `#49c0b6` and steps two per tick, so motion reads across cells instead of a
+  glyph cycling in place. The word stays `DIM`; only the sweep is coloured.
+- **It is the turn's state, not a command's.** A command block keeps its own
+  narrow `◜`.
 
 ### Picker
 

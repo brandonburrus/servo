@@ -182,7 +182,7 @@ pub(crate) struct App {
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
     /// How many idle ticks the surface has seen, for the spinner's own cadence.
-    ticks: u64,
+    pub(crate) ticks: u64,
     reply: Option<usize>,
 }
 

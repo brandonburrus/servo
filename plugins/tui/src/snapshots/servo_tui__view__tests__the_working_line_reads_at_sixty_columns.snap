@@ -1,0 +1,16 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view(&blocks, &status), 60, 12)"
+---
+~/src/servo  agents/tui-visual-design      1.2k in · 340 out
+◆ run the tests
+
+
+
+
+Working…                                             ━──────
+╭──────────────────────────────────────────────────────────╮
+│ run the tests                                    queue → │
+╰──────────────────────────────────────────────────────────╯
+
+claude-sonnet-5                  Ctrl+J newline  Ctrl+C stop
