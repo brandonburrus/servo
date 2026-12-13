@@ -57,7 +57,7 @@ pub(crate) struct View<'a> {
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
     /// The list the field has open, while it is naming a command.
-    pub(crate) menu: Option<&'a Menu>,
+    pub(crate) menu: Option<Menu>,
     /// The list a command is asking a person to choose from, while it waits.
     pub(crate) picker: Option<&'a Picker>,
     /// How many ticks the surface has counted, which is where the wide spinner's
@@ -86,7 +86,7 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             queued: &app.queued,
             commands: app.commands,
-            menu: app.menu.as_ref(),
+            menu: app.list(),
             picker: app.picker.as_ref(),
             ticks: app.ticks,
             palette: &app.palette,
@@ -118,7 +118,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     // keys do, and an idle screen has nothing to show but its own last rows. The
     // completion list does the same: it takes rows from the transcript, never
     // from the field, so the field the reader is typing into does not move.
-    let menu = view.menu.map_or(0, |menu| menu.height() + 1);
+    let menu = view.menu.as_ref().map_or(0, |menu| menu.height() + 1);
     // Every row is spent on something that is on the screen: a turn that is not
     // running keeps no row of its own for reporting what it is doing, because the
     // transcript says that where the turn is.
@@ -137,7 +137,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     draw_title(frame, layout[0], view);
     let settled = draw_transcript(frame, layout[1], view);
     draw_dock(frame, layout[3], view);
-    if let Some(open) = view.menu {
+    if let Some(open) = &view.menu {
         crate::menu::draw(frame, layout[4], open, view.palette);
     }
     draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
@@ -608,9 +608,9 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
     // seam the two boxes meet on, so they read as one object rather than two.
-    drawn.push(match view.menu {
-        Some(_) => crate::menu::seam(width, view.palette),
-        None => field_edge('╭', '╮', width, border),
+    drawn.push(match view.menu.is_some() {
+        true => crate::menu::seam(width, view.palette),
+        false => field_edge('╭', '╮', width, border),
     });
     for index in 0..rows {
         let last = index + 1 == rows;
@@ -1588,7 +1588,8 @@ mod tests {
         open.prompt = "/";
         open.cursor = 1;
         let menu = Menu::of(&candidates, open.prompt).expect("a command is being named");
-        open.menu = Some(&menu);
+        let height = menu.height();
+        open.menu = Some(menu);
         let drawn = drawn_at(&open, 80, 16);
         insta::assert_snapshot!(drawn);
         let lines: Vec<&str> = drawn.lines().collect();
@@ -1598,12 +1599,11 @@ mod tests {
             .expect("the list's top edge");
         assert!(lines[top + 1].starts_with('│'), "the first row");
         assert!(
-            lines[top + 1 + menu.height()].starts_with("├"),
+            lines[top + 1 + height].starts_with("├"),
             "the field's top edge is the seam, not a second rounded corner"
         );
         assert!(
-            lines[top + 1 + menu.height()]
-                == lines[top].replacen('╭', "├", 1).replacen('╮', "┤", 1),
+            lines[top + 1 + height] == lines[top].replacen('╭', "├", 1).replacen('╮', "┤", 1),
             "the seam is the same edge, drawn as the boundary it became"
         );
     }

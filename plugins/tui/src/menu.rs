@@ -100,16 +100,17 @@ impl Menu {
         self.picked().map(|row| format!("/{} ", row.name))
     }
 
-    /// Move the pick one row, wrapping so holding the key does not dead-end.
-    pub(crate) fn step(&mut self, down: bool) {
-        let height = self.height();
-        let mut window = list::Window {
-            picked: self.picked,
-            first: self.first,
-        };
-        window.step(self.rows.len(), height, down);
-        self.picked = window.picked;
-        self.first = window.first;
+    /// The same rows, with the pick the field remembers put on them.
+    ///
+    /// The rows are read from the line every time the list is asked for; the two
+    /// numbers that move through them are the field's, because they are what the
+    /// keys changed. Clamped here rather than trusted: the line can have narrowed
+    /// the rows since the pick was made.
+    pub(crate) fn at(mut self, picked: usize, first: usize) -> Self {
+        let rows = self.rows.len();
+        self.picked = picked.min(rows.saturating_sub(1));
+        self.first = first.min(rows.saturating_sub(self.height()));
+        self
     }
 
     /// How many rows the box draws: at least one, because a list with nothing to

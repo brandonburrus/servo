@@ -170,15 +170,25 @@ pub(crate) struct App {
     pub(crate) commands: CommandLevel,
     /// The commands a line can name, as the completion list offers them.
     pub(crate) candidates: Vec<Candidate>,
-    /// The list the field has open, while it is naming a command.
-    pub(crate) menu: Option<Menu>,
+    /// The row the completion list is on, the first row it shows, and the edit of
+    /// the line the two were made on.
+    ///
+    /// The rows themselves are read from the line every time the list is asked
+    /// for, so what the field says and what the list offers cannot disagree. Where
+    /// the pick is does belong to the field, because keys moved it; an edit is a
+    /// different line, and a different line opens at its own top.
+    walk: Option<(u64, usize, usize)>,
+    /// The edit of the line that escape closed the list on, while that line is
+    /// still the one in the field.
+    ///
+    /// Closing the list is how a reader keeps the rows for the transcript while
+    /// the command they want is spelled out, and it is closed for that spelling
+    /// only: the next edit is another line, and the list opens on it again. Being
+    /// an edit rather than a flag is what makes that true of a paste, a history
+    /// walk and a deletion alike, without any of them knowing about the list.
+    closed: Option<u64>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
-    /// Whether escape closed the list on a line that is still naming one.
-    ///
-    /// Only a key that changes the line opens it again: closing it is how a reader
-    /// keeps the rows for the transcript while the command they want is spelled out.
-    dismissed: bool,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     pub(crate) quit: bool,
@@ -220,9 +230,9 @@ impl App {
             queued: Vec::new(),
             commands: CommandLevel::default(),
             candidates: Vec::new(),
-            menu: None,
+            walk: None,
+            closed: None,
             picker: None,
-            dismissed: false,
             turn: None,
             quit: false,
             last: None,
@@ -846,66 +856,81 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
-        // Every way of changing the line runs through here, and a changed line is
-        // a new list: rebuilding from the text rather than from each handler is
-        // what keeps a paste and a deletion from each having to remember it.
-        let before = self.input.text().to_owned();
-        let action = self.route(key, ctrl, alt);
-        if self.input.text() != before {
-            self.dismissed = false;
-            self.refresh();
-        }
-        action
+        self.route(key, ctrl, alt)
     }
 
-    /// The list the line opens, if it opens one.
-    fn refresh(&mut self) {
-        self.menu = match self.dismissed {
-            true => None,
-            false => Menu::of(&self.candidates, self.input.text()),
+    /// The list the field's line opens, read from the line rather than kept beside
+    /// it.
+    ///
+    /// Nothing to rebuild and nothing to rebuild it from: the field can be written
+    /// by a key, a paste, a picker, a history walk or an answer taken back, and a
+    /// list held in a field would have to be told about every one of them. Reading
+    /// it here means the rows on the screen are the rows for the text on the
+    /// screen, whichever path put the text there.
+    pub(crate) fn list(&self) -> Option<Menu> {
+        if self.closed == Some(self.input.edits()) {
+            return None;
+        }
+        let (picked, first) = match self.walk {
+            Some((at, picked, first)) if at == self.input.edits() => (picked, first),
+            _ => (0, 0),
         };
+        Menu::of(&self.candidates, self.input.text()).map(|menu| menu.at(picked, first))
+    }
+
+    /// Move the list's pick one row, keeping the window around it.
+    fn step(&mut self, down: bool) {
+        let Some(menu) = self.list() else {
+            return;
+        };
+        let mut window = crate::list::Window {
+            picked: menu.picked,
+            first: menu.first,
+        };
+        window.step(menu.rows.len(), menu.height(), down);
+        self.walk = Some((self.input.edits(), window.picked, window.first));
     }
 
     /// Take the row the list has picked, which is the name and the space its
     /// arguments start after.
     fn complete(&mut self) {
-        if let Some(line) = self.menu.as_ref().and_then(Menu::completed) {
+        if let Some(line) = self.list().as_ref().and_then(Menu::completed) {
             self.input.replace(line);
         }
     }
 
     fn route(&mut self, key: KeyEvent, ctrl: bool, alt: bool) -> Action {
+        // Whether the list answers this key is decided once, from the line: the
+        // guards below cannot ask for the list themselves, and a list with
+        // nothing to move through is not one that takes the keys of one.
+        let open = self.list().is_some();
+        let rows = self.list().is_some_and(|menu| !menu.rows.is_empty());
         match key.code {
             // The list is in front of the field, so it takes the keys that move
             // through it and the keys that take a row first. Escape comes before
             // the interrupt it would otherwise be: closing a list is not how a
             // turn is stopped.
-            KeyCode::Up if self.menu.is_some() => {
-                if let Some(menu) = &mut self.menu {
-                    menu.step(false);
-                }
+            KeyCode::Up if rows => {
+                self.step(false);
                 Action::None
             }
-            KeyCode::Down if self.menu.is_some() => {
-                if let Some(menu) = &mut self.menu {
-                    menu.step(true);
-                }
+            KeyCode::Down if rows => {
+                self.step(true);
                 Action::None
             }
             KeyCode::Tab => {
                 self.complete();
                 Action::None
             }
-            KeyCode::Esc if self.menu.is_some() => {
-                self.dismissed = true;
-                self.menu = None;
+            KeyCode::Esc if open => {
+                self.closed = Some(self.input.edits());
                 Action::None
             }
-            KeyCode::Enter if self.menu.as_ref().is_some_and(|menu| !menu.rows.is_empty()) => {
+            KeyCode::Enter if rows => {
                 // A row that is not the whole name yet is what `Enter` finishes;
                 // a name that is already whole is what the same key runs, which is
                 // also what a line with nothing to offer does.
-                match self.menu.as_ref().is_some_and(Menu::is_exact) {
+                match self.list().is_some_and(|menu| menu.is_exact()) {
                     true => self.submit(),
                     false => {
                         self.complete();
@@ -2053,13 +2078,13 @@ last line\n",
             })
             .collect();
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-        let menu = app.menu.as_ref().expect("a slash opens the list");
+        let menu = app.list().expect("a slash opens the list");
         assert_eq!(menu.rows.len(), 3, "every command answers a bare slash");
 
         // Down and up move the pick rather than walking the history, and `enter`
         // finishes the name the pick is on.
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert_eq!(app.menu.as_ref().map(|menu| menu.picked), Some(1));
+        assert_eq!(app.list().map(|menu| menu.picked), Some(1));
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(
             app.input.text(),
@@ -2067,7 +2092,7 @@ last line\n",
             "the row, and its arguments' space"
         );
         assert!(
-            app.menu.is_none(),
+            app.list().is_none(),
             "a finished name has nothing left to offer"
         );
 
@@ -2078,11 +2103,11 @@ last line\n",
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert!(app.menu.is_none(), "escape closes the list");
+        assert!(app.list().is_none(), "escape closes the list");
         assert_eq!(app.input.text(), "/m", "the line is not thrown away");
         app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
         assert_eq!(
-            app.menu.as_ref().map(|menu| menu.rows.len()),
+            app.list().map(|menu| menu.rows.len()),
             Some(3),
             "a key that changes the line opens the list again"
         );
@@ -2112,13 +2137,129 @@ last line\n",
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
         assert_eq!(
-            app.menu.as_ref().map(|menu| menu.rows.len()),
+            app.list().map(|menu| menu.rows.len()),
             Some(1),
             "`/exit` offers the command it stands for"
         );
         assert_eq!(
             app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Action::Slash("/exit".to_owned())
+        );
+    }
+
+    fn key(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn chars(app: &mut App, text: &str) {
+        for ch in text.chars() {
+            key(app, KeyCode::Char(ch));
+        }
+    }
+
+    /// The names the list is offering, or `None` when it is not open.
+    fn named(app: &App) -> Option<Vec<String>> {
+        app.list()
+            .map(|menu| menu.rows.iter().map(|row| row.name.clone()).collect())
+    }
+
+    fn commands() -> App {
+        let mut app = app();
+        app.candidates = ["help", "model", "new", "quit"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            })
+            .collect();
+        app
+    }
+
+    /// The list is the line's, not a copy of the line taken when a key last
+    /// changed it.
+    ///
+    /// Nothing that writes the field goes through a key handler — a paste is
+    /// written straight into it, a picker clears it before it is put up, an answer
+    /// is taken back out of it — and each of those left the list standing over a
+    /// line that was no longer there, or missing from a line that was.
+    #[test]
+    fn the_list_is_the_one_the_line_in_the_field_opens() {
+        let mut app = commands();
+        // A paste is written into the field without a key, and opens the list.
+        app.input.clear();
+        app.input.insert("/he");
+        assert_eq!(named(&app).as_deref(), Some(&["help".to_owned()][..]));
+
+        // A picker takes the field for itself and gives it back empty, and the
+        // list is not left offering the rows of the line it was opened on.
+        app.picker = Some(crate::picker::Picker::new("t", Vec::new(), 3));
+        app.input.clear();
+        assert_eq!(named(&app), None);
+        app.picker = None;
+        chars(&mut app, "/q");
+        assert_eq!(named(&app).as_deref(), Some(&["quit".to_owned()][..]));
+    }
+
+    /// A line that names nothing keeps its hint, and does not take the keys a
+    /// list of rows takes.
+    ///
+    /// `Up` is the history's while there is nothing to move through, and `Enter`
+    /// is the field's: a box sitting with "no command matches" in it used to hold
+    /// both, which reads as the list having stopped working.
+    #[test]
+    fn a_line_that_names_nothing_offers_no_rows_to_move_through() {
+        let mut app = commands();
+        app.history.push("/help").ok();
+        chars(&mut app, "/zzz");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&[][..0]),
+            "the hint row is drawn, and it is not a row to choose"
+        );
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "/help", "the history takes the key");
+    }
+
+    /// Where the pick was belongs to the line it was moved on.
+    ///
+    /// A pick left standing would open the next line on the fourth row, or on a
+    /// row that line does not have.
+    #[test]
+    fn a_narrower_line_opens_the_list_at_its_top_again() {
+        let mut app = commands();
+        chars(&mut app, "/");
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.list().map(|menu| menu.picked), Some(2));
+        key(&mut app, KeyCode::Char('n'));
+        assert_eq!(
+            (named(&app), app.list().map(|menu| menu.picked)),
+            (Some(vec!["new".to_owned()]), Some(0)),
+            "the pick is the top of the list the new line opens"
+        );
+    }
+
+    /// A closed list is closed for the spelling it was closed on.
+    ///
+    /// The reader who escapes to read the transcript has not answered the line for
+    /// good: one more key and the list is back, even when the spelling returns to
+    /// what it was.
+    #[test]
+    fn a_closed_list_opens_again_on_the_next_edit() {
+        let mut app = commands();
+        chars(&mut app, "/h");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(named(&app), None, "escape closes the list");
+        key(&mut app, KeyCode::Backspace);
+        assert_eq!(named(&app), Some(vec!["help".to_owned(), "model".to_owned(), "new".to_owned(), "quit".to_owned()]));
+        assert_eq!(app.input.text(), "/");
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Char('h'));
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&["help".to_owned()][..]),
+            "the same spelling typed again is a new line"
         );
     }
 }
