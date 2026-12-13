@@ -16,6 +16,9 @@
 
 ## 2026-12-12
 
+- Replaced the roadmap's dual-surface rule with a pattern. CLI-plus-slash
+  delivery is for operations that manage persistent state a frontend must reach
+  (plugins, MCP servers, automations, providers); most commands ship once.
 - Capitalized the product name to **Servo** in prose across the bundle, the
   root README, and `AGENTS.md`. Command names, paths, crate names, and code
   spans stay lowercase, because those are the binary and filesystem identifiers.

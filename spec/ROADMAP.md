@@ -29,14 +29,21 @@ IDs. The new `M` and `F` IDs do not refer to the old plan in historical ADRs.
 [Deferred](#deferred) records owner decisions not to build something yet; it is
 not a backlog.
 
-A management surface is delivered twice: as a CLI verb and as a registered slash
-command, so the desktop and web frontends reach it through `slash.run` (`S257`)
-instead of reimplementing it. Registration is the contract; a TUI-only handler
-is not. `servo serve` is the exception: it is the transport a frontend runs on,
-not an operation a session performs. A slash command that is only a shorter
-spelling of a config key does not get its own verb — `/theme` is
-`servo config set theme <value>` with a picker, and the pair stays one command
-wide.
+Shipping an operation twice — a CLI verb and a registered slash command — is a
+pattern applied where it pays, not a rule. It pays when the operation manages
+something that outlives the session and that a frontend must reach without a
+shell: plugins, MCP servers, automations, providers. There the pair is the
+delivery, and the desktop and web surfaces reach the slash half through
+`slash.run` (`S257`) instead of reimplementing it, so registration is the
+contract and a TUI-only handler is not.
+
+Most operations ship once. `run`, `serve`, `doctor`, and `update` are CLI verbs
+with no slash counterpart; `/clear`, `/compact`, `/undo`, `/copy`, and `/btw`
+are surface commands with no verb, because they act on the open conversation
+rather than on stored state. `/theme` is not a command at all: it is
+`servo config set theme <value>` with a picker. Duplicating everything at scale
+would mean maintaining two inventories that drift, and most of the second one
+nobody would type.
 
 Slices name the command, key, protocol method, event, or visible action
 being delivered. Commands include their supported aliases, arguments that
