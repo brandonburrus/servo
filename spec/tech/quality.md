@@ -28,9 +28,12 @@ What the build promises, how it is measured, and what happens when a component f
 | Idle RSS (TUI, no session activity) | ≤50MB | `ps` sampling in `scripts/tui-bench.py` |
 | `servo session ls` with 1k sessions | ≤200ms p95 | criterion bench |
 
-Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 10` in a
-120x40 pty: cold start to first frame 14ms median and 14ms worst, keypress to render 0.2ms, idle
-resident set 7MB. Both are read from a frame's own `at_unix_us` stamp — cold start against the
+Measured on macOS against a release build with `python3 scripts/tui-bench.py --runs 5` in a
+120x40 pty: cold start to first frame 16ms median and 36ms worst, keypress to render 0.4ms, idle
+resident set 7MB. The harness answers the primary device attributes query itself, because the
+surface asks which terminal it is talking to before it draws and waits two seconds when nothing
+replies: a pty that stays silent is a terminal nobody has, and its silence would otherwise be
+counted as cold start. Both are read from a frame's own `at_unix_us` stamp — cold start against the
 harness's spawn time and a keystroke against the harness's write — so the wait between the write and
 the loop reading the key is in the keystroke, and nothing the harness did after the frame landed is
 in either. The trace holds only lines written under the `servo_tui` target, so another crate logging
