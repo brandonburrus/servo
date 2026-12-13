@@ -10,6 +10,7 @@
 //! stream what it could not take, rather than stopping the turn behind a write
 //! that cannot finish.
 
+use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -60,11 +61,22 @@ enum Job {
 
 /// Whether a stream wants colour: a terminal that has not said no.
 ///
-/// A pipe gets none of it and neither does `NO_COLOR` — the rule the surface
-/// itself follows — so `servo run | tee` reads as plain text and a redirected
-/// log never carries an escape.
+/// A pipe gets none of it, and neither does a terminal that said no — `NO_COLOR`
+/// or `TERM=dumb`. This is the same three-part decision `style::color_on` makes
+/// for the run's own lines, so a run cannot draw its blocks in hue while the
+/// `error:` under them is plain: `servo run | tee` reads as plain text, and a
+/// redirected log never carries an escape.
 fn wants_colour(stream: impl IsTerminal) -> bool {
-    stream.is_terminal() && std::env::var_os("NO_COLOR").is_none()
+    if !stream.is_terminal() {
+        return false;
+    }
+    // An empty `NO_COLOR` is a variable that was cleared, not a terminal that
+    // said no — the surface reads it the same way.
+    if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        return false;
+    }
+    // `dumb` is a terminal only in name: it prints the escapes as text.
+    std::env::var_os("TERM").is_none_or(|term| term.as_os_str() != OsStr::new("dumb"))
 }
 
 /// The process-wide sink.
@@ -357,6 +369,20 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
     }
 
     fn human(&mut self, event: &Event) {
+        // A retry or a failure can arrive while a streamed line is still open. The
+        // diagnostic is written to a different stream, but on a terminal both
+        // streams are one screen, so the line is ended first or the note lands
+        // inside the reply it interrupts. What the failed attempt streamed stays
+        // where it stopped, on a line of its own, and the attempt that replaces it
+        // starts on the next one — the model's partial reply is already on the
+        // screen and cannot be taken back, so it is separated and named instead of
+        // being silently joined to the answer that succeeded.
+        if matches!(
+            &event.payload,
+            EventPayload::ModelRetry { .. } | EventPayload::ModelError { .. }
+        ) {
+            self.break_line();
+        }
         // In words mode there is no log to keep clean, so everything a person
         // reads is on stderr; in log mode prose is the only thing that is not
         // JSON, so it goes to stderr and the log stays parseable.
@@ -845,6 +871,20 @@ mod tests {
         )
     }
 
+    fn retry(attempt: u32) -> Event {
+        Event::committed(
+            7,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ModelRetry {
+                req_id: ReqId::from("req_1"),
+                attempt,
+                error_kind: ErrorKind::new(ErrorKind::CONNECT),
+                status: None,
+                retry_in_ms: 500,
+            },
+        )
+    }
+
     fn output(data: &str) -> Event {
         Event::transient(EventPayload::ToolOutput {
             call_id: "call_1".into(),
@@ -1093,5 +1133,38 @@ mod tests {
         let line = reaped(7, ReapOutcome::Stopped, None).expect("stopped is worth a line");
         assert!(line.contains("was still running"), "{line}");
         assert!(line.contains("was stopped"), "{line}");
+    }
+
+    /// An attempt that streamed half a reply and then failed leaves those words on
+    /// the screen; the model starts the reply over. What it must not do is run the
+    /// second attempt into the first, which reads as one mangled answer that the
+    /// run then reports as a success.
+    #[test]
+    fn a_retried_attempt_does_not_run_into_the_one_it_replaced() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&delta("Hel"));
+        out.event(&retry(1));
+        out.event(&delta("Hello"));
+        let answer = String::from_utf8(out.answer.clone()).expect("the reply is text");
+        assert_eq!(answer, "Hel\nHello");
+        let prose = String::from_utf8(out.out.clone()).expect("the note is text");
+        assert!(prose.contains("retry 1"), "{prose:?}");
+    }
+
+    /// The diagnostic goes to the other stream, but a terminal is one screen: a
+    /// reply still open when the run gives up would swallow the note that says so.
+    #[test]
+    fn a_failure_after_streaming_ends_the_reply_first() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&delta("Hel"));
+        out.event(&failed());
+        let answer = String::from_utf8(out.answer.clone()).expect("the reply is text");
+        assert_eq!(answer, "Hel\n");
     }
 }
