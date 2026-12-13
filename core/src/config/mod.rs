@@ -222,6 +222,29 @@ impl Config {
         format!("{}/{}", self.model.provider, self.model.id)
     }
 
+    /// Resolve a model named after the session started, e.g. by `/model` or
+    /// `set_model`.
+    ///
+    /// `env` is the environment the key is read from and the second place a
+    /// provider can be defined. A switch is checked now rather than at startup
+    /// because the endpoint it lands on is not the one the process began with: its
+    /// key has to be set, or the first request of the next turn fails instead of
+    /// the switch.
+    pub fn resolve_again(
+        &self,
+        spec: &str,
+        env: &BTreeMap<String, String>,
+        source: &str,
+    ) -> Result<(ResolvedModel, Endpoint), ConfigError> {
+        let mut providers = self.providers.clone();
+        let env_provides = ["SERVO_BASE_URL", "SERVO_API_KEY_ENV"]
+            .iter()
+            .any(|name| env.get(*name).is_some_and(|value| !value.is_empty()));
+        let model = model::resolve(spec, &providers, env_provides, source)?;
+        let endpoint = resolve_endpoint(&model.provider, &mut providers, env)?;
+        Ok((model, endpoint))
+    }
+
     /// Every environment variable a provider named as its key, sorted and deduped.
     ///
     /// The shell manager withholds these from every command: a key servo was given
@@ -1232,6 +1255,50 @@ mod tests {
         let sources = Sources::new(dir.path());
         let error = error(&sources, None);
         assert!(error.problem().starts_with("is not valid JSON"));
+    }
+
+    /// A model named after the session started resolves as the flag would, and its
+    /// endpoint is checked now rather than on the first request of the next turn.
+    #[test]
+    fn a_model_named_later_is_resolved_against_the_same_config() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "OPENAI_API_KEY"
+                    },
+                    "other": {
+                        "base_url": "https://other.example/v1",
+                        "api_key_env": "OTHER_API_KEY"
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("OPENAI_API_KEY", "sk-test")
+            .with_env("OTHER_API_KEY", "sk-other");
+        let config = load(&sources, None).expect("the config loads");
+
+        let (model, endpoint) = config
+            .resolve_again("other/gpt-9", &sources.env, "the model you asked for")
+            .expect("the key is exported");
+        assert_eq!(model.provider, "other");
+        assert_eq!(endpoint.base_url, "https://other.example/v1");
+        assert_eq!(endpoint.api_key_env, "OTHER_API_KEY");
+
+        let error = config
+            .resolve_again(
+                "other/gpt-9",
+                &Sources::new(dir.path()).env,
+                "the model you asked for",
+            )
+            .expect_err("the key is not exported");
+        assert!(error.to_string().contains("OTHER_API_KEY"), "{error}");
     }
 
     #[test]

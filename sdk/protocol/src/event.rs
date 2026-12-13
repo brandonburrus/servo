@@ -242,6 +242,21 @@ pub enum EventPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
     },
+    /// The model this session asks changed mid-run.
+    ///
+    /// It is its own event rather than a second `session.resumed` because the
+    /// switch is not a resume: nothing was recovered, and the turns before it
+    /// still belong to the model that made them. A reader takes the latest one
+    /// as what the session uses now, which is what a resume starts from.
+    #[serde(rename = "model.changed")]
+    ModelChanged {
+        /// The configured endpoint name, not the encoder.
+        provider: String,
+        model: String,
+        /// The encoder implementation serving `provider`. A switch may cross
+        /// encoders, and the transcript is servo's own, so it re-encodes.
+        api: String,
+    },
     #[serde(rename = "user.message")]
     UserMessage {
         msg_id: MsgId,
@@ -572,6 +587,24 @@ mod tests {
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["model"], "gpt-5");
         assert_eq!(json["dropped_bytes"], 17);
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    /// A switch names all three parts, because the model alone does not say which
+    /// endpoint served it or which encoder wrote the bytes.
+    #[test]
+    fn a_model_change_round_trips() {
+        let payload = EventPayload::ModelChanged {
+            provider: "local".to_owned(),
+            model: "gpt-5".to_owned(),
+            api: "chat-completions".to_owned(),
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["type"], "model.changed");
+        assert_eq!(json["model"], "gpt-5");
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
             payload

@@ -105,6 +105,19 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     }
                 }
             }
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } => {
+                // The latest switch is what the session uses now, so a resume
+                // reaches the same model the run that wrote it ended on.
+                if let Some(session) = snapshot.session.as_mut() {
+                    session.model = model;
+                    session.provider = provider;
+                    session.api = api;
+                }
+            }
             EventPayload::UserMessage { msg_id, content } => {
                 snapshot.last_message_id = Some(msg_id.clone());
                 snapshot.ids.push(Some(msg_id));
@@ -617,5 +630,34 @@ mod tests {
         let session = fold(events).session.unwrap();
         assert_eq!(session.model, "m");
         assert_eq!(session.provider, "p");
+    }
+
+    /// The last switch in the log is the model the session is on now, so a resume
+    /// reaches the endpoint that served the last turn and not the first one.
+    #[test]
+    fn the_last_model_change_is_the_one_a_resume_reaches() {
+        let events = vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::ModelChanged {
+                    provider: "first".to_owned(),
+                    model: "one".to_owned(),
+                    api: "chat-completions".to_owned(),
+                },
+            ),
+            committed(
+                3,
+                EventPayload::ModelChanged {
+                    provider: "second".to_owned(),
+                    model: "two".to_owned(),
+                    api: "chat-completions".to_owned(),
+                },
+            ),
+        ];
+
+        let session = fold(events).session.unwrap();
+        assert_eq!(session.provider, "second");
+        assert_eq!(session.model, "two");
     }
 }

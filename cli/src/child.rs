@@ -15,8 +15,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
-    Emitter, Hosting, NewSession, PluginSet, RetryPolicy, Session, SessionSettings, SessionStore,
-    commands_from, granted_from,
+    Emitter, Hosting, ModelSelector, NewSession, PluginSet, RetryPolicy, Session, SessionSettings,
+    SessionStore, commands_from, granted_from,
 };
 use servo_plugin_api::{
     ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
@@ -153,6 +153,9 @@ impl ChildSessions {
 
         // A child with no commands of its own gets no socket: there would be
         // nothing to find and nothing to talk to.
+        // Shared with the session below: a grandchild started after a model switch
+        // inherits the model this child asks now.
+        let selector = ModelSelector::new(prepared.config.model_selector());
         let dispatcher = if commands.is_empty() {
             None
         } else {
@@ -161,7 +164,7 @@ impl ChildSessions {
             let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
                 Hosting::new(id.clone(), request.depth, &dir)
                     .with_commands(hosted)
-                    .with_model(prepared.config.model_selector()),
+                    .with_model(selector.clone()),
                 host,
                 emitter.clone(),
                 self.children.clone(),
@@ -192,19 +195,16 @@ impl ChildSessions {
             servo_version: SERVO_VERSION.to_owned(),
             plugins: prepared.plugins.refs(),
             params: self.params.clone(),
+            providers: Some(Arc::new(prepared.providers())),
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
             hook_timeouts: hook_timeouts(&prepared.config.plugin),
         };
-        Ok(Session::start(
-            settings,
-            prompt,
-            Arc::new(provider),
-            shell,
-            emitter,
-        ))
+        let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
+        session.share_model(&selector);
+        Ok(session)
     }
 }
 

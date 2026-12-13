@@ -816,6 +816,18 @@ impl LogSink {
                 meta.servo_version = servo_version.clone();
                 meta.updated_at = now.clone();
             }),
+            EventPayload::ModelChanged {
+                provider,
+                model,
+                api,
+            } => self.set(|meta| {
+                // The list shows the model a session is on now, not the one it
+                // started on.
+                meta.model = model.clone();
+                meta.provider = provider.clone();
+                meta.api = api.clone();
+                meta.updated_at = now.clone();
+            }),
             EventPayload::UserMessage { content, .. } => {
                 let title = first_text(content);
                 self.set(|meta| {
