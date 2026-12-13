@@ -94,6 +94,14 @@ README).
   implements a decision. Breaking changes use `!` and a `BREAKING CHANGE:` footer.
 - PR titles follow the same `type(scope)!: summary` form, so the merge commit
   reads like the change it lands.
+- Every job that runs as a PR check has a **10 minute hard cap and an 8 minute
+  soft cap**. The hard cap is `timeout-minutes: 10` on every job in
+  `.github/workflows/ci.yml`, so the runner stops a runaway job. The
+  `Verification gate` job measures each job's duration from the Actions API and
+  warns in the PR past 8 minutes; crossing the soft cap means the job gets
+  optimized, parallelized, or sharded until it fits again — not a longer
+  timeout. The cap applies to the check, not the workflow: four 9 minute jobs
+  that run in parallel are fine.
 
 ## Testing
 
