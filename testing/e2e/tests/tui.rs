@@ -21,6 +21,10 @@ use common::screen::Screen;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 /// How long the surface has to reach a state before the test calls it stuck.
+/// The corner of the status row that is there as soon as the surface has drawn, and
+/// stays there: what a test waits for when it means "the surface is up".
+const SETTLED: &str = "Ctrl+C stop";
+
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A running interactive surface, and everything it has printed.
@@ -260,7 +264,7 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
 
     let id = only_session(&home);
     let mut surface = Surface::start_in(&typed, &home, &["session", "resume", &id], &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(
         surface.wait_for_exit(),
@@ -281,10 +285,10 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
         delay_ms: 0,
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     surface.type_at("say hello\r");
     surface.wait_for("Hello from the scripted model.");
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     surface.type_at("\u{3}");
@@ -297,14 +301,16 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![slow_reply()]);
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
 
     surface.type_at("ask something slow\r");
-    surface.wait_for("waiting for the model");
+    // The turn is drawn as a sent turn while the reply is still being written,
+    // which is what says it is in flight: the surface has no idle word for it.
+    surface.wait_for("\u{25c6} ask something slow");
 
     let asked = Instant::now();
     surface.type_at("\u{3}");
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "the turn took {:?} to stop",
@@ -322,11 +328,11 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
 
     surface.type_at("/fixture-thing two words\r");
     surface.wait_for("the fixture slash command ran: two words");
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     assert_eq!(
         mock.received(),
         0,
@@ -344,7 +350,7 @@ fn help_lists_the_commands_this_build_has() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
     surface.wait_for("/model");

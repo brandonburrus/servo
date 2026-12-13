@@ -23,6 +23,52 @@ pub struct FrontendStart {
     pub model: Option<String>,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
+    /// How much of a command a surface shows without being asked.
+    pub commands: CommandLevel,
+}
+
+/// How much of a command a surface shows by default.
+///
+/// A command is evidence in two parts — what the agent said it was doing and what
+/// it actually ran — and a third a reader opts into: what came back. The level is
+/// one setting for every surface, so the terminal and the streamed log agree about
+/// how much of the transcript is the record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandLevel {
+    /// What the agent said it was doing, and nothing under it.
+    Description,
+    /// The description and the command that was run.
+    #[default]
+    Command,
+    /// Both, and the output beneath them.
+    Output,
+}
+
+impl CommandLevel {
+    /// Every level, from the calmest to the most complete.
+    pub const ALL: [Self; 3] = [Self::Description, Self::Command, Self::Output];
+
+    /// The level a config value or a flag names, or `None` when it names no level.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == name)
+    }
+
+    /// The name config, the flags, and an error message spell this level with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Description => "description",
+            Self::Command => "command",
+            Self::Output => "output",
+        }
+    }
+}
+
+impl fmt::Display for CommandLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// A surface that shows a session and takes input for it.

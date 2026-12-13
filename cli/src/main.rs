@@ -25,7 +25,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
+use servo_plugin_api::{CommandLevel, FrontendStart, ResumeTarget, SessionManager};
 
 use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 
@@ -62,16 +62,13 @@ fn main() -> ExitCode {
         ),
         Command::Tui => surface(
             "tui",
-            FrontendStart::default(),
+            started(None),
             "the terminal frontend is not in this build",
             "use `servo run <task>` for a headless run",
         ),
         Command::Session(SessionArgs::Resume { id }) => surface(
             "tui",
-            FrontendStart {
-                resume: Some(ResumeTarget::from_arg(id.as_deref())),
-                ..FrontendStart::default()
-            },
+            started(Some(ResumeTarget::from_arg(id.as_deref()))),
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
         ),
@@ -90,6 +87,24 @@ fn main() -> ExitCode {
             },
             Err(fail) => usage(fail),
         },
+    }
+}
+
+/// What the terminal surface is asked to start on.
+///
+/// The one thing it needs from config is how much of a command to show, and that
+/// is read here rather than inside the surface: the surface is handed a session
+/// and nothing else. A config this cannot read is not a reason to refuse to open
+/// — the session reports its own startup failure, and this is a display setting.
+fn started(resume: Option<ResumeTarget>) -> FrontendStart {
+    let commands = servo_core::Sources::from_process()
+        .ok()
+        .and_then(|sources| servo_core::load_tui_config(&sources).ok())
+        .map_or_else(CommandLevel::default, |tui| tui.commands);
+    FrontendStart {
+        resume,
+        commands,
+        ..FrontendStart::default()
     }
 }
 

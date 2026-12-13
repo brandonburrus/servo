@@ -6,7 +6,7 @@
 //! everything here can be tested without either.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use servo_plugin_api::{StreamItem, TurnOutcome};
+use servo_plugin_api::{CommandLevel, StreamItem, TurnOutcome};
 use servo_protocol::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
 };
@@ -20,6 +20,12 @@ use crate::palette::Palette;
 ///
 /// A command can print megabytes and the terminal shows a screenful; what is kept
 /// is the tail, and the file the rest went to is what expansion reads.
+/// How many ticks of the surface one turn of the spinner takes.
+///
+/// Two: the surface redraws every 60ms, and a mark that turned faster than
+/// 120ms would be motion without a shape.
+const SPIN_EVERY: u64 = 2;
+
 const TAIL: usize = 4096;
 
 /// How much of the saved output expanding a block reads back.
@@ -64,6 +70,12 @@ pub(crate) struct Tool {
     pub(crate) output_whole: bool,
     pub(crate) binary: bool,
     pub(crate) expanded: bool,
+    /// Which frame of the spinner a running command shows.
+    ///
+    /// The surface's, not the session's: nothing about the turn depends on it, so
+    /// it lives beside `expanded` as the only other thing the view reads that the
+    /// log does not have.
+    pub(crate) phase: u8,
 }
 
 /// How a command ended.
@@ -141,6 +153,8 @@ pub(crate) struct App {
     pub(crate) follow: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
+    /// How much of each command the transcript shows before it is expanded.
+    pub(crate) commands: CommandLevel,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     pub(crate) quit: bool,
@@ -155,6 +169,8 @@ pub(crate) struct App {
     pub(crate) dirty: usize,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
+    /// How many idle ticks the surface has seen, for the spinner's own cadence.
+    ticks: u64,
     reply: Option<usize>,
 }
 
@@ -174,13 +190,40 @@ impl App {
             scroll: 0,
             follow: true,
             queued: Vec::new(),
+            commands: CommandLevel::default(),
             turn: None,
             quit: false,
             last: None,
             dirty: 0,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            ticks: 0,
             reply: None,
         }
+    }
+
+    /// Step the running command's mark on, if this is a frame the wedge moves on.
+    ///
+    /// The surface is redrawn on every tick, and the transcript is reused rather
+    /// than rebuilt, so the spinner costs one block every other tick: a 60ms tick
+    /// and a mark that turns every 120ms. Nothing else about a running command
+    /// changes between two ticks, and a settled one has no mark to turn.
+    pub(crate) fn spin(&mut self) {
+        if !self.status.busy() {
+            return;
+        }
+        self.ticks = self.ticks.wrapping_add(1);
+        if !self.ticks.is_multiple_of(SPIN_EVERY) {
+            return;
+        }
+        let Some(at) = self.blocks.iter().rposition(
+            |block| matches!(block, Block::Tool(tool) if tool.state == ToolState::Running),
+        ) else {
+            return;
+        };
+        if let Some(Block::Tool(tool)) = self.blocks.get_mut(at) {
+            tool.phase = tool.phase.wrapping_add(1);
+        }
+        self.mark(at);
     }
 
     /// Say that the transcript changed from `from` on.
@@ -345,6 +388,7 @@ impl App {
                     output_whole: true,
                     binary: false,
                     expanded: false,
+                    phase: 0,
                 }));
                 self.finish_reply();
                 true

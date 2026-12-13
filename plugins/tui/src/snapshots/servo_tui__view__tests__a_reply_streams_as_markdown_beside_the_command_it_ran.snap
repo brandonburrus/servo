@@ -9,8 +9,8 @@ Running them now.
 
   cargo test --quiet
 
-✓ bash run the tests  exit 0 · 1.4s · 17b
-  all tests passed
+$ run the tests                                           ✓ 1.4s
+> cargo test
 
 
 

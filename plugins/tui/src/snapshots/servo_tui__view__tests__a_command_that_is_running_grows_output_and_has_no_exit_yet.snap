@@ -3,8 +3,8 @@ source: plugins/tui/src/view.rs
 expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
 ---
 ~/src/servo  agents/tui-visual-design          1.2k in · 340 out
-› bash run the tests  21b
-  compiling servo-core
+$ run the tests                                        ◜ running
+> cargo test
 
 
 

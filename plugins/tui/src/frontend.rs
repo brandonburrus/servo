@@ -195,6 +195,7 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::load());
+        app.commands = start.commands;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         // A task the command line named is the session's first turn, sent the way a
@@ -349,7 +350,10 @@ impl Interactive {
                             shared.app().quit = true;
                         }
                     }
-                    _ = tick.tick() => dirty = true,
+                    _ = tick.tick() => {
+                        shared.app().spin();
+                        dirty = true;
+                    }
                 }
             }
             Ok::<(), Error>(())

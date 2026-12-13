@@ -10,12 +10,13 @@ use std::cell::RefCell;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Block, Status, Tool, ToolState};
 use crate::palette::{Palette, Role};
+use servo_plugin_api::CommandLevel;
 use servo_protocol::Usage;
 
 use crate::markdown;
@@ -43,6 +44,8 @@ pub(crate) struct View<'a> {
     pub(crate) follow: bool,
     /// The turns sent that have not started, oldest first.
     pub(crate) queued: &'a [String],
+    /// How much of each command is drawn before it is expanded.
+    pub(crate) commands: CommandLevel,
     /// The tones every mark on the surface is drawn from.
     pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
@@ -65,6 +68,7 @@ impl<'a> From<&'a App> for View<'a> {
             scroll: app.scroll,
             follow: app.follow,
             queued: &app.queued,
+            commands: app.commands,
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
@@ -292,11 +296,8 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     };
     let mut rendered = cache.borrow_mut();
-    let ink = Ink {
-        band: view.palette.style(Role::Band),
-        mark: view.palette.style(Role::User),
-    };
-    let blocks = rendered.lines(view.blocks, width, view.dirty, ink);
+    let ink = Ink::new(view.palette);
+    let blocks = rendered.lines(view.blocks, width, view.dirty, ink, view.commands);
     let total: usize = blocks.iter().map(Vec::len).sum();
     let bottom = total.saturating_sub(height);
     let (top, follow) = if view.follow {
@@ -354,6 +355,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
 pub(crate) struct Rendered {
     width: usize,
     ink: Option<Ink>,
+    commands: CommandLevel,
     blocks: Vec<Vec<Line<'static>>>,
 }
 
@@ -366,6 +368,26 @@ pub(crate) struct Rendered {
 struct Ink {
     band: Style,
     mark: Style,
+    prose: Style,
+    dim: Style,
+    accent: Style,
+    alert: Style,
+    warn: Style,
+}
+
+impl Ink {
+    /// Every role a transcript block draws with, resolved once for the frame.
+    fn new(palette: &Palette) -> Self {
+        Self {
+            band: palette.style(Role::Band),
+            mark: palette.style(Role::User),
+            prose: palette.style(Role::Prose),
+            dim: palette.style(Role::Dim),
+            accent: palette.style(Role::Accent),
+            alert: palette.style(Role::Alert),
+            warn: palette.style(Role::Warn),
+        }
+    }
 }
 
 impl Rendered {
@@ -376,11 +398,13 @@ impl Rendered {
         width: usize,
         dirty: usize,
         ink: Ink,
+        commands: CommandLevel,
     ) -> &[Vec<Line<'static>>] {
-        if self.width != width || self.ink != Some(ink) {
+        if self.width != width || self.ink != Some(ink) || self.commands != commands {
             self.blocks.clear();
             self.width = width;
             self.ink = Some(ink);
+            self.commands = commands;
         }
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
@@ -392,7 +416,7 @@ impl Rendered {
         self.blocks.truncate(from);
         for block in &blocks[from..] {
             let mut lines = Vec::new();
-            block_lines(&mut lines, block, width, ink);
+            block_lines(&mut lines, block, width, ink, commands);
             self.blocks.push(lines);
         }
         // A turn's band is the row above it as much as the rows it fills, and the
@@ -457,8 +481,8 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             &clip(text, width.saturating_sub(2)),
             width,
             Ink {
-                band: palette.style(Role::Band),
                 mark: palette.style(Role::Queued),
+                ..Ink::new(palette)
             },
         ));
     }
@@ -655,7 +679,13 @@ fn turned(mark: Option<&str>, text: &str, width: usize, ink: Ink) -> Line<'stati
 }
 
 /// One block's lines, appended to `out`.
-fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize, ink: Ink) {
+fn block_lines(
+    out: &mut Vec<Line<'static>>,
+    block: &Block,
+    width: usize,
+    ink: Ink,
+    commands: CommandLevel,
+) {
     match block {
         Block::User(text) => {
             // The band is the line's own base style, so every span that does not
@@ -688,108 +718,164 @@ fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize, ink: I
             // after the marker. A provider's complaint is usually longer than the
             // terminal is wide, and its end is the part that says what to do.
             for line in prompt_lines(text, width.saturating_sub(2).max(1)) {
-                out.push(Line::from(Span::styled(
-                    format!("· {line}"),
-                    Style::new().fg(Color::Yellow),
-                )));
+                out.push(Line::from(Span::styled(format!("· {line}"), ink.warn)));
             }
             out.push(Line::default());
         }
-        Block::Tool(tool) => tool_lines(out, tool, width),
+        Block::Tool(tool) => tool_lines(out, tool, width, ink, commands),
     }
 }
 
-fn tool_lines(out: &mut Vec<Line<'static>>, tool: &Tool, width: usize) {
-    let (mark, style) = match tool.state {
-        ToolState::Running => ("›", Style::new().fg(Color::Cyan)),
-        ToolState::Ok => ("✓", Style::new().fg(Color::Green)),
-        ToolState::Failed => ("✗", Style::new().fg(Color::Red)),
-        ToolState::Stopped => ("■", Style::new().fg(Color::Yellow)),
-    };
-    // The description and the summary beside it are both text a reader has to
-    // be able to finish, and the transcript does not scroll sideways. A summary
-    // clipped off the end of a long description would take the command's exit
-    // code and the path to its saved output with it, so each takes the rows it
-    // needs instead of sharing one.
-    let rows = wrap(&tool.description, width.saturating_sub(7).max(1));
-    let summary = tool.summary();
-    let deepest = rows.len().saturating_sub(1);
-    // What the description's last row is drawn behind: the mark and the command's
-    // name on the first row, their width in spaces on any other. A summary fits
-    // beside a row only if the row plus that prefix does, or the terminal cuts the
-    // end off — the exit code, or the path to the saved output.
-    let header = format!("{mark} bash ");
-    let lead = if deepest == 0 { header.as_str() } else { "  " };
-    // A summary that still fits beside the description's last row stays there,
-    // where it reads as one line; the rest take rows of their own.
-    let beside = rows
-        .last()
-        .is_some_and(|row| cells(lead) + cells(row) + 2 + cells(&summary) <= width);
-    for (at, row) in rows.into_iter().enumerate() {
-        let mut line = vec![
-            if at == 0 {
-                Span::styled(format!("{mark} bash "), style)
-            } else {
-                Span::raw("  ")
-            },
-            Span::styled(row, Style::new().add_modifier(Modifier::BOLD)),
-        ];
-        if beside && at == deepest {
-            line.push(Span::raw("  "));
-            line.push(Span::styled(
-                summary.clone(),
-                Style::new().add_modifier(Modifier::DIM),
-            ));
-        }
-        out.push(Line::from(line));
+/// The frames the running mark steps through: a wedge turning a quarter at a
+/// time, so what a running command shows is one object rotating rather than four
+/// pictures. Beside `running` it says which state the block is in; the word says
+/// what it is.
+const SPINNER: [char; 4] = ['◜', '◝', '◞', '◟'];
+
+/// The spinner's frame for a phase counter.
+///
+/// The counter is the surface's, not the view's: a tick every other frame is
+/// what makes one turn of the wedge take half a second.
+fn spinner(phase: u8) -> char {
+    SPINNER[usize::from(phase) % SPINNER.len()]
+}
+
+/// What a command shows: what the agent said it was doing, what it ran, and
+/// whatever came back — the last two at the level the surface was asked for.
+///
+/// A command is drawn as three rows of evidence rather than one line of chrome.
+/// The `$` row is the description at prose weight, because it is what a reader
+/// scans; the `>` row is the command at metadata weight, because it is what they
+/// check when the description is not enough; the output sits under it, quieter
+/// still. The outcome is on the description's row, against the right edge, so the
+/// eye can run down one column of marks instead of reading every block.
+fn tool_lines(
+    out: &mut Vec<Line<'static>>,
+    tool: &Tool,
+    width: usize,
+    ink: Ink,
+    commands: CommandLevel,
+) {
+    let status = outcome(tool, ink);
+    let status_width: usize = status.iter().map(Span::width).sum();
+    // The description wraps with the `$` on its first row only: the mark names
+    // the block, and every row after it is the same sentence continuing.
+    let mut rows = wrap(&tool.description, width.saturating_sub(2).max(1)).into_iter();
+    let first = rows.next().unwrap_or_default();
+    let rest: Vec<String> = rows.collect();
+    // The status shares the row only when the description is one row and the two
+    // fit side by side. A clipped exit code is a different fact than the whole
+    // one, so it moves to a row of its own rather than losing its last digit.
+    let beside = rest.is_empty() && 2 + cells(&first) + 2 + status_width <= width;
+    let mut line = vec![
+        Span::styled("$ ", ink.accent),
+        Span::styled(first.clone(), ink.prose),
+    ];
+    if beside {
+        line.push(Span::raw(
+            " ".repeat(
+                width
+                    .saturating_sub(2 + cells(&first) + status_width)
+                    .max(2),
+            ),
+        ));
+        line.extend(status.clone());
+    }
+    out.push(Line::from(line));
+    for row in rest {
+        out.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(row, ink.prose),
+        ]));
     }
     if !beside {
-        for row in wrap(&summary, width.saturating_sub(2).max(1)) {
-            out.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled(row, Style::new().add_modifier(Modifier::DIM)),
-            ]));
+        let mut line = vec![Span::raw(" ".repeat(width.saturating_sub(status_width)))];
+        line.extend(status);
+        out.push(Line::from(line));
+    }
+    // A command is drawn as it ran. Wrapping it would move a flag onto a row of
+    // its own and read as a different command, so it takes one row and the
+    // terminal cuts the end off.
+    let shows_command = tool.expanded || commands != CommandLevel::Description;
+    if shows_command {
+        for (at, line) in tool.command.lines().enumerate() {
+            let row = if at == 0 {
+                format!("> {line}")
+            } else {
+                format!("  {line}")
+            };
+            out.push(Line::from(Span::styled(row, ink.dim)));
         }
     }
-    if tool.expanded {
-        // A command that was read in full is wrapped rather than clipped: the
-        // rows a terminal cuts off the end of are not reachable by scrolling.
-        for line in tool.command.lines() {
-            for (at, row) in wrap(line, width.saturating_sub(4)).into_iter().enumerate() {
-                let prefix = if at == 0 { "  $ " } else { "    " };
-                out.push(Line::from(Span::styled(
-                    format!("{prefix}{row}"),
-                    Style::new().add_modifier(Modifier::DIM),
-                )));
-            }
-        }
+    // Output is what a reader opts into, except when there is something to
+    // answer for: a failure's output is the failure.
+    let shows_output = tool.expanded
+        || matches!(tool.state, ToolState::Failed)
+        || commands == CommandLevel::Output;
+    if !shows_output {
+        return;
     }
-    let output: Vec<&str> = tool.output.lines().collect();
+    // Under the `>` rather than the `$`, because it is the command's output.
+    let indent = if shows_command { 4 } else { 2 };
+    let room = width.saturating_sub(indent);
+    let lines: Vec<&str> = tool.output.lines().collect();
     // An expanded command is meant to be read in full: the transcript's own
     // viewport is what keeps it on screen, so nothing is dropped here.
     let skipped = if tool.expanded {
         0
     } else {
-        output.len().saturating_sub(4)
+        lines.len().saturating_sub(4)
     };
-    for line in output.iter().skip(skipped) {
+    for line in lines.iter().skip(skipped) {
         let rows = if tool.expanded {
-            wrap(line, width.saturating_sub(2))
+            wrap(line, room)
         } else {
-            vec![clamp(line, width.saturating_sub(2))]
+            vec![clamp(line, room)]
         };
         for row in rows {
-            out.push(Line::from(vec![Span::raw("  "), Span::raw(row)]));
+            out.push(Line::from(vec![
+                Span::raw(" ".repeat(indent)),
+                Span::styled(row, ink.dim),
+            ]));
         }
     }
     if skipped > 0 {
-        let rest = format!("  … {skipped} lines not shown, ctrl-o");
+        let rest = format!("… {skipped} more lines");
         out.push(Line::from(Span::styled(
-            clamp(&rest, width),
-            Style::new().add_modifier(Modifier::DIM),
+            format!("{}{rest}", " ".repeat(indent)),
+            ink.dim,
         )));
     }
-    out.push(Line::default());
+}
+
+/// What the right edge of a command's row says about it.
+///
+/// A settled command is a mark and what it cost; a failure is a red mark and the
+/// code it failed with; a running one is the spinner and the word for it. The
+/// word is metadata and stays dim — the mark is the signal, and it is the only
+/// thing on the row that is coloured.
+fn outcome(tool: &Tool, ink: Ink) -> Vec<Span<'static>> {
+    let (mark, style) = match tool.state {
+        ToolState::Running => (spinner(tool.phase).to_string(), ink.accent),
+        ToolState::Ok => ("✓".to_owned(), ink.prose),
+        ToolState::Failed => ("✗".to_owned(), ink.alert),
+        ToolState::Stopped => ("■".to_owned(), ink.warn),
+    };
+    let word = match tool.state {
+        ToolState::Running => " running".to_owned(),
+        _ => {
+            let summary = tool.summary();
+            if summary.is_empty() {
+                String::new()
+            } else {
+                format!(" {summary}")
+            }
+        }
+    };
+    if word.is_empty() {
+        return vec![Span::styled(mark, style)];
+    }
+    vec![Span::styled(mark, style), Span::styled(word, ink.dim)]
 }
 
 /// The prompt as it is drawn, one entry per screen row.
@@ -888,18 +974,16 @@ fn clamp(line: &str, width: usize) -> String {
 impl Tool {
     pub(crate) fn summary(&self) -> String {
         let mut parts = Vec::new();
-        if let Some(exit) = self.exit {
-            parts.push(if exit == 0 {
-                "exit 0".to_owned()
-            } else {
-                format!("exit {exit}")
-            });
+        // `✓` already says the command succeeded, so the only exit code worth a
+        // cell is the one that failed. What came back is on the block itself when
+        // the level or the outcome asks for it, so its length is not repeated.
+        if let Some(exit) = self.exit
+            && exit != 0
+        {
+            parts.push(format!("exit {exit}"));
         }
         if let Some(duration) = self.duration_ms {
             parts.push(elapsed(duration));
-        }
-        if let Some(bytes) = self.output_bytes {
-            parts.push(format!("{bytes}b"));
         }
         // The path says where the rest of the output is, so it is shown when
         // there is a rest: what the block holds is a preview, not the number of
@@ -909,7 +993,7 @@ impl Tool {
         {
             parts.push(path.clone());
         }
-        parts.join(" · ")
+        parts.join(" ")
     }
 }
 
@@ -919,6 +1003,8 @@ mod tests {
     use ratatui::backend::TestBackend;
     use servo_protocol::{CallId, Usage};
 
+    use ratatui::style::Color;
+
     use super::*;
 
     /// One palette for every test, fixed rather than detected: a snapshot is the
@@ -927,11 +1013,7 @@ mod tests {
     /// The tones a test draws in: the dark ones, so a test that checks a hue
     /// checks the hue a dark terminal gets.
     fn ink() -> Ink {
-        let palette = palette();
-        Ink {
-            band: palette.style(Role::Band),
-            mark: palette.style(Role::User),
-        }
+        Ink::new(palette())
     }
 
     /// The foreground a role is drawn in.
@@ -1038,10 +1120,16 @@ mod tests {
             scroll: 0,
             follow: true,
             queued,
+            commands: CommandLevel::Command,
             palette: palette(),
             cache: None,
             dirty: 0,
         }
+    }
+
+    /// The level the transcript is drawn at unless a test says otherwise.
+    fn level() -> CommandLevel {
+        CommandLevel::Command
     }
 
     fn finished(output: &str) -> Tool {
@@ -1058,6 +1146,7 @@ mod tests {
             output_whole: true,
             binary: false,
             expanded: false,
+            phase: 0,
         }
     }
 
@@ -1101,14 +1190,14 @@ mod tests {
             Block::User("first".to_owned()),
             Block::User("second".to_owned()),
         ];
-        assert_eq!(rendered.lines(&two, 40, 0, ink()).len(), 2);
+        assert_eq!(rendered.lines(&two, 40, 0, ink(), level()).len(), 2);
         let kept = rendered.blocks[0].clone();
         let longer = vec![
             Block::User("first".to_owned()),
             Block::User("second".to_owned()),
             Block::User("third".to_owned()),
         ];
-        assert_eq!(rendered.lines(&longer, 40, 2, ink()).len(), 3);
+        assert_eq!(rendered.lines(&longer, 40, 2, ink(), level()).len(), 3);
         assert_eq!(
             rendered.blocks[0], kept,
             "the blocks before the one that changed are kept rather than built again"
@@ -1116,9 +1205,9 @@ mod tests {
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
         let shorter = vec![Block::User("first".to_owned())];
-        assert_eq!(rendered.lines(&shorter, 40, 0, ink()).len(), 1);
+        assert_eq!(rendered.lines(&shorter, 40, 0, ink(), level()).len(), 1);
         // A new width is every row over again.
-        assert_eq!(rendered.lines(&two, 30, 0, ink()).len(), 2);
+        assert_eq!(rendered.lines(&two, 30, 0, ink(), level()).len(), 2);
     }
 
     /// The draw is the only thing that knows how tall the transcript is, so it
@@ -1322,15 +1411,16 @@ mod tests {
         insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 24));
     }
 
-    /// A description longer than the row used to clip the summary off its end,
-    /// which is where the exit code and the path to the saved output live.
+    /// A description too long for one row took the summary with it when the two
+    /// shared a line: the end of the summary is the exit code, and half of one is
+    /// a different fact.
     #[test]
     fn a_description_too_long_for_its_row_keeps_the_summary_it_would_have_clipped() {
         for width in [32, 20] {
             let mut tool = finished("17b\n");
             tool.description = "cargo test --workspace --all-features -- --nocapture".to_owned();
             let mut lines = Vec::new();
-            block_lines(&mut lines, &Block::Tool(tool), width, ink());
+            block_lines(&mut lines, &Block::Tool(tool), width, ink(), level());
             let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
             assert!(
                 drawn.iter().all(|line| line.chars().count() <= width),
@@ -1338,8 +1428,8 @@ mod tests {
             );
             let joined: String = drawn.concat().replace(' ', "");
             assert!(
-                joined.contains("exit0\u{b7}1.4s\u{b7}4b"),
-                "the summary is drawn in full at width {width}"
+                drawn.iter().any(|line| line.trim_end().ends_with("✓ 1.4s")),
+                "the summary keeps its own row at width {width}: {drawn:?}"
             );
             assert!(
                 joined.contains("all-features----nocapture"),
@@ -1355,19 +1445,113 @@ mod tests {
     #[test]
     fn a_summary_beside_a_short_description_leaves_room_for_the_mark() {
         let mut tool = finished("");
-        tool.output_bytes = Some(17);
         tool.output_path = None;
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::Tool(tool), 36, ink());
+        block_lines(&mut lines, &Block::Tool(tool), 36, ink(), level());
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
         assert!(
             drawn.iter().all(|line| line.chars().count() <= 36),
             "nothing is drawn past the row: {drawn:?}"
         );
         assert!(
-            drawn.concat().replace(' ', "").contains("exit0·1.4s·17b"),
+            drawn.concat().replace(' ', "").contains("✓1.4s"),
             "the summary is drawn in full: {drawn:?}"
         );
+    }
+
+    /// A command as it is being run, so a test can ask what a live block says.
+    fn running(phase: u8) -> Tool {
+        Tool {
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_path: None,
+            phase,
+            ..finished("")
+        }
+    }
+
+    fn rendered_tool(tool: Tool, width: usize, commands: CommandLevel) -> Vec<String> {
+        let mut lines = Vec::new();
+        block_lines(&mut lines, &Block::Tool(tool), width, ink(), commands);
+        lines.iter().map(ToString::to_string).collect()
+    }
+
+    /// The mark turns a quarter at a time and starts over, so one revolution is
+    /// four frames rather than eight glyphs that read as noise.
+    #[test]
+    fn the_mark_turns_a_quarter_at_a_time() {
+        let frames: Vec<char> = (0..5).map(spinner).collect();
+        assert_eq!(frames, ['◜', '◝', '◞', '◟', '◜']);
+        for frame in SPINNER {
+            assert_eq!(
+                unicode_width::UnicodeWidthChar::width(frame),
+                Some(1),
+                "{frame} takes one cell, or the status corner shifts"
+            );
+        }
+    }
+
+    /// The only thing moving on the surface is coloured and the word that reports
+    /// it is not: motion is the signal, `running` is a label.
+    #[test]
+    fn a_running_command_is_a_cyan_mark_and_a_dim_word() {
+        let blocks = [Block::Tool(running(1))];
+        let probe = probe_at(&view(&blocks, &Status::Running("bash".to_owned())), 40, 8);
+        let row = probe.row(1);
+        let at = row.find('◝').expect("the mark is drawn");
+        assert_eq!(probe.hue(at, 1), hue(Role::Accent), "the mark is accent");
+        let word = row.find("running").expect("the word is drawn");
+        assert_eq!(probe.hue(word, 1), hue(Role::Dim), "the word is dim");
+    }
+
+    /// The level is how much of a command the transcript shows, and a failure is
+    /// not something the level is allowed to hide.
+    #[test]
+    fn the_level_says_how_much_of_a_command_is_drawn() {
+        let shown = |level, tool: Tool| rendered_tool(tool, 40, level).join("\n");
+
+        let description = shown(CommandLevel::Description, finished("all good\n"));
+        assert!(description.contains("$ run the tests"), "{description}");
+        assert!(!description.contains("> cargo test"), "{description}");
+        assert!(!description.contains("all good"), "{description}");
+
+        let command = shown(CommandLevel::Command, finished("all good\n"));
+        assert!(command.contains("> cargo test"), "{command}");
+        assert!(!command.contains("all good"), "{command}");
+
+        let output = shown(CommandLevel::Output, finished("all good\n"));
+        assert!(output.contains("> cargo test"), "{output}");
+        assert!(output.contains("all good"), "{output}");
+
+        let mut failed = finished("boom\n");
+        failed.state = ToolState::Failed;
+        failed.exit = Some(101);
+        let failed = shown(CommandLevel::Description, failed);
+        assert!(
+            failed.contains("boom"),
+            "a failure shows its output: {failed}"
+        );
+        assert!(failed.contains("✗ exit 101"), "{failed}");
+    }
+
+    /// Every mark says what happened without a word: a tick for a command that
+    /// worked, a cross for one that failed, a block for one that was stopped.
+    #[test]
+    fn every_outcome_has_its_own_mark() {
+        let mark = |state| {
+            let mut tool = finished("");
+            tool.state = state;
+            rendered_tool(tool, 40, level())
+                .join("\n")
+                .chars()
+                .find(|ch| "✓✗■◜".contains(*ch))
+        };
+        assert_eq!(mark(ToolState::Ok), Some('✓'));
+        assert_eq!(mark(ToolState::Failed), Some('✗'));
+        assert_eq!(mark(ToolState::Stopped), Some('■'));
+        assert_eq!(mark(ToolState::Running), Some('◜'));
     }
 
     /// A turn's band is the blank row above it as much as the rows it fills.
@@ -1382,7 +1566,7 @@ mod tests {
         ];
         let band = palette().style(Role::Band);
         let mut rendered = Rendered::default();
-        let rows = rendered.lines(&blocks, 40, 0, ink());
+        let rows = rendered.lines(&blocks, 40, 0, ink(), level());
 
         // The reply ended on an empty row, and the turn below took it.
         let above = rows[0].last().expect("the reply's last row");
@@ -1402,7 +1586,7 @@ mod tests {
     fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
         let prompt = "word ".repeat(40);
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::User(prompt.clone()), 20, ink());
+        block_lines(&mut lines, &Block::User(prompt.clone()), 20, ink(), level());
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
         // The mark shares the first row with the text; the band fills the row
         // after it, and those cells are the turn's padding rather than words.

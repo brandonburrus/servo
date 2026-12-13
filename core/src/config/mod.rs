@@ -25,6 +25,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
+use servo_plugin_api::CommandLevel;
 
 pub use error::ConfigError;
 pub use model::ResolvedModel;
@@ -146,6 +147,17 @@ impl Default for SandboxConfig {
     }
 }
 
+/// How much of a command the terminal surface shows without being asked.
+///
+/// The one key core reads for a surface, and it reads it because the setting has
+/// to reach both surfaces from one place: what `servo run` prints and what the
+/// TUI draws are the same block at the same level.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TuiConfig {
+    /// `description`, `command`, or `output`.
+    pub commands: CommandLevel,
+}
+
 /// Timeouts and truncation for the `bash` tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BashConfig {
@@ -207,6 +219,8 @@ pub struct Config {
     pub bash: BashConfig,
     /// The system prompt budget.
     pub prompt: PromptConfig,
+    /// What the terminal surface shows for a command.
+    pub tui: TuiConfig,
     /// Per-plugin settings, keyed by plugin id. A plugin validates its own keys;
     /// core only owns `disabled` and `hook_timeout_s`.
     pub plugin: BTreeMap<String, Map<String, Value>>,
@@ -378,6 +392,7 @@ pub fn load_with(
         sandbox: extract_sandbox(&merged)?,
         bash: extract_bash(&merged)?,
         prompt: extract_prompt(&merged)?,
+        tui: extract_tui(&merged)?,
         plugin: extract_plugin(&merged),
     })
 }
@@ -413,6 +428,17 @@ pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError>
         prompt: extract_prompt(&merged)?,
         plugin: extract_plugin(&merged),
     })
+}
+
+/// Read the one key the terminal surface reads, without resolving a model.
+///
+/// The surface opens a session that reports its own startup failures, so this
+/// checks the table and nothing else: no model, no endpoint, no key. A level that
+/// does not exist is still refused here, because a surface that opened on the
+/// default after being asked for another one would be quietly wrong.
+pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
+    let (merged, _) = read_layers(sources)?;
+    extract_tui(&merged)
 }
 
 /// Read every layer, oldest first, and the model the newest one to name one named.
@@ -609,6 +635,30 @@ fn extract_sandbox(merged: &Value) -> Result<SandboxConfig, ConfigError> {
     Ok(SandboxConfig {
         mode: mode.to_owned(),
     })
+}
+
+fn extract_tui(merged: &Value) -> Result<TuiConfig, ConfigError> {
+    let mut tui = TuiConfig::default();
+    if let Some(level) = merged
+        .get("tui")
+        .and_then(|tui| tui.get("commands"))
+        .and_then(Value::as_str)
+    {
+        tui.commands = CommandLevel::parse(level).ok_or_else(|| {
+            ConfigError::global(
+                format!("tui.commands is `{level}`, which is not a command level"),
+                format!(
+                    "use one of: {}",
+                    CommandLevel::ALL
+                        .iter()
+                        .map(|level| level.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?;
+    }
+    Ok(tui)
 }
 
 fn extract_bash(merged: &Value) -> Result<BashConfig, ConfigError> {

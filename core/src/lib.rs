@@ -40,7 +40,7 @@ pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
     DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, PromptSetup, ProviderConfig, ResolvedModel,
-    SandboxConfig, Sources, load, load_prompt_config, load_with,
+    SandboxConfig, Sources, TuiConfig, load, load_prompt_config, load_tui_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
