@@ -4,7 +4,7 @@ title: "ADR-0003: Fixed agent loop with hooks and a drivable session API"
 description: A fixed agent loop with hooks and a drivable session API.
 tags: [spec, adr]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # ADR-0003: Fixed agent loop with hooks and a drivable session API
@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-Servo must gain subagents, `/btw`, caps, context management, auto-compaction, and dynamic workflows as plugins, with zero changes to the loop after M0 (a PRD success metric). Plugins therefore need enough power over execution to build these features, while the loop must stay small enough to reason about, test, and keep crash-safe.
+Servo must gain subagents, `/btw`, context management, dynamic workflows, and plugin-delivered spend limits and compaction, with zero changes to the loop after the terminal MVP (a PRD success metric). Plugins therefore need enough power over execution to build these features, while the loop must stay small enough to reason about, test, and keep crash-safe.
 
 ## Decision
 
@@ -31,7 +31,7 @@ We keep one fixed loop in `servo-core`. Plugins influence it only through ordere
 ### Hooks only, no session API
 - **Pros**: The smallest API surface.
 - **Cons**: Subagents, `/btw`, and workflows need to start and steer other conversations. Hooks cannot do that, so those features would land in the core.
-- **Why rejected**: It fails the zero-loop-change metric for known M1 features.
+- **Why rejected**: It fails the zero-loop-change metric for the features already planned.
 
 ### Fixed loop + hooks + drivable sessions (chosen)
 - **Pros**: The loop stays one well-tested state machine. Multi-agent features compose from sessions. Frontends and plugins share one API, so the TUI being a plugin is real, not nominal.

@@ -4,7 +4,7 @@ title: Configuration
 description: Config layering, provider definitions, model resolution, environment overrides, and the keys only user config may set.
 tags: [spec, tech, config]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Configuration
@@ -34,8 +34,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY",
       "extra_body": {},
-      "headers": {},
-      "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
+      "headers": {}
     },
     "github": {
       "base_url": "https://models.github.ai/inference",
@@ -51,13 +50,32 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
     "inline_output_lines": 400,
     "env_strip": []
   },
-  "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } },
   "plugin": {
     "jobs": { "max_log_bytes": 52428800 },
     "tui": { "disabled": true }
   }
 }
 ```
+
+This example loads as written against the current build. Keys that are specified
+but rejected today are shown separately, because the schema refuses them instead
+of ignoring them:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
+    }
+  },
+  "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } }
+}
+```
+
+`providers.<name>.pricing` arrives with the budgeting plugin (`F12`) and `telemetry`
+with tracing (`F16`). Until then both are refused with a message saying the key is
+read in a later milestone, so a config written against them fails loudly rather
+than silently losing a setting.
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.

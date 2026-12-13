@@ -4,7 +4,7 @@ title: Servo roadmap
 description: "The delivery checklist: milestones, epics, features, and slices, including completed work and planned surfaces."
 tags: [spec, roadmap]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Servo roadmap
@@ -25,7 +25,9 @@ next milestone. **Proposed** means its scope or design is not committed.
 `M`, `E`, `F`, and `S` IDs are unique within their type, not per parent. Keep
 an ID when an item moves; do not recycle retired IDs. `S345` is retired, folded
 into `S331`; the number is left unused rather than reused. Dependencies use these
-IDs. The new `M` and `F` IDs do not refer to the old plan in historical ADRs.
+IDs. Milestone numbers inside historical ADRs refer to the plan as it stood when
+they were written, not to a live placement; [`adr/index.md`](adr/index.md) records
+how they were mapped onto this plan.
 [Deferred](#deferred) records owner decisions not to build something yet; it is
 not a backlog.
 
@@ -45,6 +47,11 @@ rather than on stored state. `/theme` is not a command at all: it is
 would mean maintaining two inventories that drift, and most of the second one
 nobody would type.
 
+Every command on either surface carries its conventional aliases: `ls`/`list`,
+`rm`/`remove`/`delete`, `exit`/`quit`. An alias is another spelling of the same
+operation, listed in help rather than hidden, and required whenever the long form
+is not the one people type.
+
 Slices name the command, key, protocol method, event, or visible action
 being delivered. Commands include their supported aliases, arguments that
 change behavior, and exit or refusal conditions. Proposed work describes the
@@ -53,20 +60,21 @@ not been agreed.
 
 ## Milestones
 
-M1 is the agreed MVP boundary. M2–M9 are proposed outcomes, not a strict
+M1 is the agreed MVP boundary. M2–M10 are proposed outcomes, not a strict
 sequence. The milestone ID after each feature shows its primary home; only
 features named under **Requires** are gate requirements. Other features can
 land independently when their dependencies are ready.
 
 - [ ] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`. **Exit gate:** record the session log and merge a real multi-file Servo change made entirely in the TUI; demonstrate offline that a plugin adds a command without core edits, a killed run resumes with its history intact, and headless runs work with the TUI disabled. Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
 - [ ] **M2 — Measurable runs (proposed).** Explain a run and reproduce a benchmark. **Requires:** `F15`, `F22`, `F62`. **Exit gate:** replay a stored request byte-for-byte with a matching hash and record a fixed 10-task run with a frontier model, including outcomes, tokens, cost, and wall time. FreeHand parity (`F63`) is a separate target.
-- [ ] **M3 — Trusted daily driver (proposed).** Run routine macOS coding tasks with containment and recoverable work. **Requires:** `F12`, `F13`, `F33`, `F35`, `F36`, `F37`, `F52`. **Exit gate:** demonstrate a workspace task with a running job, an escalation that does not run until approved, and an undo that restores a checkpoint. Record the [habitual-use target](PRD.md#success-metrics) separately.
+- [ ] **M3 — Trusted daily driver (proposed).** Run routine macOS coding tasks with containment and recoverable work. **Requires:** `F13`, `F33`, `F35`, `F36`, `F37`, `F52`. **Exit gate:** demonstrate a workspace task with a running job, an escalation that does not run until approved, and an undo that restores a checkpoint. Record the [habitual-use target](PRD.md#success-metrics) separately.
 - [ ] **M4 — Extensible coding workflows (proposed).** Bring repository instructions, skills, external tools, and context controls to a session. **Requires:** `F10`, `F48`, `F49`, `F50`, `F53`. **Exit gate:** use those capabilities in a session without changing the agent loop. Web search and LSP are separate proposals (`F56`, `F57`).
 - [ ] **M5 — Delegation and branching (proposed).** Start side work without losing parent context or widening permissions. **Requires:** `F5`, `F6`, `F7`, `F54`, `F55`. **Exit gate:** delegate and cancel work, ask a tool-free side question without mutating the parent transcript, and resume a durable fork independently. Worktree isolation (`F8`) and automatic worktrees (`F101`) are not required.
 - [ ] **M6 — Shared desktop workspace (proposed).** Use the same stored sessions from desktop and CLI. **Requires:** `F65`, `F66`, `F67`, `F68`. **Exit gate:** start a session in one surface, resume it in the other, inspect its context and request history, and open a browser canvas without allowing two writers.
 - [ ] **M7 — Portable execution (proposed).** Run with supported Linux and container executors. **Requires:** `F39`, `F40`. **Exit gate:** on each backend, demonstrate a run with workspace containment, interrupt, and resume. Native Windows (`F41`) follows separately.
 - [ ] **M8 — Web and editor access (proposed).** Drive the harness from a browser and an ACP editor client. **Requires:** `F71`, `F72`, `F73`. **Exit gate:** send a turn, inspect the result, and interrupt a turn from each client. This is separate from the desktop browser canvas.
 - [ ] **M9 — Reviewable automation (proposed).** Run repeatable workflows through standard sessions. **Requires:** `F36`, `F58`, `F59`. **Exit gate:** show a recorded workflow outcome and a PR run that the owner can review and stop, with no merge without explicit authorization. Local automations (`F100`) follow separately and need their own ADR first.
+- [ ] **M10 — Deferred capability plugins (proposed).** Revisit spend limits and automatic compaction once the daily driver is in use. **Requires:** `F10`. **Exit gate:** enable context compaction and spending limits as plugins and show the loop, transcript, and replay unchanged with both absent. Core keeps no default cap and no automatic compaction.
 
 ## Deliverables
 
@@ -109,7 +117,7 @@ land independently when their dependencies are ready.
     - [ ] **S368** — `/worktree [new|list|remove]` covers the same three operations from the TUI, showing the current worktree, its branch, and any unmerged commits or dirty files before a removal is offered.
     - [ ] **S369** — `/branch [name]` reports, creates, or switches the session's Git branch in place, refusing a switch that would strand uncommitted work and naming the worktree and upstream it settled on. Switching a branch never changes the transcript, and a session started with `--worktree` gets its own branch rather than the main checkout's.
     - [ ] **S343** — Remove a session worktree only on explicit request: report unmerged commits and dirty files first, and never force-remove.
-    - [ ] **S344** — Show the worktree and branch in the session view and `servo session list`, so it is always clear which checkout a session edits.
+    - [ ] **S344** — Show the worktree and branch in the session view and `servo session ls`, so it is always clear which checkout a session edits.
   - [ ] **F9 — Alternate providers** (M4) (after `S129`)
     - [ ] **S23** — Run a session through an Anthropic Messages provider plugin.
     - [ ] **S24** — Run a session through an OpenAI Responses provider plugin.
@@ -120,21 +128,22 @@ land independently when their dependencies are ready.
     - [ ] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
     - [ ] **S239** — Use `context pin <ids>` to protect context and support reversing a pin through an `unpin` edit; the unpin command spelling is open.
     - [ ] **S28** — Apply edits through `ContextPolicy` both live and on replay; the same committed edits produce the same model view after resume.
-  - [ ] **F11 — Optional automatic compaction** (M6) (after `F10`)
-    - [ ] **S29** — Wrap the edit-applying policy with a summarizing child session; keep automatic compaction off by default.
+  - [ ] **F11 — Compaction plugin (proposed)** (M10) (after `F10`)
+    - [ ] **S29** — Wrap the edit-applying policy with a summarizing child session inside a removable plugin; automatic compaction is off by default and a build without the plugin never compacts.
     - [ ] **S366** — `/compact` summarizes the current session on demand through the same policy as `S29`, reports what it replaced and roughly what it saved, and refuses instead of discarding turns when the summarizer fails.
     - [ ] **S30** — Preserve pinned context and expose the resulting edits for inspection.
-  - [ ] **F102 — Prompt caching** (M3) (after `F11`)
+  - [ ] **F102 — Prompt caching** (M3) (after `F10`)
     - [ ] **S346** — Keep the cached prefix byte-identical across turns: the system prompt, command index, and tool schema come first, and volatile values (clock, cwd, session and request ids, per-request nonces) never enter it. Prove stability by hashing the prefix across two consecutive turns.
     - [ ] **S347** — Place explicit cache markers where a provider requires them, within that provider's limit, advancing them as the transcript grows and retiring the oldest without disturbing the ones after it.
     - [ ] **S348** — Declare caching per endpoint and model profile in `providers.<name>`, never guess per request: a prefix-caching provider sends nothing extra, a marker-requiring one gets markers, one without caching sends neither and records the cost it actually pays.
     - [ ] **S349** — Read cache-read and cache-write tokens from the reply onto the usage event, and report hit rate and discounted cost through `/cost`, `/usage` (`S328`/`S330`), and headless JSON (`S292`).
     - [ ] **S350** — A miss changes cost and latency only, never what the model reads: no turn's content, ordering, or tool behavior depends on whether the cache hit.
-    - [ ] **S351** — State the cache consequence of anything that rewrites the prefix. Compaction (`F11`) summarizes where it invalidates the smallest suffix, `/reload` says it is a full invalidation, and an `encoder_version` bump is reported rather than silently repricing the session.
-  - [ ] **F12 — Cost and session limits** (M3)
+    - [ ] **S351** — State the cache consequence of anything that rewrites the prefix. Compaction (`F11`), when that plugin is installed, summarizes where it invalidates the smallest suffix, `/reload` says it is a full invalidation, and an `encoder_version` bump is reported rather than silently repricing the session.
+  - [ ] **F12 — Budgeting plugin (proposed)** (M10) (after `F10`, `F15`)
     - [ ] **S31** — Price input and output tokens with `providers.<name>.pricing` and report totals per session.
-    - [ ] **S32** — Stop further turns or requests at configured limits; preserve the specified defaults of $5, 200 turns, and a token cap.
-    - [ ] **S33** — Stop via `TurnStart` or `ModelRequest`, record `turn.finished` with the cap reason, and return reserved headless exit code `4` instead of model-error exit `1`.
+    - [ ] **S32** — Stop further turns or requests at the limits the owner configures. The plugin supplies no cap of its own, so an install that configures none is unbounded.
+    - [ ] **S33** — Stop via `TurnStart` or `ModelRequest`, record `turn.finished` with the budget reason, and return reserved headless exit code `4` instead of model-error exit `1`.
+    - [ ] **S373** — When the owner turns it on, restate the remaining budget to the model periodically (every turn or every N turns, as configured) so it can adapt, delivered as an ordinary message in the transcript rather than out-of-band state, and never by rewriting earlier turns.
     - [ ] **S328** — `servo usage [--session <id>] [--since <date>] [--json]` reports turns, requests, tokens, and cost from stored records; with no session selected it aggregates every stored session by model and day. It never contacts a provider.
     - [ ] **S329** — Make the scope of the report explicit in its first line: inside a session the default is that session, outside one the default is the whole local history.
   - [ ] **F13 — Secrets plugin** (M3)
@@ -153,6 +162,10 @@ land independently when their dependencies are ready.
     - [ ] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
     - [ ] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
     - [ ] **S41** — Continue the session with a bounded warning if the exporter fails.
+  - [ ] **F104 — Local diagnostic log** (M2) (after `F16`)
+    - [ ] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled.
+    - [ ] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.
+    - [ ] **S376** — `servo doctor` reports the log path, its current size, and when it next rotates, so a failed run has one place to look.
   - [ ] **F87 — Reasoning effort control** (M4) (after `F2`, `S12`)
     - [ ] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` or a thinking budget), omitting it when the model has no such control. Selecting a level never changes the transcript.
     - [ ] **S278** — Use `servo run --effort <level>` and `servo run --thinking <level>` for a new or resumed run; both spellings set the same stored level, and a level the resolved model does not support is refused with the supported set.
@@ -202,6 +215,9 @@ land independently when their dependencies are ready.
   - [ ] **F86 — Surface entry points** (M6) (after `F46`)
     - [ ] **S269** — Each surface is a command, never a flag, config key, or slash command: bare `servo` opens the TUI, `servo app` opens the desktop app, and `servo web` runs the web app locally (`S359`). `servo session resume` stays on `tui`. A surface the build does not link, or a plugin the configuration turned off, is reported with that reason and its fix instead of starting a different surface, and an unknown surface is a parse error rather than a runtime refusal.
     - [ ] **S358** — `servo app` launches the desktop app against the current workspace and reuses the session store the CLI uses; a build without the desktop surface or a missing OS runtime dependency is reported with its fix rather than failing obscurely.
+  - [ ] **F105 — Command surface conventions** (M6) (after `F89`)
+    - [ ] **S377** — Every CLI verb and slash command carries its conventional aliases — `ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit` — resolved to the same operation and listed in that surface's help rather than hidden.
+    - [ ] **S378** — One inventory test enumerates every CLI verb and slash command with its aliases and help line, so a command added without either fails CI instead of shipping an undocumented spelling.
   - [ ] **F89 — Configuration commands** (M4) (after `F17`)
     - [ ] **S285** — `servo config get <key>`, `servo config set <key> <value>`, `servo config list [--json]`, and `servo config unset <key>` read and write user config, and refuse the protected keys from `S43` with the same file/key/remedy report.
     - [ ] **S286** — Accept `-c <key>=<value>` as a per-invocation override and `--strict-config` to reject unknown or misspelled keys instead of ignoring them.
@@ -227,7 +243,7 @@ land independently when their dependencies are ready.
     - [ ] **S337** — Define an automation as a schedule plus a durable prompt that wakes an existing session with its context, stored as inspectable plain data rather than hidden state.
     - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
     - [ ] **S339** — Provide `servo automation list|add|remove|enable|disable|run` and `/automation [ls|add|remove|enable|disable|run]`, and record every run as an ordinary session event so it can be reviewed and stopped.
-    - [ ] **S340** — Bound execution: an automation cannot widen permissions, cannot exceed the owner's budget, and reports a missed run (host asleep, `servo` not running) instead of skipping silently. Requires an ADR, because waking sessions on a timer borders the excluded always-on service.
+    - [ ] **S340** — Bound execution: an automation cannot widen permissions, cannot exceed the limits the owner configured, including those the budgeting plugin (`F12`) enforces when it is installed, and reports a missed run (host asleep, `servo` not running) instead of skipping silently. Requires an ADR, because waking sessions on a timer borders the excluded always-on service.
 - [ ] **E3 — TUI**
   - [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../plugins/tui/src), [PTY tests](../testing/e2e/tests/tui.rs))
     - [x] **S62** — Start a removable ratatui frontend that renders streamed Markdown and highlighted code.
@@ -440,7 +456,7 @@ land independently when their dependencies are ready.
     - [ ] **S315** — Ship templates as a plugin; each template is a named prompt body discovered from `~/.servo/prompts/` and `~/.agents/prompts/`.
     - [ ] **S316** — Substitute declared arguments into a template and report a missing or extra argument instead of emitting a half-filled prompt.
     - [ ] **S317** — Make each template reachable as a slash command and a headless equivalent, and report which file supplied it.
-  - [ ] **F97 — Named agent plugin** (M4) (after `F45`, `F54`)
+  - [ ] **F97 — Named agent plugin** (M5) (after `F45`, `F54`)
     - [ ] **S318** — Read agent definitions that follow the cross-harness agent file standard from the user and project directories, so an existing configuration carries over without being rewritten.
     - [ ] **S319** — Give each agent its own instructions, model selection, and command grant no broader than the invocation's own; an unavailable model or command is refused, not downgraded silently.
     - [ ] **S320** — Select an agent for a run and a subagent delegation, and report which definition file was used.
@@ -561,6 +577,9 @@ land independently when their dependencies are ready.
 Recorded here so these do not get re-proposed as new scope. Each needs an owner
 decision before it becomes a feature.
 
+- **Spend limits and automatic compaction.** Deferred out of the daily-driver gate
+  into the `budgeting` and compaction plugins (`F12`, `F11`) in `M10`. Core keeps no
+  default cap and never compacts on its own; re-propose only as a plugin change.
 - **Plan and execute mode.** A no-write planning phase before execution is not
   committed. `S82` keeps the evaluation open; nothing may be built on it first.
 - **Model-managed task tracking.** A todo/task list the model updates is not

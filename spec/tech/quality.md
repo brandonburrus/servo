@@ -4,7 +4,7 @@ title: Quality gates
 description: Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.
 tags: [spec, tech, testing, security]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Quality gates
@@ -62,8 +62,8 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
 | Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
-| OTLP endpoint down | Exporter error | One warning per process. Spans dropped. | — |
-| Runaway model loop | — | No automatic cap in the current build | Ctrl-C; a caps plugin is planned. |
+| OTLP endpoint down | Exporter error | One warning per process, then spans are dropped without failing the turn (`F16`, planned). | — |
+| Runaway model loop | — | No automatic cap, by design | Ctrl-C; limits arrive with the budgeting plugin (`F12`, planned). |
 
 ## Security
 

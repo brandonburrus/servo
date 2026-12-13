@@ -4,7 +4,7 @@ title: Servo PRD
 description: Vision, problem, users, success metrics, and scope for Servo, the personal AI coding agent harness.
 tags: [spec, product]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Servo PRD
@@ -57,9 +57,11 @@ support headless runs, inspection, evaluation, and other frontends. See the
 [roadmap](ROADMAP.md) for feature placement and milestone gates.
 
 Planned safeguards include macOS workspace containment with network off by
-default, explicit escalation, and default session caps ($5, 200 turns, and a
-token cap). Product telemetry is opt-in, and automatic compaction is off by
-default. Neither is required for local operation.
+default, and explicit escalation. Spend and length limits and automatic
+compaction stay out of core: each is a plugin (`F12`, `F11`) that does nothing
+unless it is installed and configured, so an unconfigured install has no cap and
+never compacts on its own. Product telemetry is opt-in. None of it is required
+for local operation.
 
 ### Out of scope
 

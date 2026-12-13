@@ -4,7 +4,7 @@ title: Agent loop
 description: The fixed agent loop, the bash tool, progressive command disclosure, and how the system prompt is assembled.
 tags: [spec, tech, agent-loop]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Agent loop
@@ -101,7 +101,7 @@ on interrupt (Ctrl-C / SessionHandle::interrupt):
   emit turn.finished(interrupted)
 ```
 
-- The loop has **no built-in caps**. The planned caps plugin uses `turn_start` and `model_request` to return `Stop`.
+- The loop has **no built-in spend limit**. The `budgeting` plugin (`F12`) uses `turn_start` and `model_request` to return `Stop`.
 - A text-only reply ends the turn, as in FreeHand. There is no "are you done?" nudge.
 - A command's output reaches the frontend while it runs, as transient `tool.output` events, and never enters the log: `tool.finished` already carries the whole output, so recording each piece would write the same text twice. Pieces are coalesced by the shell — held for up to 50ms or until 16 KiB, whichever comes first — so a command that writes fast does not flood a frontend and one that writes slowly still shows what it wrote. A character split across two reads is held until it is whole rather than drawn as a replacement mark, and bytes that never become one are replaced when the call ends. A frontend that misses pieces loses nothing that matters: the tail is in `tool.finished`. Output a stopped command writes on its way out — a trap that cleans up and runs out the whole grace period — is read while the stop runs rather than after it, so the last thing a command says is drawn when it says it and not when the call already has its answer.
 - `finish_reason == "length"` with no tool calls ends the turn with a warning event. Continuation is the model's or the user's choice.

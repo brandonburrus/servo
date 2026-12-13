@@ -4,7 +4,7 @@ title: Plugin system
 description: "The servo-plugin-api contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it."
 tags: [spec, tech, plugins]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Plugin system
@@ -159,9 +159,9 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 | Point | Mutable | Decisions allowed | Typical use |
 |---|---|---|---|
 | `SessionStart` / `SessionEnd` | no | none | Setup, teardown, job cleanup |
-| `TurnStart` | no | `Stop` | Caps |
+| `TurnStart` | no | `Stop` | Spend and length limits |
 | `UserMessage` | input | `Stop` | Expanding `@file` mentions |
-| `ModelRequest` | request | `Stop` | Caps, request params injection |
+| `ModelRequest` | request | `Stop` | Spend and length limits, request params injection |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
 | `ToolAfter` | output | none | Context meter, sandbox-denial escalation |
@@ -366,7 +366,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `context` | servo-plugin-context | `context` command, `core.edits` context policy, meter `ToolAfter` hook |
 | `agents` | servo-plugin-agents | `agent` command (subagents) |
 | `btw` | servo-plugin-btw | `/btw` slash command |
-| `caps` | servo-plugin-caps | `TurnStart`/`ModelRequest` hooks, `/cost` |
+| `budgeting` | servo-plugin-budgeting | `TurnStart`/`ModelRequest` hooks, `/cost` |
 | `hooks` | servo-plugin-hooks | User script hooks from config |
 | `checkpoint` | servo-plugin-checkpoint | `ToolAfter` snapshots, `/undo` |
 | `anthropic`, `openai-responses` | own crates | Providers |

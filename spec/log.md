@@ -2,6 +2,21 @@
 
 ## 2026-12-13
 
+- Applied the spec audit. Sandboxing is M3, never the MVP: [ADR-0007](adr/0007-sandbox-as-pluggable-executor.md)
+  places `seatbelt` in M3 and Linux and containers in M7, and
+  [M1](ROADMAP.md#milestones) still gates on an unsandboxed local executor.
+- Remapped ADR milestone references onto the current plan and replaced the ones
+  that read as commitments with a deliverable ID. [The index](adr/index.md)
+  records how to read them.
+- Deferred spend limits and automatic compaction out of the daily-driver gate
+  into the plugins `F12` and `F11` under a new `M10`, with no default cap and no
+  automatic compaction in core. `M3` no longer requires `F12`.
+- Added the missing deliverables the audit exposed: `F104` (local diagnostic log
+  and rotation) and `F105` (command surface conventions), plus `S373`–`S378`.
+- Split the [config](tech/config.md) example into what loads today and the keys
+  the schema still refuses, softened [inspectability](product/requirements.md#inspectability)
+  to the stored parsed reply, marked `logs/servo.log` planned, and fixed the
+  remaining `servo`-in-prose capitalizations.
 - Split `product-spec.md` and `tech-spec.md` into a [PRD](PRD.md), an
   [architecture](ARCHITECTURE.md) overview, and topic files under
   [`product/`](product/index.md) and [`tech/`](tech/index.md). No content was

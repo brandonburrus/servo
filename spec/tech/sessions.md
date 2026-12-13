@@ -4,7 +4,7 @@ title: Sessions and storage
 description: Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
 tags: [spec, tech, sessions]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Sessions and storage
@@ -49,9 +49,9 @@ How later features map onto the API (validation of "zero loop changes"):
 |---|---|
 | Subagents | `agent` command → `spawn(ChildSpec)` with a task, optional model and command filter → print the returned reply |
 | `/btw` | slash command → `fork(ForkSpec{ ephemeral:true, tools:false })` → `send(question)` → render → drop |
-| Caps | `turn_start` / `model_request` hooks return `Stop("cap reached: …")` |
+| Spend and length limits (`F12`) | `turn_start` / `model_request` hooks return `Stop("budget reached: …")` |
 | Model-managed context | `context` command emits `context.edit` events. The `ContextPolicy` applies them in `view()`. |
-| Auto-compaction | `ContextPolicy` plugin with a summarizing child session |
+| Auto-compaction (`F11`) | `ContextPolicy` plugin with a summarizing child session |
 | Dynamic workflows | Plugin that orchestrates multiple child sessions |
 | Desktop | `serve` frontend: JSON-RPC over stdio mapped to `SessionManager` and `SessionHandle` |
 
@@ -61,7 +61,7 @@ How later features map onto the API (validation of "zero loop changes"):
 ~/.servo/                         # SERVO_HOME overrides
   config.json
   history                         # TUI input history
-  logs/servo.log                  # tracing log, daily rotation, 7 kept
+  logs/servo.log                  # planned (F104): tracing log, daily rotation, 7 kept
   sessions/<ulid>/
     meta.json                     # id, cwd, title, created_at, updated_at, model, provider, api,
                                   # parent_id, depth, status, servo_version

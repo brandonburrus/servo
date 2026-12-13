@@ -4,7 +4,7 @@ title: "ADR-0004: OpenAI-compatible Chat Completions is the only provider in cor
 description: "One provider implementation in core: OpenAI-compatible Chat Completions."
 tags: [spec, adr]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # ADR-0004: OpenAI-compatible Chat Completions is the only provider in core
@@ -19,7 +19,7 @@ Servo must work with frontier models from several vendors, but the core must sta
 
 ## Decision
 
-`servo-core` ships one provider, `chat-completions`, the OpenAI-compatible Chat Completions wire format, configurable by base URL, model, key variable, and extra body fields. Anthropic Messages, OpenAI Responses, and any others are provider plugins behind the same `Provider` trait (M1).
+`servo-core` ships one provider, `chat-completions`, the OpenAI-compatible Chat Completions wire format, configurable by base URL, model, key variable, and extra body fields. Anthropic Messages, OpenAI Responses, and any others are provider plugins behind the same `Provider` trait (`F9`).
 
 ## Alternatives Considered
 
@@ -40,8 +40,8 @@ Servo must work with frontier models from several vendors, but the core must sta
 ## Consequences
 
 - **Easier**: Evals and tests run against one mock protocol. Any gateway works on day one.
-- **Harder**: Using Anthropic models directly, with full features, waits for the M1 plugin or goes through a gateway.
-- **Follow-ups**: The `Provider` trait with deterministic `encode` (for log verification); Anthropic and Responses plugins in M1.
+- **Harder**: Using Anthropic models directly, with full features, waits for the provider plugin or goes through a gateway.
+- **Follow-ups**: The `Provider` trait with deterministic `encode` (for log verification); Anthropic and Responses provider plugins (`F9`).
 
 ## Revisit When
 

@@ -4,7 +4,7 @@ title: Surfaces
 description: "The CLI command surface and the frontend contract: headless, headless frontend, TUI, and the planned serve frontend."
 tags: [spec, tech, cli, tui]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # Surfaces
@@ -85,7 +85,7 @@ and eval exit codes.
   - A tool call is one block on stderr, set off by a blank line: `- <description>`, then `$: <command>` per command line, then `> <output>` per output line. A failed call adds one `!` line saying how it failed (exit code, signal, timeout, interruption); a call that succeeded says nothing beyond its output. Nothing else stands in front of the block.
   - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
-  - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the planned caps plugin.
+  - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).
   - The task can be read from stdin with `-`.
 - **headless frontend** (also in `servo-cli`): what a build links when it has no terminal one.
   It opens a session through the manager, sends the task it was given, prints the answer, and

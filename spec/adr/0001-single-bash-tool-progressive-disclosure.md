@@ -4,7 +4,7 @@ title: "ADR-0001: Single bash tool with progressive command disclosure"
 description: Single bash tool with progressive command disclosure.
 tags: [spec, adr]
 status: draft
-generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
+generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 ---
 
 # ADR-0001: Single bash tool with progressive command disclosure
@@ -45,7 +45,7 @@ The model gets exactly one tool, `bash` (`command`, `description`, `timeout`, `d
 
 ## Revisit When
 
-- The M0/M1 evals on the fixed 10-task subset fall below FreeHand's pass rate, and the run logs show the cause is command discovery or argument quoting.
+- The evals on the fixed 10-task subset fall below FreeHand's pass rate, and the run logs show the cause is command discovery or argument quoting.
 - A provider's models start refusing or degrading with a single generic tool.
 - The command index exceeds the 2000-token soft budget in the owner's normal configuration.
 
