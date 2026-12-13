@@ -76,13 +76,16 @@ def changed_paths(root: Path, base: str) -> list[Path]:
     return sorted({Path(line) for line in (*tracked.splitlines(), *untracked.splitlines()) if line})
 
 
-def workspace(root: Path) -> tuple[dict[str, Path], dict[str, set[str]]]:
-    """Return ``name -> package dir`` and ``name -> names that depend on it``."""
+def workspace(root: Path) -> tuple[dict[str, Path], dict[str, set[str]], set[Path]]:
+    """Return ``name -> package dir``, ``name -> names that depend on it``, and manifests."""
     raw = run(["cargo", "metadata", "--no-deps", "--format-version", "1"], root, capture=True)
     metadata = json.loads(raw)
     dirs: dict[str, Path] = {}
+    manifests: set[Path] = set()
     for package in metadata["packages"]:
-        dirs[package["name"]] = Path(package["manifest_path"]).parent.resolve()
+        manifest = Path(package["manifest_path"]).resolve()
+        manifests.add(manifest)
+        dirs[package["name"]] = manifest.parent
 
     by_dir = {directory: name for name, directory in dirs.items()}
     dependents: dict[str, set[str]] = {name: set() for name in dirs}
@@ -94,19 +97,23 @@ def workspace(root: Path) -> tuple[dict[str, Path], dict[str, set[str]]]:
             depended_on = by_dir.get(Path(path).resolve())
             if depended_on is not None and depended_on != package["name"]:
                 dependents[depended_on].add(package["name"])
-    return dirs, dependents
+    return dirs, dependents, manifests
 
 
-def select(root: Path, paths: list[Path], dirs: dict[str, Path]) -> tuple[bool, set[str]]:
+def select(
+    root: Path, paths: list[Path], dirs: dict[str, Path], manifests: set[Path]
+) -> tuple[bool, set[str]]:
     """Return whether a global input changed and the directly affected crates."""
     global_change = False
     selected: set[str] = set()
     for path in paths:
         text = path.as_posix()
-        if text in GLOBAL_FILES or text.startswith(GLOBAL_PATHS):
+        absolute = (root / path).resolve()
+        if text in GLOBAL_FILES or text.startswith(GLOBAL_PATHS) or absolute in manifests:
+            # `cargo deny` and `task deps:rule` read every workspace manifest, so a
+            # member manifest is a gate input, not just that crate's business.
             global_change = True
             continue
-        absolute = (root / path).resolve()
         owners = [name for name, directory in dirs.items() if absolute.is_relative_to(directory)]
         if not owners:
             # Docs and the Python eval harness are outside the workspace.
@@ -136,8 +143,8 @@ def main() -> int:
     root = repo_root()
     base = resolve_base(root, args.base)
     paths = changed_paths(root, base)
-    dirs, dependents = workspace(root)
-    global_change, direct = select(root, paths, dirs)
+    dirs, dependents, manifests = workspace(root)
+    global_change, direct = select(root, paths, dirs, manifests)
     selected = with_dependents(direct, dependents)
     # The end-to-end suite drives the real binary, so it only earns its build when
     # the binary or the suite itself changed. A core edit reaches `servo-cli` as a
