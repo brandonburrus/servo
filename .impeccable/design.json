@@ -57,7 +57,7 @@
         "displayName": "Accent",
         "canonical": "#49c0b6",
         "paper": "#17756c",
-        "purpose": "`$`, the spinner, inline code.",
+        "purpose": "`$`, the spinner, the settled reply's `\u2218`, the title row's `\u2937`, inline code, and the `?` of a note the surface is waiting on.",
         "runtime": "Role::Accent (fg)",
         "contrast": {
           "darkOnPage": 7.51,
@@ -105,7 +105,7 @@
         "displayName": "Alert",
         "canonical": "#ff5050",
         "paper": "#b3261e",
-        "purpose": "A failure.",
+        "purpose": "A failure \u2014 the `!` of a problem that stopped what was asked, and the `\u25c6` of the turn that carried it.",
         "runtime": "Role::Alert (fg)",
         "contrast": {
           "darkOnPage": 5.15,
@@ -117,7 +117,7 @@
         "displayName": "Warn",
         "canonical": "#e0b050",
         "paper": "#7d5c0a",
-        "purpose": "Something to read before it is a failure.",
+        "purpose": "A warning \u2014 the `\u25a0` of a stopped tool, a retry, and the `!` of a problem the surface carried on past.",
         "runtime": "Role::Warn (fg)",
         "contrast": {
           "darkOnPage": 8.3,
