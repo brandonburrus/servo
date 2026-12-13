@@ -58,10 +58,15 @@ Prerequisites: Rust (pinned by `rust-toolchain.toml`), [`task`](https://taskfile
 (`brew install go-task rustup uv`), then:
 
 ```sh
-task setup      # pinned toolchain + musl targets, cargo tools, uv environment
-task verify     # fmt:check, clippy -D warnings, tests, cargo deny, dependency rules
+task setup          # pinned toolchain + musl targets, cargo tools, uv environment
+task verify:changed  # the crates you touched: fmt, clippy, nextest
 task run -- --help
 ```
+
+CI runs the whole gate (`.github/workflows/ci.yml`: formatting, dependency and
+advisory checks, clippy, unit tests, doctests, and end-to-end) as parallel jobs on
+every PR. Locally, run only what the change needs; `task verify` runs that same
+full gate in one place when you want to reproduce CI.
 
 `zig` is only needed for `task build:musl` (static Linux binaries for the eval
 harness): `brew install zig`.

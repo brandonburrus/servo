@@ -46,17 +46,26 @@ refactor, and needs an ADR in `spec/adr/`.
 `task --list` is authoritative. The ones used constantly:
 
 ```sh
-task setup      # toolchain, cargo tools, uv sync
-task check      # fast type-check
-task verify     # fmt:check + clippy + tests + deny + deps:rule
-task run -- ... # run the binary
-task test:e2e   # end-to-end only
+task setup            # toolchain, cargo tools, uv sync
+task check            # fast type-check
+task verify:changed   # fmt + clippy + nextest for the crates the diff touches
+task verify           # everything CI runs; for gate or toolchain changes
+task run -- ...       # run the binary
+task test:e2e         # end-to-end only
 ```
 
-Never bypass `task verify` before a commit. `task build:musl` needs `zig`
-(`brew install zig`) and a rustup-managed toolchain with the musl targets
-installed; Homebrew `rust` has no cross-target std, so a failure here usually
-means `~/.cargo/bin` is not first on `PATH` (see README).
+Run the minimum the change needs locally; CI runs the whole gate. `task
+verify:changed` takes the crates the working tree touches plus their dependents;
+add `task test:e2e` when process behavior is the thing under test. Reach for the
+full `task verify` when a build or gate input moves (`Cargo.toml`, `Cargo.lock`,
+`rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or when
+reproducing a CI failure. CI (`.github/workflows/ci.yml`) fans the gate out into
+parallel jobs on every PR, and its aggregate `verify` job is the required check.
+
+`task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
+toolchain with the musl targets installed; Homebrew `rust` has no cross-target
+std, so a failure here usually means `~/.cargo/bin` is not first on `PATH` (see
+README).
 
 ## Conventions
 
