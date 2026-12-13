@@ -194,6 +194,15 @@ pub trait FrontendServices: Send + Sync {
     /// resolved to the name they route to.
     fn slash_commands(&self) -> Vec<(String, String)>;
 
+    /// The other spellings each command answers to, by the command's own name.
+    ///
+    /// Routing wants an alias collapsed onto the command it reaches; a listing wants
+    /// the spelling, because a name nobody is told about is a name nobody types.
+    /// Empty by default: a build whose commands have no aliases has nothing here.
+    fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
+        Vec::new()
+    }
+
     /// Leave the frontend, as `/quit` does.
     fn quit(&self);
 }

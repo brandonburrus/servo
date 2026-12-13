@@ -45,19 +45,49 @@ impl SlashCommand for Help {
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        services.print(&listing(services.slash_commands()));
+        services.print(&listing(services.slash_commands(), services.slash_aliases()));
         Ok(())
     }
 }
 
+/// The widest a listed line is allowed to be before the alias gives way.
+///
+/// The surface's narrowest width is 60 columns and a listed line is drawn two
+/// cells in from it, so a line that fits here is one row there.
+const LISTED: usize = 58;
+
 /// What `/help` says, from the commands the build registered.
 ///
 /// It is written from the same list the loop routes against, so a command cannot
-/// be added without appearing here or removed without leaving.
-fn listing(commands: Vec<(String, String)>) -> String {
+/// be added without appearing here or removed without leaving. One line per
+/// command: an alias is a spelling of that command, so it is named once on the
+/// command's own line, in backticks, where a reader scanning the left column
+/// still sees a command name first. The alias is what gives way when the line
+/// would not fit — a command whose summary is long enough to need the room says
+/// its name and drops its other spelling.
+fn listing(commands: Vec<(String, String)>, aliases: Vec<(String, Vec<String>)>) -> String {
     let mut text = String::new();
     for (name, summary) in commands {
-        let _ = writeln!(text, "- `/{name}` — {summary}");
+        let plain = format!("- `/{name}` — {summary}");
+        let named = aliases
+            .iter()
+            .find(|(row, _)| *row == name)
+            .map(|(_, others)| {
+                let named: Vec<String> = others.iter().map(|alias| format!("`/{alias}`")).collect();
+                named.join(", ")
+            })
+            .filter(|named| !named.is_empty());
+        let line = match named {
+            Some(named) => {
+                let with = format!("- `/{name}` (alias: {named}) — {summary}");
+                match crate::list::cells(&with) <= LISTED {
+                    true => with,
+                    false => plain,
+                }
+            }
+            None => plain,
+        };
+        let _ = writeln!(text, "{line}");
     }
     text.push_str(
         "\nA command runs here, in the surface; it is not sent to the model and does \
@@ -540,20 +570,35 @@ mod tests {
             Vec::new()
         }
 
+        fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
+            Vec::new()
+        }
+
         fn quit(&self) {}
     }
 
-    /// Every name and alias this surface contributes is listed by the spelling it
-    /// is reached by, so `/help` and the routing are one list read twice.
+    /// Every spelling this surface contributes is listed, so `/help` and the
+    /// routing are one list read twice.
     #[test]
     fn what_help_lists_is_what_can_be_asked_for() {
         let commands = builtins();
-        let said = listing(crate::surface::listed(&commands));
+        let aliases = commands
+            .iter()
+            .map(|command| {
+                let aliases = command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect();
+                (command.name().to_owned(), aliases)
+            })
+            .collect();
+        let said = listing(crate::surface::listed(&commands), aliases);
         for name in commands.iter().flat_map(|command| {
             std::iter::once(command.name()).chain(command.aliases().iter().copied())
         }) {
             assert!(
-                said.contains(&format!("- `/{name}`")),
+                said.contains(&format!("`/{name}`")),
                 "`/{name}` is not listed: {said}"
             );
         }
@@ -561,6 +606,54 @@ mod tests {
             said.contains("not sent to the model"),
             "the list says what a command does not do: {said}"
         );
+    }
+
+    /// An alias is a spelling of its command, not a command of its own: it is named
+    /// once, on that command's line, and never counted as a row.
+    #[test]
+    fn an_alias_is_named_on_its_commands_line() {
+        let commands = builtins();
+        let aliases = commands
+            .iter()
+            .map(|command| {
+                let aliases = command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect();
+                (command.name().to_owned(), aliases)
+            })
+            .collect();
+        let said = listing(crate::surface::listed(&commands), aliases);
+        let quit = said
+            .lines()
+            .find(|line| line.contains("`/quit`"))
+            .expect("the surface can be left");
+        assert!(quit.contains("alias: `/exit`"), "{quit}");
+        assert_eq!(
+            said.lines().filter(|line| line.contains("`/exit`")).count(),
+            1,
+            "one line names `/exit`: {said}"
+        );
+        assert_eq!(
+            said.lines().filter(|line| line.contains(" — ")).count(),
+            commands.len(),
+            "one line per command: {said}"
+        );
+    }
+
+    /// A line that would not fit the surface's narrowest width says the command and
+    /// drops the alias, rather than wrapping the summary onto a second row.
+    #[test]
+    fn a_line_too_wide_for_the_floor_drops_the_alias() {
+        let long = "a summary that is long but still a single row";
+        let commands = vec![("quit".to_owned(), long.to_owned())];
+        let aliases = vec![("quit".to_owned(), vec!["exit".to_owned()])];
+        let said = listing(commands, aliases);
+        let line = said.lines().next().expect("a listed command");
+        assert!(!line.contains("alias"), "{line}");
+        assert!(line.contains(&format!("— {long}")), "{line}");
+        assert!(crate::list::cells(line) <= LISTED, "{line}");
     }
 
     /// An alias is a second way to reach the same command, not a second command:

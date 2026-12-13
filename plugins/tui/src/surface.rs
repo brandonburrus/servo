@@ -384,6 +384,20 @@ impl FrontendServices for Shared {
         listed(&self.commands)
     }
 
+    fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
+        self.commands
+            .iter()
+            .map(|command| {
+                let aliases = command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect();
+                (command.name().to_owned(), aliases)
+            })
+            .collect()
+    }
+
     fn quit(&self) {
         self.app().quit = true;
     }
@@ -391,22 +405,14 @@ impl FrontendServices for Shared {
 
 /// The rows `/help` lists, from the commands the build registered.
 ///
-/// An alias is a spelling of a command and not a second one, so it is listed
-/// under the name it reaches: `/exit` appears because it can be typed, and says
-/// which command it runs.
+/// One row per command, under the name it is typed by. An alias is a spelling of a
+/// command and not a second one, so it belongs on that command's row rather than as
+/// a peer: see [`crate::commands::listing`], which is where it is named.
 pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)> {
-    let mut rows = Vec::new();
-    for command in commands {
-        let name = command.name();
-        rows.push((name.to_owned(), command.summary().to_owned()));
-        for alias in command.aliases() {
-            rows.push((
-                (*alias).to_owned(),
-                format!("{} (same as `/{name}`)", command.summary()),
-            ));
-        }
-    }
-    rows
+    commands
+        .iter()
+        .map(|command| (command.name().to_owned(), command.summary().to_owned()))
+        .collect()
 }
 
 /// Whether a terminal report is something the person at the keyboard did.
