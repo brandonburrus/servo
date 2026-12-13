@@ -355,6 +355,13 @@ impl RegisteredFrontend {
     pub fn frontend(&self) -> &dyn Frontend {
         self.frontend.as_ref()
     }
+
+    /// The surface itself, owned, which is what handing it to a
+    /// [`SessionManager`](crate::SessionManager) needs.
+    #[must_use]
+    pub fn into_frontend(self) -> Arc<dyn Frontend> {
+        self.frontend
+    }
 }
 
 impl fmt::Debug for RegisteredFrontend {

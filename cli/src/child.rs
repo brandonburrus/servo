@@ -25,7 +25,7 @@ use servo_protocol::{Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
-use crate::run::{hook_timeouts, store_prompt};
+use crate::assemble::{hook_timeouts, store_prompt};
 use crate::sessions;
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -169,7 +169,11 @@ impl ChildSessions {
                 emitter.clone(),
                 self.children.clone(),
             );
-            let dispatcher = Dispatcher::start(
+            // The child's accepting task goes back to the runtime this process's
+            // sessions live on: this build is running inside a command, and a
+            // socket read by a worker that command holds would never be read.
+            let dispatcher = Dispatcher::start_on(
+                self.children.runtime(),
                 Some(id.clone()),
                 Some(open.bin_dir()),
                 &commands,

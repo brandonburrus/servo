@@ -233,8 +233,8 @@ pub struct FrontendStart {
 #[async_trait]
 pub trait SessionManager: Send + Sync + 'static {
     async fn create(&self, opts: CreateOpts) -> Result<Opened>;
-    async fn resume(&self, target: ResumeTarget, cwd: &Path) -> Result<Opened>;
-    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>>;
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
+    async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
 }
@@ -244,8 +244,22 @@ pub struct Opened {
     pub warnings: Vec<String>,             // startup warnings, for the surface to show
 }
 
+pub struct Listing {
+    pub entries: Vec<SessionMeta>,          // newest activity first, after the limit
+    pub warnings: Vec<String>,              // stored sessions the walk had to leave out
+}
+
 pub struct CreateOpts { pub cwd: Option<PathBuf>, pub model: Option<String> }
 pub enum ResumeTarget { Latest, Id(String) }   // Id accepts a unique prefix
+/// `cwd` is the directory the target is resolved in: `Latest` is the newest
+/// session started there. `model` is applied before the stored provider is set up,
+/// so a session whose provider was removed opens on the model named here instead of
+/// failing.
+pub struct ResumeOpts {
+    pub target: ResumeTarget,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+}
 pub struct ListFilter { pub cwd: Option<PathBuf>, pub limit: Option<usize> }
 
 #[async_trait]
@@ -293,7 +307,10 @@ pub struct ForkSpec {
 ```
 
 - **The manager is one per process.** A frontend opens, resumes, lists, and closes sessions through it, and it is what makes "two sessions at once" two sessions rather than two harnesses. A frontend that wants to replace the session it is showing calls `close` on the old one after the new one is open, so a switch never leaves the owner with nothing.
-- **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed.
+- **The manager keeps a closer, not a session.** A handle cannot end the session it names — that is what makes it safe to hand to a plugin — so `open` hands the manager the way to end it, keyed by the id the handle reports, and `close` is how a session ends. Closing one this manager did not open is an error rather than a silent success, and the same goes for a session that has already ended.
+- **`models()` names what the config resolves, not a catalogue.** No part of the config holds a switchable-model table, so the list is the one `-m` would resolve, and `/model` takes a `provider/model` a person types, resolved by `set_model` the same way. A config that will not load leaves the list empty: the failure belongs to whoever asks for a session, not to a listing nobody asked to run.
+- **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing.
+- **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
 - **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is servo's own.
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.

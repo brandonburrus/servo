@@ -1396,6 +1396,7 @@ dependencies = [
  "servo-fixture-plugin",
  "servo-plugin-api",
  "servo-protocol",
+ "servo-testkit",
  "tempfile",
  "tokio",
  "tokio-util",

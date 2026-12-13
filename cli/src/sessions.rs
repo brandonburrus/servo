@@ -7,10 +7,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use servo_core::{LockedDir, SessionStore, Skipped, Sources, StoreError};
-use servo_protocol::{SessionId, SessionMeta, SessionStatus};
+use servo_core::{SessionStore, Skipped, Sources, StoreError};
+use servo_protocol::{SessionMeta, SessionStatus};
 
-use crate::args::{Fail, Resume};
+use crate::args::Fail;
 
 /// Where sessions live, and the directory this process was started in.
 ///
@@ -81,33 +81,6 @@ fn absolute_home(home: &Path) -> io::Result<PathBuf> {
     std::path::absolute(home)
 }
 
-/// The session `--resume` names, locked, with neither its index nor its log read.
-///
-/// The lock comes first and everything else second on purpose: the caller
-/// reconciles what this session left running before it needs the index or the
-/// history, so a log that cannot be read costs a warning instead of leaving a
-/// process unsupervised. An unreadable `meta.json` is the same: a directory this
-/// locked is a directory whose `run/` can still be settled.
-///
-/// [`LockedDir::into_session`] is the read that follows; nothing that reads the
-/// index or the history is available until it has run.
-pub(crate) fn resume(store: &SessionStore, request: &Resume, cwd: &str) -> Result<LockedDir, Fail> {
-    let id = match request {
-        Resume::Id(id) => SessionId::from(id.clone()),
-        Resume::Latest => {
-            let (id, bypassed) = store.latest_in(cwd).map_err(fail)?;
-            // The newest session may be one this listing could not read, and
-            // resuming an older one without a word would look like the newest
-            // conversation simply continued.
-            for skipped in &bypassed {
-                eprintln!("{}", skipped_line(skipped));
-            }
-            id
-        }
-    };
-    store.lock_only(&id).map_err(fail)
-}
-
 /// A store failure as a person reads it.
 pub(crate) fn fail(error: StoreError) -> Fail {
     let hint = match &error {
@@ -118,6 +91,7 @@ pub(crate) fn fail(error: StoreError) -> Fail {
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume(_) => "start one without `--resume`",
+        StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }
@@ -130,7 +104,7 @@ pub(crate) fn fail(error: StoreError) -> Fail {
 /// Both places that can pass one over print the same line: a listing showing what
 /// it left out, and `--resume` continuing an older conversation because the newest
 /// one could not be read.
-fn skipped_line(skipped: &Skipped) -> String {
+pub(crate) fn skipped_line(skipped: &Skipped) -> String {
     format!("warning: skipped {skipped}")
 }
 
@@ -213,6 +187,7 @@ fn status_text(status: SessionStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use servo_protocol::SessionId;
 
     fn meta(id: &str, title: Option<&str>, updated_at: &str) -> SessionMeta {
         SessionMeta {

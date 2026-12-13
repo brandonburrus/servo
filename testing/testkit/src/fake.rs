@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use servo_plugin_api::{
-    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, ModelInfo, Opened, Result,
-    ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem, TurnOutcome,
+    ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
+    Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem,
+    TurnOutcome,
 };
 use servo_protocol::{
     BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
@@ -102,6 +103,9 @@ pub struct FakeSession {
     finished: Mutex<HashMap<TurnId, TurnOutcome>>,
     model: Mutex<ModelInfo>,
     closed: Mutex<Option<EndReason>>,
+    /// Set by a test that needs the wait itself to fail rather than a turn to fail
+    /// under it, which is the surface reporting a session it could not read.
+    fails_to_wait: Mutex<Option<String>>,
 }
 
 impl FakeSession {
@@ -141,6 +145,7 @@ impl FakeSession {
                 api: "chat-completions".to_owned(),
             }),
             closed: Mutex::new(None),
+            fails_to_wait: Mutex::new(None),
         }
     }
 
@@ -207,6 +212,14 @@ impl FakeSession {
     #[must_use]
     pub fn closed(&self) -> Option<EndReason> {
         *Self::lock(&self.closed)
+    }
+
+    /// The same session, whose wait for a turn to end fails with `message`.
+    ///
+    /// A surface has two ways to lose a turn: the turn ends in an error it can
+    /// read, or the session cannot be waited on at all. This is the second.
+    pub fn refusing_wait(&self, message: impl Into<String>) {
+        *Self::lock(&self.fails_to_wait) = Some(message.into());
     }
 
     /// Whether a turn is in flight.
@@ -718,6 +731,9 @@ impl SessionHandle for FakeSession {
     }
 
     async fn wait_idle(&self) -> Result<TurnOutcome> {
+        if let Some(message) = Self::lock(&self.fails_to_wait).clone() {
+            return Err(Error::Other(message));
+        }
         loop {
             let mut idle = std::pin::pin!(self.idle.notified());
             // Registered before the state is read, so a turn that ends in between
@@ -775,6 +791,12 @@ pub struct FakeManager {
     scripts: Mutex<VecDeque<Vec<FakeTurn>>>,
     models: Vec<String>,
     warnings: Vec<String>,
+    /// The message every session it opens fails its wait with, when a test needs
+    /// the surface's wait failure rather than a turn's.
+    fails_to_wait: Mutex<Option<String>>,
+    /// The message every close fails with, when a test needs a log that could not
+    /// be finished rather than a run that could not start.
+    fails_to_close: Mutex<Option<String>>,
 }
 
 impl FakeManager {
@@ -816,6 +838,20 @@ impl FakeManager {
         self
     }
 
+    /// The same manager, whose sessions fail their wait with `message`.
+    #[must_use]
+    pub fn refusing_wait(mut self, message: impl Into<String>) -> Self {
+        self.fails_to_wait = Mutex::new(Some(message.into()));
+        self
+    }
+
+    /// The same manager, whose every close fails with `message`.
+    #[must_use]
+    pub fn refusing_close(mut self, message: impl Into<String>) -> Self {
+        self.fails_to_close = Mutex::new(Some(message.into()));
+        self
+    }
+
     /// Every session it opened, in order.
     #[must_use]
     pub fn opened(&self) -> Vec<Arc<FakeSession>> {
@@ -823,6 +859,17 @@ impl FakeManager {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn apply_wait_failure(&self, session: &FakeSession) {
+        let asked = self
+            .fails_to_wait
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(message) = asked {
+            session.refusing_wait(message);
+        }
     }
 
     fn remember(&self, session: Arc<FakeSession>) -> Arc<FakeSession> {
@@ -850,13 +897,16 @@ impl SessionManager for FakeManager {
         if let Some(model) = opts.model {
             session = session.on_model(model);
         }
+        self.apply_wait_failure(&session);
         Ok(Opened {
             session: self.remember(Arc::new(session)),
             warnings: self.warnings.clone(),
         })
     }
 
-    async fn resume(&self, target: ResumeTarget, cwd: &std::path::Path) -> Result<Opened> {
+    async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
+        let ResumeOpts { target, cwd, model } = opts;
+        let cwd = cwd.as_path();
         let opened = self.opened();
         let session = match target {
             // `Latest` means the newest session *in the directory asked about*.
@@ -882,20 +932,24 @@ impl SessionManager for FakeManager {
                 first
             }
         };
-        session.map_or_else(
-            || Err(Error::Invalid("no session to resume".to_owned())),
-            |session| {
-                Ok(Opened {
-                    session,
-                    warnings: self.warnings.clone(),
-                })
-            },
-        )
+        let Some(session) = session else {
+            return Err(Error::Invalid("no session to resume".to_owned()));
+        };
+        // Resuming opens the session on the model asked for, as the real manager
+        // chooses the provider during the resume rather than after it.
+        if let Some(model) = model {
+            session.set_model(&model).await?;
+        }
+        self.apply_wait_failure(&session);
+        Ok(Opened {
+            session,
+            warnings: self.warnings.clone(),
+        })
     }
 
-    async fn list(&self, filter: ListFilter) -> Result<Vec<SessionMeta>> {
+    async fn list(&self, filter: ListFilter) -> Result<Listing> {
         let limit = filter.limit.unwrap_or(usize::MAX);
-        Ok(self
+        let entries = self
             .opened()
             .iter()
             .rev()
@@ -928,7 +982,11 @@ impl SessionManager for FakeManager {
                     servo_version: "fake".to_owned(),
                 }
             })
-            .collect())
+            .collect();
+        Ok(Listing {
+            entries,
+            warnings: Vec::new(),
+        })
     }
 
     fn models(&self) -> Vec<String> {
@@ -936,6 +994,14 @@ impl SessionManager for FakeManager {
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+        if let Some(message) = self
+            .fails_to_close
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(Error::Other(message));
+        }
         let id = session.id();
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(found) = sessions.iter().find(|open| open.id() == id) else {
@@ -1175,11 +1241,14 @@ mod tests {
             .unwrap();
         assert_eq!(opened.warnings, ["no history file"]);
         let resumed = manager
-            .resume(ResumeTarget::Latest, std::path::Path::new("/fake"))
+            .resume(ResumeOpts::new(ResumeTarget::Latest, "/fake"))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), opened.session.id());
-        assert_eq!(manager.list(ListFilter::all()).await.unwrap().len(), 1);
+        assert_eq!(
+            manager.list(ListFilter::all()).await.unwrap().entries.len(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -1655,11 +1724,11 @@ mod tests {
         let session = manager.opened().remove(0);
         session.set_model("fake/fast").await.unwrap();
         session.send("hi").await.unwrap();
-        let listed = manager.list(ListFilter::default()).await.unwrap();
+        let listed = manager.list(ListFilter::default()).await.unwrap().entries;
         assert_eq!(listed[0].model, "fast");
         assert_eq!(listed[0].status, SessionStatus::Active);
         session.finish_turn();
-        let listed = manager.list(ListFilter::default()).await.unwrap();
+        let listed = manager.list(ListFilter::default()).await.unwrap().entries;
         assert_eq!(listed[0].status, SessionStatus::Idle);
     }
 
@@ -1750,7 +1819,7 @@ mod tests {
         assert!(session.set_model("fake/fast").await.is_err());
         assert!(
             manager
-                .resume(ResumeTarget::Latest, std::path::Path::new("/one"))
+                .resume(ResumeOpts::new(ResumeTarget::Latest, "/one"))
                 .await
                 .is_err(),
             "a closed session is not one to hand back"
@@ -1779,17 +1848,18 @@ mod tests {
         let listed = manager
             .list(ListFilter::in_dir("/one").with_limit(1))
             .await
-            .unwrap();
+            .unwrap()
+            .entries;
         assert_eq!(listed.len(), 1, "the limit is per directory");
         assert_eq!(listed[0].id, first.session.id());
         assert_eq!(listed[0].cwd, "/one");
         let resumed = manager
-            .resume(ResumeTarget::Latest, std::path::Path::new("/one"))
+            .resume(ResumeOpts::new(ResumeTarget::Latest, "/one"))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), first.session.id());
         let resumed = manager
-            .resume(ResumeTarget::Latest, std::path::Path::new("/two"))
+            .resume(ResumeOpts::new(ResumeTarget::Latest, "/two"))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), second.session.id());
@@ -1801,17 +1871,14 @@ mod tests {
         let first = manager.create(CreateOpts::none()).await.unwrap();
         manager.create(CreateOpts::none()).await.unwrap();
         let resumed = manager
-            .resume(
-                ResumeTarget::Id("01J".to_owned()),
-                std::path::Path::new("/fake"),
-            )
+            .resume(ResumeOpts::new(ResumeTarget::Id("01J".to_owned()), "/fake"))
             .await;
         assert!(resumed.is_err(), "an ambiguous prefix is refused");
         let resumed = manager
-            .resume(
+            .resume(ResumeOpts::new(
                 ResumeTarget::Id(first.session.id().as_str().to_owned()),
-                std::path::Path::new("/fake"),
-            )
+                "/fake",
+            ))
             .await
             .unwrap();
         assert_eq!(resumed.session.id(), first.session.id());

@@ -39,7 +39,9 @@ pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,
     SessionState,
 };
-pub use manager::{CreateOpts, ListFilter, Opened, ResumeTarget, SessionManager};
+pub use manager::{
+    CreateOpts, ListFilter, Listing, Opened, ResumeOpts, ResumeTarget, SessionManager,
+};
 pub use manifest::{API_VERSION, Manifest};
 pub use plugin::{
     Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredFrontend, RegisteredPrompt,

@@ -18,7 +18,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -121,6 +121,14 @@ impl fmt::Debug for CallScope {
 }
 
 /// The session's hosted commands, reachable one invocation at a time.
+/// Where a dispatcher listens, and which runtime reads the socket.
+struct Place {
+    socket: PathBuf,
+    /// The runtime a session owns, when the caller knows it: see
+    /// [`Dispatcher::start_on`].
+    spawn: Option<tokio::runtime::Handle>,
+}
+
 pub struct Dispatcher {
     socket: PathBuf,
     token: String,
@@ -131,7 +139,9 @@ pub struct Dispatcher {
     warnings: Vec<String>,
     /// The commands this session hosts, as the shims name them.
     commands: Vec<String>,
-    listener: tokio::task::JoinHandle<()>,
+    listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The invocations a shutdown still has to stop.
+    running: Arc<Running>,
 }
 
 impl fmt::Debug for Dispatcher {
@@ -162,11 +172,38 @@ impl Dispatcher {
         Self::start_at(socket_path(), session_id, bin, commands, emitter, session)
     }
 
+    /// [`Dispatcher::start`] for a session built in the course of a command.
+    ///
+    /// Accepting is a task of the session's, not of whoever started it: a child
+    /// is built inside a plugin's invocation, on a runtime whose workers that
+    /// invocation holds. Left there, an accepting task is queued behind exactly
+    /// the commands it exists to read from.
+    pub fn start_on(
+        spawn: Option<tokio::runtime::Handle>,
+        session_id: Option<SessionId>,
+        bin: Option<PathBuf>,
+        commands: &[RegisteredCommand],
+        emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Result<Self, DispatchError> {
+        Self::start_where(
+            Place {
+                socket: socket_path(),
+                spawn,
+            },
+            session_id,
+            bin,
+            commands,
+            emitter,
+            session,
+        )
+    }
+
     /// [`Dispatcher::start`], with the socket's path chosen by the caller.
     ///
     /// A test passes a path it can look at, so what a failed start leaves behind
     /// is observable without reading the shared runtime directory.
-    fn start_at(
+    pub(crate) fn start_at(
         socket: PathBuf,
         session_id: Option<SessionId>,
         bin: Option<PathBuf>,
@@ -174,6 +211,32 @@ impl Dispatcher {
         emitter: Emitter,
         session: Option<Arc<dyn SessionHandle>>,
     ) -> Result<Self, DispatchError> {
+        Self::start_where(
+            Place {
+                socket,
+                spawn: None,
+            },
+            session_id,
+            bin,
+            commands,
+            emitter,
+            session,
+        )
+    }
+
+    fn start_where(
+        place: Place,
+        session_id: Option<SessionId>,
+        bin: Option<PathBuf>,
+        commands: &[RegisteredCommand],
+        emitter: Emitter,
+        session: Option<Arc<dyn SessionHandle>>,
+    ) -> Result<Self, DispatchError> {
+        let Place { socket, spawn } = place;
+        // A listener is registered with the reactor of the runtime that will poll
+        // it, so the bind below has to happen inside that runtime rather than in
+        // whichever one the caller happens to be on.
+        let _entered = spawn.as_ref().map(tokio::runtime::Handle::enter);
         let table = command_table(commands);
         // Read off the table rather than kept from the caller's list: what a session
         // can start is what it installed a shim for, and the two cannot disagree.
@@ -236,6 +299,7 @@ impl Dispatcher {
             None => Vec::new(),
         };
 
+        let running = Running::new();
         let state = Arc::new(Server {
             table,
             token: token.clone(),
@@ -243,8 +307,12 @@ impl Dispatcher {
             closed: Arc::new(AtomicBool::new(false)),
             emitter,
             session,
+            running: Arc::clone(&running),
         });
-        let listener = tokio::spawn(accept(listener, state.clone()));
+        let listener = match spawn.as_ref() {
+            Some(handle) => handle.spawn(accept(listener, state.clone())),
+            None => tokio::spawn(accept(listener, state.clone())),
+        };
 
         Ok(Self {
             socket,
@@ -255,8 +323,51 @@ impl Dispatcher {
             active: state.active.clone(),
             closed: state.closed.clone(),
             warnings,
-            listener,
+            listener: Mutex::new(Some(listener)),
+            running,
         })
+    }
+
+    /// Stop accepting, stop the invocations still running, and wait for each of
+    /// them to record its completion.
+    ///
+    /// A shim outlives the `bash` call that started it: the process can still be
+    /// connected, with its command still running, after the turn that opened it
+    /// has finished. Releasing the writer underneath that command would reject
+    /// its `command.finished` and leave the log with an invocation that never
+    /// ended, so a session stops them here, before its teardown reads the log
+    /// and the fanout lets go of the writer.
+    ///
+    /// A command that would not stop is reported rather than passed over: the
+    /// caller releases the writer on return, so the error is the difference
+    /// between a log whose last invocation closed itself and one that was cut
+    /// short, and the session's close has to say which it was.
+    pub async fn shutdown(&self) -> servo_plugin_api::Result<()> {
+        // A connection that is already open is answered `busy` rather than left
+        // waiting on a session that is going away.
+        self.closed.store(true, Ordering::SeqCst);
+        let listener = self
+            .listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(listener) = listener {
+            listener.abort();
+        }
+        self.running.stop();
+        // A command that ignores its cancellation is not waited on forever: what
+        // it would have written is lost either way, and a close that never
+        // returns is worse than one that reports a short log.
+        let waited = tokio::time::timeout(SHUTDOWN_GRACE, self.running.quiet()).await;
+        let unrecorded = self.running.unrecorded();
+        let _ = std::fs::remove_file(&self.socket);
+        if waited.is_err() {
+            return Err(servo_plugin_api::Error::Other(format!(
+                "the session closed while {unrecorded} command(s) were still running, so \
+                 their invocations never recorded a completion"
+            )));
+        }
+        Ok(())
     }
 
     /// Where the shims connect.
@@ -346,8 +457,186 @@ impl Drop for Dispatcher {
         // A connection that is already open is answered `busy` rather than left
         // waiting on a session that is going away.
         self.closed.store(true, Ordering::SeqCst);
-        self.listener.abort();
+        let listener = self
+            .listener
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(listener) = listener {
+            listener.abort();
+        }
         let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+/// How long a shutdown waits for a cancelled invocation to record its
+/// completion before it gives up on it.
+///
+/// A command is cancelled at an await, so this is spent only by one that never
+/// yields: a plugin blocking its own thread cannot be stopped from here. It can
+/// be given up on, though, which is what running invocations elsewhere buys.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// Where the commands run.
+///
+/// The session's own runtime is the one supervising its close: this deadline and
+/// the watcher that answers ctrl-c are futures on it, and a plugin command that
+/// blocks its thread — which no encoding of the contract can forbid — would stop
+/// them being polled at all. A close that cannot reach its deadline is one that
+/// hangs, so commands run on a runtime of their own: a blocking command then
+/// costs a worker here instead of the session's ability to say it closed short.
+fn invocations() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(INVOCATION_WORKERS)
+            .thread_name("servo-invocation")
+            .enable_all()
+            .build()
+            .expect("the invocation runtime starts")
+    })
+}
+
+/// Enough workers that two blocking commands do not hold the queue: a plugin
+/// that blocks is not one this can help, but it is rarely the only one running.
+const INVOCATION_WORKERS: usize = 4;
+
+/// The invocations this dispatcher has started and not yet seen finish.
+///
+/// A session's teardown reads the log to decide what it failed to write, so it
+/// has to know that nothing is still going to write to it. Nothing here holds a
+/// handle on an invocation: an abort is a request, and the guard the invocation
+/// holds is what says it is over.
+struct Running {
+    next: AtomicU64,
+    /// The one place an invocation is admitted and a shutdown closes the door, so
+    /// neither can slip past the other.
+    state: Mutex<RunningState>,
+    /// Bumped when a command stops, so a shutdown can wait for the rest.
+    quiet: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct RunningState {
+    /// Set once by a shutdown, under the same lock an invocation admits itself
+    /// with: nothing can join a map that has already been stopped and left empty.
+    closing: bool,
+    /// The invocation each in-flight command is running as, so a shutdown can
+    /// stop it. The handle is absent between being admitted and being spawned,
+    /// and the entry is there for the whole of that gap: a shutdown waiting for
+    /// the map to empty waits for it too.
+    commands: BTreeMap<u64, Option<tokio::task::AbortHandle>>,
+}
+
+impl Running {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            next: AtomicU64::new(1),
+            state: Mutex::new(RunningState::default()),
+            quiet: tokio::sync::Notify::new(),
+        })
+    }
+
+    /// Claim a place for an invocation, or refuse it because a shutdown is
+    /// already on.
+    ///
+    /// The place is claimed before the command is spawned, so the map says an
+    /// invocation is in flight from the moment it is admitted rather than from
+    /// the moment its task exists. A shutdown that took the map for empty in
+    /// between would let the command outlive the session.
+    fn enter(self: &Arc<Self>) -> Option<Tracked> {
+        let id = self.next.fetch_add(1, Ordering::SeqCst);
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.closing {
+            return None;
+        }
+        state.commands.insert(id, None);
+        drop(state);
+        Some(Tracked {
+            running: Arc::clone(self),
+            id,
+        })
+    }
+
+    /// Name the task running the invocation, so a shutdown stops it and lets it
+    /// record its own completion.
+    ///
+    /// A shutdown that began while the invocation was being spawned stops it
+    /// here: the entry was in the map when `stop` walked it, so what it stopped
+    /// was an empty slot and this is the handle that fills it.
+    fn hand(&self, id: u64, task: tokio::task::AbortHandle) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = state.commands.get_mut(&id) {
+            *slot = Some(task.clone());
+        }
+        let closing = state.closing;
+        drop(state);
+        if closing {
+            task.abort();
+        }
+    }
+
+    /// Ask every running command to stop and refuse the next one.
+    ///
+    /// Each command records its own completion on the way out, which is the whole
+    /// point of stopping it here.
+    fn stop(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.closing = true;
+        let stops: Vec<_> = state.commands.values().flatten().cloned().collect();
+        drop(state);
+        for stop in stops {
+            stop.abort();
+        }
+    }
+
+    /// How many places an invocation still holds, for the error a close reports.
+    fn unrecorded(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .commands
+            .len()
+    }
+
+    /// Wait until nothing is running.
+    async fn quiet(&self) {
+        loop {
+            // Enabled before the map is read: a command that finishes in between
+            // would otherwise wake nobody and the wait would never see it end.
+            let notified = self.quiet.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .commands
+                .is_empty()
+            {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// One command's presence in [`Running`], for as long as it has not finished
+/// recording itself.
+struct Tracked {
+    running: Arc<Running>,
+    id: u64,
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        self.running
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .commands
+            .remove(&self.id);
+        self.running.quiet.notify_waiters();
     }
 }
 
@@ -359,6 +648,8 @@ struct Server {
     closed: Arc<AtomicBool>,
     emitter: Emitter,
     session: Option<Arc<dyn SessionHandle>>,
+    /// What a shutdown waits for before the writer goes.
+    running: Arc<Running>,
 }
 
 /// One frame the connection writes, in the order it was queued.
@@ -658,6 +949,15 @@ impl Server {
             }
         };
 
+        // Admitted before the invocation is recorded, so an invocation the log
+        // says started is one a shutdown can already see. A command that arrives
+        // once the door has closed is refused here rather than recorded and left
+        // running for a session that has stopped waiting for it.
+        let Some(tracked) = self.running.enter() else {
+            reply(frames, refuse(id, Refusal::Busy, "the session is closing"));
+            return Ok(());
+        };
+
         let invocation_id = id::new_invocation_id();
         let call_id = self
             .active
@@ -689,7 +989,7 @@ impl Server {
             let invocation = match invocation_for(params, stdin, self.session.clone()) {
                 Ok(invocation) => invocation,
                 Err(error) => {
-                    self.finish(&invocation_id, 1, started);
+                    self.finish(&invocation_id, 1, started, tracked);
                     reply(frames, refuse(id, Refusal::Failed, error));
                     return Ok(());
                 }
@@ -712,20 +1012,20 @@ impl Server {
             // The session the command runs inside is in scope for its task, so a
             // handle on that same session refuses to be asked from in here rather
             // than queueing a turn behind the command that is waiting for it.
-            // The future is spawned rather than awaited so a plugin that panics
-            // fails its own invocation instead of the connection or the session.
             //
-            // The session the command runs inside is in scope for its task, so a
-            // handle on that same session refuses to be asked from in here rather
-            // than queueing a turn behind the command that is waiting for it.
+            // It runs on the invocation runtime rather than this one, so a command
+            // that blocks its thread leaves the deadline above pollable.
             let running_in = self.session.as_ref().map(|session| session.id());
-            let mut ran = tokio::spawn(async move {
+            let mut ran = invocations().spawn(async move {
                 let invoke = command.invoke(invocation, io);
                 match running_in {
                     Some(session) => crate::child::EXECUTING.scope(session, invoke).await,
                     None => invoke.await,
                 }
             });
+            // Named before it is waited on, so a shutdown that arrives while it
+            // runs stops it and lets it record its own completion.
+            self.running.hand(tracked.id, ran.abort_handle());
             let joined = tokio::select! {
                 joined = &mut ran => Some(joined),
                 () = hung_up => None,
@@ -736,13 +1036,13 @@ impl Server {
                 // record still closes: `command.invoked` was written.
                 ran.abort();
                 let _ = ran.await;
-                self.finish(&invocation_id, 1, started);
+                self.finish(&invocation_id, 1, started, tracked);
                 return Ok(());
             };
             match joined {
                 Ok(Ok(code)) => code,
                 Ok(Err(error)) => {
-                    self.finish(&invocation_id, 1, started);
+                    self.finish(&invocation_id, 1, started, tracked);
                     reply(frames, refuse(id, Refusal::Failed, error.to_string()));
                     return Ok(());
                 }
@@ -752,13 +1052,13 @@ impl Server {
                     } else {
                         "the command panicked"
                     };
-                    self.finish(&invocation_id, 1, started);
+                    self.finish(&invocation_id, 1, started, tracked);
                     reply(frames, refuse(id, Refusal::Failed, message));
                     return Ok(());
                 }
             }
         };
-        self.finish(&invocation_id, exit_code, started);
+        self.finish(&invocation_id, exit_code, started, tracked);
         reply(
             frames,
             Frame::Reply(Box::new(Response {
@@ -771,12 +1071,23 @@ impl Server {
         Ok(())
     }
 
-    fn finish(&self, invocation_id: &InvocationId, exit_code: i32, started: Instant) {
+    /// Record the invocation's end and let go of what said it was running.
+    ///
+    /// The guard is dropped after the write, not before: a shutdown waiting for
+    /// the running commands to stop is waiting for a log that already has this.
+    fn finish(
+        &self,
+        invocation_id: &InvocationId,
+        exit_code: i32,
+        started: Instant,
+        tracked: Tracked,
+    ) {
         self.emitter.commit(EventPayload::CommandFinished {
             invocation_id: invocation_id.clone(),
             exit_code,
             duration_ms: started.elapsed().as_millis() as u64,
         });
+        drop(tracked);
     }
 }
 
@@ -1104,7 +1415,7 @@ mod tests {
     use tokio::sync::Notify;
 
     use super::*;
-    use crate::events::{DiscardEvents, EventSink};
+    use crate::events::{DiscardEvents, EventSink, Fanout};
 
     struct Echo;
 
@@ -1150,6 +1461,60 @@ mod tests {
 
         async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
             panic!("a plugin bug is not the session's problem");
+        }
+    }
+
+    /// A command that runs until something stops it, having first said it
+    /// started.
+    struct Blocks(Arc<Notify>);
+
+    #[async_trait::async_trait]
+    impl Command for Blocks {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("blocks", "runs until it is stopped", "blocks")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            self.0.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    /// A command that blocks its own thread, which no encoding of the contract
+    /// forbids and no runtime can stop: the only thing that can be asked of one
+    /// is that it does not take the session's runtime with it.
+    struct Sleeps {
+        long: Duration,
+        /// Said from inside the command, so a test can wait for it to be blocking
+        /// rather than for it to have been admitted: the place is claimed before
+        /// the invocation is spawned, and a shutdown that reaches one which never
+        /// ran ends without ever waiting.
+        started: Arc<Notify>,
+    }
+
+    impl Sleeps {
+        fn new(long: Duration) -> Sleeps {
+            Sleeps {
+                long,
+                started: Arc::new(Notify::new()),
+            }
+        }
+
+        fn started(&self) -> Arc<Notify> {
+            Arc::clone(&self.started)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Command for Sleeps {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("sleeps", "blocks its own thread", "sleeps")
+        }
+
+        async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
+            self.started.notify_one();
+            std::thread::sleep(self.long);
+            Ok(0)
         }
     }
 
@@ -1385,6 +1750,222 @@ mod tests {
         );
     }
 
+    /// A shim outlives the `bash` call that started it, so a command can still
+    /// be running when the session closes. Stopping it is what lets it record
+    /// its own completion: the writer goes immediately after, and a
+    /// `command.finished` written then would be rejected.
+    #[tokio::test]
+    async fn a_close_stops_the_commands_that_are_still_running_and_records_them() {
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let entered = Arc::new(Notify::new());
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000C")),
+                Some(dir.path().join("bin")),
+                &registered(vec![Arc::new(Blocks(Arc::clone(&entered)))]),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "blocks", &[], &token).await })
+        };
+        tokio::time::timeout(Duration::from_secs(5), entered.notified())
+            .await
+            .expect("the command starts");
+
+        tokio::time::timeout(Duration::from_secs(5), dispatcher.shutdown())
+            .await
+            .expect("the shutdown does not wait out its grace on a command it stopped")
+            .expect("every command it stopped recorded its completion");
+
+        let finished: Vec<_> = fanout
+            .committed()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::CommandFinished {
+                    invocation_id,
+                    exit_code,
+                    ..
+                } => Some((invocation_id, exit_code)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            finished.len(),
+            1,
+            "the stopped invocation recorded exactly one completion"
+        );
+        assert_eq!(finished[0].1, 1, "a stopped invocation failed");
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the connection is answered")
+            .expect("the shim task did not panic");
+        assert!(
+            frames.iter().any(|frame| frame["error"]["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("cancelled"))),
+            "the shim is told the invocation was stopped: {frames:?}"
+        );
+    }
+
+    /// A command that blocks its thread cannot be stopped, but it must not stop
+    /// the runtime supervising the session either: the deadline a close runs
+    /// under and the watcher that answers ctrl-c are futures on that runtime, and
+    /// a command parked on it would make both unreachable.
+    #[tokio::test]
+    async fn a_command_that_blocks_its_thread_leaves_the_session_runtime_running() {
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dir = tempfile::tempdir().expect("temp dir");
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000D")),
+                Some(dir.path().join("bin")),
+                &registered(vec![Arc::new(Sleeps::new(Duration::from_secs(1)))]),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        // Started from before the call so the measurement spans the moment the
+        // command begins blocking, whichever turn it reaches that on.
+        let began = Instant::now();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "sleeps", &[], &token).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            began.elapsed() < Duration::from_millis(500),
+            "a blocked command parked this runtime: {:?}",
+            began.elapsed()
+        );
+
+        let frames = tokio::time::timeout(Duration::from_secs(5), calling)
+            .await
+            .expect("the connection is answered")
+            .expect("the shim task did not panic");
+        assert_eq!(exit_of(&frames), 0, "{frames:?}");
+    }
+
+    /// A command that ignores its cancellation is waited on for the grace period
+    /// and no longer: the close reports how many invocations it left without a
+    /// completion, and refuses the next one rather than admitting a command into
+    /// a session that is going away.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_shutdown_that_cannot_stop_a_command_says_so_and_takes_no_more() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let sleeps = Arc::new(Sleeps::new(SHUTDOWN_GRACE + Duration::from_secs(1)));
+        let started = sleeps.started();
+        let dispatcher = Arc::new(
+            Dispatcher::start(
+                Some(SessionId::from("01J0000000000000000000000E")),
+                Some(dir.path().join("bin")),
+                &registered(vec![sleeps]),
+                Emitter::new(Arc::new(DiscardEvents)),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        let token = dispatcher.token().to_owned();
+        let calling = {
+            let dispatcher = Arc::clone(&dispatcher);
+            tokio::spawn(async move { call(&dispatcher, "sleeps", &[], &token).await })
+        };
+        // The place is claimed before the command is spawned, so this is the
+        // invocation being in flight rather than the command being reached.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while dispatcher.running.unrecorded() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the invocation is admitted");
+        // And blocking, not merely admitted: the place is claimed before the
+        // invocation is spawned, so a shutdown can reach a call that never ran and
+        // finish without waiting at all.
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .expect("the command is blocking its thread");
+        assert!(
+            !dispatcher.closed.load(Ordering::SeqCst),
+            "the dispatcher is open before the shutdown begins"
+        );
+
+        let began = Instant::now();
+        let closing = tokio::time::timeout(
+            SHUTDOWN_GRACE + Duration::from_secs(3),
+            dispatcher.shutdown(),
+        )
+        .await
+        .expect("the close returns on its own deadline, not when the command does");
+        let waited = began.elapsed();
+        assert!(
+            waited >= SHUTDOWN_GRACE,
+            "a command that would not stop is given its grace: {waited:?}"
+        );
+        assert!(
+            waited < SHUTDOWN_GRACE + Duration::from_secs(2),
+            "and no longer than that: {waited:?}"
+        );
+        let error = closing.expect_err("a log cut short is reported, not passed over");
+        let message = error.to_string();
+        assert!(
+            message.contains("1 command(s) were still running"),
+            "the close says how many it left: {message}"
+        );
+        assert!(
+            dispatcher.running.enter().is_none(),
+            "a session that is closing admits nothing more"
+        );
+        calling.abort();
+    }
+
+    /// The check against a closed dispatcher and the record of what is running
+    /// are one decision, not two: an invocation admitted after a shutdown had
+    /// taken the map for empty would run on with its completion rejected.
+    #[tokio::test]
+    async fn an_invocation_admitted_before_it_is_spawned_still_holds_the_close() {
+        let running = Running::new();
+        // Admitted, and not spawned yet: the place is in the map with no task
+        // behind it, which is the window a shutdown has to see.
+        let admitted = running.enter().expect("nothing has closed yet");
+        assert_eq!(running.unrecorded(), 1);
+
+        running.stop();
+        assert!(
+            running.enter().is_none(),
+            "nothing is admitted once the door has closed"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), running.quiet())
+                .await
+                .is_err(),
+            "an invocation that was admitted is still waited for"
+        );
+
+        drop(admitted);
+        tokio::time::timeout(Duration::from_secs(5), running.quiet())
+            .await
+            .expect("the wait ends when the last admission is let go");
+    }
+
     #[tokio::test]
     async fn an_invocation_gets_the_exit_code_and_both_streams() {
         let (_home, dispatcher) = dispatcher(vec![Arc::new(Echo)]);
@@ -1553,6 +2134,59 @@ mod tests {
         let mut text = String::new();
         read.read_to_string(&mut text).await.unwrap();
         assert!(text.is_empty(), "{text}");
+    }
+
+    /// A child is built inside a command, so the runtime that is ambient while it
+    /// is built is the invocation's: four workers a command that blocks its thread
+    /// can hold. The socket has to be read by the runtime the session handed over
+    /// instead, so a dispatcher built while that other runtime is stalled is still
+    /// answered.
+    #[test]
+    fn a_dispatcher_is_read_by_the_runtime_it_was_given() {
+        // Never driven once the build returns: a task spawned here makes no
+        // progress, which is the blocked invocation runtime.
+        let stalled = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let session = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime");
+        let dispatcher = stalled
+            .block_on(async {
+                Dispatcher::start_on(
+                    Some(session.handle().clone()),
+                    None,
+                    None,
+                    &registered(vec![Arc::new(Echo)]),
+                    Emitter::new(Arc::new(DiscardEvents)),
+                    None,
+                )
+            })
+            .expect("a dispatcher starts");
+
+        let answered = session.block_on(async {
+            let stream = UnixStream::connect(dispatcher.socket()).await.unwrap();
+            let (mut read, mut write) = stream.into_split();
+            let mut line = serde_json::json!({
+                "jsonrpc": VERSION,
+                "id": 4,
+                "method": "command.list",
+                "params": {},
+            })
+            .to_string();
+            line.push('\n');
+            write.write_all(line.as_bytes()).await.unwrap();
+            let mut text = String::new();
+            tokio::time::timeout(Duration::from_secs(10), read.read_to_string(&mut text))
+                .await
+                .expect("the socket is served")
+                .unwrap();
+            text
+        });
+        assert!(answered.contains("-32600"), "{answered}");
     }
 
     #[tokio::test]

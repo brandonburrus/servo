@@ -25,7 +25,7 @@ use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-use crate::events::{Emitter, SinkError};
+use crate::events::Emitter;
 use crate::session::Session;
 
 /// What a host needs to know to build a session for a plugin.
@@ -65,6 +65,14 @@ pub trait ChildHost: Send + Sync {
     async fn build(self: Arc<Self>, request: ChildRequest<'_>) -> Result<Session>;
 }
 
+/// A child's driver, and the token that cuts short the turn it is running.
+struct Running {
+    driver: JoinHandle<Option<Error>>,
+    /// Cancelled by [`Children::shutdown`] so a turn waiting on its provider ends
+    /// with the process rather than holding it open.
+    interrupt: CancellationToken,
+}
+
 /// The child sessions this process started, so they can be ended before it exits.
 ///
 /// A child's driver task ends the session when the last handle on it drops, which
@@ -73,7 +81,7 @@ pub trait ChildHost: Send + Sync {
 /// Cloned into every handle that can start a child, at any depth.
 #[derive(Clone)]
 pub struct Children {
-    started: Arc<Mutex<Vec<JoinHandle<Option<SinkError>>>>>,
+    started: Arc<Mutex<Vec<Running>>>,
     /// Tells a driver to stop between turns, whatever handles it still has.
     stopping: watch::Sender<bool>,
     /// How many children are being built right now. A build registers a driver
@@ -82,6 +90,20 @@ pub struct Children {
     building: Arc<AtomicUsize>,
     /// Told when a build finishes, so a shutdown waiting on one stops waiting.
     built: Arc<Notify>,
+    /// The runtime a child's driver belongs on: the one this registry was made
+    /// on, which is the session's.
+    ///
+    /// A command runs on the invocation runtime, because a plugin that blocks its
+    /// thread would otherwise stop the session's own close being polled. A child
+    /// started from one would then leave its driver there, where the blocking
+    /// command that started it holds a worker and the parent's shutdown waits on a
+    /// driver nothing is driving. The registry is made before any command runs, on
+    /// the runtime the frontend owns, so that is where a driver goes back to.
+    ///
+    /// Absent only where no runtime was current to record, which is a test that
+    /// never starts one: the ambient spawn is then the only choice, and it fails
+    /// the same way it would have without this.
+    driver: Option<tokio::runtime::Handle>,
 }
 
 impl fmt::Debug for Children {
@@ -106,7 +128,35 @@ impl Children {
             stopping,
             building: Arc::new(AtomicUsize::new(0)),
             built: Arc::new(Notify::new()),
+            driver: tokio::runtime::Handle::try_current().ok(),
         }
+    }
+
+    /// Spawn a task that belongs to the session rather than to whoever asked.
+    ///
+    /// See [`Children::driver`]. The future is driven where the registry was made,
+    /// so a child a blocking command started is not hosted by that command's
+    /// runtime.
+    pub(crate) fn spawn_driver<F>(&self, future: F) -> JoinHandle<F::Output>
+    where
+        F: std::future::Future + Send + 'static,
+        F::Output: Send + 'static,
+    {
+        match &self.driver {
+            Some(runtime) => runtime.spawn(future),
+            None => tokio::spawn(future),
+        }
+    }
+
+    /// Where a task that belongs to this process's sessions has to be spawned.
+    ///
+    /// See [`Children::driver`]. A build that starts something of its own -- a
+    /// child's dispatcher, say -- asks here rather than letting the ambient
+    /// runtime decide, because the ambient one while a command runs is the
+    /// invocation's.
+    #[must_use]
+    pub fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.driver.clone()
     }
 
     /// End every child this process started, and wait for each to finish.
@@ -117,7 +167,10 @@ impl Children {
     /// A child whose own teardown could not be recorded says so here: its log is
     /// short and only the frontend can report it, because the plugin that started
     /// it already had its answer.
-    pub async fn shutdown(&self) -> Option<SinkError> {
+    ///
+    /// A turn in flight is cut short rather than waited for: a child waiting on a
+    /// provider that never answers would hold the process open past its own end.
+    pub async fn shutdown(&self) -> Option<Error> {
         self.stopping.send_replace(true);
         let mut failure = None;
         loop {
@@ -128,10 +181,16 @@ impl Children {
             // before it registers anything. The other order read a list that could
             // miss a driver pushed between the take and the count.
             let building = self.building.load(Ordering::SeqCst);
-            let drivers: Vec<JoinHandle<Option<SinkError>>> = {
+            let drivers: Vec<Running> = {
                 let mut started = self.started.lock().unwrap_or_else(|e| e.into_inner());
                 std::mem::take(&mut *started)
             };
+            // Every one of them before any is awaited: the driver that is running a
+            // turn only ends once its token is cancelled, so cancelling them one at
+            // a time would leave the others running for as long as the first takes.
+            for running in &drivers {
+                running.interrupt.cancel();
+            }
             if drivers.is_empty() {
                 if building == 0 {
                     break;
@@ -141,8 +200,8 @@ impl Children {
                 self.built.notified().await;
                 continue;
             }
-            for driver in drivers {
-                if let Some(error) = driver.await.unwrap_or_default() {
+            for running in drivers {
+                if let Some(error) = running.driver.await.unwrap_or_default() {
                     failure.get_or_insert(error);
                 }
             }
@@ -152,11 +211,11 @@ impl Children {
 
     /// Watch a driver until it ends, so a child a driver started while shutting
     /// down is waited for too.
-    fn started(&self, driver: JoinHandle<Option<SinkError>>) {
+    fn started(&self, driver: JoinHandle<Option<Error>>, interrupt: CancellationToken) {
         self.started
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push(driver);
+            .push(Running { driver, interrupt });
     }
 
     /// Begin building a child. A shutdown that started first is a refusal, and one
@@ -285,6 +344,24 @@ impl CurrentSession {
 }
 
 impl Hosting {
+    /// The session this is.
+    #[must_use]
+    pub fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    /// How deep it is: the session its frontend opened is 0.
+    #[must_use]
+    pub fn depth(&self) -> u8 {
+        self.depth
+    }
+
+    /// The model it asks now, which a child started without one inherits.
+    #[must_use]
+    pub fn model(&self) -> &ModelSelector {
+        &self.model
+    }
+
     /// A session that hosts nothing and asks the default model, which a `Hosting`
     /// built from a live session never is.
     #[must_use]
@@ -538,7 +615,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         spec: spec_json(&spec, &commands),
     });
     if let Some(error) = lineage.emitter.failure() {
-        session.end(EndReason::Interrupted).await;
+        let _ = session.end(EndReason::Interrupted).await;
         return Err(Error::Other(format!(
             "session {id} was built but not started: the session log could not be written: {error}"
         )));
@@ -546,7 +623,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // A shutdown that began while this child was being built ends it here, before
     // its driver is registered and the shutdown has stopped looking.
     if lineage.children.is_stopping() {
-        session.end(EndReason::Interrupted).await;
+        let _ = session.end(EndReason::Interrupted).await;
         return Err(Error::Other(format!(
             "session {id} was not started: the process is shutting down"
         )));
@@ -557,14 +634,18 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     // through its own channel: `spawn` reports it, no `ask` does.
     let (asks, rx) = mpsc::unbounded_channel();
     let (opening, started) = oneshot::channel();
-    let driver = tokio::spawn(drive(
+    // A shutdown cancels this, so the turn the child is running -- the opening one
+    // included -- is interrupted rather than waited for.
+    let interrupt = CancellationToken::new();
+    let driver = lineage.children.spawn_driver(drive(
         session,
         spec.task.clone(),
         opening,
         rx,
         lineage.children.clone(),
+        interrupt.clone(),
     ));
-    lineage.children.started(driver);
+    lineage.children.started(driver, interrupt);
     drop(building);
     let reply = started
         .await
@@ -603,10 +684,11 @@ async fn drive(
     started: oneshot::Sender<Result<String>>,
     mut asks: mpsc::UnboundedReceiver<Ask>,
     children: Children,
-) -> Option<SinkError> {
+    interrupt: CancellationToken,
+) -> Option<Error> {
     let mut last;
     {
-        let cancel = CancellationToken::new();
+        let cancel = interrupt.child_token();
         let (outcome, reason) = turn(&mut session, &opening, &cancel).await;
         last = reason;
         let _ = started.send(outcome);
@@ -627,7 +709,7 @@ async fn drive(
                 None => break,
             },
         };
-        let cancel = CancellationToken::new();
+        let cancel = interrupt.child_token();
         let (outcome, reason) = turn(&mut session, &task, &cancel).await;
         last = reason;
         // The caller may have given up; the turn still ran and is in the log.
@@ -635,14 +717,19 @@ async fn drive(
     }
     // A child whose last turn failed ended on an error, and its `session.end` hooks
     // are the one place that can see it: the plugin that asked already got the error.
-    session.end(end_reason(last)).await;
+    // Ending the session stops the commands it hosts and lets go of its writer, so
+    // a handle the plugin still holds does not keep the log locked.
+    let stopped = session.end(end_reason(last)).await;
     // A hook at that end that could not be written leaves the child's log short,
     // and only the frontend can report it: the answer to the plugin is already sent.
-    session.log_failure()
+    match session.log_failure() {
+        Some(error) => Some(crate::actor::unlogged(error)),
+        None => stopped.err(),
+    }
 }
 
 /// How a child that ended on `last` ended, for the hooks at its end.
-fn end_reason(last: TurnReason) -> EndReason {
+pub(crate) fn end_reason(last: TurnReason) -> EndReason {
     match last {
         TurnReason::Error => EndReason::Error,
         TurnReason::Interrupted => EndReason::Interrupted,
@@ -670,7 +757,11 @@ async fn turn(
     }
 }
 
-fn answered(id: &SessionId, answer: Option<String>, reason: TurnReason) -> Result<String> {
+pub(crate) fn answered(
+    id: &SessionId,
+    answer: Option<String>,
+    reason: TurnReason,
+) -> Result<String> {
     answer.ok_or_else(|| {
         Error::Other(format!(
             "session {id} finished the turn ({reason:?}) without a reply"
@@ -684,7 +775,7 @@ fn answered(id: &SessionId, answer: Option<String>, reason: TurnReason) -> Resul
 /// Sliced at the length the transcript had before the turn was sent, and then at
 /// the message the turn asked: a turn a hook stopped asked nothing, so it has no
 /// answer -- and one it does not have must not be taken from an earlier turn.
-fn answer_since(messages: &[Message], before: usize) -> Option<String> {
+pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String> {
     let asked = messages
         .get(before..)?
         .iter()
@@ -813,7 +904,7 @@ mod tests {
     use async_trait::async_trait;
     use futures::StreamExt;
     use futures::stream::BoxStream;
-    use servo_plugin_api::{Contributions, Provider};
+    use servo_plugin_api::{Contributions, EndReason, Provider};
     use servo_protocol::{
         ContentPart, EventPayload, FinishReason, Message, ModelDelta, ModelRequest, PromptEnv,
     };
@@ -912,6 +1003,17 @@ mod tests {
                 ended.push(session.session_id.to_string());
             }
             Ok(servo_plugin_api::HookOutcome::Continue)
+        }
+    }
+
+    /// Tells a test whether it still exists, through the channel it holds open
+    /// the way the log sink holds the session's log lock.
+    struct Holds(std::sync::mpsc::Sender<()>);
+
+    impl EventSink for Holds {
+        fn write(&self, _event: servo_protocol::Event) -> std::io::Result<()> {
+            let _ = self.0.send(());
+            Ok(())
         }
     }
 
@@ -1122,6 +1224,44 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A plugin keeps the handle on the child it started, so the child's own
+    /// writer has to be let go on the way out: a log held open would make the
+    /// session impossible to resume in this process, and the parent cannot close
+    /// what the handle holds.
+    #[tokio::test]
+    async fn an_ended_session_lets_go_of_its_writer() {
+        let dir = tempdir("child-release");
+        let (alive, held) = std::sync::mpsc::channel::<()>();
+        let mut session = session_with(&dir, Vec::new(), std::sync::Arc::new(Holds(alive)));
+        // A session ends after it has been used, which is when it has a log worth
+        // holding open.
+        let cancel = CancellationToken::new();
+        session
+            .send("read the tests", &cancel)
+            .await
+            .expect("the turn is answered");
+        while held.try_recv().is_ok() {}
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("a session with no commands ends cleanly");
+
+        assert!(
+            matches!(
+                held.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            ),
+            "an ended session holds nothing open"
+        );
+        // Ending twice is what a parent and a driver can both do.
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("ending an ended session is not a failure");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A handle stays good for more turns, and each one is answered by that turn.
     #[tokio::test]
     async fn a_child_answers_the_turns_it_is_asked() {
@@ -1302,6 +1442,40 @@ mod tests {
         }
     }
 
+    /// A driver started by a command goes back to the runtime the registry was made
+    /// on, not the one the command is running on.
+    ///
+    /// A command runs on the invocation runtime, where a blocking plugin holds a
+    /// worker: a driver left there would be one the parent's shutdown waits for and
+    /// nothing polls.
+    #[test]
+    fn a_driver_runs_where_the_registry_was_made() {
+        let session = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("session")
+            .enable_all()
+            .build()
+            .expect("the session runtime starts");
+        let asking = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("asking")
+            .enable_all()
+            .build()
+            .expect("the asking runtime starts");
+        let children = session.block_on(async { Children::new() });
+        let landed = asking.block_on(async move {
+            children
+                .spawn_driver(async { std::thread::current().name().map(str::to_owned) })
+                .await
+                .expect("the driver finishes")
+        });
+        assert_eq!(
+            landed.as_deref(),
+            Some("session"),
+            "the driver was started from the asking runtime"
+        );
+    }
+
     /// A build that began before the shutdown still registers its driver, and the
     /// shutdown waits for it rather than returning on an empty list.
     #[tokio::test]
@@ -1320,10 +1494,13 @@ mod tests {
         tokio::task::yield_now().await;
 
         let flag = Arc::clone(&ended);
-        children.started(tokio::spawn(async move {
-            flag.store(true, Ordering::SeqCst);
-            None
-        }));
+        children.started(
+            tokio::spawn(async move {
+                flag.store(true, Ordering::SeqCst);
+                None
+            }),
+            CancellationToken::new(),
+        );
         drop(building);
 
         let failure = tokio::time::timeout(std::time::Duration::from_secs(10), shutdown)
@@ -1335,6 +1512,30 @@ mod tests {
             ended.load(Ordering::SeqCst),
             "the driver the build registered was awaited"
         );
+    }
+
+    /// A turn is cut short by a shutdown instead of waited for: a child waiting on
+    /// a provider that never answers would otherwise keep the process open past the
+    /// end it was asked for.
+    #[tokio::test]
+    async fn a_shutdown_interrupts_the_turn_a_child_is_running() {
+        let children = Children::new();
+        let interrupt = CancellationToken::new();
+        let turn = interrupt.child_token();
+        let driver = children.spawn_driver(async move {
+            turn.cancelled().await;
+            None
+        });
+        children.started(driver, interrupt.clone());
+
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(10), children.shutdown())
+            .await
+            .expect("the shutdown interrupts the turn rather than waiting for it");
+        assert!(
+            failure.is_none(),
+            "a turn that was interrupted is not a failure"
+        );
+        assert!(interrupt.is_cancelled(), "the child was told to stop");
     }
 
     /// A child a shutdown has already ended must not be started after it: the driver

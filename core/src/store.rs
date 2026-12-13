@@ -97,6 +97,12 @@ pub enum StoreError {
     NotInitialized(SessionId),
     /// Nothing in this directory to resume.
     NothingToResume(String),
+    /// A prefix names more than one session, so it names none of them.
+    Ambiguous {
+        prefix: String,
+        /// Every id it starts.
+        matches: Vec<SessionId>,
+    },
     /// A file exists but does not say what it should.
     Corrupt { path: PathBuf, reason: String },
     /// A read, write, or lock failed.
@@ -135,6 +141,15 @@ impl std::fmt::Display for StoreError {
                 )
             }
             Self::NothingToResume(cwd) => write!(f, "no stored session in {cwd}"),
+            Self::Ambiguous { prefix, matches } => write!(
+                f,
+                "{prefix} names more than one session: {}",
+                matches
+                    .iter()
+                    .map(SessionId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             Self::Corrupt { path, reason } => write!(f, "{}: {reason}", path.display()),
             Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
         }
@@ -209,6 +224,48 @@ impl SessionStore {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The one session a prefix names.
+    ///
+    /// A person reads a short id off a listing and types it back, so a prefix is
+    /// answered as the id it starts. One that starts more than one is refused
+    /// rather than resolved to the first: continuing the wrong conversation is
+    /// worse than being asked for more of the id.
+    ///
+    /// Read from the directory names only. No lock is taken and nothing is read,
+    /// so this is the step that comes before a session is locked.
+    pub fn resolve(&self, prefix: &str) -> Result<SessionId, StoreError> {
+        let wanted = SessionId::from(prefix.to_owned());
+        validate_id(&wanted)?;
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(StoreError::NotFound(wanted));
+            }
+            Err(error) => return Err(StoreError::io(&self.root, error)),
+        };
+        let mut matches = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| StoreError::io(&self.root, error))?;
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            if let Some(name) = name.to_str()
+                && name.starts_with(prefix)
+            {
+                matches.push(SessionId::from(name.to_owned()));
+            }
+        }
+        match matches.len() {
+            0 => Err(StoreError::NotFound(wanted)),
+            1 => Ok(matches.remove(0)),
+            _ => Err(StoreError::Ambiguous {
+                prefix: prefix.to_owned(),
+                matches,
+            }),
+        }
     }
 
     /// The directory for one session, whether or not it exists.
@@ -376,18 +433,9 @@ impl SessionStore {
         let Listed { entries, skipped } = self.list(Some(cwd))?;
         // The listing's order is the cache's, so it is not the answer; only the
         // ordering is redone here, and the entries themselves are already the
-        // ones this `cwd` may resume. The id breaks a tie the way the listing
-        // does, since a ULID is monotonic in time.
-        let newest = entries
-            .into_iter()
-            .map(|meta| {
-                let dir = self.root.join(meta.id.as_str());
-                let activity = last_activity(&dir).unwrap_or(meta.updated_at);
-                (activity, meta.id)
-            })
-            .max_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
-        if let Some((_, id)) = newest {
-            return Ok((id, skipped));
+        // ones this `cwd` may resume.
+        if let Some(newest) = self.ordered_by_activity(entries).into_iter().next() {
+            return Ok((newest.id, skipped));
         }
         match skipped.into_iter().next() {
             Some(skipped) => Err(skipped.error),
@@ -395,9 +443,35 @@ impl SessionStore {
         }
     }
 
+    /// The entries ordered the way a resume chooses: the newest activity first,
+    /// with the id breaking a tie because a ULID is monotonic in time.
+    ///
+    /// [`SessionStore::list`] sorts by the cached `updated_at`, which is only as
+    /// current as the last lock holder left it: a session whose `meta.json` went
+    /// stale sorts below one it outranks. A listing and the resume that follows
+    /// it must name the same newest session, so both are ordered here, out of the
+    /// log's own last timestamp, and a listing is ordered before its limit is
+    /// applied rather than after.
+    #[must_use]
+    pub fn ordered_by_activity(&self, entries: Vec<SessionMeta>) -> Vec<SessionMeta> {
+        let mut ordered: Vec<(String, SessionMeta)> = entries
+            .into_iter()
+            .map(|meta| {
+                let dir = self.root.join(meta.id.as_str());
+                let activity = last_activity(&dir).unwrap_or_else(|| meta.updated_at.clone());
+                (activity, meta)
+            })
+            .collect();
+        ordered.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.id.cmp(&a.1.id)));
+        ordered.into_iter().map(|(_, meta)| meta).collect()
+    }
+
     /// Every session, newest activity first.
     ///
-    /// `cwd` restricts the listing to sessions started in that directory. A
+    /// `cwd` restricts the listing to sessions started in that directory, named
+    /// by any spelling of it: a session started through a symlink is a session in
+    /// the directory the caller is in, and a resume in the real directory has to
+    /// find it. A
     /// session whose `meta.json` is unreadable is rebuilt in memory from its
     /// log rather than left out, because a listing is where a person goes to
     /// find it. A directory whose log cannot be read at all is listed under
@@ -418,6 +492,10 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Listed::default()),
             Err(error) => return Err(StoreError::io(&self.root, error)),
         };
+
+        // Resolved once: every entry is compared against the same question, and
+        // the answer does not change inside one walk.
+        let asked = cwd.map(|cwd| (cwd, fs::canonicalize(cwd).ok()));
 
         let mut listed = Listed::default();
         for entry in entries {
@@ -457,7 +535,10 @@ impl SessionStore {
                     rebuild_meta(&id, &events)
                 }
             };
-            if cwd.is_none_or(|cwd| meta.cwd == cwd) {
+            if asked
+                .as_ref()
+                .is_none_or(|(cwd, resolved)| same_workspace(&meta.cwd, cwd, resolved.as_deref()))
+            {
                 listed.entries.push(meta);
             }
         }
@@ -688,7 +769,21 @@ impl OpenSession {
     pub fn sink(self: &Arc<Self>, forward: Arc<dyn EventSink>) -> Arc<dyn EventSink> {
         Arc::new(LogSink {
             open: Arc::clone(self),
-            forward,
+            forward: Some(forward),
+        })
+    }
+
+    /// The durable half of [`OpenSession::sink`], with nothing to hand the event
+    /// to afterwards.
+    ///
+    /// What comes between the log and the frontend is not the log's to order: a
+    /// fanout that keeps the committed events and broadcasts them has to record
+    /// an event the log already has, so it takes the append here and forwards the
+    /// event itself after the record is made.
+    pub fn append_only(self: &Arc<Self>) -> Arc<dyn EventSink> {
+        Arc::new(LogSink {
+            open: Arc::clone(self),
+            forward: None,
         })
     }
 
@@ -746,7 +841,7 @@ impl OpenSession {
     }
 }
 
-/// The store's sink: the log first, the frontend second.
+/// The store's sink: the log first, whoever is next second.
 ///
 /// The log is the record, so it is written and fsynced before anything else sees
 /// the event: a frontend that crashes, or a stdout consumer that goes away,
@@ -755,7 +850,9 @@ impl OpenSession {
 struct LogSink {
     /// The session as well as its path and metadata: the lock lives here.
     open: Arc<OpenSession>,
-    forward: Arc<dyn EventSink>,
+    /// What to hand the event to once the log has it, or nothing for a sink
+    /// that is only the append.
+    forward: Option<Arc<dyn EventSink>>,
 }
 
 impl std::fmt::Debug for LogSink {
@@ -911,7 +1008,10 @@ impl EventSink for LogSink {
             }
             self.note(&event);
         }
-        self.forward.write(event)
+        match &self.forward {
+            Some(forward) => forward.write(event),
+            None => Ok(()),
+        }
     }
 }
 
@@ -1409,6 +1509,24 @@ fn validate_id(id: &SessionId) -> Result<(), StoreError> {
 }
 
 /// Whether the log has the event that gives a session its identity.
+/// Whether a stored `cwd` and the directory a caller asked about are the same
+/// place.
+///
+/// A session records the directory it was started in, and a caller asks with the
+/// one it is in: those are the same directory even when one spelling reached it
+/// through a symlink. The strings are compared first because that always works,
+/// including for a directory that has since been removed; resolving needs both
+/// sides to exist and only says what the strings could not.
+fn same_workspace(stored: &str, asked: &str, resolved: Option<&Path>) -> bool {
+    if stored == asked {
+        return true;
+    }
+    match resolved.map(|asked| fs::canonicalize(stored).map(|stored| stored == asked)) {
+        Some(Ok(same)) => same,
+        _ => false,
+    }
+}
+
 fn is_initialized(events: &[Event]) -> bool {
     events
         .iter()
@@ -1579,6 +1697,30 @@ mod tests {
             out.push(b'\n');
         }
         out
+    }
+
+    #[test]
+    fn a_prefix_names_the_one_session_it_starts() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let id = open.meta().id.clone();
+        drop(open);
+        let prefix = &id.as_str()[..8];
+        assert_eq!(store.resolve(prefix).expect("one match"), id);
+    }
+
+    #[test]
+    fn a_prefix_that_names_two_sessions_is_refused() {
+        let (_home, store) = store();
+        fs::create_dir_all(store.root()).expect("a store root");
+        for name in ["01A-first", "01A-second"] {
+            fs::create_dir(store.root().join(name)).expect("a session directory");
+        }
+        assert!(
+            matches!(store.resolve("01A"), Err(StoreError::Ambiguous { .. })),
+            "an ambiguous prefix names no session"
+        );
+        assert!(matches!(store.resolve("01B"), Err(StoreError::NotFound(_))));
     }
 
     #[test]
@@ -2323,6 +2465,35 @@ mod tests {
     }
 
     #[test]
+    fn a_session_started_through_a_symlink_is_listed_where_its_directory_is() {
+        let (_home, store) = store();
+        let base = std::env::temp_dir().join(format!("servo-store-symlink-{}", std::process::id()));
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).expect("a directory");
+        let link = base.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).expect("a symlink");
+        let spelled = real.display().to_string();
+
+        let session = Arc::new(store.create(new_session(&spelled)).expect("create"));
+        let id = session.meta().id.clone();
+        let events = session.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, &spelled)).expect("write");
+        drop(events);
+        drop(session);
+
+        // The session recorded the directory it was started in; a caller in the
+        // same directory through the other name is asking about the same place.
+        let asked = link.display().to_string();
+        let listed = store.list(Some(&asked)).expect("list").entries;
+        assert_eq!(listed.len(), 1, "the listing found the session");
+        assert_eq!(listed[0].id, id);
+        assert_eq!(store.latest_in(&asked).expect("latest").0, id);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_resume_dates_a_session_by_its_log_not_by_a_stale_index() {
         let (_home, store) = store();
 
@@ -2368,6 +2539,12 @@ mod tests {
             read_meta(&used_last_dir).expect("index").updated_at,
             "2026-12-09T09:00:00.000Z"
         );
+
+        // A listing orders by the same activity, so a caller that takes a limit
+        // of one and a caller that resumes name the same session: the cache's
+        // first entry is not the answer.
+        let ordered = store.ordered_by_activity(listed.entries);
+        assert_eq!(ordered[0].id, used_last_id);
     }
 
     #[cfg(unix)]
