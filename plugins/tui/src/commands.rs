@@ -53,44 +53,37 @@ impl SlashCommand for Help {
     }
 }
 
-/// The widest a listed line is allowed to be before the alias gives way.
-///
-/// The surface's narrowest width is 60 columns and a listed line is drawn two
-/// cells in from it, so a line that fits here is one row there.
-const LISTED: usize = 58;
-
 /// What `/help` says, from the commands the build registered.
 ///
 /// It is written from the same list the loop routes against, so a command cannot
-/// be added without appearing here or removed without leaving. One line per
-/// command: an alias is a spelling of that command, so it is named once on the
-/// command's own line, in backticks, where a reader scanning the left column
-/// still sees a command name first. The alias is what gives way when the line
-/// would not fit — a command whose summary is long enough to need the room says
-/// its name and drops its other spelling.
+/// be added without appearing here or removed without leaving. One row per
+/// command, two columns and no headers: the command a reader can type, and what
+/// asking for it does. An alias is a spelling of that command rather than a
+/// command of its own, so it is named once, at the end of the description, where
+/// a reader who has already read what the command does learns the shorter way to
+/// say it.
 fn listing(commands: Vec<(String, String)>, aliases: Vec<(String, Vec<String>)>) -> String {
-    let mut text = String::new();
+    // An empty header row is how a Markdown table says it has no headers: the
+    // surface draws the rows and the rule between the columns and nothing above
+    // them.
+    let mut text = String::from("| | |\n| - | - |\n");
     for (name, summary) in commands {
-        let plain = format!("- `/{name}` — {summary}");
-        let named = aliases
+        let spelled = aliases
             .iter()
             .find(|(row, _)| *row == name)
             .map(|(_, others)| {
-                let named: Vec<String> = others.iter().map(|alias| format!("`/{alias}`")).collect();
-                named.join(", ")
+                others
+                    .iter()
+                    .map(|alias| format!("`/{alias}`"))
+                    .collect::<Vec<String>>()
+                    .join(", ")
             })
-            .filter(|named| !named.is_empty());
-        let line = match named {
-            Some(named) => {
-                let with = format!("- `/{name}` (alias: {named}) — {summary}");
-                match crate::list::cells(&with) <= LISTED {
-                    true => with,
-                    false => plain,
-                }
-            }
-            None => plain,
+            .filter(|spelled| !spelled.is_empty());
+        let summary = match spelled {
+            Some(spelled) => format!("{summary} (alias: {spelled})"),
+            None => summary,
         };
-        let _ = writeln!(text, "{line}");
+        let _ = writeln!(text, "| `/{name}` | {summary} |");
     }
     text.push_str(
         "\nA command runs here, in the surface; it is not sent to the model and does \
@@ -181,7 +174,7 @@ async fn choose(
     // one the person is looking for may be the one that could not be read.
     say_warnings(services, &listed.warnings);
     if listed.entries.is_empty() {
-        services.print("there is no session in this directory to resume");
+        services.print("There is no session in this directory to resume");
         return Ok(None);
     }
     let items = listed
@@ -194,7 +187,7 @@ async fn choose(
             let label = meta
                 .title
                 .clone()
-                .unwrap_or_else(|| "untitled session".to_owned());
+                .unwrap_or_else(|| "Untitled session".to_owned());
             PickItem::new(label)
                 .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
                 .with_trailing(meta.id.to_string())
@@ -320,25 +313,26 @@ impl SlashCommand for Model {
         // and the change then goes through.
         if running(&*session).await {
             services.print(
-                "this session is running a turn; interrupt it with Esc, then change the model",
+                "This session is running a turn; interrupt it with Esc, then change the model",
             );
             return Ok(());
         }
         let wanted = match args.trim() {
+            // Asked for nothing, the command answers rather than prompting: the
+            // model in use is a fact about the session, and the one place to read
+            // it should not be a menu that changes it.
             "" => {
-                let models = services.manager().models();
-                if models.is_empty() {
-                    services.print("this build has no model to switch to");
-                    return Ok(());
+                let showing = session.snapshot().await?.session;
+                match showing {
+                    Some(shown) => services.print(&format!(
+                        "Model is currently set to `{}/{}`",
+                        shown.provider, shown.model
+                    )),
+                    None => {
+                        services.print("No model is set yet: this session has not asked for a turn")
+                    }
                 }
-                let items = models.iter().cloned().map(PickItem::new).collect();
-                let Some(at) = services.pick("Switch to which model?", items).await? else {
-                    return Ok(());
-                };
-                match models.get(at) {
-                    Some(name) => name.clone(),
-                    None => return Ok(()),
-                }
+                return Ok(());
             }
             name => name.to_owned(),
         };
@@ -348,10 +342,10 @@ impl SlashCommand for Model {
         // such as the log refusing `model.changed`, so the error is quoted rather
         // than read as a verdict on what was typed.
         match session.set_model(&wanted).await {
-            Ok(info) => services.print(&format!("the model is now `{}`", info.model)),
+            Ok(info) => services.print(&format!("The model is now `{}`", info.model)),
             Err(error) => {
                 services.print(&format!(
-                    "the model could not be switched to `{wanted}`: {error}"
+                    "The model could not be switched to `{wanted}`: {error}"
                 ));
             }
         }
@@ -382,7 +376,7 @@ impl SlashCommand for Quit {
     }
 
     fn aliases(&self) -> &[&str] {
-        &["exit"]
+        &["exit", "q"]
     }
 
     fn summary(&self) -> &str {
@@ -414,7 +408,7 @@ mod tests {
     use servo_plugin_api::{
         ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
     };
-    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
+    use servo_protocol::{SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason};
 
     use super::*;
     use crate::surface::named;
@@ -427,6 +421,7 @@ mod tests {
     /// far as the session is concerned, whether or not `turn.started` is logged.
     struct Fake {
         busy: bool,
+        current: Option<(String, String)>,
         switches: Mutex<Vec<String>>,
     }
 
@@ -434,6 +429,17 @@ mod tests {
         fn ready() -> Arc<Self> {
             Arc::new(Self {
                 busy: false,
+                current: None,
+                switches: Mutex::new(Vec::new()),
+            })
+        }
+
+        /// An idle session that is already running a model, which is the one
+        /// `/model` with nothing after it reports.
+        fn showing(provider: &str, model: &str) -> Arc<Self> {
+            Arc::new(Self {
+                busy: false,
+                current: Some((provider.to_owned(), model.to_owned())),
                 switches: Mutex::new(Vec::new()),
             })
         }
@@ -441,6 +447,7 @@ mod tests {
         fn mid_turn() -> Arc<Self> {
             Arc::new(Self {
                 busy: true,
+                current: None,
                 switches: Mutex::new(Vec::new()),
             })
         }
@@ -480,7 +487,20 @@ mod tests {
         }
 
         async fn snapshot(&self) -> Result<SessionSnapshot> {
-            Ok(SessionSnapshot::default())
+            let session = self.current.as_ref().map(|(provider, model)| SessionInfo {
+                session_id: SessionId::new("fake"),
+                cwd: "/work".to_owned(),
+                model: model.clone(),
+                provider: provider.clone(),
+                api: "fake".into(),
+                executor: "fake".into(),
+                servo_version: "0.0.0".into(),
+                system_prompt_sha256: Sha256Hex::new("abc"),
+            });
+            Ok(SessionSnapshot {
+                session,
+                ..SessionSnapshot::default()
+            })
         }
 
         async fn interrupt(&self) -> Result<()> {
@@ -627,9 +647,9 @@ mod tests {
     }
 
     /// An alias is a spelling of its command, not a command of its own: it is named
-    /// once, on that command's line, and never counted as a row.
+    /// once, at the end of that command's description, and never counted as a row.
     #[test]
-    fn an_alias_is_named_on_its_commands_line() {
+    fn an_alias_is_named_at_the_end_of_its_commands_line() {
         let commands = builtins();
         let aliases = commands
             .iter()
@@ -647,31 +667,47 @@ mod tests {
             .lines()
             .find(|line| line.contains("`/quit`"))
             .expect("the surface can be left");
-        assert!(quit.contains("alias: `/exit`"), "{quit}");
+        assert!(
+            quit.ends_with("| Leave the surface (alias: `/exit`, `/q`) |"),
+            "the alias comes last: {quit}"
+        );
         assert_eq!(
             said.lines().filter(|line| line.contains("`/exit`")).count(),
             1,
             "one line names `/exit`: {said}"
         );
         assert_eq!(
-            said.lines().filter(|line| line.contains(" — ")).count(),
+            said.lines().filter(|line| line.starts_with("| `")).count(),
             commands.len(),
-            "one line per command: {said}"
+            "one row per command: {said}"
         );
     }
 
-    /// A line that would not fit the surface's narrowest width says the command and
-    /// drops the alias, rather than wrapping the summary onto a second row.
+    /// `/help` is a table with no headers: two columns, a rule between them, and
+    /// nothing above the first command.
     #[test]
-    fn a_line_too_wide_for_the_floor_drops_the_alias() {
-        let long = "a summary that is long but still a single row";
-        let commands = vec![("quit".to_owned(), long.to_owned())];
-        let aliases = vec![("quit".to_owned(), vec!["exit".to_owned()])];
-        let said = listing(commands, aliases);
-        let line = said.lines().next().expect("a listed command");
-        assert!(!line.contains("alias"), "{line}");
-        assert!(line.contains(&format!("— {long}")), "{line}");
-        assert!(crate::list::cells(line) <= LISTED, "{line}");
+    fn help_is_a_table_without_headers() {
+        let commands = builtins();
+        let aliases = commands
+            .iter()
+            .map(|command| {
+                let aliases = command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect();
+                (command.name().to_owned(), aliases)
+            })
+            .collect();
+        let said = listing(crate::surface::listed(&commands), aliases);
+        let rows: Vec<&str> = said.lines().take(3).collect();
+        assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
+        assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
+        assert!(rows[2].starts_with("| `/help` | "), "{:?}", rows[2]);
+        assert!(
+            !said.contains(" — "),
+            "a cell is the description, not an em dash: {said}"
+        );
     }
 
     /// An alias is a second way to reach the same command, not a second command:
@@ -681,7 +717,9 @@ mod tests {
         let commands = builtins();
         let quit = named(&commands, "quit").expect("the surface can be left");
         let exit = named(&commands, "exit").expect("`/exit` is the same command");
+        let q = named(&commands, "q").expect("`/q` is the same command");
         assert_eq!(quit.name(), exit.name());
+        assert_eq!(quit.name(), q.name());
         assert!(named(&commands, "nothing").is_none());
     }
 
@@ -730,6 +768,49 @@ mod tests {
                 .any(|said| said.contains("running a turn")),
             "the surface did not say why: {:?}",
             surface.said()
+        );
+    }
+
+    /// Asked for nothing, `/model` answers instead of prompting: which model a
+    /// session runs is a fact about it, and the place to read that fact is not a
+    /// menu that changes it.
+    #[tokio::test]
+    async fn a_bare_model_command_says_which_model_is_set() {
+        let idle = Fake::showing("anthropic", "claude-sonnet-5");
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "model").expect("`/model` is a command");
+        command
+            .run("", &surface, idle.clone())
+            .await
+            .expect("reading the model is not an error");
+
+        assert_eq!(
+            idle.switches(),
+            Vec::<String>::new(),
+            "reading does not switch"
+        );
+        assert_eq!(
+            surface.said(),
+            vec!["Model is currently set to `anthropic/claude-sonnet-5`".to_owned()]
+        );
+    }
+
+    /// A session that has not asked for a turn has no model to name, and says so
+    /// rather than naming an empty one.
+    #[tokio::test]
+    async fn a_bare_model_command_before_the_first_turn_says_there_is_none() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "model").expect("`/model` is a command");
+        command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a fresh session is not an error");
+
+        assert_eq!(
+            surface.said(),
+            vec!["No model is set yet: this session has not asked for a turn".to_owned()]
         );
     }
 

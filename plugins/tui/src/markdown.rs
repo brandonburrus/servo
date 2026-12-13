@@ -94,9 +94,12 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
     let mut code_text = String::new();
     let mut heading: Option<HeadingLevel> = None;
     let mut link: Option<String> = None;
-    // How many cells of the current table row have been drawn.
+    // How many cells of the current table row have been drawn, and whether any of
+    // them said anything: a row of empty cells is how a table says it has no
+    // headers, and a row with nothing in it is not drawn as a row of rules.
     let mut cells = 0usize;
     let mut header = false;
+    let mut said = false;
 
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
@@ -161,10 +164,12 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                 Tag::TableHead => {
                     cells = 0;
                     header = true;
+                    said = false;
                 }
                 Tag::TableRow => {
                     cells = 0;
                     header = false;
+                    said = false;
                 }
                 Tag::TableCell => {
                     // A cell boundary is the separator a table row needs: without
@@ -210,9 +215,14 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                     out.blank();
                 }
                 // A row is a line, so the cells of the next one start their own.
+                // A row whose cells were all empty says nothing, and the rule
+                // between its columns would be the only thing on it.
                 TagEnd::TableHead | TagEnd::TableRow => {
                     header = false;
-                    out.break_line();
+                    match said {
+                        true => out.break_line(),
+                        false => out.discard_line(),
+                    }
                 }
                 TagEnd::Table => {
                     out.break_line();
@@ -244,16 +254,22 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                 // A table's header row is one word per column and has no other
                 // way to say it is the header: the delimiter under it is the
                 // same delimiter every row has.
-                None => out.push(
-                    &text,
-                    if header {
-                        inline.add_modifier(Modifier::BOLD)
-                    } else {
-                        inline
-                    },
-                ),
+                None => {
+                    said |= !text.trim().is_empty();
+                    out.push(
+                        &text,
+                        if header {
+                            inline.add_modifier(Modifier::BOLD)
+                        } else {
+                            inline
+                        },
+                    );
+                }
             },
-            Event::Code(code) => out.push(&code, chrome.accent),
+            Event::Code(code) => {
+                said |= !code.trim().is_empty();
+                out.push(&code, chrome.accent);
+            }
             Event::SoftBreak => out.push(" ", Style::new()),
             Event::HardBreak => out.continue_line(),
             Event::Rule => {
@@ -417,6 +433,14 @@ impl Lines {
         let indent = self.indent;
         self.break_line();
         self.indent = indent;
+    }
+
+    /// Forget what was collected for the current line, which is what a row of a
+    /// table with nothing in it leaves behind.
+    fn discard_line(&mut self) {
+        self.spans.clear();
+        self.indent = 0;
+        self.open = false;
     }
 
     fn break_line(&mut self) {
@@ -1032,6 +1056,25 @@ mod tests {
             hue(Role::Dim),
             "a link's target is metadata"
         );
+    }
+
+    /// A table can say it has no headers: GFM wants a header row, so the row is
+    /// written as empty cells, and drawing the rule between them would leave a row
+    /// of pipes above a table that is all body.
+    #[test]
+    fn a_table_with_an_empty_header_draws_no_header_row() {
+        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 80);
+        let said = text(&lines);
+        assert!(
+            said.iter()
+                .all(|line| !line.contains('│') || line.contains("say what"))
+        );
+        assert!(
+            said.iter().any(|line| line == "/help │ say what"),
+            "{said:?}"
+        );
+        let rows: Vec<&String> = said.iter().filter(|line| !line.is_empty()).collect();
+        assert_eq!(rows.len(), 1, "only the table's own row is drawn: {said:?}");
     }
 
     /// The delimiter is the only thing separating two cells, and the header is

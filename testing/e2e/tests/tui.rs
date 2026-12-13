@@ -23,7 +23,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up".
-const SETTLED: &str = "Ctrl+C stop";
+const SETTLED: &str = "Shift+Enter newline";
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -318,7 +318,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
-    surface.wait_for("resume with: servo session resume ");
+    surface.wait_for("Resume with: servo session resume ");
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // which is what says it is in flight: the surface has no idle word for it.
     surface.wait_for("\u{25c6} ask something slow");
     // The queue key is the status row's word for a turn still running. Waiting on
-    // a key hint that is up either way — `Ctrl+C stop` is — returns before the
+    // a key hint that is up either way — `Ctrl+O output` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for("Ctrl+Enter");
 

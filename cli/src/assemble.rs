@@ -533,7 +533,7 @@ mod tests {
             let refused: Error = missing(error).into();
             // The spelling `refused` in the headless frontend compares against, so
             // a resume of an empty workspace is not reported as some failure.
-            assert_eq!(refused.to_string(), format!("invalid: {NO_SESSION}"));
+            assert_eq!(refused.to_string(), format!("Invalid: {NO_SESSION}"));
         }
     }
 

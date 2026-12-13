@@ -530,7 +530,7 @@ mod tests {
             here,
             Error::Invalid(manager::NO_SESSION.to_owned()),
         );
-        assert_eq!(absent.to_string(), "invalid: no session to resume in /work");
+        assert_eq!(absent.to_string(), "Invalid: no session to resume in /work");
         // An id names the session it wants, so an absence is already the answer.
         let named = refused(
             &ResumeTarget::Id("01J".to_owned()),
@@ -539,7 +539,7 @@ mod tests {
         );
         assert_eq!(
             named.to_string(),
-            format!("invalid: {}", manager::NO_SESSION)
+            format!("Invalid: {}", manager::NO_SESSION)
         );
     }
 

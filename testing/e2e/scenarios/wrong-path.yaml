@@ -10,9 +10,9 @@ expect:
   processes:
     - exit: 1
       stderr_contains:
-        - "error: http 404: "
+        - "Error: HTTP 404: "
         - "/v1/chat/completions"
         # No indent and no escape before it: a piped stderr is plain text that
         # starts the hint at the margin.
-        - "\nhint:"
+        - "\nHint:"
         - "base_url"

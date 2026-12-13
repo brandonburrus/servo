@@ -1386,7 +1386,7 @@ fn install_shims(bin: &Path, names: &[String]) -> io::Result<Vec<String>> {
         }
         if let Some(found) = find_on_path(name) {
             warnings.push(format!(
-                "the `{name}` command shadows `{}` inside sessions",
+                "The `{name}` command shadows `{}` inside sessions",
                 found.display()
             ));
         }

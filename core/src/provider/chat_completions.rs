@@ -1845,7 +1845,7 @@ mod tests {
         // The status alone does not say which URL was asked for, and a 404 is
         // almost always the URL.
         let shown = error.to_string();
-        assert!(shown.starts_with("http 404: "), "{shown}");
+        assert!(shown.starts_with("HTTP 404: "), "{shown}");
         assert!(shown.contains("/chat/completions"), "{shown}");
         assert!(shown.contains("Not Found"), "{shown}");
         assert!(

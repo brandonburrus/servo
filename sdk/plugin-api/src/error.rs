@@ -101,17 +101,17 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Connect(what) => write!(f, "connect: {what}"),
-            Self::Timeout(what) => write!(f, "timeout: {what}"),
+            Self::Connect(what) => write!(f, "Connect: {what}"),
+            Self::Timeout(what) => write!(f, "Timeout: {what}"),
             Self::Status {
                 status, message, ..
-            } => write!(f, "http {status}: {message}"),
-            Self::Stream(what) => write!(f, "stream: {what}"),
-            Self::Decode(what) => write!(f, "decode: {what}"),
-            Self::Process(what) => write!(f, "process: {what}"),
-            Self::Invalid(what) => write!(f, "invalid: {what}"),
-            Self::Reentrant(what) => write!(f, "reentrant: {what}"),
-            Self::Locked(what) => write!(f, "locked: {what}"),
+            } => write!(f, "HTTP {status}: {message}"),
+            Self::Stream(what) => write!(f, "Stream: {what}"),
+            Self::Decode(what) => write!(f, "Decode: {what}"),
+            Self::Process(what) => write!(f, "Process: {what}"),
+            Self::Invalid(what) => write!(f, "Invalid: {what}"),
+            Self::Reentrant(what) => write!(f, "Reentrant: {what}"),
+            Self::Locked(what) => write!(f, "Locked: {what}"),
             Self::Other(what) => write!(f, "{what}"),
         }
     }
@@ -183,11 +183,11 @@ mod tests {
                 retry_after_ms: None
             }
             .to_string(),
-            "http 429: slow down"
+            "HTTP 429: slow down"
         );
         assert_eq!(
             Error::Connect("refused".into()).to_string(),
-            "connect: refused"
+            "Connect: refused"
         );
         assert_eq!(Error::Other("plain".into()).to_string(), "plain");
     }
