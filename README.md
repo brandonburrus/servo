@@ -25,3 +25,11 @@ yourself.
 | [`spec/adr/`](spec/adr/index.md) | Decisions and why they were made |
 | [`AGENTS.md`](AGENTS.md) | Invariants, layout, build commands, and commit conventions for contributors |
 | [`LICENSE.md`](LICENSE.md) | FSL-1.1-MIT; the two SDK crates are [MIT](LICENSE-MIT) |
+
+## License
+
+`servo-protocol` and `servo-plugin-api` are [MIT](LICENSE-MIT) so plugins and
+external tools can depend on them freely. Everything else is
+[FSL-1.1-MIT](LICENSE.md): usable for any purpose that is not a competing
+product or service, converting to MIT two years after each release. The reasoning
+is in [`spec/adr/0006-licensing.md`](spec/adr/0006-licensing.md).

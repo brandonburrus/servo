@@ -84,15 +84,19 @@ tasks:
   test:
     desc: Run all tests
     cmds:
-      # `servo-e2e` reads a binary that `cargo nextest` does not build for it, and
-      # the suite needs the `fixtures` plugin. Running it in the same invocation
-      # would rebuild `servo-cli` without the feature and take the binary the
-      # scenarios drive away underneath them, so it runs against the binary this
-      # task just put where the suite looks for it.
-      - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)'
+      - task: test:unit
       - cargo build -p servo-cli --features fixtures
       - cargo nextest run -p servo-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
+
+  test:unit:
+    desc: Run the workspace tests, excluding the end-to-end suite
+    cmds:
+      # `servo-e2e` reads a binary that `cargo nextest` does not build for it, and
+      # the suite needs the `fixtures` plugin. Running it in the same invocation
+      # would rebuild `servo-cli` without the feature and take the binary the
+      # scenarios drive away underneath them, so it runs on its own.
+      - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
@@ -142,7 +146,7 @@ tasks:
       - python3 scripts/okf/validate.py spec
 
   verify:
-    desc: Everything that must pass before a commit
+    desc: Everything CI runs (task verify:changed for the local subset)
     # The gates that do not drive the compiler run together, before it: formatting,
     # the advisory and license audit, and the plugin dependency rule share no state
     # with each other or with cargo's build. `lint` and `test` stay in `cmds`
@@ -155,6 +159,11 @@ tasks:
     cmds:
       - task: lint
       - task: test
+
+  verify:changed:
+    desc: Verify the crates the working tree changed (task verify:changed -- --dry-run)
+    cmds:
+      - python3 scripts/verify-changed.py {{.CLI_ARGS}}
 
   run:
     desc: 'Run the servo binary (task run -- --help)'
