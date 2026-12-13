@@ -60,7 +60,7 @@ These criteria describe intended behavior, not implementation status. Use the
 ## Interactive terminal UI
 - Serves: interactive session.
 - Independent test: launching `servo` opens the UI, a typed task completes against a scripted model with streamed text and command blocks visible, and Ctrl-C mid-command stops it.
-- Description: a full-screen terminal interface drawn in Servo's own visual system (`DESIGN.md`): a title row saying where the session runs, the transcript, a dock for turns waiting behind a running one, a rounded prompt field, and a status row naming the model and the keys.
+- Description: a full-screen terminal interface drawn in Servo's own visual system ([`spec/DESIGN.md`](../DESIGN.md)): a title row saying where the session runs, the transcript, a dock for turns waiting behind a running one, a rounded prompt field, and a status row naming the model and the keys.
 - Acceptance criteria:
   - Multi-line input with history recall.
   - Model replies stream as rendered Markdown, including code blocks.

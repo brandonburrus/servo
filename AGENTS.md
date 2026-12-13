@@ -6,7 +6,7 @@ Code-level features shipped as removable plugins.
 
 Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
 specs, and decision records. Product truth is `spec/PRD.md`; the visual system
-of the terminal surfaces is `DESIGN.md`.
+of the terminal surfaces is `spec/DESIGN.md`.
 
 ## Invariants
 

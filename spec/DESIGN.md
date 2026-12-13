@@ -1,4 +1,5 @@
 ---
+type: Design System
 name: Servo
 description: The visual system of Servo's terminal surfaces.
 colors:
@@ -112,14 +113,14 @@ components:
 # Design System: Servo
 
 > **Scope.** This file records the visual system the terminal surfaces ship
-> today. It is additive: product truth lives in [`spec/PRD.md`](spec/PRD.md), the
-> surfaces are specified in [`spec/tech/surfaces.md`](spec/tech/surfaces.md), and
+> today. It is additive: product truth lives in [`spec/PRD.md`](PRD.md), the
+> surfaces are specified in [`spec/tech/surfaces.md`](tech/surfaces.md), and
 > neither is restated or overruled here. The tokens are read from
-> [`plugins/tui/src/palette.rs`](plugins/tui/src/palette.rs) and the drawing from
-> [`plugins/tui/src/view.rs`](plugins/tui/src/view.rs),
-> [`plugins/tui/src/markdown.rs`](plugins/tui/src/markdown.rs) and
-> [`cli/src/sink.rs`](cli/src/sink.rs); the code theme is
-> [`plugins/tui/src/neonchalk.rs`](plugins/tui/src/neonchalk.rs).
+> [`plugins/tui/src/palette.rs`](../plugins/tui/src/palette.rs) and the drawing from
+> [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
+> [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs) and
+> [`cli/src/sink.rs`](../cli/src/sink.rs); the code theme is
+> [`plugins/tui/src/neonchalk.rs`](../plugins/tui/src/neonchalk.rs).
 
 ## Overview
 
