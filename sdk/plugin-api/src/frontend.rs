@@ -141,11 +141,14 @@ impl PickItem {
 /// have to dispatch its own spellings.
 #[async_trait]
 pub trait SlashCommand: Send + Sync + 'static {
-    /// The name, without the slash. Lower case letters, digits, and hyphens, 2-32
+    /// The name, without the slash. Lower case letters, digits, and hyphens, 1-32
     /// characters, starting with a letter, unique across the build.
     fn name(&self) -> &str;
 
     /// Other names the same command answers to.
+    ///
+    /// An alias is held to the spelling shape too, which reaches one character
+    /// shorter than a command name does: `/q` is a spelling, `q` is not a program.
     fn aliases(&self) -> &[&str] {
         &[]
     }

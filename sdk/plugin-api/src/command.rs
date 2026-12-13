@@ -76,6 +76,22 @@ impl CommandSpec {
             && (2..=32).contains(&name.chars().count())
             && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     }
+
+    /// Whether `name` is a spelling a slash command can answer to.
+    ///
+    /// The same shape as a command name, one character shorter at the bottom: a
+    /// spelling is typed after a `/` and never lands on `PATH`, so `/q` is a
+    /// spelling `/quit` can carry while `q` is not a program name.
+    #[must_use]
+    pub fn is_valid_spelling(name: &str) -> bool {
+        let mut chars = name.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        first.is_ascii_lowercase()
+            && (1..=32).contains(&name.chars().count())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    }
 }
 
 /// A command, hosted in-process and reached through its shim on `PATH`.
@@ -312,6 +328,16 @@ mod tests {
             &"j".repeat(33),
         ] {
             assert!(!CommandSpec::is_valid_name(invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn a_spelling_can_be_one_letter() {
+        for valid in ["q", "jo", "mcp-github"] {
+            assert!(CommandSpec::is_valid_spelling(valid), "{valid}");
+        }
+        for invalid in ["", "Q", "1q", "-q", "q q", &"q".repeat(33)] {
+            assert!(!CommandSpec::is_valid_spelling(invalid), "{invalid:?}");
         }
     }
 }
