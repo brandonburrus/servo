@@ -136,6 +136,11 @@ tasks:
     cmds:
       - python3 scripts/check-plugin-deps.py
 
+  spec:validate:
+    desc: Check the spec bundle conforms to OKF v0.3 (needs PyYAML)
+    cmds:
+      - python3 scripts/okf/validate.py spec
+
   verify:
     desc: Everything that must pass before a commit
     # The gates that do not drive the compiler run together, before it: formatting,

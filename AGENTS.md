@@ -51,6 +51,7 @@ task check         # fast type-check
 task verify        # fmt:check + clippy + tests + deny + deps:rule
 task run -- ...    # run the binary
 task test:e2e      # end-to-end only
+task spec:validate # OKF conformance for the spec bundle (needs PyYAML)
 ```
 
 Never bypass `task verify` before a commit. `task build:musl` needs `zig`
