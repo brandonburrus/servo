@@ -45,6 +45,13 @@ pub(crate) struct Opening {
     pub(crate) rewrite: bool,
     /// Whether the pass left a record it could not settle.
     pub(crate) unsettled: bool,
+    /// What the reconciliation could not do, one bare message each.
+    ///
+    /// Returned for the same reason as `skipped`: a command that may still be
+    /// running is something the person has to be told, and the frontend that
+    /// asked owns the screen. The messages carry no `warning:` of their own, so
+    /// whatever prints them adds the one label it always does.
+    pub(crate) recovery: Vec<String>,
     /// Sessions a latest-lookup had to pass over, one line each.
     ///
     /// The newest session may be one the store cannot read, and resuming an older
@@ -103,9 +110,9 @@ pub(crate) fn opening(resume: Option<&Resume>, here: Option<&str>) -> Result<Ope
         Some(request) => Some(lock(&store, request, here.unwrap_or(&cwd), &mut skipped)?),
         None => None,
     };
-    let (left_behind, rewrite, unsettled) = match locked.as_ref() {
+    let (left_behind, rewrite, unsettled, recovery) = match locked.as_ref() {
         Some(locked) => crate::run::reconcile(locked),
-        None => (Vec::new(), true, false),
+        None => (Vec::new(), true, false, Vec::new()),
     };
     Ok(Opening {
         store,
@@ -114,8 +121,32 @@ pub(crate) fn opening(resume: Option<&Resume>, here: Option<&str>) -> Result<Ope
         left_behind,
         rewrite,
         unsettled,
+        recovery,
         skipped,
     })
+}
+
+/// The same opening, for a caller that is driving sessions rather than waiting
+/// on one.
+///
+/// Reconciling what a killed servo left running waits on processes, and those
+/// waits block: done in place they hold the thread a runtime is driving this
+/// session on, and a current-thread runtime has no other. Every session it is
+/// driving would stall behind this resume, and so would the watcher that turns
+/// Ctrl-C into a cancel. The work is handed to the blocking pool instead, with
+/// the lock travelling there and back with it.
+pub(crate) async fn opening_without_blocking(
+    resume: Option<Resume>,
+    here: Option<String>,
+) -> Result<Opening, OpenError> {
+    tokio::task::spawn_blocking(move || opening(resume.as_ref(), here.as_deref()))
+        .await
+        .map_err(|error| {
+            OpenError::Other(Fail::new(
+                format!("the resume could not be settled: {error}"),
+                "this is a servo bug; nothing was opened and nothing was written",
+            ))
+        })?
 }
 
 /// The session `--resume` names, locked, with neither its index nor its log read.
