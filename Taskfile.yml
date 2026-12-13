@@ -13,6 +13,9 @@ vars:
   # cargo-deny 0.22+ requires rustc 1.95, which is ahead of the pinned
   # toolchain. Drop the pin once rust-toolchain.toml moves.
   CARGO_DENY: cargo-deny@^0.21
+  # Keep this in step with the pin in the Coverage job of
+  # .github/workflows/ci.yml.
+  CARGO_LLVM_COV: cargo-llvm-cov@0.9.4
 
 tasks:
   default:
@@ -24,10 +27,12 @@ tasks:
   setup:
     desc: Install the pinned toolchain, cargo tools, and eval dependencies
     cmds:
-      - rustup toolchain install {{.RUST_VERSION}} --profile minimal --component clippy --component rustfmt --target {{.MUSL_TARGETS | join ","}}
+      - rustup toolchain install {{.RUST_VERSION}} --profile minimal --component clippy --component rustfmt --component llvm-tools-preview --target {{.MUSL_TARGETS | join ","}}
       - cmd: command -v cargo-nextest >/dev/null || cargo install --locked cargo-nextest
         silent: true
       - cmd: command -v cargo-deny >/dev/null || cargo install --locked {{.CARGO_DENY}}
+        silent: true
+      - cmd: command -v cargo-llvm-cov >/dev/null || cargo install --locked {{.CARGO_LLVM_COV}}
         silent: true
       - cmd: command -v cargo-insta >/dev/null || cargo install --locked cargo-insta
         silent: true
@@ -119,6 +124,36 @@ tasks:
       # the hosted-command scenarios invoke; no other target turns it on.
       - cargo build -p servo-cli --features fixtures
       - cargo nextest run -p servo-e2e --no-tests=pass
+
+  coverage:collect:
+    desc: Run the unit and integration suite under coverage instrumentation
+    preconditions:
+      - sh: command -v cargo-llvm-cov >/dev/null
+        msg: "cargo-llvm-cov is required: cargo install --locked {{.CARGO_LLVM_COV}}"
+      - sh: command -v cargo-nextest >/dev/null
+        msg: "cargo-nextest is required: task setup"
+      # llvm-cov needs llvm-profdata from the toolchain's llvm-tools component.
+      # Homebrew's rust has a different sysroot without it, which is why
+      # ~/.cargo/bin has to come first on PATH for the coverage tasks.
+      - sh: ls "$(rustc --print sysroot)"/lib/rustlib/*/bin/llvm-profdata >/dev/null 2>&1
+        msg: >-
+          the active rustc has no llvm-tools. Run
+          `rustup component add llvm-tools-preview`; if Homebrew rust shadows
+          rustup on PATH, put ~/.cargo/bin first and retry.
+    cmds:
+      # The same selector as `test:unit`: the end-to-end suite drives a separate
+      # binary and reads a feature set the unit run does not build, so it is not
+      # part of the measurement.
+      - mkdir -p target/coverage
+      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)' --lcov --output-path target/coverage/lcov.info
+      # A second pass over the profile data, not a second run of the tests.
+      - cargo llvm-cov report --html --output-dir target/coverage/html
+
+  coverage:
+    desc: Enforce the per-crate coverage floors (what the CI Coverage job runs)
+    cmds:
+      - task: coverage:collect
+      - python3 scripts/check-coverage.py target/coverage/lcov.info
 
   snap:
     desc: Review pending insta snapshots

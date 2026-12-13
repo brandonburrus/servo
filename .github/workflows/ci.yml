@@ -28,11 +28,11 @@ env:
 # Cache policy, in one place:
 #
 # - Every compiling job restores and saves its own cache. The cache key includes
-#   the job name, so `Lint`, `Test`, and `End-to-end` never restore each other's
-#   target directory: the job that needs the artifacts is the job that fills
-#   them. One shared key would save a few megabytes and cost correctness, since
-#   three jobs would then race to save one entry of artifacts built for
-#   different flags.
+#   the job name, so `Lint`, `Test`, `Coverage`, and `End-to-end` never restore
+#   each other's target directory: the job that needs the artifacts is the job
+#   that fills them. One shared key would save a few megabytes and cost
+#   correctness, since four jobs would then race to save one entry of artifacts
+#   built for different flags.
 # - Only `main` saves. A PR restores `main`'s cache and stops there, so a branch
 #   cannot publish a cache that later warms an unrelated PR.
 # - Jobs that do not compile take no target cache at all (see each job below).
@@ -168,6 +168,48 @@ jobs:
       - name: Run end-to-end tests
         run: task test:e2e
 
+  # Coverage compiles the same crates as `Test` with instrumentation, which cargo
+  # cannot share with the uninstrumented target directory, so it owns a job and a
+  # cache of its own. `task coverage:collect` writes lcov and the HTML report;
+  # `scripts/check-coverage.py` enforces the per-crate floors and appends the
+  # table to the run summary even when the measurement itself failed.
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest and cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          # Keep these in step with the Test job and CARGO_LLVM_COV in Taskfile.yml.
+          tool: cargo-nextest@0.9.152,cargo-llvm-cov@0.9.4
+      - name: Add llvm-tools
+        run: rustup component add llvm-tools-preview
+      - name: Measure line coverage
+        run: task coverage:collect
+      - name: Enforce the per-crate floors
+        if: always()
+        run: python3 scripts/check-coverage.py target/coverage/lcov.info --summary "$GITHUB_STEP_SUMMARY"
+      - name: Upload the coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: target/coverage
+          retention-days: 14
+          if-no-files-found: warn
+
   # The only check branch protection needs. It stays green only when every gate
   # above ran and passed; a skipped or cancelled gate fails it. It also reports
   # the time cap, because the rule is about how long this run took, which only a
@@ -175,7 +217,7 @@ jobs:
   verify:
     name: Verification gate
     if: always()
-    needs: [format, lint, audit, test, e2e]
+    needs: [format, lint, audit, test, e2e, coverage]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
