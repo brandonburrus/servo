@@ -24,6 +24,7 @@ use servo_plugin_api::{
 
 use crate::app::{App, Block};
 use crate::frontend::TICK;
+use crate::menu::Candidate;
 use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
@@ -52,7 +53,7 @@ impl Shared {
         manager: Arc<dyn SessionManager>,
     ) -> Self {
         Self {
-            app: Mutex::new(app),
+            app: Mutex::new(adopted(app, &commands)),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(EventStream::new()),
@@ -173,8 +174,13 @@ impl Shared {
     }
 
     /// Put a different session's app up, after a switch.
+    ///
+    /// The app that replaces this one is `App::new` again, so it is given the
+    /// completion list the way the first one was: a switch is a different
+    /// session, not a different set of commands.
     pub(crate) fn replace(&self, app: App) {
-        *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) = app;
+        *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) =
+            adopted(app, &self.commands);
     }
 
     /// The blocks the app gained since `before`, taken off it.
@@ -403,6 +409,37 @@ impl FrontendServices for Shared {
     }
 }
 
+/// The rows a line can be completed to, from the commands the build registered.
+///
+/// The same list `/help` prints and the router dispatches, derived rather than
+/// kept beside them, so a command that can be typed can be completed.
+pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
+    commands
+        .iter()
+        .map(|command| Candidate {
+            name: command.name().to_owned(),
+            summary: command.summary().to_owned(),
+            aliases: command
+                .aliases()
+                .iter()
+                .map(|alias| (*alias).to_owned())
+                .collect(),
+        })
+        .collect()
+}
+
+/// `app`, with the completion list from the commands this surface was built with.
+///
+/// Every app that reaches a running surface comes through here — the one the loop
+/// starts on and the one a switch puts up in its place — because the list is the
+/// surface's, not the first app's: an app built without it draws a field that
+/// offers nothing for the rest of the surface's life, which is what a `/new` or a
+/// `/resume` used to leave behind.
+fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>]) -> App {
+    app.candidates = candidates(commands);
+    app
+}
+
 /// The rows `/help` lists, from the commands the build registered.
 ///
 /// One row per command, under the name it is typed by. An alias is a spelling of a
@@ -547,6 +584,7 @@ mod tests {
     use crossterm::event::KeyEvent;
 
     use super::*;
+    use crate::history::History;
 
     /// A keystroke is what the person at the keyboard did, and the terminal reports
     /// a great deal they did not: a resize, a focus change, a mouse move and the key
@@ -614,7 +652,28 @@ mod tests {
         );
     }
 
+    /// A session switched to is a fresh `App`, so the completion list is the
+    /// surface's and not the first app's: a replacement that never came through
+    /// here offers nothing when a line is typed, which is the field that stopped
+    /// working after a `/new` or a `/resume` and stayed that way.
+    #[test]
+    fn a_replaced_app_is_given_the_completion_list() {
+        let commands = crate::commands::builtins();
+        let mut bare = App::new("a/model".to_owned(), History::at(None));
+        bare.input.replace("/he");
+        assert!(
+            bare.list().is_none_or(|menu| menu.rows.is_empty()),
+            "a bare app has nothing to offer"
+        );
+
+        let ready = adopted(bare, &commands);
+        let menu = ready.list().expect("the app the surface adopts completes");
+        let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, ["help"], "`/he` opens the one command it spells");
+    }
+
     /// The box's size is the terminal's, not a constant: a short terminal gets a
+    /// short box rather than one drawn off the screen.    /// The box's size is the terminal's, not a constant: a short terminal gets a
     /// short box rather than one drawn off the screen.
     #[test]
     fn a_short_terminal_gets_a_short_box() {

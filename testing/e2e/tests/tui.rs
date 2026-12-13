@@ -363,6 +363,34 @@ fn help_lists_the_commands_this_build_has() {
     assert_eq!(surface.wait_for_exit(), 0);
 }
 
+/// The completion list belongs to the surface, not to the app it was built
+/// with. A switched-to session is a fresh app, and a field that offers nothing
+/// after it is a field that stopped working for the rest of the run: typing
+/// `/he` and submitting runs `/he`, not `/help`.
+#[test]
+fn a_switched_surface_still_completes() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("the first answer".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/new\r");
+    surface.wait_for(SETTLED);
+    // The first Enter finishes the name, the second runs it.
+    surface.type_at("/he\r\r");
+    surface.wait_for("it is not sent to the model");
+
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 #[test]
 fn a_character_split_across_two_reads_comes_back_whole() {
     let written = "▌ 日 ok".as_bytes();
