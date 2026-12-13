@@ -18,8 +18,8 @@ use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
-    Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager, SlashCommand,
-    StreamItem,
+    CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager,
+    SlashCommand, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -36,6 +36,9 @@ pub(crate) struct Shared {
     terminal: Mutex<Terminal<CrosstermBackend<io::Stdout>>>,
     keys: tokio::sync::Mutex<EventStream>,
     commands: Vec<Arc<dyn SlashCommand>>,
+    /// The command level the surface was started on, kept so a replacement app
+    /// shows what the first one was told to show.
+    level: CommandLevel,
     manager: Arc<dyn SessionManager>,
     switched: Mutex<Option<Arc<dyn SessionHandle>>>,
     /// Every frame the surface draws goes through here, so a command's frames
@@ -52,12 +55,14 @@ impl Shared {
         commands: Vec<Arc<dyn SlashCommand>>,
         manager: Arc<dyn SessionManager>,
     ) -> Self {
+        let level = app.commands;
         Self {
-            app: Mutex::new(adopted(app, &commands)),
+            app: Mutex::new(adopted(app, &commands, level)),
             screen: Mutex::new(screen),
             terminal: Mutex::new(terminal),
             keys: tokio::sync::Mutex::new(EventStream::new()),
             commands,
+            level,
             manager,
             switched: Mutex::new(None),
             frames: Mutex::new(Frames::new()),
@@ -180,7 +185,7 @@ impl Shared {
     /// session, not a different set of commands.
     pub(crate) fn replace(&self, app: App) {
         *self.app.lock().unwrap_or_else(|poison| poison.into_inner()) =
-            adopted(app, &self.commands);
+            adopted(app, &self.commands, self.level);
     }
 
     /// The blocks the app gained since `before`, taken off it.
@@ -428,15 +433,18 @@ pub(crate) fn candidates(commands: &[Arc<dyn SlashCommand>]) -> Vec<Candidate> {
         .collect()
 }
 
-/// `app`, with the completion list from the commands this surface was built with.
+/// `app`, with the completion list and the command level this surface was built
+/// with.
 ///
 /// Every app that reaches a running surface comes through here — the one the loop
-/// starts on and the one a switch puts up in its place — because the list is the
-/// surface's, not the first app's: an app built without it draws a field that
-/// offers nothing for the rest of the surface's life, which is what a `/new` or a
-/// `/resume` used to leave behind.
-fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>]) -> App {
+/// starts on and the one a switch puts up in its place — because both are the
+/// surface's, not the first app's: an app built without the list draws a field
+/// that offers nothing for the rest of the surface's life, which is what a `/new`
+/// or a `/resume` used to leave behind, and an app built without the level shows
+/// `description` commands to someone whose config asked for `output`.
+fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel) -> App {
     app.candidates = candidates(commands);
+    app.commands = level;
     app
 }
 
@@ -666,10 +674,26 @@ mod tests {
             "a bare app has nothing to offer"
         );
 
-        let ready = adopted(bare, &commands);
+        let ready = adopted(bare, &commands, CommandLevel::Command);
         let menu = ready.list().expect("the app the surface adopts completes");
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, ["help"], "`/he` opens the one command it spells");
+    }
+
+    /// The level is the surface's too. An app the surface adopts shows what the
+    /// surface was started with rather than the default a fresh `App` carries,
+    /// which is what a `/new` used to reset a configured `tui.commands` to.
+    #[test]
+    fn a_replaced_app_is_given_the_command_level() {
+        let commands = crate::commands::builtins();
+        let bare = App::new("a/model".to_owned(), History::at(None));
+        assert_eq!(
+            bare.commands,
+            CommandLevel::default(),
+            "a bare app carries the default"
+        );
+        let ready = adopted(bare, &commands, CommandLevel::Output);
+        assert_eq!(ready.commands, CommandLevel::Output);
     }
 
     /// The box's size is the terminal's, not a constant: a short terminal gets a

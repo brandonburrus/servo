@@ -179,7 +179,11 @@ pub(crate) struct App {
     pub(crate) input: Input,
     pub(crate) history: History,
     pub(crate) model: String,
-    /// Where the surface was started, as the title row shows it.
+    /// The workspace of the session being shown, as the title row shows it.
+    ///
+    /// It is the session's own directory rather than the one `servo` was typed
+    /// in: a resumed session runs where it was started, and a title naming the
+    /// directory it was resumed from would name someone else's project.
     pub(crate) cwd: String,
     /// The branch the working tree at [`App::cwd`] is on, when it is a checkout.
     pub(crate) branch: Option<String>,
@@ -273,6 +277,17 @@ impl App {
             reply: None,
             wait: None,
         }
+    }
+
+    /// Point the title row at the workspace the session actually runs in.
+    ///
+    /// A frontend reads this from the session once it is open, so the title is
+    /// the session's directory even when that is not the one `servo` was run
+    /// from — which is every resume of another project's session.
+    pub(crate) fn opened(&mut self, cwd: &str) {
+        let path = Path::new(cwd);
+        self.cwd = shorten(path);
+        self.branch = branch_at(path);
     }
 
     /// Step the running command's mark on, if this is a frame the wedge moves on.
@@ -839,13 +854,18 @@ impl App {
     /// problem is optional, because not every failure has one that is the surface's
     /// to give.
     pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: Option<String>) {
-        if let Some(Block::User { ran, .. }) = self
+        if let Some(at) = self
             .blocks
-            .iter_mut()
-            .rev()
-            .find(|block| matches!(block, Block::User { .. }))
+            .iter()
+            .rposition(|block| matches!(block, Block::User { .. }))
         {
-            *ran = false;
+            if let Some(Block::User { ran, .. }) = self.blocks.get_mut(at) {
+                *ran = false;
+            }
+            // The band is drawn, so the mark it was drawn with is stale: the
+            // cache has to be told which block changed, or the row keeps the
+            // green diamond the failure just took away.
+            self.mark(at);
         }
         self.push_block(Block::Failure {
             problem: problem.into(),
@@ -1029,7 +1049,11 @@ impl App {
                 self.closed = Some(self.input.edits());
                 Action::None
             }
-            KeyCode::Enter if rows => {
+            // Only an unmodified `Enter` takes a row. `Alt+Enter`, `Shift+Enter`
+            // and `Ctrl+Enter` mean what they mean everywhere else on this field —
+            // a newline, or a send — and a list standing open is not a reason for
+            // the keyboard to change under them.
+            KeyCode::Enter if rows && key.modifiers.is_empty() => {
                 // A row that is not the whole name yet is what `Enter` finishes;
                 // a name that is already whole is what the same key runs, which is
                 // also what a line with nothing to offer does.
@@ -1208,9 +1232,14 @@ impl App {
 /// The title row is the only place the surface says which checkout it is looking
 /// at, and a home path spends a third of a narrow terminal saying nothing.
 fn cwd() -> String {
-    let Ok(path) = std::env::current_dir() else {
-        return ".".to_owned();
-    };
+    match std::env::current_dir() {
+        Ok(path) => shorten(&path),
+        Err(_) => ".".to_owned(),
+    }
+}
+
+/// A path as the title row shows it, with the home directory as `~`.
+fn shorten(path: &Path) -> String {
     let Some(home) = std::env::var_os("HOME") else {
         return path.display().to_string();
     };
@@ -1228,7 +1257,11 @@ fn cwd() -> String {
 /// worktree's `.git` is a file naming the directory the branch is recorded in,
 /// and a checkout without a branch — a detached head — has none to show.
 fn branch() -> Option<String> {
-    let dir = std::env::current_dir().ok()?;
+    branch_at(&std::env::current_dir().ok()?)
+}
+
+/// The branch the working tree at `dir` is on, when it is a checkout.
+fn branch_at(dir: &Path) -> Option<String> {
     for at in dir.ancestors() {
         let dot = at.join(".git");
         let head = if dot.is_dir() {
@@ -1360,6 +1393,23 @@ mod tests {
     };
     fn app() -> App {
         App::new("a/model".to_owned(), History::at(None))
+    }
+
+    /// The title row names the workspace the session runs in, not the directory
+    /// `servo` was typed in: a session resumed from another project would
+    /// otherwise be titled with the project it was resumed from.
+    #[test]
+    fn the_title_follows_the_sessions_own_workspace() {
+        let dir = std::env::temp_dir().join(format!("servo-tui-title-{}", std::process::id()));
+        let git = dir.join(".git");
+        std::fs::create_dir_all(&git).expect("mkdir");
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/another/project\n").expect("write");
+
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        assert_eq!(app.cwd, shorten(&dir));
+        assert_eq!(app.branch.as_deref(), Some("another/project"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn event(payload: EventPayload) -> StreamItem {
@@ -1654,6 +1704,30 @@ mod tests {
     /// the call that prints the failure also marks the turn it followed as one that
     /// did not run, so a band cannot promise success over a failure underneath it.
     /// Nothing is read from the neighbours, and an earlier turn keeps its outcome.
+    /// The turn that lost its mark is drawn again. The band's lines are cached,
+    /// so a mark taken away without telling the cache leaves the old diamond on
+    /// screen — the failure printed under a band still promising it ran.
+    #[test]
+    fn a_failure_marks_the_turn_it_followed_as_stale() {
+        let mut app = app();
+        app.slashed("/model");
+        app.slashed("/clear");
+        let band = app.blocks.len() - 1;
+        // Everything drawn, as it is after a frame at rest.
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+        });
+        assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
+
+        app.failed("there is no `/clear`", None);
+        assert!(
+            app.dirty <= band,
+            "the band at {band} keeps stale lines: the cache starts at {}",
+            app.dirty
+        );
+    }
+
     #[test]
     fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
         let mut app = app();
@@ -2313,6 +2387,41 @@ last line\n",
         assert_eq!(
             app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             Action::Slash("/exit".to_owned())
+        );
+    }
+
+    /// A list standing open does not take a modified `Enter`. `Shift+Enter` is a
+    /// newline and `Ctrl+Enter` is a send whether or not the field happens to be
+    /// offering a row, so the keyboard does not change under the person typing.
+    #[test]
+    fn a_modified_enter_is_not_the_lists_to_take() {
+        let mut app = app();
+        app.candidates = vec![Candidate {
+            name: "help".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+        }];
+        for ch in ['/', 'h', 'e'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert!(app.list().is_some(), "the line offers rows");
+
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(action, Action::None, "the line is not sent");
+        assert_eq!(
+            app.input.text(),
+            "/he\n",
+            "the row was not finished into the line either"
+        );
+
+        app.input.clear();
+        for ch in ['/', 'h', 'e'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+            Action::Slash("/he".to_owned()),
+            "a modified enter still reaches the field's own meaning: this one sends"
         );
     }
 

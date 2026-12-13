@@ -28,7 +28,7 @@ use servo_plugin_api::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
     SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
 };
-use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
+use servo_protocol::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
@@ -185,8 +185,14 @@ impl Interactive {
         warnings: Vec<String>,
         session: &mut Arc<dyn SessionHandle>,
     ) -> Result<u8> {
-        let model = model_of(&**session)
-            .await
+        // One read of the session says both what model it is on and where it
+        // runs, and the second is the one a resume of another project's session
+        // needs: the title belongs to the session, not to the directory `servo`
+        // was typed in.
+        let info = info_of(&**session).await;
+        let model = info
+            .as_ref()
+            .map(|info| info.model.clone())
             .or_else(|| start.model.clone())
             .unwrap_or_default();
 
@@ -196,6 +202,9 @@ impl Interactive {
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
         let mut app = App::new(model, History::load());
+        if let Some(info) = &info {
+            app.opened(&info.cwd);
+        }
         app.commands = start.commands;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
@@ -569,13 +578,20 @@ async fn switch(
     said: Vec<Block>,
     manager: &dyn SessionManager,
 ) -> Result<EventStream> {
-    let model = model_of(&*next).await.unwrap_or_default();
+    let info = info_of(&*next).await;
+    let model = info
+        .as_ref()
+        .map(|info| info.model.clone())
+        .unwrap_or_default();
     let mut stream = next.subscribe(Some(0)).await?;
     // Taken off the app being replaced rather than loaded: a prompt typed into
     // this session and not yet written to the file is recall the person keeps,
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
     let mut app = App::new(model, history);
+    if let Some(info) = &info {
+        app.opened(&info.cwd);
+    }
     app.replay(drain(&mut stream), &[]);
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
@@ -673,13 +689,10 @@ fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
 }
 
 /// The model a session is on, when it says.
-async fn model_of(session: &dyn SessionHandle) -> Option<String> {
-    session
-        .snapshot()
-        .await
-        .ok()?
-        .session
-        .map(|info| info.model)
+/// What the session's log says about the session itself: its model, and the
+/// workspace it runs in.
+async fn info_of(session: &dyn SessionHandle) -> Option<SessionInfo> {
+    session.snapshot().await.ok()?.session
 }
 
 /// The turn the surface exits on: the last one it saw, or the one it left running.
