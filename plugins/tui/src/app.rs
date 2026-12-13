@@ -39,9 +39,10 @@ const EXPAND: u64 = 64 * 1024;
 
 /// How many rows one notch of the wheel moves the transcript.
 ///
-/// Three, because that is what a terminal's own scrollback moves and a reader's
-/// hand is already calibrated to it.
-const WHEEL: usize = 3;
+/// Two, not the scrollback's three: a transcript row is a wrapped line of a
+/// conversation rather than a line of output, so a notch is worth less of it and
+/// a reader who over-scrolls has further to walk back.
+const WHEEL: usize = 2;
 
 /// What kind of thing a note is, which is what its mark says.
 ///
@@ -378,7 +379,7 @@ impl App {
         (self.viewport / 2).max(1)
     }
 
-    /// What the wheel does: three rows a notch, the same way the arrows' page keys
+    /// What the wheel does: two rows a notch, the same way the arrows' page keys
     /// count from the row the reader is on.
     pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
         match event.kind {
@@ -1163,9 +1164,27 @@ impl App {
                 self.input.line_end();
                 Action::None
             }
+            // A hand on the vim keys pages the transcript the same way the hand
+            // on the arrows does: `ctrl-f` and `ctrl-b` are a screen and
+            // `ctrl-d` and `ctrl-u` are half of one. `ctrl-u` emptied the field
+            // before this and the other three were unbound; a reader watching a
+            // turn run is reading, and a transcript that only scrolls once the
+            // draft is put down is one that cannot be read while writing.
+            // `ctrl-c` still throws a draft away when no turn is running.
+            KeyCode::Char('f') if ctrl => {
+                self.scroll_by(false, self.viewport.max(1));
+                Action::None
+            }
+            KeyCode::Char('b') if ctrl => {
+                self.scroll_by(true, self.viewport.max(1));
+                Action::None
+            }
+            KeyCode::Char('d') if ctrl => {
+                self.scroll_by(false, self.half());
+                Action::None
+            }
             KeyCode::Char('u') if ctrl => {
-                self.input.clear();
-                self.history.reset();
+                self.scroll_by(true, self.half());
                 Action::None
             }
             KeyCode::Char('w') if ctrl => {
@@ -2098,6 +2117,59 @@ mod tests {
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
+    }
+
+    /// The vim keys are the arrow gestures under another name: a screen for the
+    /// pair a hand pages with and half of one for the pair it nudges with, so a
+    /// reader who came up on vim does not have to learn a second set here.
+    #[test]
+    fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
+        let mut app = app();
+        app.settle(crate::view::Settled {
+            top: 100,
+            follow: false,
+            height: 20,
+        });
+        let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+        app.key(key('u'));
+        assert_eq!(app.scroll, 90, "ctrl-u is half a screen up");
+        app.key(key('d'));
+        assert_eq!(app.scroll, 100, "ctrl-d is half a screen down");
+        app.key(key('f'));
+        assert_eq!(app.scroll, 120, "ctrl-f is a screen down");
+        app.key(key('b'));
+        assert_eq!(app.scroll, 100, "ctrl-b is a screen up");
+        assert!(!app.follow, "a reader who paged up is not following");
+    }
+
+    /// A draft is what the reader is writing while the turn they are reading
+    /// runs, so the key that pages up must leave it in the field.
+    #[test]
+    fn paging_up_leaves_the_draft_in_the_field() {
+        let mut app = app();
+        app.input.insert("and then the budget");
+        app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.input.text(), "and then the budget");
+    }
+
+    #[test]
+    fn a_wheel_notch_moves_two_rows() {
+        let mut app = app();
+        app.settle(crate::view::Settled {
+            top: 10,
+            follow: false,
+            height: 20,
+        });
+        let notch = |kind| MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(app.wheel(&notch(MouseEventKind::ScrollDown)));
+        assert_eq!(app.scroll, 12, "a notch down is two rows");
+        assert!(app.wheel(&notch(MouseEventKind::ScrollUp)));
+        assert_eq!(app.scroll, 10, "a notch up is two rows");
     }
 
     /// The attempt that failed is not part of the reply: a retry starts empty
