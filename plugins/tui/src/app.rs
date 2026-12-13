@@ -5,16 +5,16 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use std::sync::Arc;
-
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use servo_plugin_api::{SessionHandle, StreamItem, TurnOutcome};
+use servo_plugin_api::{StreamItem, TurnOutcome};
 use servo_protocol::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
 };
+use std::path::Path;
 
 use crate::history::History;
 use crate::input::Input;
+use crate::palette::Palette;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -122,12 +122,17 @@ pub(crate) enum Action {
 
 /// A surface's state for one session.
 pub(crate) struct App {
-    pub(crate) session: Arc<dyn SessionHandle>,
     pub(crate) blocks: Vec<Block>,
     pub(crate) input: Input,
     pub(crate) history: History,
     pub(crate) model: String,
-    /// What the last reply said it cost, which the status line shows.
+    /// Where the surface was started, as the title row shows it.
+    pub(crate) cwd: String,
+    /// The branch the working tree at [`App::cwd`] is on, when it is a checkout.
+    pub(crate) branch: Option<String>,
+    /// The tones every mark is drawn from.
+    pub(crate) palette: Palette,
+    /// What the last reply said it cost, which the title row shows.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
     /// The first row of the transcript the view shows, once it is scrolled up.
@@ -157,14 +162,16 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// A surface over `session`, with whatever the session already said.
-    pub(crate) fn new(session: Arc<dyn SessionHandle>, model: String, history: History) -> Self {
+    /// A surface for a session on `model`, with whatever the session already said.
+    pub(crate) fn new(model: String, history: History) -> Self {
         Self {
-            session,
             blocks: Vec::new(),
             input: Input::default(),
             history,
             model,
+            cwd: cwd(),
+            branch: branch(),
+            palette: Palette::detect(),
             usage: None,
             status: Status::Idle,
             scroll: 0,
@@ -905,6 +912,54 @@ impl App {
     }
 }
 
+/// Where the surface was started, with the home directory folded to `~`.
+///
+/// The title row is the only place the surface says which checkout it is looking
+/// at, and a home path spends a third of a narrow terminal saying nothing.
+fn cwd() -> String {
+    let Ok(path) = std::env::current_dir() else {
+        return ".".to_owned();
+    };
+    let Some(home) = std::env::var_os("HOME") else {
+        return path.display().to_string();
+    };
+    match path.strip_prefix(Path::new(&home)) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The branch the working tree the surface was started in is on.
+///
+/// Read out of the git directory rather than by running git: the first frame is
+/// drawn before anything else can be waited on, and `HEAD` already says it. A
+/// worktree's `.git` is a file naming the directory the branch is recorded in,
+/// and a checkout without a branch — a detached head — has none to show.
+fn branch() -> Option<String> {
+    let dir = std::env::current_dir().ok()?;
+    for at in dir.ancestors() {
+        let dot = at.join(".git");
+        let head = if dot.is_dir() {
+            dot.join("HEAD")
+        } else if dot.is_file() {
+            let pointer = std::fs::read_to_string(&dot).ok()?;
+            let named = pointer.strip_prefix("gitdir:")?.trim();
+            at.join(named).join("HEAD")
+        } else {
+            continue;
+        };
+        let Ok(head) = std::fs::read_to_string(head) else {
+            continue;
+        };
+        return head
+            .trim()
+            .strip_prefix("ref: refs/heads/")
+            .map(str::to_owned);
+    }
+    None
+}
+
 /// Whether `text` is core's omission note and nothing else.
 ///
 /// When a result does not fit inline, `core` keeps a note in the log's place of
@@ -1009,65 +1064,11 @@ fn boundary(text: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
     use servo_protocol::{
-        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot,
-        Sha256Hex, TurnId,
+        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, Sha256Hex, TurnId,
     };
-
-    /// A handle nothing is asked of: the surface shapes events, and the frontend
-    /// is what talks to the session.
-    struct NoSession;
-
-    fn unasked() -> servo_plugin_api::Error {
-        servo_plugin_api::Error::Other("the surface does not talk to the session".to_owned())
-    }
-
-    #[async_trait::async_trait]
-    impl SessionHandle for NoSession {
-        fn id(&self) -> SessionId {
-            "11111111-1111-1111-1111-111111111111".into()
-        }
-
-        fn depth(&self) -> u8 {
-            0
-        }
-
-        async fn spawn(&self, _spec: ChildSpec) -> ApiResult<Spawned> {
-            Err(unasked())
-        }
-
-        async fn ask(&self, _task: &str) -> ApiResult<String> {
-            Err(unasked())
-        }
-
-        async fn send(&self, _input: &str) -> ApiResult<servo_protocol::TurnId> {
-            Err(unasked())
-        }
-
-        async fn subscribe(&self, _since: Option<u64>) -> ApiResult<EventStream> {
-            Err(unasked())
-        }
-
-        async fn snapshot(&self) -> ApiResult<SessionSnapshot> {
-            Err(unasked())
-        }
-
-        async fn interrupt(&self) -> ApiResult<()> {
-            Err(unasked())
-        }
-
-        async fn wait_idle(&self) -> ApiResult<TurnOutcome> {
-            Err(unasked())
-        }
-
-        async fn set_model(&self, _spec: &str) -> ApiResult<ModelInfo> {
-            Err(unasked())
-        }
-    }
-
     fn app() -> App {
-        App::new(Arc::new(NoSession), "a/model".to_owned(), History::at(None))
+        App::new("a/model".to_owned(), History::at(None))
     }
 
     fn event(payload: EventPayload) -> StreamItem {

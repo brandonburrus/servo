@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view, 80, 24)"
+---
+~/src/servo  agents/tui-visual-design                          1.2k in · 340 out
+›
+  run the tests
+
+Two of them fail.
+
+Looking at the second one now.
+
+✓ bash run the tests  exit 0 · 1.4s · 17b
+  all tests passed
+
+
+
+
+
+
+
+
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ and check the retry budget                                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+claude-sonnet-5                         Enter steer  Ctrl+J newline  Ctrl+C stop

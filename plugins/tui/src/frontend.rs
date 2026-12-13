@@ -194,7 +194,7 @@ impl Interactive {
         // went. The replay `subscribe(Some(0))` starts with is already in hand, so
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
-        let mut app = App::new(Arc::clone(session), model, History::load());
+        let mut app = App::new(model, History::load());
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         // A task the command line named is the session's first turn, sent the way a
@@ -563,7 +563,7 @@ async fn switch(
     // this session and not yet written to the file is recall the person keeps,
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
-    let mut app = App::new(Arc::clone(&next), model, history);
+    let mut app = App::new(model, history);
     app.replay(drain(&mut stream), &[]);
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);

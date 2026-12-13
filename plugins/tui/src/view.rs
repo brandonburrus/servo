@@ -1,8 +1,10 @@
-//! Drawing the transcript, the prompt, and the status line.
+//! Drawing the chrome, the transcript, and the prompt.
 //!
-//! Layout is three rows of interest: the transcript takes what is left after the
-//! prompt and one status line, and the transcript is read from its newest line
-//! upwards so a reply that outgrows the screen shows its end rather than its start.
+//! Four rows are reserved whatever the terminal is doing: a title row naming where
+//! the session runs, the field the prompt is typed into with a blank row on either
+//! side of it, and a status row carrying the model and the keys. The transcript
+//! takes what is left, and is read from its newest line upwards so a reply that
+//! outgrows the screen shows its end rather than its start.
 
 use std::cell::RefCell;
 
@@ -13,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Block, Status, Tool, ToolState};
+use crate::palette::{Palette, Role};
 use servo_protocol::Usage;
 
 use crate::markdown;
@@ -27,14 +30,20 @@ pub(crate) struct View<'a> {
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
     pub(crate) model: &'a str,
+    /// Where the session runs, as the title row shows it.
+    pub(crate) cwd: &'a str,
+    /// The branch the working tree is on, when it is a checkout at all.
+    pub(crate) branch: Option<&'a str>,
+    /// The last reply's counts, until the title row can report context and cost.
     pub(crate) usage: Option<Usage>,
-    pub(crate) session: String,
     pub(crate) status: &'a Status,
     /// The first row of the transcript to show, once it is scrolled up.
     pub(crate) scroll: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
     pub(crate) queue: Option<String>,
+    /// The tones every mark on the surface is drawn from.
+    pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
     pub(crate) cache: Option<&'a RefCell<Rendered>>,
     /// The first block whose lines are no longer the ones the cache holds.
@@ -48,12 +57,14 @@ impl<'a> From<&'a App> for View<'a> {
             prompt: app.input.text(),
             cursor: app.input.cursor(),
             model: &app.model,
-            session: app.session.id().to_string(),
-            status: &app.status,
+            cwd: &app.cwd,
+            branch: app.branch.as_deref(),
             usage: app.usage,
+            status: &app.status,
             scroll: app.scroll,
             follow: app.follow,
             queue: app.queue_text(),
+            palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
         }
@@ -76,18 +87,190 @@ pub(crate) struct Settled {
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let area = frame.area();
-    let prompt_rows = prompt_rows(view.prompt, area.width as usize);
+    let rows = prompt_rows(view.prompt, area.width as usize);
+    // The title and status rows are always there, so the transcript gives way
+    // first: a surface without its chrome would not say where it is or what the
+    // keys do, and an idle screen has nothing to show but its own last rows.
     let layout = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Min(3),
-        Constraint::Length(prompt_rows as u16),
+        Constraint::Length(1),
+        Constraint::Length((rows + 2) as u16),
+        Constraint::Length(1),
         Constraint::Length(1),
     ])
     .split(area);
 
-    let settled = draw_transcript(frame, layout[0], view);
-    draw_prompt(frame, layout[1], view, prompt_rows);
-    draw_status(frame, layout[2], view);
+    draw_title(frame, layout[0], view);
+    let settled = draw_transcript(frame, layout[1], view);
+    draw_prompt(frame, layout[3], view, rows);
+    draw_status(frame, layout[5], view);
     settled
+}
+
+/// One piece of a chrome row: the spans that are drawn or dropped together.
+type Piece = Vec<Span<'static>>;
+
+/// The cells `pieces` take side by side, separated as `draw_row` separates them.
+fn pieces_width(pieces: &[Piece]) -> usize {
+    let cells: usize = pieces
+        .iter()
+        .map(|piece| piece.iter().map(Span::width).sum::<usize>())
+        .sum();
+    if pieces.len() > 1 {
+        cells + 2 * (pieces.len() - 1)
+    } else {
+        cells
+    }
+}
+
+/// Which side of a chrome row is the one that has to survive being narrowed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bias {
+    /// The left side is what the row is for; the right side is detail.
+    Left,
+    /// The right side is what the row is for; the left side is detail.
+    Right,
+}
+
+/// A chrome row: `left` against the left edge, `right` against the right one.
+///
+/// A title row has to say where you are, so it keeps its left and sheds its right
+/// from the front. A status row has to say how to stop, so it keeps its right and
+/// drops the name of what is answering instead. Whichever side is left over is
+/// clipped by the terminal rather than taken away whole: a row that named nothing
+/// would read as a surface that knows nothing.
+fn draw_row(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    bias: Bias,
+    mut left: Vec<Piece>,
+    mut right: Vec<Piece>,
+) {
+    let room = area.width as usize;
+    let gap = |left: &[Piece], right: &[Piece]| -> usize {
+        if left.is_empty() || right.is_empty() {
+            0
+        } else {
+            2
+        }
+    };
+    let fits = |left: &[Piece], right: &[Piece]| -> bool {
+        pieces_width(left) + gap(left, right) + pieces_width(right) <= room
+    };
+    loop {
+        if fits(&left, &right) {
+            break;
+        }
+        let shrink = match bias {
+            Bias::Left if !right.is_empty() => 0,
+            Bias::Right if !left.is_empty() && pieces_width(&left) > pieces_width(&right) => 1,
+            Bias::Left if left.len() > 1 => 1,
+            Bias::Right if right.len() > 1 => 0,
+            _ => break,
+        };
+        if shrink == 0 {
+            right.remove(0);
+        } else {
+            left.pop();
+        }
+    }
+    if !fits(&left, &right) {
+        let room_left = room.saturating_sub(pieces_width(&right) + gap(&left, &right));
+        if let Some(last) = left.last_mut().and_then(|piece| piece.last_mut()) {
+            last.content = clip(last.content.as_ref(), room_left).into();
+        }
+    }
+
+    let (l, r) = (pieces_width(&left), pieces_width(&right));
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    for (index, piece) in left.into_iter().enumerate() {
+        if index > 0 {
+            spans.push(Span::raw("  "));
+        }
+        spans.extend(piece);
+    }
+    if r > 0 {
+        // The gap the fit loop reserved, then the rest of the row.
+        spans.push(Span::raw(" ".repeat(room.saturating_sub(l + r).max(2))));
+        for (index, piece) in right.into_iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw("  "));
+            }
+            spans.extend(piece);
+        }
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// The title row: where the session runs, and the condition a person has to know
+/// about before it settles.
+///
+/// The right half is where `context` and `cost` belong. Neither is available yet —
+/// the protocol carries no context window and the config refuses to price tokens —
+/// so it holds the last reply's counts until they are, and the two states that
+/// would otherwise pass unannounced.
+fn draw_title(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let palette = view.palette;
+    let prose = palette.style(Role::Prose);
+    let mut left = vec![vec![Span::styled(view.cwd.to_owned(), prose)]];
+    if let Some(branch) = view.branch {
+        left.push(vec![Span::styled(branch.to_owned(), prose)]);
+    }
+    let mut right: Vec<Piece> = Vec::new();
+    match view.status {
+        Status::Retrying(_) => right.push(vec![Span::styled(
+            view.status.text(),
+            palette.style(Role::Warn),
+        )]),
+        Status::Stopping => right.push(vec![Span::styled(
+            view.status.text(),
+            palette.style(Role::Dim),
+        )]),
+        _ => {}
+    }
+    // The queued count lives here until the dock above the field takes it over.
+    if let Some(queue) = &view.queue {
+        right.push(vec![Span::styled(
+            queue.clone(),
+            palette.style(Role::Queued),
+        )]);
+    }
+    if let Some(usage) = view.usage {
+        right.push(vec![Span::styled(tokens(usage), palette.style(Role::Dim))]);
+    }
+    draw_row(frame, area, Bias::Left, left, right);
+}
+
+/// The status row: what is answering, and the keys that steer it.
+fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let model = vec![vec![Span::styled(
+        view.model.to_owned(),
+        view.palette.style(Role::Prose),
+    )]];
+    draw_row(frame, area, Bias::Right, model, hints(view));
+}
+
+/// The keys the surface answers to, each a bright cap and a dim verb.
+fn hints(view: &View<'_>) -> Vec<Piece> {
+    let palette = view.palette;
+    let hint = |keys: &[&str], verb: &str| -> Piece {
+        let mut piece: Piece = Vec::new();
+        for (index, key) in keys.iter().enumerate() {
+            if index > 0 {
+                piece.push(Span::styled("+", palette.style(Role::Dim)));
+            }
+            piece.push(Span::styled((*key).to_owned(), palette.style(Role::Prose)));
+        }
+        piece.push(Span::raw(" "));
+        piece.push(Span::styled(verb.to_owned(), palette.style(Role::Dim)));
+        piece
+    };
+    vec![
+        hint(&["Enter"], "steer"),
+        hint(&["Ctrl", "J"], "newline"),
+        hint(&["Ctrl", "C"], "stop"),
+    ]
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
@@ -116,7 +299,23 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         (top, top >= bottom)
     };
     let end = (top + height).min(total);
+    // Rows above the one the view starts at are still there, and a transcript
+    // that began mid-sentence would read as one that lost its beginning rather
+    // than one scrolled away from it.
+    let marker = top > 0;
+    let body = if marker {
+        height.saturating_sub(1)
+    } else {
+        height
+    };
+    let end = end.min(top + body);
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top);
+    if marker {
+        visible.push(Line::from(Span::styled(
+            format!("  ⋯ {top} earlier rows"),
+            view.palette.style(Role::Dim),
+        )));
+    }
     let mut at = 0;
     for block in blocks {
         let block_end = at + block.len();
@@ -173,33 +372,58 @@ impl Rendered {
     }
 }
 
+/// How much the field's frame takes from each side: a border cell and a space.
+const FIELD_INSET: usize = 2;
+
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
-    let width = area.width.saturating_sub(2).max(1) as usize;
-    let lines = prompt_lines(view.prompt, width);
-    let (row, column) = prompt_cursor(view.prompt, view.cursor, width);
+    let width = area.width as usize;
+    let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
+    let lines = prompt_lines(view.prompt, inner);
+    let (row, column) = prompt_cursor(view.prompt, view.cursor, inner);
+    // The field scrolls rather than growing past what the layout lent it, so the
+    // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
-    let visible: Vec<Line<'static>> = lines
-        .into_iter()
-        .skip(first)
-        .take(rows)
-        .enumerate()
-        .map(|(index, text)| {
-            let marker = if first + index == 0 { "› " } else { "  " };
-            Line::from(vec![
-                Span::styled(marker, Style::new().fg(Color::Cyan)),
-                Span::raw(text),
-            ])
-        })
-        .collect();
-    frame.render_widget(Paragraph::new(visible), area);
+    let border = view.palette.style(Role::Dim);
+
+    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
+    drawn.push(field_edge('╭', '╮', width, border));
+    for index in 0..rows {
+        let text = clamp(
+            lines
+                .get(first + index)
+                .map(String::as_str)
+                .unwrap_or_default(),
+            inner,
+        );
+        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + 1);
+        drawn.push(Line::from(vec![
+            Span::styled("│", border),
+            Span::raw(" "),
+            Span::raw(text),
+            Span::raw(" ".repeat(pad)),
+            Span::styled("│", border),
+        ]));
+    }
+    drawn.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(drawn), area);
+
     // The prompt takes keys whatever the session is doing — a line typed over a
     // running turn joins the queue — so the cursor sits in it the whole time.
-    let x = area.x + 2 + column as u16;
-    let y = area.y + (row.saturating_sub(first)) as u16;
+    let x = area.x + FIELD_INSET as u16 + column as u16;
+    let y = area.y + 1 + (row.saturating_sub(first)) as u16;
     frame.set_cursor_position((
-        x.min(area.right().saturating_sub(1)),
-        y.min(area.bottom().saturating_sub(1)),
+        x.min(area.right().saturating_sub(2)),
+        y.min(area.bottom().saturating_sub(2)),
     ));
+}
+
+/// The top or bottom of the field: rounded corners and a rule between them.
+fn field_edge(left: char, right: char, width: usize, style: Style) -> Line<'static> {
+    let rule = width.saturating_sub(2);
+    Line::from(Span::styled(
+        format!("{left}{}{right}", "─".repeat(rule)),
+        style,
+    ))
 }
 
 /// What the last reply cost, in the two numbers that move.
@@ -233,85 +457,6 @@ fn elapsed(ms: u64) -> String {
     } else {
         format!("{}m {:02}s", ms / 60_000, ms % 60_000 / 1_000)
     }
-}
-
-/// How few cells the model may be cut down to before the counts go without.
-const MODEL_FLOOR: usize = 8;
-
-/// How much of the row the state keeps, whatever else is on it.
-const STATE_FLOOR: usize = 24;
-
-fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
-    let dim = Style::new().add_modifier(Modifier::DIM);
-    // The whole id, never a prefix: the first characters of a ULID are the
-    // milliseconds it was made in, so two sessions started in the same second
-    // share them and the prefix none of them owns resolves to both. A label that
-    // could not be typed to resume anything is worth less than the state and the
-    // counts it would crowd out, so it is drawn whole or not at all — the row it
-    // does not fit on still ends with the id in the resume line, in full.
-    let width = area.width as usize;
-    let label = format!("session {}", view.session.as_str());
-    let named = 3 + cells(&label) + STATE_FLOOR <= width;
-    let session = if named { label } else { String::new() };
-
-    // What the row is for, in the order it is served: the id a person types to
-    // resume this conversation, then the state that says why the surface is
-    // waiting. The model and the counts share what those two leave, because a row
-    // that lost the state or the id would say nothing at all.
-    let mut room = width.saturating_sub(if named { 3 + cells(&session) } else { 0 });
-    let status = clip(view.status.text().as_str(), room);
-    room = room.saturating_sub(cells(&status) + 3);
-
-    // The counts are detail: half a number reads as the wrong number, so each is
-    // kept whole or dropped, and the model keeps a few cells regardless.
-    let mut detail: Vec<String> = Vec::new();
-    if let Some(usage) = view.usage {
-        detail.push(tokens(usage));
-    }
-    if let Some(queue) = &view.queue {
-        detail.push(queue.clone());
-    }
-    let detail_room: usize = detail.iter().map(|line| 3 + cells(line)).sum();
-    let keep_detail = detail_room <= room.saturating_sub(MODEL_FLOOR);
-    let model = clip(
-        view.model,
-        if keep_detail {
-            room - detail_room
-        } else {
-            room
-        },
-    );
-
-    // Joined rather than separated as each is written, because what the row can
-    // hold is decided before any of it is drawn: a separator with nothing after
-    // it would be the row saying a part it had to drop is there.
-    let mut parts: Vec<Span<'static>> = Vec::new();
-    if !model.is_empty() {
-        parts.push(Span::styled(model, Style::new().fg(Color::Cyan)));
-    }
-    if !status.is_empty() {
-        parts.push(Span::styled(status, Style::new()));
-    }
-    if keep_detail {
-        for line in detail {
-            parts.push(Span::styled(line, dim));
-        }
-    }
-    if !session.is_empty() {
-        parts.push(Span::styled(session, dim));
-    }
-
-    let mut line: Vec<Span<'static>> = Vec::new();
-    for (drawn, part) in parts.into_iter().enumerate() {
-        if drawn > 0 {
-            line.push(Span::styled(" · ", dim));
-        }
-        line.push(part);
-    }
-    frame.render_widget(
-        Paragraph::new(Line::from(line)).style(Style::new().add_modifier(Modifier::DIM)),
-        area,
-    );
 }
 
 /// `text` in at most `room` cells, ended with an ellipsis when it does not fit.
@@ -558,7 +703,7 @@ fn cells(line: &str) -> usize {
 
 /// How many rows the prompt needs, capped at what the layout gives it.
 fn prompt_rows(prompt: &str, width: usize) -> usize {
-    let width = width.saturating_sub(2).max(1);
+    let width = width.saturating_sub(FIELD_INSET * 2).max(1);
     prompt_lines(prompt, width).len().clamp(1, PROMPT_ROWS)
 }
 
@@ -614,6 +759,14 @@ mod tests {
 
     use super::*;
 
+    /// One palette for every test, fixed rather than detected: a snapshot is the
+    /// rows a terminal is given, and which colours they are given in depends on
+    /// the terminal that is running the tests.
+    fn palette() -> &'static Palette {
+        static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
+        ONCE.get_or_init(|| Palette::new(true, false, false))
+    }
+
     /// What the surface draws, as lines, without a terminal.
     fn drawn(view: &View<'_>, height: u16) -> String {
         drawn_at(view, 64, height)
@@ -647,16 +800,18 @@ mod tests {
             prompt: "run the tests",
             cursor: "run the tests".len(),
             model: "claude-sonnet-5",
+            cwd: "~/src/servo",
+            branch: Some("agents/tui-visual-design"),
             usage: Some(Usage {
                 input_tokens: 1_240,
                 output_tokens: 340,
                 cached_tokens: None,
             }),
-            session: "0197c3a4-9f2b-7d3e-8a11-4c5e6f7a8b9c".to_owned(),
             status,
             scroll: 0,
             follow: true,
             queue: None,
+            palette: palette(),
             cache: None,
             dirty: 0,
         }
@@ -841,28 +996,33 @@ mod tests {
         assert!(!inline.summary().contains("/tmp/servo"), "no path");
     }
 
-    /// A long model name and its counts can fill the row before the state and the
-    /// session id are written, and the terminal then cut off exactly those two.
+    /// A narrow terminal loses the hints from their front, because the last one
+    /// is the way out of a turn that will not stop on its own.
     #[test]
-    fn a_full_row_keeps_the_state_and_the_session_id() {
-        let blocks: Vec<Block> = Vec::new();
-        let status = Status::Running("cargo".to_owned());
-        let mut view = view(&blocks, &status);
-        view.model = "claude-sonnet-5";
-        view.usage = Some(Usage {
-            input_tokens: 1_240,
-            output_tokens: 340,
-            cached_tokens: None,
-        });
-        view.queue = Some("1 queued".to_owned());
-        let drawn = drawn_at(&view, 40, 8);
+    fn a_narrow_row_keeps_the_hints_from_their_end() {
+        let view = view(&[], &Status::Idle);
+        let drawn = drawn_at(&view, 40, 10);
         let row = drawn.lines().last().unwrap_or_default();
         assert!(row.chars().count() <= 40, "{row:?} is past the row");
-        assert!(row.contains("cargo"), "the state is drawn: {row:?}");
         assert!(
-            !row.contains("session"),
-            "the id is dropped whole rather than clipped: {row:?}"
+            row.contains("claude-sonnet-5"),
+            "the model is drawn: {row:?}"
         );
+        assert!(row.contains("stop"), "the last hint survives: {row:?}");
+        assert!(!row.contains("newline"), "the middle hint goes: {row:?}");
+    }
+
+    /// The title row is drawn whatever else is on it, and the branch leaves
+    /// before the checkout does: a row naming a branch but not the repository
+    /// says where you are not.
+    #[test]
+    fn a_narrow_title_row_gives_up_the_branch_first() {
+        let view = view(&[], &Status::Idle);
+        let drawn = drawn_at(&view, 24, 10);
+        let row = drawn.lines().next().unwrap_or_default();
+        assert!(row.chars().count() <= 24, "{row:?} is past the row");
+        assert!(row.starts_with("~/src/servo"), "{row:?}");
+        assert!(!row.contains("tui-visual-design"), "{row:?}");
     }
 
     /// The status is the part that gives way: what follows it names the session,
@@ -998,17 +1158,23 @@ mod tests {
         insta::assert_snapshot!(drawn(&view, 12));
     }
 
+    /// The whole surface at the width the design was drawn at: a title row, a
+    /// status row, and the field between them with a blank row each side.
     #[test]
-    fn the_status_line_names_the_model_the_session_and_the_last_reply() {
-        let view = view(&[], &Status::Idle);
-        let line = drawn_at(&view, 120, 8);
-        assert!(
-            line.contains(
-                "claude-sonnet-5 · ready · 1.2k in · 340 out \
-                 · session 0197c3a4-9f2b-7d3e-8a11-4c5e6f7a8b9c"
-            ),
-            "{line}"
-        );
+    fn the_title_and_status_rows_at_80_columns() {
+        let blocks = vec![
+            Block::User("run the tests".to_owned()),
+            Block::Reply {
+                text: "Two of them fail.\n\nLooking at the second one now.\n".to_owned(),
+                running: false,
+            },
+            Block::Tool(finished("all tests passed\n")),
+        ];
+        let status = Status::Running("cargo".to_owned());
+        let mut view = view(&blocks, &status);
+        view.prompt = "and check the retry budget";
+        view.cursor = view.prompt.len();
+        insta::assert_snapshot!(drawn_at(&view, 80, 24));
     }
 
     #[test]
