@@ -274,7 +274,9 @@ fn hints(view: &View<'_>) -> Vec<Piece> {
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
-    let width = area.width.saturating_sub(2).max(1) as usize;
+    // The full row, because a turn's band has to reach both edges to read as a
+    // block; the two-cell hang a prompt is drawn under lives inside its own rows.
+    let width = area.width.max(1) as usize;
     let height = area.height as usize;
     // Built again from the first block that changed: an idle screen redraws on
     // every tick, and parsing and highlighting every reply in the log to show
@@ -288,7 +290,11 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     };
     let mut rendered = cache.borrow_mut();
-    let blocks = rendered.lines(view.blocks, width, view.dirty);
+    let ink = Ink {
+        band: view.palette.style(Role::Band),
+        mark: view.palette.style(Role::User),
+    };
+    let blocks = rendered.lines(view.blocks, width, view.dirty, ink);
     let total: usize = blocks.iter().map(Vec::len).sum();
     let bottom = total.saturating_sub(height);
     let (top, follow) = if view.follow {
@@ -345,15 +351,34 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
 #[derive(Default)]
 pub(crate) struct Rendered {
     width: usize,
+    ink: Option<Ink>,
     blocks: Vec<Vec<Line<'static>>>,
+}
+
+/// The tones a transcript block is drawn in.
+///
+/// A block is cheap to build but not free — a reply is parsed and highlighted —
+/// so the cache is keyed on what would change every line of one, and the tones
+/// are set once when the surface opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Ink {
+    band: Style,
+    mark: Style,
 }
 
 impl Rendered {
     /// The lines for `blocks` at `width`, with everything from `dirty` on built.
-    fn lines(&mut self, blocks: &[Block], width: usize, dirty: usize) -> &[Vec<Line<'static>>] {
-        if self.width != width {
+    fn lines(
+        &mut self,
+        blocks: &[Block],
+        width: usize,
+        dirty: usize,
+        ink: Ink,
+    ) -> &[Vec<Line<'static>>] {
+        if self.width != width || self.ink != Some(ink) {
             self.blocks.clear();
             self.width = width;
+            self.ink = Some(ink);
         }
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
@@ -365,8 +390,26 @@ impl Rendered {
         self.blocks.truncate(from);
         for block in &blocks[from..] {
             let mut lines = Vec::new();
-            block_lines(&mut lines, block, width);
+            block_lines(&mut lines, block, width, ink);
             self.blocks.push(lines);
+        }
+        // A turn's band is the row above it as much as the rows it fills, and the
+        // row above belongs to the block before. Only an empty row is taken: a
+        // block that ended on something keeps its last row as it drew it.
+        let turns: Vec<usize> = blocks
+            .iter()
+            .take(self.blocks.len())
+            .enumerate()
+            .filter(|(_, block)| matches!(block, Block::User(_)))
+            .map(|(index, _)| index)
+            .filter(|index| *index > 0)
+            .collect();
+        for index in turns {
+            if let Some(last) = self.blocks[index - 1].last_mut()
+                && last.spans.iter().all(|span| span.content.is_empty())
+            {
+                *last = band(width, ink.band);
+            }
         }
         &self.blocks
     }
@@ -486,34 +529,47 @@ fn clip(text: &str, room: usize) -> String {
     out
 }
 
+/// One empty row, filled with a turn's band.
+fn band(width: usize, style: Style) -> Line<'static> {
+    Line::from(Span::styled(" ".repeat(width), style))
+}
+
+/// One row of a turn: the mark when `mark` carries one, then the text, filled to
+/// the edge so the band is a block rather than a highlighted paragraph.
+fn turned(mark: Option<&str>, text: &str, width: usize, ink: Ink) -> Line<'static> {
+    let mut spans = Vec::with_capacity(4);
+    match mark {
+        Some(mark) => spans.push(Span::styled(mark.to_owned(), ink.mark)),
+        None => spans.push(Span::raw(" ")),
+    }
+    spans.push(Span::raw(" "));
+    spans.push(Span::raw(text.to_owned()));
+    spans.push(Span::raw(" ".repeat(width.saturating_sub(2 + cells(text)))));
+    Line::from(spans).style(ink.band)
+}
+
 /// One block's lines, appended to `out`.
-fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize) {
+fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize, ink: Ink) {
     match block {
         Block::User(text) => {
-            out.push(Line::from(Span::styled(
-                "›".to_owned(),
-                Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            )));
-            // A prompt is drawn as it was written, one display line per newline
-            // and one more for every row the terminal width takes from it. The
-            // transcript has no wrapping of its own, so a long prompt would
-            // otherwise be clipped with no way to scroll to its end.
-            for line in prompt_lines(text, width.saturating_sub(2).max(1)) {
-                out.push(Line::from(vec![
-                    Span::raw("  "),
-                    Span::styled(line, Style::new().add_modifier(Modifier::BOLD)),
-                ]));
+            // The band is the line's own base style, so every span that does not
+            // name a background — the text, the padding, the mark — sits on it.
+            // Bold on top of the fill would be two signals for one thing.
+            let mut rows = prompt_lines(text, width.saturating_sub(2).max(1));
+            let first = rows.remove(0);
+            out.push(turned(Some("◆"), &first, width, ink));
+            for row in rows {
+                out.push(turned(None, &row, width, ink));
             }
-            out.push(Line::default());
+            out.push(band(width, ink.band));
         }
         Block::Reply { text, running } => {
             out.extend(markdown::render(text, width));
-            if *running {
-                out.push(Line::from(Span::styled(
-                    "▌".to_owned(),
-                    Style::new().fg(Color::Cyan),
-                )));
-            }
+            // A reply that is still streaming is a reply that is still growing,
+            // and that growth is the signal. A mark here would be a second thing
+            // moving on a page being read, and the field's caret is not one: it
+            // sits in the field whether a turn runs or not.
+            let _ = running;
             out.push(Line::default());
         }
         Block::Output(text) => {
@@ -762,6 +818,16 @@ mod tests {
     /// One palette for every test, fixed rather than detected: a snapshot is the
     /// rows a terminal is given, and which colours they are given in depends on
     /// the terminal that is running the tests.
+    /// The tones a test draws in: the dark ones, so a test that checks a hue
+    /// checks the hue a dark terminal gets.
+    fn ink() -> Ink {
+        let palette = palette();
+        Ink {
+            band: palette.style(Role::Band),
+            mark: palette.style(Role::User),
+        }
+    }
+
     fn palette() -> &'static Palette {
         static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
         ONCE.get_or_init(|| Palette::new(true, false, false))
@@ -874,14 +940,14 @@ mod tests {
             Block::User("first".to_owned()),
             Block::User("second".to_owned()),
         ];
-        assert_eq!(rendered.lines(&two, 40, 0).len(), 2);
+        assert_eq!(rendered.lines(&two, 40, 0, ink()).len(), 2);
         let kept = rendered.blocks[0].clone();
         let longer = vec![
             Block::User("first".to_owned()),
             Block::User("second".to_owned()),
             Block::User("third".to_owned()),
         ];
-        assert_eq!(rendered.lines(&longer, 40, 2).len(), 3);
+        assert_eq!(rendered.lines(&longer, 40, 2, ink()).len(), 3);
         assert_eq!(
             rendered.blocks[0], kept,
             "the blocks before the one that changed are kept rather than built again"
@@ -889,9 +955,9 @@ mod tests {
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
         let shorter = vec![Block::User("first".to_owned())];
-        assert_eq!(rendered.lines(&shorter, 40, 0).len(), 1);
+        assert_eq!(rendered.lines(&shorter, 40, 0, ink()).len(), 1);
         // A new width is every row over again.
-        assert_eq!(rendered.lines(&two, 30, 0).len(), 2);
+        assert_eq!(rendered.lines(&two, 30, 0, ink()).len(), 2);
     }
 
     /// The draw is the only thing that knows how tall the transcript is, so it
@@ -1065,7 +1131,7 @@ mod tests {
             let mut tool = finished("17b\n");
             tool.description = "cargo test --workspace --all-features -- --nocapture".to_owned();
             let mut lines = Vec::new();
-            block_lines(&mut lines, &Block::Tool(tool), width);
+            block_lines(&mut lines, &Block::Tool(tool), width, ink());
             let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
             assert!(
                 drawn.iter().all(|line| line.chars().count() <= width),
@@ -1093,7 +1159,7 @@ mod tests {
         tool.output_bytes = Some(17);
         tool.output_path = None;
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::Tool(tool), 36);
+        block_lines(&mut lines, &Block::Tool(tool), 36, ink());
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
         assert!(
             drawn.iter().all(|line| line.chars().count() <= 36),
@@ -1105,21 +1171,51 @@ mod tests {
         );
     }
 
+    /// A turn's band is the blank row above it as much as the rows it fills.
+    #[test]
+    fn a_turn_is_banded_across_the_blank_rows_around_it() {
+        let blocks = [
+            Block::Reply {
+                text: "Two of them fail.".to_owned(),
+                running: false,
+            },
+            Block::User("and check the retry budget".to_owned()),
+        ];
+        let band = palette().style(Role::Band);
+        let mut rendered = Rendered::default();
+        let rows = rendered.lines(&blocks, 40, 0, ink());
+
+        // The reply ended on an empty row, and the turn below took it.
+        let above = rows[0].last().expect("the reply's last row");
+        assert_eq!(above.spans[0].content, " ".repeat(40));
+        assert_eq!(above.spans[0].style, band);
+
+        let turn = &rows[1];
+        assert_eq!(turn[0].spans[0].content, "◆");
+        assert_eq!(turn[0].spans[0].style, palette().style(Role::User));
+        let below = turn.last().expect("the turn's last row");
+        assert_eq!(below.spans[0].content, " ".repeat(40));
+        assert_eq!(below.spans[0].style, band);
+    }
+
     /// The transcript does not wrap, so the prompt has to be wrapped for it.
     #[test]
     fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
         let prompt = "word ".repeat(40);
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::User(prompt.clone()), 20);
+        block_lines(&mut lines, &Block::User(prompt.clone()), 20, ink());
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
-        // The mark is its own line and the paragraph after it is spacing.
-        let body: Vec<&String> = drawn[1..drawn.len() - 1].iter().collect();
+        // The mark shares the first row with the text; the band fills the row
+        // after it, and those cells are the turn's padding rather than words.
+        let body: Vec<&String> = drawn[..drawn.len() - 1].iter().collect();
         let joined: String = body
             .iter()
-            .map(|line| &line[2..])
-            .collect::<Vec<_>>()
-            .concat();
-        assert_eq!(joined, prompt);
+            .map(|line| line.chars().skip(2).collect::<String>())
+            .collect();
+        // The wrap breaks where the cells run out rather than at a word, so the
+        // words and their order are what reads back, not the spaces between them.
+        let words: Vec<&str> = joined.split_whitespace().collect();
+        assert_eq!(words, prompt.split_whitespace().collect::<Vec<_>>());
         assert_eq!(body.len(), 12);
         assert!(body.iter().all(|line| line.chars().count() <= 20));
     }
