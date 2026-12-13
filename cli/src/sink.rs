@@ -10,13 +10,15 @@
 //! stream what it could not take, rather than stopping the turn behind a write
 //! that cannot finish.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::time::{Duration, Instant};
 
 use servo_core::EventSink;
+use servo_plugin_api::CommandLevel;
 use servo_protocol::{Event, EventPayload, ReapOutcome, TurnReason};
+use servo_tui::palette::{Palette, Role};
 
 use crate::hint;
 
@@ -25,8 +27,9 @@ use crate::hint;
 pub(crate) enum Mode {
     /// One line per event on stdout.
     Jsonl,
-    /// Progress on stderr; `quiet` drops everything but problems.
-    Human { quiet: bool },
+    /// Progress on stderr. `quiet` keeps the block and drops the output and the
+    /// progress lines; `commands` decides what the block says.
+    Human { quiet: bool, commands: CommandLevel },
 }
 
 /// How many events may be waiting for the writer.
@@ -49,6 +52,15 @@ enum Job {
     Answer(String),
     /// Everything sent before has been written; say so and stop.
     Flush(SyncSender<()>),
+}
+
+/// Whether a stream wants colour: a terminal that has not said no.
+///
+/// A pipe gets none of it and neither does `NO_COLOR` — the rule the surface
+/// itself follows — so `servo run | tee` reads as plain text and a redirected
+/// log never carries an escape.
+fn wants_colour(stream: impl IsTerminal) -> bool {
+    stream.is_terminal() && std::env::var_os("NO_COLOR").is_none()
 }
 
 /// The process-wide sink.
@@ -166,6 +178,11 @@ fn waits_for_room(event: &Event) -> bool {
 struct Writer<O: Write, E: Write, A: Write> {
     mode: Mode,
     context: hint::Context,
+    /// The roles the block on each stream is drawn in. Asked per stream: the
+    /// answer and the block can be redirected separately, and one of them being
+    /// a pipe says nothing about the other.
+    out_ink: Ink,
+    err_ink: Ink,
     out: O,
     err: E,
     answer: A,
@@ -181,9 +198,13 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
             Mode::Jsonl => Box::new(std::io::stdout()),
             Mode::Human { .. } => Box::new(std::io::stderr()),
         };
+        // A log has no prose to colour, so only the words that fall outside it do.
+        let out_colour = matches!(mode, Mode::Human { .. }) && wants_colour(std::io::stderr());
         Self {
             mode,
             context,
+            out_ink: Ink::new(out_colour),
+            err_ink: Ink::new(wants_colour(std::io::stderr())),
             out,
             err: Box::new(std::io::stderr()),
             answer: Box::new(std::io::stdout()),
@@ -219,10 +240,10 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     &event.payload,
                     EventPayload::ModelError { .. } | EventPayload::CommandReaped { .. }
                 ) {
-                    self.human(event, false);
+                    self.human(event);
                 }
             }
-            Mode::Human { quiet } => self.human(event, quiet),
+            Mode::Human { .. } => self.human(event),
         }
     }
 
@@ -234,26 +255,31 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
         let _ = self.answer.flush();
     }
 
-    fn human(&mut self, event: &Event, quiet: bool) {
+    fn human(&mut self, event: &Event) {
         // In words mode there is no log to keep clean, so everything a person
         // reads is on stderr; in log mode prose is the only thing that is not
         // JSON, so it goes to stderr and the log stays parseable.
-        let out: &mut dyn Write = match self.mode {
-            Mode::Jsonl => &mut self.err,
-            Mode::Human { .. } => &mut self.out,
-        };
+        let (out, ink, quiet, commands): (&mut dyn Write, &Ink, bool, CommandLevel) =
+            match self.mode {
+                Mode::Jsonl => (&mut self.err, &self.err_ink, false, CommandLevel::Command),
+                Mode::Human { quiet, commands } => (&mut self.out, &self.out_ink, quiet, commands),
+            };
         match &event.payload {
             EventPayload::ToolStarted {
                 description,
                 command,
                 ..
             } => {
-                if !quiet {
-                    // The block opens here so a long command shows what it is
-                    // while it runs; `tool.finished` closes it with the output.
-                    let _ = writeln!(out, "\n- {description}");
+                // The block opens here so a long command shows what it is while
+                // it runs; `tool.finished` closes it with the output. The `$`
+                // carries the accent and the command sits with its `>` at
+                // metadata: the description is the sentence, the command is the
+                // evidence under it, and the glyphs do the structure, so this
+                // reads the same with every hue gone.
+                let _ = writeln!(out, "\n{} {description}", ink.paint(Role::Accent, "$"));
+                if commands != CommandLevel::Description {
                     for line in command.lines() {
-                        write_line(out, "$: ", line);
+                        let _ = writeln!(out, "{}", ink.line(Role::Dim, "> ", line));
                     }
                 }
             }
@@ -265,13 +291,24 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 output_inline,
                 ..
             } => {
-                if !quiet {
+                let failure = failure_line(*exit_code, *signal, *timed_out, *interrupted);
+                // Output is what a reader opts into — except when there is
+                // something to answer for, because a failure's output is the
+                // failure. Indented under the command when one was drawn.
+                let shown = !quiet && (failure.is_some() || commands == CommandLevel::Output);
+                if shown {
+                    let indent = if commands == CommandLevel::Description {
+                        "  "
+                    } else {
+                        "    "
+                    };
                     for line in output_inline.lines() {
-                        write_line(out, "> ", line);
+                        let _ = writeln!(out, "{}", ink.line(Role::Dim, indent, line));
                     }
-                    if let Some(line) = failure_line(*exit_code, *signal, *timed_out, *interrupted)
-                    {
-                        let _ = writeln!(out, "{line}");
+                }
+                if !quiet {
+                    if let Some(line) = failure {
+                        let _ = writeln!(out, "{}", ink.paint(Role::Alert, &line));
                     }
                     let _ = writeln!(out);
                 }
@@ -283,11 +320,11 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 ..
             } => {
                 if !quiet {
-                    let _ = writeln!(
-                        out,
+                    let line = format!(
                         "retry {attempt} after {} in {retry_in_ms}ms",
                         error_kind.as_str()
                     );
+                    let _ = writeln!(out, "{}", ink.paint(Role::Dim, &line));
                 }
             }
             EventPayload::ModelError {
@@ -296,13 +333,23 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 message,
                 ..
             } => {
-                let _ = writeln!(out, "error: {message}");
+                // The pair that says what went wrong and what to do about it:
+                // the problem is the loud line, the way out is not.
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    ink.paint(Role::Alert, &format!("error: {message}"))
+                );
                 if let Some(hint) = hint::model_error(error_kind.as_str(), *status, &self.context) {
-                    let _ = writeln!(out, "  hint: {hint}");
+                    let _ = writeln!(out, "{}", ink.paint(Role::Dim, &format!("  hint: {hint}")));
                 }
             }
             EventPayload::Warning { message, .. } => {
-                let _ = writeln!(out, "warning: {message}");
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    ink.paint(Role::Warn, &format!("warning: {message}"))
+                );
             }
             EventPayload::CommandReaped {
                 pid,
@@ -310,12 +357,16 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 reason,
             } => {
                 if let Some(line) = reaped(*pid, *outcome, reason.as_deref()) {
-                    let _ = writeln!(out, "warning: {line}");
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        ink.paint(Role::Warn, &format!("warning: {line}"))
+                    );
                 }
             }
             EventPayload::TurnFinished { reason, .. } => {
                 if !quiet && *reason == TurnReason::Interrupted {
-                    let _ = writeln!(out, "interrupted");
+                    let _ = writeln!(out, "{}", ink.paint(Role::Warn, "interrupted"));
                 }
             }
             _ => {}
@@ -343,14 +394,71 @@ fn reaped(pid: u32, outcome: ReapOutcome, reason: Option<&str>) -> Option<String
     }
 }
 
-/// One prefixed line. An empty line keeps a bare prefix, so a blank line of
-/// output still reads as part of the block.
-fn write_line(out: &mut dyn Write, prefix: &str, line: &str) {
-    let line = line.trim_end_matches('\r');
-    if line.is_empty() {
-        let _ = writeln!(out, "{}", prefix.trim_end());
-    } else {
-        let _ = writeln!(out, "{prefix}{line}");
+/// The escapes a human block is written in, resolved once for the stream it
+/// goes to.
+///
+/// `servo run` prints lines, not cells, so it has no buffer to style: the same
+/// roles the surface draws with go out as terminal sequences, and a stream that
+/// is not a terminal gets none of them. Glyphs and indentation carry the
+/// structure either way, which is why nothing is left unreadable when these are
+/// all empty.
+struct Ink {
+    accent: String,
+    dim: String,
+    alert: String,
+    warn: String,
+    reset: String,
+}
+
+impl Ink {
+    fn new(colour: bool) -> Self {
+        Self::of(Palette::detect().with_colour(colour))
+    }
+
+    fn of(palette: Palette) -> Self {
+        let reset = if palette.plain() {
+            String::new()
+        } else {
+            "\x1b[0m".to_owned()
+        };
+        Self {
+            accent: palette.ansi(Role::Accent),
+            dim: palette.ansi(Role::Dim),
+            alert: palette.ansi(Role::Alert),
+            warn: palette.ansi(Role::Warn),
+            reset,
+        }
+    }
+
+    fn open(&self, role: Role) -> &str {
+        match role {
+            Role::Accent => &self.accent,
+            Role::Alert => &self.alert,
+            Role::Warn => &self.warn,
+            _ => &self.dim,
+        }
+    }
+
+    fn paint(&self, role: Role, text: &str) -> String {
+        let open = self.open(role);
+        if open.is_empty() {
+            text.to_owned()
+        } else {
+            format!("{open}{text}{}", self.reset)
+        }
+    }
+
+    /// One prefixed line of a block, painted in one piece so the tone survives
+    /// the indent. An empty line keeps a bare prefix, so a blank line of output
+    /// still reads as part of the block.
+    fn line(&self, role: Role, prefix: &str, body: &str) -> String {
+        let body = body.trim_end_matches('\r');
+        let text = if body.is_empty() {
+            prefix.trim_end().to_owned()
+        } else {
+            format!("{prefix}{body}")
+        };
+        self.paint(role, &text)
     }
 }
 
@@ -378,10 +486,12 @@ fn failure_line(
 #[cfg(test)]
 mod tests {
     use super::{
-        Job, Mode, QUEUE, SETTLE, Writer, failure_line, reaped, settle, waits_for_room, write_line,
+        Ink, Job, Mode, QUEUE, SETTLE, Writer, failure_line, reaped, settle, waits_for_room,
     };
     use crate::hint;
+    use servo_plugin_api::CommandLevel;
     use servo_protocol::{ErrorKind, Event, EventPayload, ReapOutcome, ReqId, TurnId, TurnReason};
+    use servo_tui::palette::{Palette, Role};
     use std::io::Write;
     use std::sync::mpsc::sync_channel;
     use std::sync::{Arc, Mutex};
@@ -400,6 +510,8 @@ mod tests {
         Writer {
             mode,
             context: context(),
+            out_ink: Ink::of(Palette::none()),
+            err_ink: Ink::of(Palette::none()),
             out: Vec::new(),
             err: Vec::new(),
             answer: Vec::new(),
@@ -440,6 +552,20 @@ mod tests {
         }
     }
 
+    fn started() -> Event {
+        Event::committed(
+            5,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ToolStarted {
+                call_id: "call_1".into(),
+                description: "Print a line".to_owned(),
+                command: "echo hi from bash".to_owned(),
+                timeout_s: 30,
+                shell: None,
+            },
+        )
+    }
+
     fn printed(text: &str) -> Event {
         Event::committed(
             5,
@@ -469,8 +595,13 @@ mod tests {
     fn an_answer_is_drawn_after_the_output_queued_before_it() {
         let log = Shared::default();
         let writer = Writer {
-            mode: Mode::Human { quiet: false },
+            mode: Mode::Human {
+                quiet: false,
+                commands: CommandLevel::Output,
+            },
             context: context(),
+            out_ink: Ink::of(Palette::none()),
+            err_ink: Ink::of(Palette::none()),
             out: Slow(log.clone(), Duration::from_millis(20)),
             err: log.clone(),
             answer: log.clone(),
@@ -578,7 +709,10 @@ mod tests {
 
         // Words mode has no log at all, so the same event stays on the stream a
         // person reads instead of being split across two.
-        let mut words = writer(Mode::Human { quiet: false });
+        let mut words = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
         words.event(&failed());
         assert!(words.err.is_empty(), "words mode split its output");
         assert!(
@@ -615,12 +749,80 @@ mod tests {
         );
     }
 
+    /// The block a redirected stream gets: the description, the command under
+    /// it, and not one escape — a log or a pipe is read as plain text.
+    #[test]
+    fn a_piped_run_draws_the_block_with_no_hue() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&started());
+        out.event(&printed("hi from bash\n"));
+        let text = String::from_utf8(out.out).expect("the block is text");
+        assert!(!text.contains('\u{1b}'), "{text:?}");
+        insta::assert_snapshot!(text);
+    }
+
+    /// The same block on a terminal: the accent lands on the `$` and the
+    /// command sits with its `>` at metadata, in the roles the surface draws.
+    #[test]
+    fn a_terminal_run_colours_the_block_in_the_surfaces_roles() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.out_ink = Ink::of(Palette::new(true, false, false));
+        out.event(&started());
+        out.event(&printed("hi from bash\n"));
+        let text = String::from_utf8(out.out).expect("the block is text");
+        insta::assert_snapshot!(text);
+    }
+
+    fn failed_command() -> Event {
+        Event::committed(
+            5,
+            "2026-01-01T00:00:00Z",
+            EventPayload::ToolFinished {
+                call_id: "call_1".into(),
+                exit_code: Some(1),
+                signal: None,
+                timed_out: false,
+                interrupted: false,
+                shell_reset: false,
+                cwd: None,
+                duration_ms: 1,
+                output_inline: "the reason it died\n".to_owned(),
+                output_path: None,
+                output_bytes: 19,
+                output_lines: 1,
+                binary: false,
+            },
+        )
+    }
+
+    /// Output is opt-in, but a failure's output is the failure: it is shown at
+    /// every level, under the command it came from.
+    #[test]
+    fn a_failure_shows_its_output_at_the_default_level() {
+        let mut out = writer(Mode::Human {
+            quiet: false,
+            commands: CommandLevel::Command,
+        });
+        out.event(&started());
+        out.event(&failed_command());
+        let text = String::from_utf8(out.out).expect("the block is text");
+        assert!(text.contains("    the reason it died"), "{text:?}");
+        assert!(text.contains("! exit 1"), "{text:?}");
+    }
+
+    /// The block as a stream with no colour in it gets it, line by line.
     fn rendered(prefix: &str, lines: &str) -> String {
-        let mut out = Vec::new();
-        for line in lines.lines() {
-            write_line(&mut out, prefix, line);
-        }
-        String::from_utf8(out).expect("utf-8")
+        let ink = Ink::of(Palette::none());
+        lines
+            .lines()
+            .map(|line| ink.line(Role::Dim, prefix, line) + "\n")
+            .collect()
     }
 
     #[test]

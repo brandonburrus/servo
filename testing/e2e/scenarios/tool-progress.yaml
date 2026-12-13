@@ -1,6 +1,7 @@
-# A tool call reads as one block on stderr: what the model said it was doing,
-# the command it ran, and what came back, with a blank line around the block and
-# no session header standing in front of it.
+# A tool call reads as one block on stderr: what the model said it was doing and
+# the command it ran, with a blank line around the block and no session header
+# standing in front of it. No output at the default level, and no colour: this
+# stream is a pipe.
 reply:
   - tool_calls:
       - name: bash
@@ -16,4 +17,4 @@ expect:
     - exit: 0
       stdout_contains: ["the command printed a line"]
       stderr_contains:
-        - "\n- Print a line\n$: echo hi from bash\n> hi from bash\n\n"
+        - "\n$ Print a line\n> echo hi from bash\n\n"

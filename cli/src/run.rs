@@ -30,6 +30,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         events_jsonl,
         no_stream,
         quiet,
+        commands,
         model,
         resume,
     } = args;
@@ -123,7 +124,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         if events_jsonl {
             Mode::Jsonl
         } else {
-            Mode::Human { quiet }
+            Mode::Human { quiet, commands }
         },
         hint::Context {
             provider: prepared.config.model.provider.clone(),

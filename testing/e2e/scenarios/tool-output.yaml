@@ -1,0 +1,18 @@
+# The command block's third level: `--commands output` puts what came back under
+# the command it came from, indented, so a run piped to a file keeps both.
+reply:
+  - tool_calls:
+      - name: bash
+        arguments:
+          command: "echo hi from bash"
+          description: "Print a line"
+  - text: "the command printed a line"
+actions:
+  - run: ["run", "--commands", "output", "echo hi"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains: ["the command printed a line"]
+      stderr_contains:
+        - "\n$ Print a line\n> echo hi from bash\n    hi from bash\n\n"

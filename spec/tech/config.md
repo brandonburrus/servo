@@ -115,8 +115,9 @@ so loading refuses the block with an error saying no plugin in this build is nam
   block the surface draws: what the agent said it was doing, the command it ran, or
   the output too. A failure shows its output at every level. The level is read by
   the `servo run` stream and the `tui` plugin alike, so one setting keeps the two
-  surfaces in agreement; an unreadable value is an error naming the three levels
-  rather than quietly falling back. `tui.components.*` — the six
+  surfaces in agreement, and `servo run --commands LEVEL` overrides it for one
+  run without touching the setting; an unreadable value is an error naming the
+  three levels rather than quietly falling back. `tui.components.*` — the six
   `title_left|title_center|title_right|status_left|status_center|status_right` keys
   that assign what each row segment shows — is **not yet available**: the rows are
   drawn at their defaults and the schema rejects the block until the rows are

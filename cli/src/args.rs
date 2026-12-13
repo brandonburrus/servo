@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
+use servo_plugin_api::CommandLevel;
 
 /// What the user asked for, fully resolved.
 #[derive(Debug, PartialEq, Eq)]
@@ -66,6 +67,8 @@ pub(crate) struct RunArgs {
     pub no_stream: bool,
     /// Suppress progress lines on stderr.
     pub quiet: bool,
+    /// What a command block says: `description`, `command`, or `output`.
+    pub commands: CommandLevel,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--resume[=<id>]`: continue a stored session, or the latest one in this
@@ -182,6 +185,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         events_jsonl: false,
         no_stream: false,
         quiet: false,
+        commands: CommandLevel::default(),
         model: None,
         resume: None,
     };
@@ -205,6 +209,23 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 cmd = Some(name);
             }
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("commands") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`--commands` takes a level",
+                        "the levels are `description`, `command`, and `output`",
+                    )
+                })?;
+                match CommandLevel::parse(&value) {
+                    Some(level) => args.commands = level,
+                    None => {
+                        return Err(Fail::new(
+                            format!("`--commands {value}` is not a level"),
+                            "the levels are `description`, `command`, and `output`",
+                        ));
+                    }
+                }
+            }
             Long("no-stream") => args.no_stream = true,
             Long("events") => {
                 let value = parser.value()?.into_string().map_err(|_| {
@@ -504,7 +525,9 @@ Options:
   --events jsonl        Write every event to stdout as JSON lines
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive
-  -q, --quiet           Suppress progress lines on stderr
+      --commands LEVEL  What a command block shows: description, command, or
+                        output (default: command)
+  -q, --quiet           Keep the command block, drop its output and progress
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
   --resume[=<id>]       Continue a session: the id after `=`, or the latest one
                         in this directory
@@ -659,6 +682,7 @@ mod tests {
                 events_jsonl: true,
                 no_stream: false,
                 quiet: true,
+                commands: CommandLevel::Command,
                 model: Some("local/llama".to_owned()),
                 resume: None,
             })
@@ -687,6 +711,26 @@ mod tests {
     fn a_second_task_is_a_usage_error() {
         let error = parse_args(&["run", "one", "two"]).unwrap_err();
         assert!(error.problem.contains("one task"), "{}", error.problem);
+    }
+
+    #[test]
+    fn the_command_level_is_named_or_refused() {
+        let command = parse_args(&["run", "--commands", "output", "x"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert_eq!(args.commands, CommandLevel::Output);
+
+        // The default is the middle level: the description and the command, and
+        // no output to wade through.
+        let command = parse_args(&["run", "x"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert_eq!(args.commands, CommandLevel::Command);
+
+        let error = parse_args(&["run", "--commands", "verbose", "x"]).unwrap_err();
+        assert!(error.to_string().contains("not a level"), "{error}");
     }
 
     #[test]

@@ -15,7 +15,7 @@ mod input;
 mod markdown;
 mod menu;
 mod neonchalk;
-mod palette;
+pub mod palette;
 mod plugin;
 mod surface;
 mod terminal;

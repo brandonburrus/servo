@@ -24,7 +24,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
 | `servo --version` | Planned: print the version, commit, and build target without resolving config or credentials |
 | `servo update [--check]` | Planned: compare the running version with the available release and install only on an explicit request |
-| `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] [--resume[=ID]] <task\|->` | Headless run (see Frontends) |
+| `servo run [--events jsonl] [--no-stream] [--commands LEVEL] [-q\|--quiet] [-m\|--model M] [--resume[=ID]] <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session fork <id> [--at <turn>]` | Planned: start an independent, resumable session from a completed turn without changing the source log |
@@ -82,7 +82,8 @@ and eval exit codes.
 - **headless** (in `servo-cli`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
-  - A tool call is one block on stderr, set off by a blank line: `- <description>`, then `$: <command>` per command line, then `> <output>` per output line. A failed call adds one `!` line saying how it failed (exit code, signal, timeout, interruption); a call that succeeded says nothing beyond its output. Nothing else stands in front of the block.
+  - A tool call is one block on stderr, set off by a blank line: `$ <description>`, then `> <command>` per command line. `--commands LEVEL` decides how much of it is drawn — `description` keeps the sentence alone, `command` adds the command and is the default, `output` adds the output indented under the command. A failed call always shows its output and then one `!` line saying how it failed (exit code, signal, timeout, interruption), whatever the level; a call that succeeded says nothing beyond what the level asks for. Nothing else stands in front of the block. `-q/--quiet` keeps the block and drops the output and the progress lines, so a quiet run still says what ran.
+  - The block is drawn in the surface's roles — `$` in the accent, the command with its `>` and the output at the metadata tone, `!` and `error:` in the alert tone, `warning:` in the warn tone — resolved per stream: a stream that is not a terminal, or one under `NO_COLOR`, gets no escape at all, so a redirected log stays plain text and `servo run | tee` reads as it looks.
   - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).

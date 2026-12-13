@@ -1,0 +1,7 @@
+---
+source: cli/src/sink.rs
+expression: text
+---
+
+$ Print a line
+> echo hi from bash

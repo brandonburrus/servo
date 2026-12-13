@@ -163,6 +163,35 @@ impl Palette {
         self.plain
     }
 
+    /// The same palette with colour turned off, for a stream that is not a
+    /// terminal.
+    ///
+    /// The tones and the slot floor are kept: only the question of whether a hue
+    /// reaches the reader changes, and `NO_COLOR` is already a no in either case.
+    pub fn with_colour(self, colour: bool) -> Self {
+        Self {
+            plain: self.plain || !colour,
+            ..self
+        }
+    }
+
+    /// The escape that opens a role, for a stream that is written rather than
+    /// drawn.
+    ///
+    /// `servo run` prints lines instead of cells, so it has no buffer to style:
+    /// the same palette goes out as the sequence a terminal understands, and an
+    /// empty string means this stream gets no hue at all.
+    pub fn ansi(&self, role: Role) -> String {
+        if self.plain {
+            return String::new();
+        }
+        match self.ink(role) {
+            Color::Rgb(r, g, b) if !self.slots => format!("\x1b[38;2;{r};{g};{b}m"),
+            Color::Reset => String::new(),
+            slot => format!("\x1b[{}m", sgr(slot)),
+        }
+    }
+
     /// How a role is drawn.
     ///
     /// A fill is a background on a terminal that has the colours for one and an
@@ -224,6 +253,33 @@ impl Palette {
             Role::Heading => Color::LightGreen,
             Role::Band | Role::Selected => Color::Reset,
         }
+    }
+}
+
+/// The SGR code of one of the sixteen slots.
+///
+/// The named colours are the slot numbers a terminal has always had, in the two
+/// bands it has always had them in; `Color::Reset` is the terminal's own default
+/// and is never written as an escape.
+fn sgr(color: Color) -> u8 {
+    match color {
+        Color::Black => 30,
+        Color::Red => 31,
+        Color::Green => 32,
+        Color::Yellow => 33,
+        Color::Blue => 34,
+        Color::Magenta => 35,
+        Color::Cyan => 36,
+        Color::Gray => 37,
+        Color::DarkGray => 90,
+        Color::LightRed => 91,
+        Color::LightGreen => 92,
+        Color::LightYellow => 93,
+        Color::LightBlue => 94,
+        Color::LightMagenta => 95,
+        Color::LightCyan => 96,
+        Color::White => 97,
+        _ => 39,
     }
 }
 
