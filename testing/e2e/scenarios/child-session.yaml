@@ -6,6 +6,7 @@ reply:
   - assert:
       messages: 2
       tools: true
+      body_not: '"stream":true'
     tool_calls:
       - name: bash
         arguments:
@@ -14,13 +15,16 @@ reply:
   # The child's first turn. Its conversation holds the task and nothing else.
   - assert:
       tools: true
+      body_not: '"stream":true'
     text: "the child looked"
   - assert:
       messages: 4
       last_tool_result: "(?s)the child looked"
     text: "the child answered"
 actions:
-  - run: ["run", "--events", "jsonl", "delegate the work"]
+  # `--no-stream` reaches the child too: it asks the same endpoint, and an answer
+  # in the shape the run refused is an answer it cannot read.
+  - run: ["run", "--no-stream", "--events", "jsonl", "delegate the work"]
   # The child is a session the store lists: a sibling of its parent's directory,
   # one spawn below it, and pointing back at what started it.
   - run: ["session", "ls", "--json"]

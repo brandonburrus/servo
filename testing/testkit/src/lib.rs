@@ -27,6 +27,8 @@ pub enum Script {
     /// Stream these deltas, then cancel: the shape a turn cut short between the
     /// reply and its calls takes.
     DeltasThenCancel(Vec<ModelDelta>, CancellationToken),
+    /// Stream these deltas, then fail: the shape a dropped connection takes.
+    DeltasThenFail(Vec<ModelDelta>, Error),
 }
 
 /// A provider that replies from a script, one step per attempt, and records what
@@ -126,6 +128,15 @@ impl Provider for ScriptedProvider {
             Some(Script::DeltasThenCancel(deltas, cancel)) => {
                 let stream = futures::stream::iter(deltas.into_iter().map(Ok));
                 cancel.cancel();
+                Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
+            }
+            Some(Script::DeltasThenFail(deltas, error)) => {
+                let stream = futures::stream::iter(
+                    deltas
+                        .into_iter()
+                        .map(Ok)
+                        .chain(std::iter::once(Err(error))),
+                );
                 Ok(Box::pin(stream) as BoxStream<'static, Result<ModelDelta>>)
             }
             Some(Script::Fail(error)) => Err(error),

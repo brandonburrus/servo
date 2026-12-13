@@ -1,9 +1,9 @@
 //! The OpenAI-compatible Chat Completions dialect.
 //!
-//! One `POST {base_url}/chat/completions` per request, `stream: false`, and the
-//! whole reply read before a single delta is produced. Server-sent events are a
-//! later milestone: byte-level streaming changes `send` and nothing else, so the
-//! encoder and the transcript are unaffected.
+//! One `POST {base_url}/chat/completions` per request. The reply is read as
+//! server-sent events and each chunk becomes a delta as it arrives, so the
+//! transcript fills in while the model is still talking; `stream: false` asks for
+//! the whole body instead, which is the same deltas decoded at once.
 //!
 //! Determinism is the contract here. `encode` builds the body from sorted JSON
 //! objects with no timestamps, so encoding the same request twice — in this
@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{DEFAULT_API, Endpoint};
 
 /// Bumped whenever the bytes `encode` produces would change.
-const ENCODER_VERSION: u32 = 1;
+const ENCODER_VERSION: u32 = 2;
 
 /// How long a whole non-streaming reply may take before the request is abandoned.
 ///
@@ -39,6 +39,10 @@ const REQUEST_TIMEOUT_S: u64 = 600;
 
 /// How much of an error body is kept for the transcript.
 const ERROR_BODY_BYTES: usize = 1_024;
+
+/// How long one unterminated event may grow before the connection is called
+/// broken. A stream that never sends a blank line is not a stream.
+const MAX_EVENT_BYTES: usize = 1 << 20;
 
 /// The built-in encoder for OpenAI-compatible endpoints.
 ///
@@ -147,7 +151,26 @@ impl Provider for ChatCompletions {
         }
         body.insert("model".to_owned(), Value::String(self.model.clone()));
         body.insert("messages".to_owned(), Value::Array(wire_messages(req)?));
-        body.insert("stream".to_owned(), Value::Bool(false));
+        // Streaming is the default, because it is what lets a turn show text while
+        // the model is still writing it. `params` may turn it off: `--no-stream` is
+        // a per-run choice, and the request is where a per-run choice lands.
+        let stream = req
+            .params
+            .get("stream")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        body.insert("stream".to_owned(), Value::Bool(stream));
+        if stream {
+            // Usage comes in a final chunk with no choices, and only when asked
+            // for. A streamed reply without it would lose the token counts the
+            // status line and the evals both read.
+            body.insert(
+                "stream_options".to_owned(),
+                json!({ "include_usage": true }),
+            );
+        } else {
+            body.remove("stream_options");
+        }
         if !req.tools.is_empty() {
             let tools = req
                 .tools
@@ -171,13 +194,21 @@ impl Provider for ChatCompletions {
         cancel: CancellationToken,
     ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
         let url = self.url();
+        let stream = streams(&wire.body);
         let request = self
             .client
             .post(&url)
             .headers(self.headers.clone())
             .header("authorization", format!("Bearer {}", self.api_key))
             .header("content-type", "application/json")
-            .header("accept", "application/json")
+            .header(
+                "accept",
+                if stream {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                },
+            )
             .body(wire.body);
         let response = tokio::select! {
             biased;
@@ -186,14 +217,8 @@ impl Provider for ChatCompletions {
         };
         let status = response.status();
         let retry_after_ms = retry_after_ms(response.headers());
-        let body = tokio::select! {
-            biased;
-            () = cancel.cancelled() => return Err(cancelled()),
-            body = response.bytes() => body.map_err(|error| {
-                Error::Stream(format!("reading the reply body: {error}"))
-            })?,
-        };
         if !status.is_success() {
+            let body = read_body(response, &cancel).await?;
             // A status alone does not say which URL earned it, and a 404 is
             // almost always the URL. Name it here, where it is known.
             return Err(Error::Status {
@@ -205,10 +230,364 @@ impl Provider for ChatCompletions {
                 retry_after_ms,
             });
         }
-        let deltas = decode_body(&body)?;
-        Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
-            as BoxStream<'static, Result<ModelDelta>>)
+        if !stream {
+            let body = read_body(response, &cancel).await?;
+            let deltas = decode_body(&body)?;
+            return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
+                as BoxStream<'static, Result<ModelDelta>>);
+        }
+        Ok(Box::pin(futures::stream::unfold(
+            Events::new(response, cancel),
+            |mut events| async move {
+                let item = events.next().await;
+                item.map(|item| (item, events))
+            },
+        )))
     }
+}
+
+/// Whether the encoded request asked for a stream.
+///
+/// The body is the request, so this reads it rather than repeating the rule: one
+/// place decides, and `send` obeys what was decided.
+fn streams(body: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|body| body.get("stream").and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
+async fn read_body(response: reqwest::Response, cancel: &CancellationToken) -> Result<Vec<u8>> {
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(cancelled()),
+        body = response.bytes() => body
+            .map(|body| body.to_vec())
+            .map_err(|error| Error::Stream(format!("reading the reply body: {error}"))),
+    }
+}
+
+/// One streamed reply, decoded a chunk at a time.
+///
+/// The final delta is held back until the stream ends: a streamed reply says
+/// `finish_reason` in one chunk and the token counts in a later one, and a delta
+/// that repeated itself would apply an unfinished ending. Holding it costs a
+/// single chunk, because both arrive at the end.
+struct Events {
+    body: reqwest::Response,
+    cancel: CancellationToken,
+    buffer: Vec<u8>,
+    ready: std::collections::VecDeque<Result<ModelDelta>>,
+    ending: Ending,
+    /// Set once a delta has been handed out. A failure after that is not
+    /// retryable: the transcript already holds text a retry would repeat.
+    started: bool,
+    done: bool,
+    /// Set once the one `Finish` has been produced, so nothing produces it twice.
+    finished: bool,
+    /// Set once an error has been handed out, so the end of the stream does not
+    /// report a failure the reader has already been told about.
+    failed: bool,
+    /// The one choice this reply is made of, taken from the first chunk that
+    /// names an index. A request for several answers streams them interleaved,
+    /// and merging them into one reply would mix two answers together.
+    choice: Option<u32>,
+    /// Set until the first bytes of the stream have been looked at for a
+    /// byte-order mark. A mark left in front of the first field name is a field
+    /// name, so the event it opens is dropped as unread.
+    pristine: bool,
+}
+
+/// What a streamed reply has said so far about how it ended.
+#[derive(Default)]
+struct Ending {
+    finish_reason: Option<String>,
+    usage: Option<WireUsage>,
+}
+
+impl Events {
+    fn new(response: reqwest::Response, cancel: CancellationToken) -> Self {
+        Self {
+            body: response,
+            cancel,
+            buffer: Vec::new(),
+            ready: std::collections::VecDeque::new(),
+            ending: Ending::default(),
+            started: false,
+            done: false,
+            finished: false,
+            failed: false,
+            choice: None,
+            pristine: true,
+        }
+    }
+
+    async fn next(&mut self) -> Option<Result<ModelDelta>> {
+        loop {
+            if let Some(item) = self.ready.pop_front() {
+                if item.is_ok() {
+                    self.started = true;
+                }
+                return Some(item);
+            }
+            if self.done {
+                return None;
+            }
+            let outcome = tokio::select! {
+                biased;
+                () = self.cancel.cancelled() => None,
+                chunk = self.body.chunk() => Some(chunk),
+            };
+            let Some(outcome) = outcome else {
+                self.done = true;
+                return Some(Err(self.failure(cancelled())));
+            };
+            match outcome {
+                Ok(None) => {
+                    // A server that closes without a blank line still sent an
+                    // event; anything left is read before the stream is over.
+                    self.done = true;
+                    self.strip_bom();
+                    let leftover = std::mem::take(&mut self.buffer);
+                    if !leftover.is_empty() {
+                        self.event(&leftover);
+                    }
+                    if !self.finished && !self.failed {
+                        if self.ending.finish_reason.is_some() {
+                            self.finish();
+                        } else {
+                            // Text without an ending is not a reply. Reporting a
+                            // stop here would invent the one thing the stream
+                            // never said.
+                            self.fail(Error::Stream(
+                                "the reply ended without a completion signal".to_owned(),
+                            ));
+                        }
+                    }
+                }
+                Ok(Some(chunk)) => {
+                    self.buffer.extend_from_slice(&chunk);
+                    self.drain();
+                }
+                Err(error) => {
+                    self.done = true;
+                    let error = Error::Stream(format!("reading the reply stream: {error}"));
+                    self.fail(error);
+                }
+            }
+        }
+    }
+
+    /// Take every complete event out of the buffer.
+    ///
+    /// The size bound is on one event, not on what arrived in one read: a read
+    /// that carries several small events is exactly what a healthy stream looks
+    /// like, and refusing it would make the limit depend on how the transport
+    /// happened to split the bytes.
+    fn drain(&mut self) {
+        self.strip_bom();
+        while let Some(end) = event_end(&self.buffer) {
+            let event = self.buffer.drain(..end).collect::<Vec<_>>();
+            if event.len() > MAX_EVENT_BYTES {
+                self.done = true;
+                self.fail(Error::Stream(format!(
+                    "one event is longer than {MAX_EVENT_BYTES} bytes"
+                )));
+                return;
+            }
+            self.event(&event);
+            // Whatever followed the mark is the stream proper: there is only ever
+            // one, in front of the first byte a server sent.
+            self.pristine = false;
+            if self.done {
+                return;
+            }
+        }
+        if self.buffer.len() > MAX_EVENT_BYTES {
+            self.done = true;
+            self.fail(Error::Stream(format!(
+                "one event grew past {MAX_EVENT_BYTES} bytes without ending"
+            )));
+        }
+    }
+
+    /// Drop a leading byte-order mark, whose three bytes can arrive split across
+    /// reads: a prefix of one is waited out rather than read as content.
+    fn strip_bom(&mut self) {
+        const BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
+        if !self.pristine {
+            return;
+        }
+        let matched = self
+            .buffer
+            .iter()
+            .zip(BOM)
+            .take_while(|(arrived, wanted)| *arrived == wanted)
+            .count();
+        match matched {
+            matched if matched == BOM.len() => {
+                self.pristine = false;
+                self.buffer.drain(..BOM.len());
+            }
+            // Part of a mark and nothing after it: the next read decides, since a
+            // stream cannot end inside one and still be followed by an event.
+            matched if matched == self.buffer.len() => {}
+            _ => self.pristine = false,
+        }
+    }
+
+    /// Decode one event's `data:` payload into deltas.
+    fn event(&mut self, event: &[u8]) {
+        let Some(data) = data_of(event) else {
+            return;
+        };
+        if data.trim() == "[DONE]" {
+            self.done = true;
+            self.finish();
+            return;
+        }
+        let chunk: Chunk = match serde_json::from_str(&data) {
+            Ok(chunk) => chunk,
+            Err(error) => {
+                self.done = true;
+                self.fail(Error::Decode(format!(
+                    "a streamed chunk is not json: {error}"
+                )));
+                return;
+            }
+        };
+        if let Some(error) = chunk.error {
+            self.done = true;
+            self.fail(Error::Decode(format!(
+                "the endpoint reported an error: {}",
+                error.message.as_deref().unwrap_or("no detail")
+            )));
+            return;
+        }
+        for choice in chunk.choices {
+            let index = choice.index.unwrap_or(0);
+            if *self.choice.get_or_insert(index) != index {
+                continue;
+            }
+            if let Some(text) = choice.delta.content.filter(|text| !text.is_empty()) {
+                self.ready.push_back(Ok(ModelDelta::Text { text }));
+            }
+            for (position, call) in choice.delta.tool_calls.into_iter().enumerate() {
+                let index = call
+                    .index
+                    .unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX));
+                self.ready.push_back(Ok(ModelDelta::ToolCall {
+                    index,
+                    id: call.id.map(CallId::new),
+                    name: call.function.as_ref().and_then(|f| f.name.clone()),
+                    arguments: call.function.and_then(|f| f.arguments),
+                }));
+            }
+            if choice.finish_reason.is_some() {
+                self.ending.finish_reason = choice.finish_reason;
+            }
+        }
+        // The chunk that carries usage carries no choices, so this is read after
+        // them whether or not any arrived.
+        if let Some(usage) = chunk.usage {
+            self.ending.usage = Some(usage);
+        }
+    }
+
+    /// Produce the one `Finish` a reply ends with.
+    ///
+    /// It is produced once, at the end, so a chunk carrying `finish_reason` and a
+    /// later one carrying usage become a single delta with both.
+    fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let finish_reason = self
+            .ending
+            .finish_reason
+            .take()
+            .unwrap_or_else(|| FinishReason::STOP.to_owned());
+        let usage = self.ending.usage.take().map(WireUsage::into_usage);
+        self.ready.push_back(Ok(ModelDelta::Finish {
+            finish_reason: FinishReason::new(finish_reason),
+            usage: usage.unwrap_or_default(),
+        }));
+    }
+
+    /// Hand the reader one failure, and remember that it has been told.
+    fn fail(&mut self, error: Error) {
+        self.failed = true;
+        let error = self.failure(error);
+        self.ready.push_back(Err(error));
+    }
+
+    /// Wrap a failure so a retry cannot repeat text already handed out.
+    ///
+    /// Text can be queued and not yet drawn when the stream breaks: a read that
+    /// carried one whole event and part of a second, or an end of stream after a
+    /// chunk that carried text. The retry wrapper decides by kind, so the queue
+    /// counts as sent, or a retry would repeat what the screen already has.
+    fn failure(&self, error: Error) -> Error {
+        if self.started || self.ready.iter().any(std::result::Result::is_ok) {
+            // The retry wrapper decides by kind, and a stream error is retryable
+            // by kind because the first byte has not arrived. Here it has.
+            Error::Other(format!("the reply broke off: {error}"))
+        } else {
+            error
+        }
+    }
+}
+
+/// Where the first complete event in `buffer` ends, if one has arrived.
+///
+/// An event ends at a blank line. A line ends with CRLF, LF or CR, so a blank
+/// line is any two of those in a row: `\n\n`, `\r\r`, `\r\n\r\n`, and the mixed
+/// pairs between them. The returned index is past the terminator.
+fn event_end(buffer: &[u8]) -> Option<usize> {
+    let mut index = 0;
+    let mut endings = 0;
+    while index < buffer.len() {
+        match buffer[index] {
+            b'\r' if buffer.get(index + 1) == Some(&b'\n') => index += 2,
+            b'\r' | b'\n' => index += 1,
+            _ => {
+                endings = 0;
+                index += 1;
+                continue;
+            }
+        }
+        endings += 1;
+        if endings == 2 {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// The `data:` payload of one event, with multi-line payloads joined.
+///
+/// Every other field is ignored: `event:`, `id:` and `retry:` mean nothing to a
+/// reply whose type is carried in its JSON.
+fn data_of(event: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(event);
+    let mut data = String::new();
+    // A bare CR ends a line as surely as LF does, and `str::lines` only knows LF.
+    // Splitting on both leaves an empty line where a CRLF was, which the skip
+    // below already handles.
+    for line in text.split(['\r', '\n']) {
+        if line.is_empty() || line.starts_with(':') {
+            continue;
+        }
+        let Some(value) = line.strip_prefix("data:") else {
+            continue;
+        };
+        if !data.is_empty() {
+            data.push('\n');
+        }
+        data.push_str(value.strip_prefix(' ').unwrap_or(value));
+    }
+    (!data.is_empty()).then_some(data)
 }
 
 fn cancelled() -> Error {
@@ -405,6 +784,59 @@ struct WireFunction {
 }
 
 #[derive(Deserialize)]
+struct Chunk {
+    #[serde(default)]
+    choices: Vec<ChunkChoice>,
+    #[serde(default)]
+    usage: Option<WireUsage>,
+    #[serde(default)]
+    error: Option<WireError>,
+}
+
+#[derive(Deserialize)]
+struct ChunkChoice {
+    /// Which of the answers asked for this chunk belongs to. A request for one
+    /// answer still streams it, so an absent index means the first.
+    #[serde(default)]
+    index: Option<u32>,
+    #[serde(default)]
+    delta: ChunkDelta,
+    #[serde(default)]
+    finish_reason: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ChunkDelta {
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    tool_calls: Vec<ChunkCall>,
+}
+
+/// A tool call the model is still writing.
+///
+/// The id and name arrive once, in the first chunk of the call; the arguments
+/// arrive spread over the chunks after it. `index` is what says which call a
+/// chunk continues, and it is absent on a chunk that has nowhere else to go.
+#[derive(Deserialize)]
+struct ChunkCall {
+    #[serde(default)]
+    index: Option<u32>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    function: Option<ChunkFunction>,
+}
+
+#[derive(Deserialize)]
+struct ChunkFunction {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    arguments: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct WireError {
     #[serde(default)]
     message: Option<String>,
@@ -508,7 +940,9 @@ mod tests {
     fn the_wire_body_has_the_dialect_shape() {
         let body = body(&request());
         assert_eq!(body["model"], "test-model");
-        assert_eq!(body["stream"], false);
+        assert_eq!(body["stream"], true);
+        // Streamed usage arrives in a final chunk, and only when it is asked for.
+        assert_eq!(body["stream_options"]["include_usage"], true);
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][0]["content"], "You are servo.");
         assert_eq!(body["messages"][1]["role"], "user");
@@ -555,13 +989,24 @@ mod tests {
         let mut extra_body = Map::new();
         extra_body.insert("temperature".to_owned(), json!(0.0));
         extra_body.insert("model".to_owned(), json!("from-config"));
-        extra_body.insert("stream".to_owned(), json!(true));
+        extra_body.insert("stream".to_owned(), json!(false));
         let mut request = request();
         request.params.insert("temperature".to_owned(), json!(0.7));
         let body = body_with(&request, extra_body);
         assert_eq!(body["temperature"], 0.7);
         assert_eq!(body["model"], "test-model");
+        // Streaming is the dialect's own business, so neither a config nor a
+        // hook gets to turn it off by accident.
+        assert_eq!(body["stream"], true);
+    }
+
+    #[test]
+    fn no_stream_asks_for_the_whole_reply_and_drops_the_stream_options() {
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let body = body(&request);
         assert_eq!(body["stream"], false);
+        assert!(body.get("stream_options").is_none());
     }
 
     fn body_with(request: &ModelRequest, extra_body: Map<String, Value>) -> Value {
@@ -737,12 +1182,27 @@ mod tests {
         let length = format!("content-length: {}\r\n", body.len());
         format!("HTTP/1.1 200 OK\r\n{content_type}{length}connection: close\r\n\r\n{body}")
     }
+    fn sse(chunks: &[&str]) -> String {
+        let mut body = String::new();
+        for chunk in chunks {
+            body.push_str("data: ");
+            body.push_str(chunk);
+            body.push_str("\n\n");
+        }
+        body.push_str("data: [DONE]\n\n");
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
 
     #[tokio::test]
     async fn a_request_reaches_the_endpoint_and_its_reply_becomes_deltas() {
-        let (base_url, server) = serve_once(post(
-            r#"{"choices":[{"message":{"content":"hi","tool_calls":[]},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1}}"#,
-        ))
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}"#,
+        ]))
         .await;
         let provider = served(&base_url);
         let wire = provider.encode(&request()).expect("encodes");
@@ -757,11 +1217,18 @@ mod tests {
         }
         assert_eq!(deltas.len(), 2);
         assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+        assert!(
+            matches!(&deltas[1], ModelDelta::Finish { finish_reason, usage } if finish_reason.as_str() == "stop"
+                && usage.input_tokens == 3 && usage.output_tokens == 1),
+            "{:?}",
+            deltas[1]
+        );
         let captured = server.await.expect("the server finishes");
         assert!(
             captured.starts_with("POST /chat/completions HTTP/1.1"),
             "{captured}"
         );
+        assert!(captured.contains("accept: text/event-stream"), "{captured}");
         assert!(
             captured.contains("authorization: Bearer sk-test"),
             "{captured}"
@@ -773,11 +1240,77 @@ mod tests {
         );
     }
 
+    /// A reply whose events end with bare CRs, as a server may send them.
+    fn sse_cr(chunks: &[&str]) -> String {
+        let mut body = String::new();
+        for chunk in chunks {
+            body.push_str("data: ");
+            body.push_str(chunk);
+            body.push_str("\r\r");
+        }
+        body.push_str("data: [DONE]\r\r");
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    #[test]
+    fn a_blank_line_is_any_two_line_endings() {
+        // A terminator split across reads is not an event: the second half has
+        // not arrived, so there is nothing to hand on yet.
+        assert_eq!(event_end(b"data: 1\r"), None);
+        assert_eq!(event_end(b"data: 1\r\n"), None);
+        assert_eq!(event_end(b"data: 1\n"), None);
+        for terminator in ["\n\n", "\r\r", "\r\n\r\n", "\r\n\r", "\n\r\n"] {
+            let buffer = format!("data: 1{terminator}data: 2\n\n");
+            let end = event_end(buffer.as_bytes()).expect("one event");
+            assert_eq!(
+                end,
+                "data: 1".len() + terminator.len(),
+                "{terminator:?} ended the event at {end}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_payload_of_several_lines_joins_on_any_line_ending() {
+        let data = data_of(b"event: chunk\rdata: {\rdata: 1}\r\r");
+        assert_eq!(data.as_deref(), Some("{\n1}"));
+    }
+
+    #[tokio::test]
+    async fn a_reply_whose_events_end_with_carriage_returns_still_streams() {
+        let (base_url, server) = serve_once(sse_cr(&[
+            r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let mut deltas = Vec::new();
+        while let Some(delta) = futures::StreamExt::next(&mut stream).await {
+            deltas.push(delta.expect("a delta"));
+        }
+        server.await.expect("the server finishes");
+        assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+        assert!(
+            matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. } if finish_reason.as_str() == "stop"),
+            "{:?}",
+            deltas[1]
+        );
+    }
+
     #[tokio::test]
     async fn a_configured_header_reaches_the_wire() {
-        let (base_url, server) = serve_once(post(
-            r#"{"choices":[{"message":{"content":"hi","tool_calls":[]},"finish_reason":"stop"}]}"#,
-        ))
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        ]))
         .await;
         let mut endpoint = endpoint(Map::new());
         endpoint.base_url = base_url;
@@ -820,6 +1353,464 @@ mod tests {
             ChatCompletions::with_key(&bad_value, "test-model", "sk-test").is_err(),
             "a value with a newline would split the request"
         );
+    }
+
+    #[tokio::test]
+    async fn a_delta_arrives_before_the_reply_ends() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address: SocketAddr = listener.local_addr().expect("has an address");
+        let (release, released) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
+                )
+                .await
+                .expect("writes");
+            socket
+                .write_all(b"data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\n")
+                .await
+                .expect("writes");
+            socket.flush().await.expect("flushes");
+            // The rest is only sent once the first delta has been handed out, so
+            // a reader that waited for the whole body would hang here.
+            released.await.expect("the rest is asked for");
+            socket
+                .write_all(b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+                .await
+                .expect("writes");
+            socket.flush().await.expect("flushes");
+        });
+        let provider = served(&format!("http://{address}"));
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let first = tokio::time::timeout(
+            Duration::from_secs(10),
+            futures::StreamExt::next(&mut stream),
+        )
+        .await
+        .expect("the first delta arrives while the reply is still open")
+        .expect("a delta")
+        .expect("a delta");
+        assert_eq!(
+            first,
+            ModelDelta::Text {
+                text: "first".into()
+            }
+        );
+        release.send(()).expect("the server is waiting");
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_arrives_in_pieces_and_the_usage_comes_last() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"bash","arguments":""}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"command\":"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"ls\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":9,"completion_tokens":4}}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas.len(), 4, "{deltas:?}");
+        assert_eq!(
+            deltas[0],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: Some("call_1".into()),
+                name: Some("bash".into()),
+                arguments: Some(String::new()),
+            }
+        );
+        assert_eq!(
+            deltas[1],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: None,
+                name: None,
+                arguments: Some("{\"command\":".into()),
+            }
+        );
+        assert_eq!(
+            deltas[2],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: None,
+                name: None,
+                arguments: Some("\"ls\"}".into()),
+            }
+        );
+        // One ending, with the reason from one chunk and the counts from another.
+        assert!(
+            matches!(&deltas[3], ModelDelta::Finish { finish_reason, usage }
+                if finish_reason.as_str() == "tool_calls"
+                    && usage.input_tokens == 9
+                    && usage.output_tokens == 4),
+            "{:?}",
+            deltas[3]
+        );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_breaks_after_the_first_delta_is_not_retryable() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n";
+        // The body promises more than the socket delivers, which is how a
+        // connection dropped mid-reply looks to the reader.
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len() + 64
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let first = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("a delta")
+            .expect("a delta");
+        assert_eq!(
+            first,
+            ModelDelta::Text {
+                text: "half".into()
+            }
+        );
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the reply did not end");
+        assert!(
+            !error.is_retryable(),
+            "a retry would repeat the text already applied: {error}"
+        );
+        assert!(format!("{error}").contains("broke off"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_closes_without_a_completion_signal_fails() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"half\"}}]}\n\n";
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let first = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("a delta")
+            .expect("a delta");
+        assert_eq!(
+            first,
+            ModelDelta::Text {
+                text: "half".into()
+            }
+        );
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the reply never said it ended");
+        assert!(!error.is_retryable(), "{error}");
+        assert!(
+            format!("{error}").contains("without a completion signal"),
+            "text without an ending is not a reply: {error}"
+        );
+        assert!(
+            futures::StreamExt::next(&mut stream).await.is_none(),
+            "a failed reply is over"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_done_without_a_blank_line_after_it_ends_the_reply_once() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]";
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas.len(), 2, "{deltas:?}");
+        assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+        assert!(
+            matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. }
+                if finish_reason.as_str() == "stop"),
+            "{:?}",
+            deltas[1]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_byte_order_mark_ahead_of_the_first_event_is_not_part_of_it() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+        let address: SocketAddr = listener.local_addr().expect("has an address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accepts");
+            // The request is read before the reply starts: closing a socket with
+            // request bytes still unread resets the connection under the reader.
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 4_096];
+            while let read = socket.read(&mut chunk).await.expect("reads")
+                && read > 0
+            {
+                request.extend_from_slice(&chunk[..read]);
+                let text = String::from_utf8_lossy(&request);
+                if let Some(head) = text.find("\r\n\r\n") {
+                    let length = text[..head]
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if request.len() >= head + 4 + length {
+                        break;
+                    }
+                }
+            }
+            let body = "data: {\"choices\":[{\"delta\":{\"content\":\"first\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len() + 3
+            );
+            socket.write_all(head.as_bytes()).await.expect("writes");
+            // A mark is three bytes, and a socket can hand over a prefix of them:
+            // the reader has to wait for the rest instead of reading the prefix as
+            // the first field name, which would drop the event it opens.
+            socket.write_all(&[0xEF, 0xBB]).await.expect("writes");
+            socket.flush().await.expect("flushes");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            socket.write_all(b"\xBF").await.expect("writes");
+            socket.write_all(body.as_bytes()).await.expect("writes");
+            socket.flush().await.expect("flushes");
+        });
+        let provider = served(&format!("http://{address}"));
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(
+            deltas[0],
+            ModelDelta::Text {
+                text: "first".into()
+            },
+            "the event behind the mark was read: {deltas:?}"
+        );
+        assert!(
+            matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. }
+                if finish_reason.as_str() == "stop"),
+            "{:?}",
+            deltas[1]
+        );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn several_events_in_one_read_are_all_read() {
+        // Each event is under the limit and together they are over it, which is
+        // what a healthy stream looks like when the transport coalesces reads.
+        let text = "x".repeat(MAX_EVENT_BYTES / 3);
+        let mut body = String::new();
+        for _ in 0..3 {
+            body.push_str(&format!(
+                "data: {}\n\n",
+                json!({ "choices": [{ "delta": { "content": text } }] })
+            ));
+        }
+        body.push_str("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n");
+        body.push_str("data: [DONE]\n\n");
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas.len(), 4, "{} deltas", deltas.len());
+        assert!(
+            matches!(&deltas[3], ModelDelta::Finish { .. }),
+            "{:?}",
+            deltas[3]
+        );
+    }
+
+    #[tokio::test]
+    async fn one_event_over_the_limit_fails_the_reply() {
+        let oversized = "x".repeat(MAX_EVENT_BYTES);
+        let body = format!(
+            "data: {}\n\n",
+            json!({ "choices": [{ "delta": { "content": oversized } }] })
+        );
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the event is over the limit");
+        assert!(matches!(error, Error::Stream(_)), "{error}");
+        assert!(
+            format!("{error}").contains(&MAX_EVENT_BYTES.to_string()),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn only_the_first_of_several_answers_is_decoded() {
+        let (base_url, _server) = serve_once(sse(&[
+            r#"{"choices":[{"index":0,"delta":{"content":"a"}},{"index":1,"delta":{"content":"b"}}]}"#,
+            r#"{"choices":[{"index":1,"delta":{"content":"B"}}]}"#,
+            r#"{"choices":[{"index":1,"delta":{},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas.len(), 2, "{deltas:?}");
+        assert_eq!(deltas[0], ModelDelta::Text { text: "a".into() });
+        assert!(
+            matches!(&deltas[1], ModelDelta::Finish { finish_reason, .. }
+                if finish_reason.as_str() == "length"),
+            "the answer that was read is the one that ends it: {:?}",
+            deltas[1]
+        );
+    }
+
+    /// A reply that says something and then stops without saying it is done fails
+    /// as a reply that could not finish, not as one the wrapper may retry: the text
+    /// is already queued for the screen, so a second attempt would show it twice.
+    #[tokio::test]
+    async fn a_reply_that_breaks_after_text_is_not_retryable() {
+        let body = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let first = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("a delta")
+            .expect("the text is read");
+        assert_eq!(first, ModelDelta::Text { text: "hi".into() });
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the reply never said it was done");
+        assert!(!error.is_retryable(), "a retry would repeat `hi`: {error}");
+        assert!(!matches!(error, Error::Stream(_)), "{error}");
+        assert!(
+            format!("{error}").contains("the reply broke off"),
+            "{error}"
+        );
+        assert!(
+            futures::StreamExt::next(&mut stream).await.is_none(),
+            "the stream is over after one failure"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chunk_that_is_not_json_fails_the_reply() {
+        let (base_url, _server) = serve_once(sse(&["not json"])).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the chunk does not decode");
+        assert!(matches!(error, Error::Decode(_)), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_whole_reply_is_read_when_the_stream_is_turned_off() {
+        let (base_url, server) = serve_once(post(
+            r#"{"choices":[{"message":{"content":"hi","tool_calls":[]},"finish_reason":"stop"}]}"#,
+        ))
+        .await;
+        let provider = served(&base_url);
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let wire = provider.encode(&request).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas[0], ModelDelta::Text { text: "hi".into() });
+        let captured = server.await.expect("the server finishes");
+        assert!(captured.contains("accept: application/json"), "{captured}");
+    }
+
+    #[test]
+    fn an_event_ends_at_a_blank_line_in_either_ending() {
+        assert_eq!(event_end(b"data: 1\n\n"), Some(9));
+        assert_eq!(event_end(b"data: 1\r\n\r\n"), Some(11));
+        assert_eq!(
+            event_end(b"data: 1\n"),
+            None,
+            "a single newline is not the end"
+        );
+        // Two events in one read are found one at a time.
+        assert_eq!(event_end(b"data: 1\n\ndata: 2\n\n"), Some(9));
+    }
+
+    #[test]
+    fn an_event_payload_is_the_data_lines_joined() {
+        assert_eq!(
+            data_of(b"event: x\ndata: {\"a\":1}\n\n").as_deref(),
+            Some("{\"a\":1}")
+        );
+        assert_eq!(
+            data_of(b"data: one\ndata: two\n\n").as_deref(),
+            Some("one\ntwo")
+        );
+        assert_eq!(
+            data_of(b": keep-alive\n\n"),
+            None,
+            "a comment carries nothing"
+        );
+    }
+
+    async fn collect(provider: ChatCompletions, wire: WireRequest) -> Vec<ModelDelta> {
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let mut deltas = Vec::new();
+        while let Some(delta) = futures::StreamExt::next(&mut stream).await {
+            deltas.push(delta.expect("a delta"));
+        }
+        deltas
     }
 
     #[tokio::test]
@@ -911,7 +1902,7 @@ mod tests {
     fn the_encoder_version_is_pinned() {
         // Changing this without changing the bytes, or the other way round, makes
         // stored `body_sha256` values uninterpretable.
-        assert_eq!(subject(Map::new()).encoder_version(), 1);
+        assert_eq!(subject(Map::new()).encoder_version(), 2);
         assert_eq!(subject(Map::new()).id(), "chat-completions");
     }
 }

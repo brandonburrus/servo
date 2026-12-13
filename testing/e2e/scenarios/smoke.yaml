@@ -2,8 +2,9 @@
 # other scenario's failure means anything, because it is the one that proves the
 # binary can talk to an endpoint at all.
 #
-# It also pins the wire: the provider asks for no stream, which is what makes
-# benchmark runs comparable and what `--no-stream` will mean once streaming lands.
+# It also pins the wire, in the mode the benchmark runs in: `--no-stream` asks for
+# the whole reply, which is what keeps runs comparable. The streamed reply is
+# pinned by the scenario next to it.
 reply:
   - assert:
       messages: 2

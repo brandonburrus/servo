@@ -530,7 +530,25 @@ impl Session {
                         reason: TurnReason::Interrupted,
                     });
                 }
-                Round::Failed(error) => {
+                Round::Failed { error, said } => {
+                    // The text that did arrive is what the model said, so it is
+                    // recorded before the turn fails: a resume showing a turn
+                    // that produced nothing would describe a turn that never
+                    // happened. The calls do not come with it — a half-written
+                    // call cannot be run, and an unrun call needs a result — so
+                    // the message records the text and nothing else. A reply that
+                    // broke off did not stop, so it does not record `stop`: the
+                    // reason it ended with is the failure, and a reader of a
+                    // transcript that only has the message still sees it.
+                    if !said.text.is_empty() {
+                        let text_only = Reply {
+                            calls: BTreeMap::new(),
+                            finish: Some(FinishReason::new(FinishReason::ERROR)),
+                            ..said
+                        };
+                        self.record_response(text_only, true, &turn_id, cancel)
+                            .await?;
+                    }
                     self.emitter.commit(EventPayload::TurnFinished {
                         turn_id,
                         reason: TurnReason::Error,
@@ -647,9 +665,13 @@ impl Session {
             && let Some(store) = &self.settings.blobs
             && let Err(error) = store.write(request.system_prompt.as_bytes())
         {
-            return Round::Failed(Error::Other(format!(
-                "the system prompt a hook wrote could not be stored: {error}"
-            )));
+            return Round::Failed {
+                error: Error::Other(format!(
+                    "the system prompt a hook wrote could not be stored: {error}"
+                )),
+                // Nothing was asked of the model, so nothing was said.
+                said: Reply::default(),
+            };
         }
         let provider = Arc::clone(&self.provider);
         let partial: Mutex<Reply> = Mutex::new(Reply::default());
@@ -753,7 +775,14 @@ impl Session {
                     status: error.status(),
                     message: error.to_string(),
                 });
-                Round::Failed(error)
+                let said = Reply {
+                    req_id: last_req(&last),
+                    ..partial
+                        .lock()
+                        .expect("the reply slot is only locked here")
+                        .clone()
+                };
+                Round::Failed { error, said }
             }
         }
     }
@@ -1258,7 +1287,11 @@ enum Round {
     Reply(Reply),
     /// The turn was cancelled while the reply was streaming.
     Interrupted(Reply),
-    Failed(Error),
+    /// The round failed, carrying whatever the model had said before it did.
+    Failed {
+        error: Error,
+        said: Reply,
+    },
     /// A `ModelRequest` hook ended the turn before the model was asked.
     Stopped(Verdict),
 }

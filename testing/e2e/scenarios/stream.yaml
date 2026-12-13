@@ -1,0 +1,20 @@
+# The streamed reply: the provider asks for a stream and reads the answer as the
+# endpoint sends it, so no flag is needed for the default path. The scenario's
+# mock sends the text in pieces, so a broken answer is an answer that did not get
+# reassembled; what it asked for on the wire is pinned here too.
+reply:
+  - assert:
+      messages: 2
+      tools: true
+      body: '"stream":\s*true'
+      # The usage only arrives in a chunk of its own if the endpoint is asked for
+      # it, so asking is part of the wire in this mode.
+      body_not: '"stream_options":\s*(null|false)'
+    text: "streamed word by word, then reassembled"
+actions:
+  - run: ["run", "say hello"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains: ["streamed word by word, then reassembled"]

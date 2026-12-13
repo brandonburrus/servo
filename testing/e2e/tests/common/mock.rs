@@ -131,7 +131,7 @@ struct Script {
 
 /// One request: record it, check it, then answer it.
 async fn handle(State(script): State<Arc<Mutex<Script>>>, body: String) -> Response {
-    let reply = {
+    let (reply, request) = {
         let mut state = script.lock().expect("the mock's lock");
         let number = state.requests.len() + 1;
         let Ok(request) = serde_json::from_str::<Value>(&body) else {
@@ -150,16 +150,22 @@ async fn handle(State(script): State<Arc<Mutex<Script>>>, body: String) -> Respo
         for problem in reply.assert.check(&request) {
             state.failures.push(format!("request {number}: {problem}"));
         }
-        reply
+        (reply, request)
     };
+    // The endpoint answers in the shape it was asked for, as a real one does, so
+    // `--no-stream` sees a whole reply and the default sees the deltas.
+    let streamed = request
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let delay = Duration::from_millis(reply.delay_ms);
     if !delay.is_zero() {
         tokio::time::sleep(delay).await;
     }
-    respond(&reply)
+    respond(&reply, streamed)
 }
 
-fn respond(reply: &Reply) -> Response {
+fn respond(reply: &Reply, streamed: bool) -> Response {
     if let Some(status) = reply.status {
         let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut response = failure(status, "scenario failure");
@@ -172,40 +178,94 @@ fn respond(reply: &Reply) -> Response {
         return response;
     }
 
-    let tool_calls: Vec<Value> = reply
-        .tool_calls
-        .iter()
-        .enumerate()
-        .map(|(index, call)| {
-            json!({
-                "id": format!("call_{index}"),
-                "type": "function",
-                "function": {
-                    "name": call.name,
-                    "arguments": call.arguments.to_string(),
-                },
-            })
-        })
-        .collect();
-    let finish_reason = if tool_calls.is_empty() {
+    let finish_reason = if reply.tool_calls.is_empty() {
         "stop"
     } else {
         "tool_calls"
     };
-    let mut message = json!({"role": "assistant", "content": reply.text});
-    if !tool_calls.is_empty() {
-        message["tool_calls"] = Value::Array(tool_calls);
-        message["content"] = Value::Null;
+    if !streamed {
+        let tool_calls: Vec<Value> = reply
+            .tool_calls
+            .iter()
+            .enumerate()
+            .map(|(index, call)| {
+                json!({
+                    "id": format!("call_{index}"),
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": call.arguments.to_string(),
+                    },
+                })
+            })
+            .collect();
+        let body = json!({
+            "choices": [{
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": reply.text.clone().unwrap_or_default(),
+                    "tool_calls": tool_calls,
+                },
+                "finish_reason": finish_reason,
+            }],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        });
+        return (
+            [(header::CONTENT_TYPE, "application/json")],
+            body.to_string(),
+        )
+            .into_response();
     }
-    axum::Json(json!({
-        "id": "chatcmpl-scenario",
-        "object": "chat.completion",
-        "created": 0,
-        "model": "scenario",
-        "choices": [{"index": 0, "message": message, "finish_reason": finish_reason}],
+    // The streamed reply: the text in pieces, one chunk per tool call, then the
+    // ending and the usage in chunks of their own, and finally the terminator. A
+    // scripted reply is still written as one whole answer in the scenario file;
+    // this is what puts it on the wire.
+    let mut events = Vec::new();
+    if let Some(text) = &reply.text {
+        for piece in pieces(text) {
+            events.push(json!({"choices": [{"index": 0, "delta": {"content": piece}}]}));
+        }
+    }
+    for (index, call) in reply.tool_calls.iter().enumerate() {
+        events.push(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
+            "index": index,
+            "id": format!("call_{index}"),
+            "type": "function",
+            "function": {"name": call.name, "arguments": call.arguments.to_string()},
+        }]}}]}));
+    }
+    events.push(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]}));
+    // Usage comes in a chunk with no choices, which is the one shape the client
+    // has to read without a delta in it.
+    events.push(json!({
+        "choices": [],
         "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-    }))
-    .into_response()
+    }));
+    let mut body = String::new();
+    for event in events {
+        body.push_str("data: ");
+        body.push_str(&event.to_string());
+        body.push_str("\n\n");
+    }
+    body.push_str("data: [DONE]\n\n");
+    ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()
+}
+
+/// A reply's text cut into pieces, so reassembling it is part of what is proven.
+fn pieces(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let mut start = 0;
+    for (count, (index, _)) in text.char_indices().enumerate() {
+        if count > 0 && count % 8 == 0 {
+            pieces.push(&text[start..index]);
+            start = index;
+        }
+    }
+    if start < text.len() {
+        pieces.push(&text[start..]);
+    }
+    pieces
 }
 
 fn failure(status: StatusCode, message: &str) -> Response {

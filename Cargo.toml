@@ -62,8 +62,12 @@ lexopt = "0.3"
 nix = { version = "0.31", default-features = false }
 # The HTTP client for the built-in providers. `rustls-tls-webpki-roots` keeps the
 # TLS stack pure Rust and the trust store compiled in, so a provider needs no
-# OpenSSL and no system certificate store.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+# OpenSSL and no system certificate store; `stream` exposes the reply body as it
+# arrives, which is what a streamed reply is read from.
+reqwest = { version = "0.12", default-features = false, features = [
+  "rustls-tls-webpki-roots",
+  "stream",
+] }
 # Scenario assertions match a tool result by pattern, which is how the spec
 # describes them. Already in the graph through `cargo deny`.
 regex = "1"
