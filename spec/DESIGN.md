@@ -465,16 +465,22 @@ inferred from the words, and the two never trade places.
   not drawn while it is up.
 - **A row with no title of its own reads `untitled session`.** That is the store
   saying the session has no first message yet, not a label the surface invents.
-- `/resume` and `/model` are both this box; a command hands over rows and waits,
-  the surface draws and moves it.
+- `/resume` is this box; a command hands over rows and waits, the surface draws
+  and moves it.
 
 ### `/help` listing
 
 - **A table with no header.** One row per command: the name in the first cell,
-  its summary in the second. The header row is empty on purpose — a command and
-  its summary need no captions, and a header would be a row of chrome above a
+  typed exactly as it is typed — arguments included, `` `/resume [session-id]` ``
+  — and its summary in the second. The header row is empty on purpose — a command
+  and its summary need no captions, and a header would be a row of chrome above a
   list that explains itself — and an all-empty row is not drawn at all, so the
   table starts at its first command.
+- **`/help` takes a name.** `/help resume` answers for that command alone: the
+  spelling it is typed by as a heading, its summary, then the sentences a row has
+  no room for — what the arguments do, what it refuses — and the other spellings
+  it answers to. A name nothing answers to is reported as a name this build does
+  not have, and the table is one keystroke away.
 - **The order is the order a session is used:** `/new`, `/resume`, `/model`,
   `/help`, `/quit`. A command a plugin registered is none of these five, so it
   keeps its registered place after them rather than being sorted among names this
