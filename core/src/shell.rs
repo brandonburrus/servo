@@ -38,6 +38,14 @@ pub const DEFAULT_GRACE: Duration = Duration::from_secs(2);
 /// How much of the pipe is read at a time.
 const CHUNK: usize = 8 * 1024;
 
+/// The variable that names the session's own directory.
+///
+/// Commands get it, and a result names a spilled output through it, so the path
+/// the model reads is `$SESSION/outputs/bash-1.txt` rather than an absolute path
+/// that says the same thing at four times the width — and, because it is a
+/// variable the shell expands, the same text works as a command argument.
+pub const SESSION_ENV: &str = "SESSION";
+
 /// The longest a piece of output waits before a frontend sees it.
 ///
 /// A command that writes continuously would otherwise produce one broadcast per
@@ -78,6 +86,12 @@ pub struct ShellSettings {
     /// `None` means nothing is saved, so a result can only name what it left
     /// out. A session sets this to its own `outputs/` directory.
     pub outputs_dir: Option<PathBuf>,
+    /// The session's own directory, exported as `$SESSION`.
+    ///
+    /// `None` means this shell belongs to no session — a test, or the reconcile
+    /// that settles a killed servo's commands — so a result names a spilled file
+    /// by its path and commands get no `$SESSION`.
+    pub session_dir: Option<PathBuf>,
     /// Where a running command's process group is recorded, so a servo killed
     /// mid-command can be reconciled on the next resume.
     ///
@@ -104,6 +118,7 @@ impl ShellSettings {
             inline_output_bytes: bash.inline_output_bytes,
             inline_output_lines: bash.inline_output_lines,
             outputs_dir: None,
+            session_dir: None,
             guard_dir: None,
             strip: bash.env_strip,
             extra_env: Vec::new(),
@@ -319,7 +334,14 @@ impl Shell {
         settings: ShellSettings,
         base: impl IntoIterator<Item = (String, String)>,
     ) -> Self {
-        let env = command_env(base, &settings.strip, &settings.extra_env);
+        // The session's own variables go in with the caller's extras rather than
+        // after the environment is built, so a strip cannot take `$SESSION` away
+        // from a result that names a file through it.
+        let mut extra = settings.extra_env.clone();
+        if let Some(dir) = &settings.session_dir {
+            extra.push((SESSION_ENV.to_owned(), dir.display().to_string()));
+        }
+        let env = command_env(base, &settings.strip, &extra);
         Self {
             executor,
             settings,
@@ -442,7 +464,7 @@ impl Shell {
             self.settings.inline_output_lines,
         );
         let (output_path, output_warning) = if view.left_something_out() {
-            match self.save(call.call_id, &raw).await {
+            match self.save(&raw).await {
                 Ok(path) => (path, None),
                 Err(error) => (
                     None,
@@ -452,12 +474,14 @@ impl Shell {
         } else {
             (None, None)
         };
+        // The shell is told where the file is; the model is told how to name it.
+        let named = output_path.as_deref().map(|path| self.named(path));
         let outcome = Outcome {
             status,
             stopped,
             duration,
             cwd,
-            output: view.text(output_path.as_deref(), output_warning.as_deref()),
+            output: view.text(named.as_deref(), output_warning.as_deref()),
             truncation: view.truncation,
             output_path,
             output_warning,
@@ -478,41 +502,42 @@ impl Shell {
         Ok(outcome)
     }
 
-    /// Save the whole output as `outputs/<call_id>.txt` so the model can read
+    /// Save the whole output as `outputs/bash-<n>.txt` so the model can read
     /// what the inline limits left out.
     ///
-    /// The call id comes from the model, so it is reduced to characters a file
-    /// name can hold before it is used as one: a call id like `../../meta.json`
-    /// names a file inside the directory, never a path outside it. The name is
-    /// not unique — different ids can sanitize to the same one and an id can be
-    /// reused — so an existing file is never overwritten: a fresh suffix is
-    /// allocated instead, leaving every earlier result's path pointing at what it
-    /// saw.
+    /// The name is the sequence, not the call id: an id is long, model-supplied,
+    /// and would have to be reduced to characters a file name can hold, while a
+    /// counted name is short on screen, the same width every time, and cannot
+    /// name a path outside the directory at all. An existing file is never
+    /// overwritten, so every earlier result's path still points at what it saw.
     ///
     /// `Ok(None)` means no output directory was configured, so nothing is saved
     /// and the result simply names nothing. An `Err` means the caller asked for a
     /// spill and storage failed; that is reported, not swallowed.
-    async fn save(&self, call_id: &str, raw: &[u8]) -> std::io::Result<Option<PathBuf>> {
+    async fn save(&self, raw: &[u8]) -> std::io::Result<Option<PathBuf>> {
         let Some(dir) = self.settings.outputs_dir.as_ref() else {
             return Ok(None);
         };
-        let name: String = call_id
-            .chars()
-            .map(|character| {
-                if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
-                    character
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let name = if name.is_empty() {
-            "call".to_owned()
-        } else {
-            name
-        };
         tokio::fs::create_dir_all(dir).await?;
-        create_new_file(dir, &name, raw).await.map(Some)
+        create_new_file(dir, raw).await.map(Some)
+    }
+
+    /// How a result names a spilled output: through `$SESSION` when the file is
+    /// inside the session's own directory, by its whole path when it is not.
+    ///
+    /// The path itself is still what [`Outcome::output_path`] reports, because a
+    /// frontend opens the file and an environment variable is not a path. This is
+    /// only the text the model reads, and there it can be a form the shell
+    /// expands: `$SESSION/outputs/bash-1.txt` says where the file is in fewer
+    /// than half the cells and works as an argument to the next command.
+    fn named(&self, path: &Path) -> String {
+        self.settings.session_dir.as_ref().map_or_else(
+            || path.display().to_string(),
+            |dir| match path.strip_prefix(dir) {
+                Ok(rest) => format!("${SESSION_ENV}/{}", rest.display()),
+                Err(_) => path.display().to_string(),
+            },
+        )
     }
 
     /// Record how to reach a command's group after this process is gone.
@@ -932,24 +957,50 @@ pub fn command_env(
     env.into_iter().collect()
 }
 
-/// How many suffixed names a spill tries before giving up.
+/// How many numbered names a spill tries before giving up.
 ///
-/// Each attempt costs one `open`, so this only bounds a directory that is
-/// already full of collisions; it is far above what one session writes.
+/// Each attempt costs one `open`, so this only bounds a directory another writer
+/// is filling at the same time; it is far above what one session writes.
 const SPILL_ATTEMPTS: u32 = 1000;
 
-/// Write `raw` to the first free `name.txt` / `name-1.txt` / … in `dir`.
+/// The stem every spilled output is named with: `bash-1.txt`, `bash-2.txt`, …
+const SPILL_STEM: &str = "bash";
+
+/// One past the highest `bash-<n>.txt` in `dir`, or 1 when there is none.
+///
+/// The sequence restarts at nothing and never reuses a number, so the file a
+/// result names keeps holding that result; a name that is not
+/// `bash-<digits>.txt` is left alone rather than counted.
+async fn next_spill_number(dir: &Path) -> std::io::Result<u32> {
+    let mut entries = tokio::fs::read_dir(dir).await?;
+    let mut highest = 0;
+    while let Some(entry) = entries.next_entry().await? {
+        let name = entry.file_name();
+        let Some(number) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(SPILL_STEM))
+            .and_then(|rest| rest.strip_prefix('-'))
+            .and_then(|rest| rest.strip_suffix(".txt"))
+            .and_then(|digits| digits.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        highest = highest.max(number);
+    }
+    Ok(highest)
+}
+
+/// Write `raw` to the first free `bash-<n>.txt` in `dir`, counting up from the
+/// highest number already there.
 ///
 /// `create_new` makes the choice and the creation one step, so two spills racing
-/// for the same name cannot both win it, and an existing file is never replaced.
-async fn create_new_file(dir: &Path, name: &str, raw: &[u8]) -> std::io::Result<PathBuf> {
-    for attempt in 0..SPILL_ATTEMPTS {
-        let file = if attempt == 0 {
-            format!("{name}.txt")
-        } else {
-            format!("{name}-{attempt}.txt")
-        };
-        let path = dir.join(file);
+/// for the same number cannot both win it, and an existing file is never
+/// replaced.
+async fn create_new_file(dir: &Path, raw: &[u8]) -> std::io::Result<PathBuf> {
+    let mut number = next_spill_number(dir).await?;
+    for _ in 0..SPILL_ATTEMPTS {
+        number = number.saturating_add(1);
+        let path = dir.join(format!("{SPILL_STEM}-{number}.txt"));
         let mut options = tokio::fs::OpenOptions::new();
         options.write(true).create_new(true);
         // Owner-only: a command's output can hold anything, and a session's files
@@ -977,7 +1028,7 @@ async fn create_new_file(dir: &Path, name: &str, raw: &[u8]) -> std::io::Result<
     }
     Err(std::io::Error::new(
         std::io::ErrorKind::AlreadyExists,
-        format!("no free name for {name}.txt after {SPILL_ATTEMPTS} attempts"),
+        format!("no free number for {SPILL_STEM}-<n>.txt after {SPILL_ATTEMPTS} attempts"),
     ))
 }
 
@@ -1008,9 +1059,9 @@ impl View {
     }
 
     /// The text the model reads, naming `spill` when the full output was saved.
-    fn text(&self, spill: Option<&Path>, warning: Option<&str>) -> String {
+    fn text(&self, spill: Option<&str>, warning: Option<&str>) -> String {
         let saved = match (spill, warning) {
-            (Some(path), _) => format!("; full output: {}", path.display()),
+            (Some(path), _) => format!("; full output: {path}"),
             (None, Some(reason)) => format!("; {reason}"),
             (None, None) => String::new(),
         };
@@ -1197,9 +1248,9 @@ mod tests {
     fn a_saved_output_is_named_in_the_marker() {
         let text: String = (0..1000).map(|line| format!("line {line}\n")).collect();
         let view = view(text.as_bytes(), 16384, 400);
-        let kept = view.text(Some(Path::new("/tmp/outputs/call_1.txt")), None);
+        let kept = view.text(Some("$SESSION/outputs/bash-1.txt"), None);
         assert!(
-            kept.contains("omitted; full output: /tmp/outputs/call_1.txt]"),
+            kept.contains("omitted; full output: $SESSION/outputs/bash-1.txt]"),
             "{kept}"
         );
     }
@@ -1224,8 +1275,8 @@ mod tests {
     fn binary_output_names_the_saved_file() {
         let view = view(&[0u8; 64], 16384, 400);
         assert_eq!(
-            view.text(Some(Path::new("/tmp/outputs/call_1.txt")), None),
-            "[binary output, 64 bytes; full output: /tmp/outputs/call_1.txt]"
+            view.text(Some("$SESSION/outputs/bash-1.txt"), None),
+            "[binary output, 64 bytes; full output: $SESSION/outputs/bash-1.txt]"
         );
     }
 
@@ -1970,7 +2021,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let dir = tempfile::tempdir().expect("a temporary directory");
-        let path = create_new_file(dir.path(), "call", b"secret")
+        let path = create_new_file(dir.path(), b"secret")
             .await
             .expect("the output is saved");
         let mode = std::fs::metadata(&path)
@@ -1999,7 +2050,7 @@ mod tests {
             .output_path
             .clone()
             .expect("100 lines are over the 20 line limit");
-        assert_eq!(path, outputs.join("call_test.txt"));
+        assert_eq!(path, outputs.join("bash-1.txt"));
         let saved = std::fs::read_to_string(&path).expect("the whole output is on disk");
         assert!(saved.contains("line 1\n") && saved.contains("line 100\n"));
         assert_eq!(outcome.output_lines, 100);
@@ -2054,7 +2105,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_id_cannot_name_a_file_outside_the_outputs_directory() {
+    async fn an_output_is_named_by_sequence_not_by_the_call_id() {
         let root = std::env::temp_dir();
         let outputs = scratch("escape");
         let mut settings = ShellSettings::new(&root);
@@ -2076,7 +2127,7 @@ mod tests {
             .await
             .expect("the call runs");
         let path = outcome.output_path.expect("the output was saved");
-        assert_eq!(path, outputs.join("______escaped.txt"));
+        assert_eq!(path, outputs.join("bash-1.txt"));
         assert_eq!(
             path.parent(),
             Some(outputs.as_path()),
@@ -2086,11 +2137,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn call_ids_that_sanitize_alike_keep_their_own_files() {
+    async fn a_spill_number_continues_past_what_is_already_there() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        // The number is read from the names that are there, so a resumed session
+        // keeps counting instead of writing over the file it already pointed at.
+        std::fs::write(dir.path().join("bash-7.txt"), b"seven").expect("the seed file");
+        std::fs::write(dir.path().join("notes.txt"), b"not a spill").expect("the decoy file");
+        std::fs::write(dir.path().join("bash-x.txt"), b"not a number").expect("the decoy file");
+
+        let path = create_new_file(dir.path(), b"eight")
+            .await
+            .expect("the output is saved");
+        assert_eq!(path, dir.path().join("bash-8.txt"));
+        assert_eq!(
+            std::fs::read(dir.path().join("bash-7.txt")).expect("the seed survived"),
+            b"seven",
+            "an earlier result's file was not replaced"
+        );
+    }
+
+    #[tokio::test]
+    async fn two_spills_keep_their_own_files() {
         let root = std::env::temp_dir();
         let outputs = scratch("collide");
         let shell = saving_shell(&root, &outputs);
-        // Each command names its own call, so a file that was overwritten is
+        // Each command writes a line of its own, so a file that was overwritten is
         // visible in its content.
         let first_call = ShellCall {
             call_id: "call/a",
@@ -2120,8 +2191,8 @@ mod tests {
             first_path, second_path,
             "two call ids must not share one file"
         );
-        assert_eq!(first_path, outputs.join("call_a.txt"));
-        assert_eq!(second_path, outputs.join("call_a-1.txt"));
+        assert_eq!(first_path, outputs.join("bash-1.txt"));
+        assert_eq!(second_path, outputs.join("bash-2.txt"));
         let first_saved = std::fs::read_to_string(&first_path).expect("the first file is there");
         assert!(
             first_saved.starts_with("first\n"),
@@ -2133,7 +2204,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spilling_the_same_call_id_twice_keeps_both_files() {
+    async fn two_spills_of_one_call_keep_both_files() {
         let root = std::env::temp_dir();
         let outputs = scratch("reuse");
         let shell = saving_shell(&root, &outputs);
@@ -2151,14 +2222,118 @@ mod tests {
             .expect("the second spill runs");
         let second_path = second.output_path.clone().expect("100 lines are saved");
 
-        assert_eq!(first_path, outputs.join("call_test.txt"));
-        assert_eq!(second_path, outputs.join("call_test-1.txt"));
+        assert_eq!(first_path, outputs.join("bash-1.txt"));
+        assert_eq!(second_path, outputs.join("bash-2.txt"));
         assert_eq!(
             std::fs::read_to_string(&first_path).expect("the first file survived"),
             saved,
             "the second spill did not overwrite the first result's file"
         );
         std::fs::remove_dir_all(&outputs).ok();
+    }
+
+    #[tokio::test]
+    async fn the_session_directory_is_the_session_variable() {
+        let root = std::env::temp_dir();
+        let session = scratch("session-env");
+        let mut settings = ShellSettings::new(&root);
+        settings.session_dir = Some(session.clone());
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(
+                call(r#"printf '%s' "$SESSION""#, 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the command runs");
+
+        assert_eq!(outcome.output, session.display().to_string());
+        std::fs::remove_dir_all(&session).ok();
+    }
+
+    /// A spilled result names its file through `$SESSION`, and that name is a
+    /// command: the next call expands it and reads what this one left out.
+    #[tokio::test]
+    async fn a_spilled_output_is_named_through_the_session() {
+        let root = std::env::temp_dir();
+        let session = scratch("session-name");
+        let mut settings = ShellSettings::new(&root);
+        settings.session_dir = Some(session.clone());
+        settings.outputs_dir = Some(session.join("outputs"));
+        settings.inline_output_lines = 20;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(
+                call("for i in $(seq 1 100); do echo line $i; done", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the call runs");
+
+        let path = outcome.output_path.clone().expect("100 lines are saved");
+        assert_eq!(
+            path,
+            session.join("outputs/bash-1.txt"),
+            "the file is inside the session"
+        );
+        assert!(
+            outcome
+                .output
+                .contains("; full output: $SESSION/outputs/bash-1.txt]"),
+            "{}",
+            outcome.output
+        );
+        assert!(
+            !outcome.output.contains(&session.display().to_string()),
+            "the result names no absolute path: {}",
+            outcome.output
+        );
+
+        let read_back = shell
+            .run(
+                call(r#"tail -1 "$SESSION/outputs/bash-1.txt""#, 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the marker works as a command");
+        assert_eq!(read_back.output, "line 100\n");
+        std::fs::remove_dir_all(&session).ok();
+    }
+
+    /// A file the session does not own has nothing shorter to be called, so the
+    /// result says where it is.
+    #[tokio::test]
+    async fn a_spill_outside_the_session_is_named_by_its_path() {
+        let root = std::env::temp_dir();
+        let session = scratch("session-elsewhere");
+        let outputs = scratch("outside").join("outputs");
+        let mut settings = ShellSettings::new(&root);
+        settings.session_dir = Some(session.clone());
+        settings.outputs_dir = Some(outputs.clone());
+        settings.inline_output_lines = 20;
+        let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
+
+        let outcome = shell
+            .run(
+                call("for i in $(seq 1 100); do echo line $i; done", 30),
+                &CancellationToken::new(),
+            )
+            .await
+            .expect("the call runs");
+
+        let path = outputs.join("bash-1.txt");
+        assert_eq!(outcome.output_path, Some(path.clone()));
+        assert!(
+            outcome
+                .output
+                .contains(&format!("; full output: {}]", path.display())),
+            "{}",
+            outcome.output
+        );
+        std::fs::remove_dir_all(&session).ok();
+        std::fs::remove_dir_all(outputs.parent().expect("the scratch root")).ok();
     }
 
     #[tokio::test]
