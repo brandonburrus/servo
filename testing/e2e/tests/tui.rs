@@ -136,6 +136,31 @@ impl Surface {
         }
     }
 
+    /// Read until `unwanted` has disappeared, or fail saying what is still
+    /// there. The other half of `wait_for`: a surface that shows a hint while it
+    /// is busy is one a test can wait on for being finished.
+    fn wait_until_gone(&mut self, unwanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.screen.text().contains(unwanted) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the surface never dropped `{unwanted}`; it showed:\n{}",
+                self.screen.text()
+            );
+            match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(chunk) => self.screen.feed(&chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!(
+                        "the surface exited while `{unwanted}` was still up; it showed:\n{}",
+                        self.screen.text()
+                    )
+                }
+            }
+        }
+    }
+
     /// Wait for the process to exit and say what it exited with.
     fn wait_for_exit(&mut self) -> i32 {
         let deadline = Instant::now() + PATIENCE;
@@ -307,10 +332,14 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // The turn is drawn as a sent turn while the reply is still being written,
     // which is what says it is in flight: the surface has no idle word for it.
     surface.wait_for("\u{25c6} ask something slow");
+    // The queue key is the status row's word for a turn still running. Waiting on
+    // a key hint that is up either way — `Ctrl+C stop` is — returns before the
+    // turn has even started, which measures typing a key and not stopping one.
+    surface.wait_for("Ctrl+Enter");
 
     let asked = Instant::now();
     surface.type_at("\u{3}");
-    surface.wait_for(SETTLED);
+    surface.wait_until_gone("Ctrl+Enter");
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "the turn took {:?} to stop",
