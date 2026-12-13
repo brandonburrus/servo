@@ -10,7 +10,7 @@ expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
 
 
 ╭──────────────────────────────────────────────────────────────╮
-│ run the tests                                                │
+│ run the tests                                        queue → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5         Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5    Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop

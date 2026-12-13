@@ -22,7 +22,7 @@ Looking at the second one now.
 
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ and check the retry budget                                                   │
+│ and check the retry budget                                           queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                         Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5       Enter steer  Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop

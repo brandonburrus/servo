@@ -22,7 +22,7 @@ Queued Messages
 ◆ second
 + 2 more
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ run the tests                                                                │
+│ run the tests                                                        queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                         Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5       Enter steer  Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop

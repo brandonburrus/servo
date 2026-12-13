@@ -605,6 +605,20 @@ impl App {
         Some(at)
     }
 
+    /// Turn what is in the field into the next action, leaving the field empty.
+    fn submit(&mut self) -> Action {
+        if self.input.is_empty() {
+            return Action::None;
+        }
+        let line = self.input.take();
+        // A line that opens with a slash is the surface's, not the model's:
+        // it runs here, and the session never hears about it.
+        if line.starts_with('/') {
+            return Action::Slash(line);
+        }
+        Action::Send(line)
+    }
+
     /// Send what is in the line, if anything is.
     ///
     /// A line typed while a reply is still arriving joins the queue: the reply it
@@ -772,18 +786,12 @@ impl App {
                 self.input.insert("\n");
                 Action::None
             }
-            KeyCode::Enter => {
-                if self.input.is_empty() {
-                    return Action::None;
-                }
-                let line = self.input.take();
-                // A line that opens with a slash is the surface's, not the model's:
-                // it runs here, and the session never hears about it.
-                if line.starts_with('/') {
-                    return Action::Slash(line);
-                }
-                Action::Send(line)
-            }
+            // The alternate submit. The session contract has one way in — a line
+            // sent while a turn runs waits in the dock — so this is the queue
+            // side of the pair rather than a second path, and `ctrl` is only
+            // distinguishable on a terminal that reports the modifier.
+            KeyCode::Enter if ctrl => self.submit(),
+            KeyCode::Enter => self.submit(),
             KeyCode::Backspace => {
                 self.input.backspace();
                 Action::None
@@ -1487,6 +1495,25 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
         assert!(action == Action::None, "the line is not sent");
         assert_eq!(app.input.text(), "first\n");
+    }
+
+    #[test]
+    fn ctrl_enter_takes_the_alternate_submit_and_clears_the_field() {
+        let mut app = app();
+        app.input.insert("and then the budget");
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert!(
+            action == Action::Send("and then the budget".to_owned()),
+            "the queue submit is still a send"
+        );
+        assert_eq!(app.input.text(), "");
+    }
+
+    #[test]
+    fn enter_on_an_empty_field_asks_for_nothing() {
+        let mut app = app();
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(action == Action::None);
     }
 
     fn reply_payload(text: &str) -> EventPayload {

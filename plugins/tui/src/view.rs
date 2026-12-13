@@ -262,11 +262,17 @@ fn hints(view: &View<'_>) -> Vec<Piece> {
         piece.push(Span::styled(verb.to_owned(), palette.style(Role::Dim)));
         piece
     };
-    vec![
+    let mut pieces = vec![
         hint(&["Enter"], "steer"),
         hint(&["Ctrl", "J"], "newline"),
         hint(&["Ctrl", "C"], "stop"),
-    ]
+    ];
+    // The queue key only earns a place on the row while a turn is running,
+    // which is the one time it changes what the next line does.
+    if view.status.busy() {
+        pieces.insert(1, hint(&["Ctrl", "Enter"], "queue"));
+    }
+    pieces
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
@@ -480,36 +486,84 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) 
     let first = row.saturating_sub(rows.saturating_sub(1));
     let border = view.palette.style(Role::Dim);
 
+    let arrow = send(view);
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     drawn.push(field_edge('╭', '╮', width, border));
     for index in 0..rows {
+        let last = index + 1 == rows;
+        let mut tail: Vec<Span<'static>> = Vec::with_capacity(3);
+        let mut tailed = 0usize;
+        if last {
+            // The control keeps the end of the field's last row, so the way out
+            // of the field is in the same place whatever the line says.
+            if arrow.queues {
+                tail.push(Span::styled("queue ", view.palette.style(Role::Dim)));
+                tailed += 6;
+            }
+            tail.push(Span::styled("→", arrow.style));
+            tail.push(Span::raw(" "));
+            tailed += 2;
+        }
         let text = clamp(
             lines
                 .get(first + index)
                 .map(String::as_str)
                 .unwrap_or_default(),
-            inner,
+            inner.saturating_sub(tailed),
         );
-        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + 1);
-        drawn.push(Line::from(vec![
+        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + tailed + 1);
+        let mut spans = vec![
             Span::styled("│", border),
             Span::raw(" "),
             Span::raw(text),
             Span::raw(" ".repeat(pad)),
-            Span::styled("│", border),
-        ]));
+        ];
+        if last {
+            spans.extend(tail);
+        }
+        spans.push(Span::styled("│", border));
+        drawn.push(Line::from(spans));
     }
     drawn.push(field_edge('╰', '╯', width, border));
     frame.render_widget(Paragraph::new(drawn), area);
 
     // The prompt takes keys whatever the session is doing — a line typed over a
-    // running turn joins the queue — so the cursor sits in it the whole time.
+    // running turn joins the queue — so the cursor sits in it the whole time,
+    // inside the frame and clear of the control that shares its last row.
     let x = area.x + FIELD_INSET as u16 + column as u16;
     let y = area.y + 1 + (row.saturating_sub(first)) as u16;
     frame.set_cursor_position((
-        x.min(area.right().saturating_sub(2)),
+        x.min(area.right().saturating_sub(4)),
         y.min(area.bottom().saturating_sub(2)),
     ));
+}
+
+/// What the send control would do with the line as it stands.
+struct Arrow {
+    style: Style,
+    queues: bool,
+}
+
+/// The control reports the future it is offering: dim on an empty field, blue
+/// when `Enter` starts a turn, orange when the line it would send has to wait
+/// behind the one already running.
+fn send(view: &View<'_>) -> Arrow {
+    if view.prompt.is_empty() {
+        return Arrow {
+            style: view.palette.style(Role::Dim),
+            queues: false,
+        };
+    }
+    match view.status.busy() {
+        true => Arrow {
+            style: view.palette.style(Role::Queued),
+            queues: true,
+        },
+        false => Arrow {
+            style: view.palette.style(Role::Steer),
+            queues: false,
+        },
+    }
 }
 
 /// The top or bottom of the field: rounded corners and a rule between them.
@@ -880,6 +934,11 @@ mod tests {
         }
     }
 
+    /// The foreground a role is drawn in.
+    fn hue(role: Role) -> Color {
+        palette().style(role).fg.unwrap_or(Color::Reset)
+    }
+
     fn palette() -> &'static Palette {
         static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
         ONCE.get_or_init(|| Palette::new(true, false, false))
@@ -888,6 +947,52 @@ mod tests {
     /// What the surface draws, as lines, without a terminal.
     fn drawn(view: &View<'_>, height: u16) -> String {
         drawn_at(view, 64, height)
+    }
+
+    /// A drawn frame kept whole, so a test can ask what a cell is given rather
+    /// than only what it says.
+    struct Probe {
+        symbols: Vec<String>,
+        styles: Vec<Style>,
+        width: usize,
+    }
+
+    impl Probe {
+        fn row(&self, y: usize) -> &str {
+            self.symbols.get(y).map(String::as_str).unwrap_or_default()
+        }
+
+        /// Only the hue: the frame's reset background is not the assertion.
+        fn hue(&self, x: usize, y: usize) -> Color {
+            self.styles
+                .get(y * self.width + x)
+                .map(|style| style.fg.unwrap_or(Color::Reset))
+                .unwrap_or(Color::Reset)
+        }
+    }
+
+    fn probe_at(view: &View<'_>, width: u16, height: u16) -> Probe {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("a buffer");
+        terminal
+            .draw(|frame| {
+                draw(frame, view);
+            })
+            .expect("the frame renders");
+        let buffer = terminal.backend().buffer();
+        let mut probe = Probe {
+            symbols: Vec::new(),
+            styles: Vec::new(),
+            width: width as usize,
+        };
+        for y in 0..buffer.area.height {
+            let mut line = String::new();
+            for x in 0..buffer.area.width {
+                line.push_str(buffer[(x, y)].symbol());
+                probe.styles.push(buffer[(x, y)].style());
+            }
+            probe.symbols.push(line);
+        }
+        probe
     }
 
     fn drawn_at(view: &View<'_>, width: u16, height: u16) -> String {
@@ -1365,6 +1470,63 @@ mod tests {
         view.prompt = "and check the retry budget";
         view.cursor = view.prompt.len();
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    }
+
+    #[test]
+    fn the_composer_draws_a_dim_rounded_field_with_a_steer_arrow() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let status = Status::Idle;
+        let view = view(&blocks, &status);
+        let frame = probe_at(&view, 64, 12);
+        // The frame recedes: its corners and edges are the same dim ink.
+        let dim = hue(Role::Dim);
+        assert_eq!(frame.hue(0, 7), dim);
+        assert_eq!(frame.hue(0, 8), dim);
+        assert_eq!(frame.hue(63, 8), dim);
+        // The action speaks: the control is the field's only colour.
+        let arrow = frame.row(8).chars().position(|cell| cell == '→');
+        assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Steer)));
+        assert_ne!(hue(Role::Steer), dim);
+        // The corners are rounded and the edges straight.
+        assert!(frame.row(7).starts_with('╭') && frame.row(7).ends_with('╮'));
+        assert!(frame.row(9).starts_with('╰') && frame.row(9).ends_with('╯'));
+    }
+
+    #[test]
+    fn an_empty_field_offers_a_dim_send_control() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let status = Status::Idle;
+        let mut view = view(&blocks, &status);
+        view.prompt = "";
+        view.cursor = 0;
+        let frame = probe_at(&view, 64, 12);
+        let arrow = frame.row(8).chars().position(|cell| cell == '→');
+        assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Dim)));
+    }
+
+    #[test]
+    fn a_turn_in_flight_offers_a_queue_arrow() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let status = Status::Running("cargo test".to_owned());
+        let view = view(&blocks, &status);
+        let frame = probe_at(&view, 64, 12);
+        // A line sent now waits its turn, and the control says so in orange.
+        let row = frame.row(8);
+        let arrow = row.chars().position(|cell| cell == '→');
+        assert_eq!(arrow.map(|x| frame.hue(x, 8)), Some(hue(Role::Queued)));
+        assert!(row.contains("queue →"), "{row}");
+        // The queue key only shows on the status row while it means something.
+        assert!(frame.row(11).contains("Ctrl+Enter queue"));
+    }
+
+    #[test]
+    fn the_idle_status_row_leaves_the_queue_key_out() {
+        let blocks = vec![Block::User("run the tests".to_owned())];
+        let status = Status::Idle;
+        let frame = probe_at(&view(&blocks, &status), 64, 12);
+        let row = frame.row(11);
+        assert!(!row.contains("Ctrl+Enter"), "{row}");
+        assert!(row.contains("Enter steer"), "{row}");
     }
 
     #[test]
