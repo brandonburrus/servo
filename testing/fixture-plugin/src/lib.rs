@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_plugin_api::{
-    ChildSpec, Command, CommandIo, CommandSpec, Invocation, Manifest, Plugin, PluginConfig,
-    PromptContribution, Registry, Result,
+    ChildSpec, Command, CommandIo, CommandSpec, FrontendServices, Invocation, Manifest, Plugin,
+    PluginConfig, PromptContribution, Registry, Result, SessionHandle, SlashCommand,
 };
 use servo_protocol::PromptEnv;
 use tokio::io::AsyncWriteExt;
@@ -44,6 +44,10 @@ Start a child session, run <task> in it, and print what it answered.
 The child is a session of its own: its own log, its own command socket, and a
 prompt that lists only the commands it was allowed to see. Use it when the work
 belongs to a session whose conversation should not clutter this one.";
+
+/// What the surface shows after `/fixture-thing` runs, which the end-to-end suite
+/// looks for to prove a plugin's slash command reached the surface.
+pub const SLASH_MARKER: &str = "the fixture slash command ran";
 
 /// The block this plugin puts in the system prompt.
 pub const RULES: &str = "The `hello` command greets someone and `delegate` asks a child session \
@@ -74,6 +78,7 @@ impl Plugin for Fixture {
         config.expect_no_settings()?;
         registry.command(Arc::new(Hello));
         registry.command(Arc::new(Delegate));
+        registry.slash_command(Arc::new(Thing));
         registry.prompt(Arc::new(Rules));
         Ok(())
     }
@@ -100,6 +105,36 @@ impl Command for Hello {
             write(io.stdout(), stdin).await?;
         }
         Ok(0)
+    }
+}
+
+/// `fixture-thing`, as the registry sees it: a slash command, which the surface
+/// runs itself and never sends to the model.
+#[derive(Clone, Copy, Debug, Default)]
+struct Thing;
+
+#[async_trait]
+impl SlashCommand for Thing {
+    fn name(&self) -> &str {
+        "fixture-thing"
+    }
+
+    fn summary(&self) -> &str {
+        "Prove a plugin's slash command runs in the surface"
+    }
+
+    async fn run(
+        &self,
+        args: &str,
+        services: &dyn FrontendServices,
+        _session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let said = match args {
+            "" => SLASH_MARKER.to_owned(),
+            args => format!("{SLASH_MARKER}: {args}"),
+        };
+        services.print(&said);
+        Ok(())
     }
 }
 

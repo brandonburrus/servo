@@ -483,24 +483,13 @@ fn place(row: &mut Row<'_>, gap: &mut Vec<Span<'static>>, word: Word) {
             row.current.append(gap);
         }
         gap.clear();
-        let left = row.room.saturating_sub(row.used);
-        if text_width > left {
-            let mut room = left.max(1);
-            for (text, style) in word.pieces {
-                for (piece, piece_width) in split(&text, room) {
-                    if row.used > 0 && row.used + piece_width > row.room {
-                        row.break_row();
-                    }
-                    row.current.push(Span::styled(piece, style));
-                    row.used += piece_width;
-                    room = row.room.saturating_sub(row.used).max(1);
-                }
-            }
-        } else {
-            for (text, style) in word.pieces {
-                row.current.push(Span::styled(text, style));
-            }
-            row.used += text_width;
+        // A word wider than what is left breaks where the row runs out, the same
+        // way a code line does: a style change inside a word is not a place a wrap
+        // may break, so the word is filled cell by cell and the styles go with it.
+        // Cutting it into pieces sized for the room it had when the word started
+        // would break it sooner than the plain text of the same words.
+        for (text, style) in word.pieces {
+            row.cell(&Span::styled(text, style));
         }
     }
     gap.extend(
@@ -664,28 +653,6 @@ impl Row<'_> {
     }
 }
 
-/// A line's text, cut into runs a wrap may break between: a word keeps the spaces
-/// that follow it, so two words are separated by exactly the space that was typed.
-/// A word too wide for the line, cut into pieces that fit.
-fn split(word: &str, room: usize) -> Vec<(String, usize)> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut used = 0usize;
-    for ch in word.chars() {
-        let width = ch.width().unwrap_or(0);
-        if used + width > room && used > 0 {
-            out.push((std::mem::take(&mut current), used));
-            used = 0;
-        }
-        current.push(ch);
-        used += width;
-    }
-    if !current.is_empty() {
-        out.push((current, used));
-    }
-    out
-}
-
 fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
     text.flat_map(str::chars)
         .map(|ch| ch.width().unwrap_or(0))
@@ -767,6 +734,13 @@ mod tests {
         // keeps the style its own cells were written in.
         let lines = render("**abcdef**ghij", 6);
         assert_eq!(text(&lines), ["abcdef", "ghij"]);
+        // A word whose style changes early is still one word: it breaks where
+        // the plain text of it would, not where the room the styled part left
+        // behind happens to end.
+        assert_eq!(
+            text(&render("**ab**cdefghijklmnop", 6)),
+            text(&render("abcdefghijklmnop", 6))
+        );
         let bold = |line: &Line<'static>| {
             line.spans
                 .first()

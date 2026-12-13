@@ -371,6 +371,10 @@ fn block_lines(out: &mut Vec<Line<'static>>, block: &Block, width: usize) {
             }
             out.push(Line::default());
         }
+        Block::Output(text) => {
+            out.extend(markdown::render(text, width));
+            out.push(Line::default());
+        }
         Block::Note(text) => {
             // A note cannot be expanded and the transcript does not scroll
             // sideways, so each of its lines is wrapped to what the row has left

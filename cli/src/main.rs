@@ -162,18 +162,6 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 /// which plugin registered a frontend under that id, so a build that links the
 /// terminal frontend starts it with no change here.
 fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
-    // Asked of the static list first: a build that does not link the surface and
-    // settings that turned it off are two different answers.
-    let linked = match plugins::frontend(id) {
-        Ok(Some(linked)) => linked,
-        Ok(None) => return missing(problem, hint),
-        Err(error) => {
-            return missing(
-                &format!("the `{id}` frontend could not be registered: {error}"),
-                "this is a bug in servo",
-            );
-        }
-    };
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits
@@ -183,26 +171,45 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
     // come from: a resume runs in the directory the session was started in, so
     // resuming project A from project B must read A's config and not B's.
     let at = start.resume.as_ref().and_then(manager::settle_leftovers);
-    let set = match app::load_plugins_at(at.as_deref().map(Path::new)) {
-        Ok(set) => set,
-        Err(fail) => return usage(fail),
+    // The surface is chosen from the plugins the configuration left on, so a
+    // config that will not load is the config's problem, said as one.
+    let plugins_on = match app::load_plugins_at(at.as_deref().map(Path::new)) {
+        Ok(plugins) => plugins,
+        Err(fail) => {
+            // A resume settles what a killed servo left running before anything
+            // reads the config, so a config that will not load still must not
+            // leave a command editing the workspace unwatched.
+            if let Some(target) = start.resume.as_ref() {
+                manager::settle_leftovers(target);
+            }
+            return usage(fail);
+        }
     };
-    let frontend = match plugins::enabled_frontend(&set, id) {
-        Some(frontend) => frontend,
-        None => {
-            let plugin = linked.plugin();
-            return missing(
+    let Some(chosen) = plugins::surface(id, &plugins_on) else {
+        // A build that cannot start the surface still opened the session's store,
+        // so the run it is giving up on is settled here as well.
+        if let Some(target) = start.resume.as_ref() {
+            manager::settle_leftovers(target);
+        }
+        // A surface the settings turned off and one this build never linked are
+        // both absent here, and only the first is the person's to turn back on.
+        return match plugins::owner(id).ok().flatten() {
+            Some(plugin) => missing(
                 &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
                 &format!("remove `plugin.{plugin}.disabled` to start it"),
-            );
-        }
+            ),
+            None => missing(problem, hint),
+        };
     };
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),
     };
+    // The commands go in before the surface can accept a typed line, so a
+    // `/name` line always has somewhere to go.
+    chosen.frontend.install(chosen.commands);
     let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::new());
-    match runtime.block_on(frontend.into_frontend().run(manager, start)) {
+    match runtime.block_on(chosen.frontend.run(manager, start)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => missing(&error.to_string(), "the session could not be started"),
     }

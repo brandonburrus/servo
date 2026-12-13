@@ -103,6 +103,22 @@ impl History {
         Ok(())
     }
 
+    /// The history a replacement surface starts from: the file as it is now,
+    /// and the prompts this session typed that the file has not taken.
+    ///
+    /// A switch replaces the app, so a prompt typed into the session being left
+    /// is gone with it unless it is carried: the file never took it, and recall
+    /// is the person's rather than the session's.
+    pub(crate) fn carried(self) -> Self {
+        let mut next = Self::at(self.path);
+        for entry in self.unsaved {
+            remember(&mut next.entries, &entry);
+            next.unsaved.push(entry);
+        }
+        next.last_sent = self.last_sent;
+        next
+    }
+
     /// Write what this session holds, merged with what the file holds now.
     ///
     /// The read is the write's own: another session may have saved a prompt since
@@ -148,10 +164,10 @@ impl History {
     ///
     /// A send that found the file locked keeps its prompt in hand and never tries
     /// again, so a prompt typed into a session that then closed was recalled by
-    /// nothing. This is only called where a wait costs nothing — the surface going
-    /// idle and the surface shutting down — and it takes the lock without waiting,
-    /// so a session that is still contending leaves the entry owed rather than
-    /// stalling a frame.
+    /// nothing. This is only called where a wait costs nothing — every pass of the
+    /// surface that finds it idle, and the surface shutting down — and it takes the
+    /// lock without waiting, so a session that is still contending leaves the entry
+    /// owed rather than stalling a frame.
     pub(crate) fn flush(&mut self) {
         if self.unsaved.is_empty() {
             return;
@@ -601,6 +617,37 @@ mod tests {
             read(&path).expect("the history reads"),
             ["owed"],
             "a flush with nothing owed writes nothing"
+        );
+    }
+
+    /// A switch replaces the app, so a prompt typed into the session being left
+    /// goes with it unless it is carried, even though the file never took it.
+    #[test]
+    fn a_switch_carries_the_prompts_the_file_has_not_taken() {
+        let path = temporary().join("history");
+        fs::create_dir_all(path.parent().expect("a directory")).expect("the directory is made");
+        let mut history = History::at(Some(path.clone()));
+        history.push("saved").unwrap();
+        let elsewhere = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))
+            .expect("the lock file opens");
+        elsewhere.lock().expect("the other session takes the lock");
+        history.push("owed").expect("a held lock is not a failure");
+        let mut carried = history.carried();
+        assert_eq!(
+            carried.entries(),
+            ["saved", "owed"],
+            "the replacement recalls what the file never took"
+        );
+        elsewhere.unlock().expect("the other session lets go");
+        carried.flush();
+        assert_eq!(
+            read(&path).expect("the history reads"),
+            ["saved", "owed"],
+            "and it is still owed to the file"
         );
     }
 

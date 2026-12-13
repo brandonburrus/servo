@@ -40,6 +40,11 @@ pub(crate) enum Block {
     Reply { text: String, running: bool },
     /// A command, its tail, and how it ended.
     Tool(Tool),
+    /// Markdown a slash command printed.
+    ///
+    /// It is drawn the way a reply is and is not part of the conversation: a
+    /// command talks to the person, so nothing it says is logged or sent.
+    Output(String),
     /// Something the session could not do, or wants read.
     Note(String),
 }
@@ -107,6 +112,8 @@ pub(crate) enum Action {
     None,
     /// Send this line.
     Send(String),
+    /// Run this `/name` line here rather than sending it.
+    Slash(String),
     /// Stop the turn that is running.
     Interrupt,
     /// Leave.
@@ -606,6 +613,47 @@ impl App {
         self.follow = true;
     }
 
+    /// A block a command printed.
+    pub(crate) fn said(&mut self, markdown: &str) {
+        self.push_block(Block::Output(markdown.to_owned()));
+        self.follow = true;
+    }
+
+    /// A line the surface says on its own: a question, an error, what a command
+    /// declined to do.
+    pub(crate) fn note(&mut self, text: impl Into<String>) {
+        self.push_block(Block::Note(text.into()));
+        self.follow = true;
+    }
+
+    /// The answer an ask was given, and the walk that recalled it.
+    ///
+    /// An ask leaves the prompt as a prompt. A walk still armed on the answer
+    /// would hand it back at the next Down, which Enter then sends as a turn.
+    pub(crate) fn take_answer(&mut self) -> String {
+        let answer = self.input.take();
+        self.history.reset();
+        answer
+    }
+
+    /// Leave an ask with no answer, and take back the half-typed one: the prompt
+    /// is the next turn's, so an abandoned answer left in it would go off on
+    /// Enter. The walk goes with it, for the same reason ctrl-c drops one.
+    pub(crate) fn drop_answer(&mut self) {
+        self.input.clear();
+        self.history.reset();
+    }
+
+    /// The line that ran a command, echoed where a typed line goes.
+    ///
+    /// It is remembered for recall and counted as nothing else: a command is not a
+    /// turn, so the queue the status line counts never sees it.
+    pub(crate) fn slashed(&mut self, line: &str) {
+        self.history.push(line).ok();
+        self.push_block(Block::User(line.to_owned()));
+        self.follow = true;
+    }
+
     /// The turn the surface is showing, if one is running.
     ///
     /// Read either side of an event to see whether the surface moved on to
@@ -718,7 +766,13 @@ impl App {
                 if self.input.is_empty() {
                     return Action::None;
                 }
-                Action::Send(self.input.take())
+                let line = self.input.take();
+                // A line that opens with a slash is the surface's, not the model's:
+                // it runs here, and the session never hears about it.
+                if line.starts_with('/') {
+                    return Action::Slash(line);
+                }
+                Action::Send(line)
             }
             KeyCode::Backspace => {
                 self.input.backspace();
@@ -1334,6 +1388,37 @@ mod tests {
     }
 
     #[test]
+    fn what_a_command_says_is_a_new_revision() {
+        let mut app = app();
+        // Everything built and the cache told nothing is owed, then one line.
+        fn owed(app: &mut App, add: impl FnOnce(&mut App), what: &str) {
+            app.settle(crate::view::Settled {
+                top: 0,
+                follow: true,
+            });
+            let built = app.blocks.len();
+            add(app);
+            assert_eq!(app.blocks.len(), built + 1, "{what} joins the transcript");
+            assert_eq!(app.dirty, built, "{what} is the one the cache is missing");
+        }
+        owed(
+            &mut app,
+            |app| app.said("/help listed what there is"),
+            "a line a command printed",
+        );
+        owed(
+            &mut app,
+            |app| app.note("no `/nope` here"),
+            "a line the surface says on its own",
+        );
+        owed(
+            &mut app,
+            |app| app.slashed("/help"),
+            "the command echoed where a typed line goes",
+        );
+    }
+
+    #[test]
     fn a_command_with_no_exit_code_is_not_a_success() {
         let mut app = app();
         app.apply(started("c1"));
@@ -1788,6 +1873,44 @@ last line\n",
             "two",
             "the newest prompt is recalled again"
         );
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            app.input.is_empty(),
+            "the discarded line does not come back"
+        );
+    }
+
+    /// An ask is not a prompt: what it leaves behind must not come back at the
+    /// prompt the next turn is typed at.
+    #[test]
+    fn an_answer_taken_out_of_an_ask_takes_the_walk_with_it() {
+        let mut app = app();
+        app.history.push("one").unwrap();
+        app.history.push("two").unwrap();
+        app.input.insert("half");
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "two");
+        assert_eq!(app.take_answer(), "two");
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert!(
+            app.input.is_empty(),
+            "the answer is not put back into the prompt"
+        );
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        assert_eq!(app.input.text(), "two", "the newest prompt is recalled");
+    }
+
+    /// The same for an ask nobody answered: the walk it was typed during is the
+    /// one that would recall the abandoned line.
+    #[test]
+    fn an_abandoned_ask_forgets_the_walk_that_filled_it() {
+        let mut app = app();
+        app.history.push("one").unwrap();
+        app.history.push("two").unwrap();
+        app.input.insert("half");
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.drop_answer();
+        assert!(app.input.is_empty());
         app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(
             app.input.is_empty(),
