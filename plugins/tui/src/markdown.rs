@@ -23,18 +23,20 @@ use unicode_width::UnicodeWidthChar;
 /// How deeply an indent nests before a line has no room left to say anything.
 const MAX_INDENT: usize = 12;
 
+/// The cells between the widest cell of a column and the one after it.
+const CELL_GUTTER: usize = 2;
+
 /// The roles a reply's furniture is drawn in, resolved once for the frame.
 ///
-/// A reply has chrome of its own — a heading, a bullet, a table's delimiter, a
+/// A reply has chrome of its own — a heading, a bullet, a table's columns, a
 /// link's target, the accent an inline quote gets — and every piece of it is one
 /// of the surface's roles rather than a colour picked here. Passing the resolved
 /// styles in keeps this module testable without a terminal: what a reply looks
-/// like is a function of its text and these five styles.
+/// like is a function of its text and these styles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Chrome {
     pub dim: Style,
     pub faint: Style,
-    pub rule: Style,
     pub accent: Style,
     pub heading: Style,
     /// Whether the frame has no colour at all, so a snippet keeps its shapes and
@@ -51,7 +53,6 @@ impl Chrome {
         Self {
             dim: palette.style(Role::Dim),
             faint: palette.style(Role::Faint),
-            rule: palette.style(Role::Rule),
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             plain: palette.plain(),
@@ -71,8 +72,8 @@ struct Logical {
 /// A reply as lines that fit in `width` cells.
 ///
 /// The chrome is the surface's chrome: a heading, a bullet, a link target, a
-/// table's delimiter and inline code each take one of the five roles in
-/// [`Chrome`], and nothing here picks a colour of its own.
+/// table's columns and inline code each take one of the roles in [`Chrome`], and
+/// nothing here picks a colour of its own.
 pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
     let width = width.max(1);
     wrap(logical(text, chrome), width)
@@ -100,6 +101,11 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
     let mut cells = 0usize;
     let mut header = false;
     let mut said = false;
+    // The rows of the table being drawn, and where each of them put its cell
+    // gaps. A gap is one space while the rows are collected and is widened when
+    // the table ends, because only then is the widest cell of a column known.
+    let mut rows: Vec<TableRow> = Vec::new();
+    let mut gaps: Vec<(usize, usize)> = Vec::new();
 
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
@@ -160,22 +166,26 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                 Tag::Table(_) => {
                     out.blank();
                     cells = 0;
+                    rows.clear();
                 }
                 Tag::TableHead => {
                     cells = 0;
                     header = true;
                     said = false;
+                    gaps.clear();
                 }
                 Tag::TableRow => {
                     cells = 0;
                     header = false;
                     said = false;
+                    gaps.clear();
                 }
                 Tag::TableCell => {
                     // A cell boundary is the separator a table row needs: without
                     // one the cells of a row would read as one run of text.
                     if cells > 0 {
-                        out.push(" │ ", chrome.rule);
+                        let reached = out.reached();
+                        gaps.push((out.cell_gap(), reached));
                     }
                     cells += 1;
                 }
@@ -215,17 +225,28 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                     out.blank();
                 }
                 // A row is a line, so the cells of the next one start their own.
-                // A row whose cells were all empty says nothing, and the rule
+                // A row whose cells were all empty says nothing, and the gaps
                 // between its columns would be the only thing on it.
                 TagEnd::TableHead | TagEnd::TableRow => {
                     header = false;
                     match said {
-                        true => out.break_line(),
-                        false => out.discard_line(),
+                        true => {
+                            out.break_line();
+                            rows.push(TableRow {
+                                line: out.last_line(),
+                                gaps: std::mem::take(&mut gaps),
+                            });
+                        }
+                        false => {
+                            gaps.clear();
+                            out.discard_line();
+                        }
                     }
                 }
                 TagEnd::Table => {
                     out.break_line();
+                    out.align(&rows);
+                    rows.clear();
                     out.blank();
                 }
                 TagEnd::Link => {
@@ -382,6 +403,19 @@ fn syntaxes() -> &'static SyntaxSet {
     SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
 }
 
+/// One drawn row of a table, and where it put its cell gaps.
+///
+/// The gaps are recorded rather than written because a gap's width is not known
+/// until the table has been read: the column after it starts where the widest
+/// cell of the column before it ended.
+struct TableRow {
+    /// The line of [`Lines::out`] this row was drawn as.
+    line: usize,
+    /// Each gap's span within that line, and the width the cells before it
+    /// reached.
+    gaps: Vec<(usize, usize)>,
+}
+
 /// The line being built, and the lines already finished.
 #[derive(Default)]
 struct Lines {
@@ -408,6 +442,55 @@ impl Lines {
         self.open = true;
         self.spans.push(Span::styled(text, style));
         self.last_blank = false;
+    }
+
+    /// The gap between two cells, drawn as one space until the table's widest
+    /// row is known, which is what the space is widened to.
+    fn cell_gap(&mut self) -> usize {
+        self.push(" ", Style::new());
+        self.spans.len() - 1
+    }
+
+    /// The cells the open line has reached, which is where the next gap opens.
+    fn reached(&self) -> usize {
+        width_of(self.spans.iter().map(|span| span.content.as_ref()))
+    }
+
+    /// Which line was finished last, so a row can be found again.
+    fn last_line(&self) -> usize {
+        self.out.len().saturating_sub(1)
+    }
+
+    /// Widen the gaps of a table's rows so its columns line up.
+    ///
+    /// Every gap was one space while the rows were being collected. Column by
+    /// column, the widest row says where the next column starts, and each row's
+    /// gap before that column grows to reach it. A table whose rows the terminal
+    /// had to break still breaks; what this keeps straight is the reading of a
+    /// table that fits, which is the case the ragged one was in.
+    fn align(&mut self, rows: &[TableRow]) {
+        let columns = rows.iter().map(|row| row.gaps.len()).max().unwrap_or(0);
+        for column in 0..columns {
+            let widest = rows
+                .iter()
+                .filter_map(|row| row.gaps.get(column))
+                .map(|(_, reached)| *reached)
+                .max();
+            let Some(widest) = widest else { continue };
+            for row in rows {
+                let Some(&(span, reached)) = row.gaps.get(column) else {
+                    continue;
+                };
+                let Some(gap) = self
+                    .out
+                    .get_mut(row.line)
+                    .and_then(|line| line.spans.get_mut(span))
+                else {
+                    continue;
+                };
+                gap.content = " ".repeat(widest + CELL_GUTTER - reached).into();
+            }
+        }
     }
 
     /// A line of highlighted code, kept even when it is blank.
@@ -996,12 +1079,15 @@ mod tests {
         }
     }
 
-    /// A table's cells need a boundary between them and its rows a line of their
+    /// A table's cells need a gap between them and its rows a line of their
     /// own, or the cells of a row read as one run of text.
+    ///
+    /// The gap is the column's: the second column starts at the same cell on
+    /// every row, which is the whole of what a table says that prose does not.
     #[test]
     fn a_table_keeps_its_rows_and_its_cells_apart() {
-        let lines = text(&render("| a | b |\n| - | - |\n| 1 | 2 |\n", 80));
-        assert_eq!(lines, ["a │ b", "1 │ 2"]);
+        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 80));
+        assert_eq!(lines, ["a  b", "1  two"]);
     }
 
     /// A tight nested list breaks where each item starts and indents the first
@@ -1059,30 +1145,21 @@ mod tests {
     }
 
     /// A table can say it has no headers: GFM wants a header row, so the row is
-    /// written as empty cells, and drawing the rule between them would leave a row
-    /// of pipes above a table that is all body.
+    /// written as empty cells, and drawing it would leave a row of gaps above a
+    /// table that is all body.
     #[test]
     fn a_table_with_an_empty_header_draws_no_header_row() {
         let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 80);
         let said = text(&lines);
-        assert!(
-            said.iter()
-                .all(|line| !line.contains('│') || line.contains("say what"))
-        );
-        assert!(
-            said.iter().any(|line| line == "/help │ say what"),
-            "{said:?}"
-        );
-        let rows: Vec<&String> = said.iter().filter(|line| !line.is_empty()).collect();
-        assert_eq!(rows.len(), 1, "only the table's own row is drawn: {said:?}");
+        assert_eq!(said, ["/help  say what"], "{said:?}");
     }
 
-    /// The delimiter is the only thing separating two cells, and the header is
-    /// the only row that has no other way of saying it is the header.
+    /// The gap is the only thing separating two cells, and the header is the
+    /// only row that has no other way of saying it is the header.
     #[test]
-    fn a_table_divides_its_cells_in_the_rule_hue_and_bolds_the_header() {
-        let lines = render("| name | cost |\n| - | - |\n| one | two |\n", 80);
-        assert_eq!(span_of(&lines, "│").style.fg, hue(Role::Rule));
+    fn a_table_aligns_its_columns_and_bolds_the_header() {
+        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 80);
+        assert_eq!(text(&lines), ["name  cost", "a     two"]);
         assert!(
             span_of(&lines, "name")
                 .style
@@ -1090,7 +1167,7 @@ mod tests {
                 .contains(Modifier::BOLD)
         );
         assert!(
-            !span_of(&lines, "one")
+            !span_of(&lines, "a")
                 .style
                 .add_modifier
                 .contains(Modifier::BOLD)

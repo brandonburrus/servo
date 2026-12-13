@@ -678,7 +678,7 @@ mod tests {
         );
     }
 
-    /// `/help` is a table with no headers: two columns, a rule between them, and
+    /// `/help` is a table with no headers: two columns, a gap between them, and
     /// nothing above the first command.
     #[test]
     fn help_is_a_table_without_headers() {
