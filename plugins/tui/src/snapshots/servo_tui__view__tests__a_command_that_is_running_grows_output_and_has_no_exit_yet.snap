@@ -13,4 +13,4 @@ expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
 │ run the tests                                        queue → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5    Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop
+      Enter steer  Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop

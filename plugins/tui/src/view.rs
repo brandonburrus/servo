@@ -207,7 +207,13 @@ fn draw_row(
         }
         let shrink = match bias {
             Bias::Left if !right.is_empty() => 0,
-            Bias::Right if !left.is_empty() && pieces_width(&left) > pieces_width(&right) => 1,
+            // The biased side is the row's reason for existing, so it is the
+            // other side that goes, whole pieces at a time and widest-purpose
+            // piece last. A status row at 60 columns has room for the four keys
+            // it exists to teach and none for the name of the model; weighing
+            // the two sides against each other kept the name and dropped the
+            // keys, which is the wrong thing to be left holding.
+            Bias::Right if !left.is_empty() => 1,
             Bias::Left if left.len() > 1 => 1,
             Bias::Right if right.len() > 1 => 0,
             _ => break,
@@ -234,8 +240,10 @@ fn draw_row(
         spans.extend(piece);
     }
     if r > 0 {
-        // The gap the fit loop reserved, then the rest of the row.
-        spans.push(Span::raw(" ".repeat(room.saturating_sub(l + r).max(2))));
+        // The gap the fit loop reserved, then the rest of the row. Padding to the
+        // edge rather than to a minimum: a minimum that overflowed pushed the
+        // right group's last cells off the row when it very nearly filled it.
+        spans.push(Span::raw(" ".repeat(room.saturating_sub(l + r))));
         for (index, piece) in right.into_iter().enumerate() {
             if index > 0 {
                 spans.push(Span::raw("  "));
@@ -639,14 +647,21 @@ const FIELD_INSET: usize = 2;
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
     let width = area.width as usize;
     let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
-    let lines = prompt_lines(view.prompt, inner);
-    let (row, column) = prompt_cursor(view.prompt, view.cursor, inner);
+    let arrow = send(view);
+    // The control shares the field's last row, and its cells are not the line's
+    // on any row: the text is wrapped at what the control leaves, sized by it,
+    // and the caret is placed in the room that is left. Reserving it only where
+    // the control is drawn clipped the end of a line that was still submitted,
+    // and put the caret under the control.
+    let tailed = if arrow.queues { 8 } else { 2 };
+    let room = inner.saturating_sub(tailed).max(1);
+    let lines = prompt_lines(view.prompt, room);
+    let (row, column) = prompt_cursor(view.prompt, view.cursor, room);
     // The field scrolls rather than growing past what the layout lent it, so the
     // newest line stays the one the caret is on.
     let first = row.saturating_sub(rows.saturating_sub(1));
     let border = view.palette.style(Role::Dim);
 
-    let arrow = send(view);
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
     // The open list sits on the field's top edge: the rounded corners become the
     // seam the two boxes meet on, so they read as one object rather than two.
@@ -657,24 +672,21 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, 
     for index in 0..rows {
         let last = index + 1 == rows;
         let mut tail: Vec<Span<'static>> = Vec::with_capacity(3);
-        let mut tailed = 0usize;
         if last {
             // The control keeps the end of the field's last row, so the way out
             // of the field is in the same place whatever the line says.
             if arrow.queues {
                 tail.push(Span::styled("queue ", view.palette.style(Role::Dim)));
-                tailed += 6;
             }
             tail.push(Span::styled("→", arrow.style));
             tail.push(Span::raw(" "));
-            tailed += 2;
         }
         let text = clamp(
             lines
                 .get(first + index)
                 .map(String::as_str)
                 .unwrap_or_default(),
-            inner.saturating_sub(tailed),
+            room,
         );
         let pad = width.saturating_sub(FIELD_INSET + cells(&text) + tailed + 1);
         let mut spans = vec![
@@ -1103,8 +1115,8 @@ fn tool_lines(
     ink: Ink,
     commands: CommandLevel,
 ) {
-    let status = outcome(tool, ink);
-    let status_width: usize = status.iter().map(Span::width).sum();
+    let (mark, word) = outcome(tool, ink);
+    let status_width = mark.width() + cells(&word);
     // The description wraps with the `$` on its first row only: the mark names
     // the block, and every row after it is the same sentence continuing.
     let mut rows = wrap(&tool.description, width.saturating_sub(MARK).max(1)).into_iter();
@@ -1124,7 +1136,10 @@ fn tool_lines(
                     .max(2),
             ),
         ));
-        line.extend(status.clone());
+        line.push(mark.clone());
+        if !word.is_empty() {
+            line.push(Span::styled(word.clone(), ink.dim));
+        }
     }
     out.push(Line::from(line));
     for row in rest {
@@ -1134,9 +1149,30 @@ fn tool_lines(
         ]));
     }
     if !beside {
-        let mut line = vec![Span::raw(" ".repeat(width.saturating_sub(status_width)))];
-        line.extend(status);
-        out.push(Line::from(line));
+        // The outcome is against the right edge, one row of its own.
+        if status_width <= width {
+            let mut line = vec![Span::raw(" ".repeat(width - status_width))];
+            line.push(mark);
+            if !word.is_empty() {
+                line.push(Span::styled(word, ink.dim));
+            }
+            out.push(Line::from(line));
+        } else {
+            // A summary wider than the row is not optional detail: its tail is the
+            // exit code or the path where the rest of the output went, so it wraps
+            // under the mark instead of the terminal cutting it off.
+            let room = width.saturating_sub(MARK).max(1);
+            let mut rows = wrap(word.trim_start(), room).into_iter();
+            let mut first = vec![Span::raw(" ".repeat(MARK - 2)), mark, Span::raw(" ")];
+            first.push(Span::styled(rows.next().unwrap_or_default(), ink.dim));
+            out.push(Line::from(first));
+            for row in rows {
+                out.push(Line::from(vec![
+                    Span::raw(" ".repeat(MARK)),
+                    Span::styled(row, ink.dim),
+                ]));
+            }
+        }
     }
     // A command is drawn as it ran. Wrapping it would move a flag onto a row of
     // its own and read as a different command, so it takes one row and the
@@ -1201,7 +1237,7 @@ fn tool_lines(
 /// code it failed with; a running one is the spinner and the word for it. The
 /// word is metadata and stays dim — the mark is the signal, and it is the only
 /// thing on the row that is coloured.
-fn outcome(tool: &Tool, ink: Ink) -> Vec<Span<'static>> {
+fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
     let (mark, style) = match tool.state {
         // The command's own state, which is why it is a wedge and not the turn's
         // turning mark: this is one call reporting on itself.
@@ -1224,10 +1260,7 @@ fn outcome(tool: &Tool, ink: Ink) -> Vec<Span<'static>> {
             }
         }
     };
-    if word.is_empty() {
-        return vec![Span::styled(mark, style)];
-    }
-    vec![Span::styled(mark, style), Span::styled(word, ink.dim)]
+    (Span::styled(mark, style), word)
 }
 
 /// The prompt as it is drawn, one entry per screen row.
@@ -1767,12 +1800,15 @@ mod tests {
         let drawn = drawn_at(&view, 40, 10);
         let row = drawn.lines().last().unwrap_or_default();
         assert!(row.chars().count() <= 40, "{row:?} is past the row");
+        // The keys are what the row is for, so the name of what is answering is
+        // the group that gives way, and it gives way whole.
         assert!(
-            row.contains("claude-sonnet-5"),
-            "the model is drawn: {row:?}"
+            !row.contains("claude-sonnet-5"),
+            "the model is what goes: {row:?}"
         );
         assert!(row.contains("stop"), "the last hint survives: {row:?}");
-        assert!(!row.contains("newline"), "the middle hint goes: {row:?}");
+        assert!(row.contains("steer"), "the first hint survives: {row:?}");
+        assert!(row.contains("newline"), "the middle hint survives: {row:?}");
     }
 
     /// The title row is drawn whatever else is on it, and the branch leaves
@@ -1865,6 +1901,35 @@ mod tests {
         assert!(
             drawn.concat().replace(' ', "").contains("✓1.4s"),
             "the summary is drawn in full: {drawn:?}"
+        );
+    }
+
+    /// The path at the end of a summary is where the rest of the output went, so
+    /// a summary that is wider than the row has to wrap: drawn on one row it is
+    /// the terminal that decides which part of the filename the reader keeps.
+    #[test]
+    fn a_summary_wider_than_the_row_wraps_under_its_mark() {
+        let mut tool = finished("");
+        tool.output_path =
+            Some("/tmp/servo-calls/01M9R629G4SAM434V6H5BPR7PB/output.log".to_owned());
+        tool.output_whole = false;
+        let drawn = rendered_tool(tool, 40, level());
+        assert!(
+            drawn.iter().all(|line| line.chars().count() <= 40),
+            "nothing is drawn past the row: {drawn:?}"
+        );
+        assert!(
+            drawn.concat().contains("output.log"),
+            "the filename stays readable: {drawn:?}"
+        );
+        let mut wide = finished("");
+        wide.output_path =
+            Some("/tmp/servo-calls/01M9R629G4SAM434V6H5BPR7PB/output.log".to_owned());
+        wide.output_whole = false;
+        let alone: Vec<String> = rendered_tool(wide, 200, level());
+        assert!(
+            alone[0].contains("output.log"),
+            "a summary that fits keeps its row beside the description: {alone:?}"
         );
     }
 
@@ -2731,6 +2796,30 @@ mod tests {
         assert!(row.contains("queue →"), "{row}");
         // The queue key only shows on the status row while it means something.
         assert!(frame.row(11).contains("Ctrl+Enter queue"));
+    }
+
+    /// A narrow status row keeps the keys and sheds the model name: the row is
+    /// there to say how to steer, and the model is the detail. Weighing the two
+    /// groups instead of the bias dropped two of the four keys to keep it.
+    #[test]
+    fn a_narrow_status_row_keeps_every_key_and_drops_the_model() {
+        let blocks = vec![turn("run the tests")];
+        let status = Status::Running("cargo".to_owned());
+        let frame = probe_at(&view(&blocks, &status), 60, 12);
+        let row = frame.row(11);
+        for key in [
+            "Enter steer",
+            "Ctrl+Enter queue",
+            "Ctrl+J newline",
+            "Ctrl+C stop",
+        ] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+        assert!(
+            !row.contains("claude-sonnet-5"),
+            "the model is what gives way: {row}"
+        );
+        assert_eq!(row.chars().count(), 60, "{row:?}");
     }
 
     #[test]
