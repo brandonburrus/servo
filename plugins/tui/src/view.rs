@@ -374,7 +374,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top);
     if marker {
         visible.push(Line::from(Span::styled(
-            format!("  ⋯ {top} earlier rows"),
+            format!("  ⋯ {top} earlier row{}", if top == 1 { "" } else { "s" }),
             view.palette.style(Role::Dim),
         )));
     }
@@ -385,7 +385,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             view.blocks.get(index),
             Some(Block::Reply { running: true, .. })
         ) {
-            running = Some(at);
+            running = Some((at, block.len()));
         }
         let block_end = at + block.len();
         if block_end <= top {
@@ -401,20 +401,25 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         at = block_end;
     }
     if at < end && at >= top {
-        visible.push(match view.blocks.last() {
-            Some(Block::User(_)) => band(width, view.palette.style(Role::Band)),
-            _ => Line::default(),
-        });
+        visible.push(Line::default());
     }
     // The one mark on the transcript that moves is the running turn's, and it is
     // patched into the row it already has rather than re-rendered: a spinner is not
     // a reason to parse and highlight a reply the reader is already looking at.
-    if let Some(start) = running
+    if let Some((start, len)) = running
         && start >= top
-        && let Some(row) = visible.get_mut(start - top)
-        && let Some(mark) = row.spans.get_mut(1)
     {
-        mark.content = spinner((view.ticks / WEDGE) as u8).to_string().into();
+        let end = (start + len - top).min(visible.len());
+        // The mark is not always the block's first row — a thought row can sit above
+        // it — so the row is found by the mark it already carries rather than by its
+        // position in the block.
+        if let Some(row) = visible
+            .get_mut((start - top)..end)
+            .and_then(|rows| rows.iter_mut().find(|row| turning(row)))
+            && let Some(mark) = row.spans.get_mut(1)
+        {
+            mark.content = spinner((view.ticks / WEDGE) as u8).to_string().into();
+        }
     }
     drop(rendered);
     frame.render_widget(Paragraph::new(visible), area);
@@ -448,6 +453,8 @@ struct Ink {
     mark: Style,
     prose: Style,
     dim: Style,
+    /// The faintest ink a mark can take and still be seen: a settled turn's dot.
+    faint: Style,
     accent: Style,
     alert: Style,
     warn: Style,
@@ -462,6 +469,7 @@ impl Ink {
             mark: palette.style(Role::User),
             prose: palette.style(Role::Prose),
             dim: palette.style(Role::Dim),
+            faint: palette.style(Role::Faint),
             accent: palette.style(Role::Accent),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
@@ -493,33 +501,11 @@ impl Rendered {
             dirty.min(self.blocks.len()).min(blocks.len())
         };
         self.blocks.truncate(from);
-        for block in &blocks[from..] {
+        for (at, block) in blocks.iter().enumerate().skip(from) {
             let mut lines = Vec::new();
-            spaced(&mut lines, block, width, ink, commands);
+            let before = at.checked_sub(1).and_then(|at| blocks.get(at));
+            spaced(&mut lines, block, before, width, ink, commands);
             self.blocks.push(lines);
-        }
-        // A turn's band reaches below the rows it fills, and the row it reaches
-        // into belongs to the block after it. That row is only taken when it is
-        // still blank, so a block that ended on something keeps what it drew.
-        let turns: Vec<usize> = blocks
-            .iter()
-            .take(self.blocks.len())
-            .enumerate()
-            .filter(|(_, block)| matches!(block, Block::User(_)))
-            .map(|(index, _)| index)
-            .collect();
-        for index in turns {
-            if let Some(first) = self
-                .blocks
-                .get_mut(index + 1)
-                .and_then(|next| next.first_mut())
-                && first
-                    .spans
-                    .iter()
-                    .all(|span| span.content.trim().is_empty())
-            {
-                *first = band(width, ink.band);
-            }
         }
         &self.blocks
     }
@@ -802,38 +788,42 @@ fn turned(mark: Option<&str>, text: &str, width: usize, ink: Ink) -> Line<'stati
     Line::from(spans).style(ink.band)
 }
 
-/// The first row of a reply: the turn's mark, and how long it waited.
+/// The row above a reply's body: how long the turn took to start.
 ///
 /// The wait is what the surface can actually measure — from the turn starting to
 /// the first word of the reply — so that is what the row reports. There is no
-/// reasoning stream to draw, and a row that implied one would be claiming a state
-/// the surface cannot see. When the wait was too short for anyone to have noticed
-/// it, the row says nothing: a `Thought for 0.0s` is noise in the place where a
-/// sentence belongs.
-fn header(running: bool, thought: Option<Duration>, ink: Ink) -> Line<'static> {
-    let mark = match running {
-        // The placeholder the transcript patches as the turn turns.
-        true => spinner(0),
-        false => FINISHED,
-    };
+/// reasoning stream to draw into it, and a row that implied one would be claiming a
+/// state the surface cannot see. The text starts in the body's column so the mark's
+/// cell stays the mark's, and the row is italic so it reads as an aside about the
+/// reply rather than as its first sentence.
+///
+/// A wait too short for anyone to have noticed it draws no row at all: a
+/// `Thought for 0.0s` is noise in the place where the reply belongs.
+fn waited(wait: Duration, ink: Ink) -> Line<'static> {
+    Line::from(vec![
+        Span::raw(" ".repeat(MARK)),
+        Span::styled(
+            format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+            ink.dim.add_modifier(Modifier::ITALIC),
+        ),
+    ])
+}
+
+/// A reply's row with the turn's mark in front of it.
+///
+/// The mark sits in the column the user's `◆` sits in, on the reply's first row, so
+/// a turn is one object down one column instead of a mark with a body somewhere
+/// under it. While the turn runs the mark turns, and the motion is the only thing on
+/// the surface that says it has not stopped; when it ends the mark settles into a
+/// dot and stops asking to be looked at.
+fn marked_row(mark: char, style: Style, line: Line<'static>) -> Line<'static> {
     let mut spans = vec![
         Span::raw(" "),
-        Span::styled(
-            mark.to_string(),
-            match running {
-                true => ink.accent,
-                false => ink.dim,
-            },
-        ),
+        Span::styled(mark.to_string(), style),
         Span::raw(" "),
     ];
-    if let Some(thought) = thought.filter(|thought| *thought >= THOUGHT) {
-        spans.push(Span::styled(
-            format!("Thought for {}", elapsed(thought.as_millis() as u64)),
-            ink.dim.add_modifier(Modifier::ITALIC),
-        ));
-    }
-    Line::from(spans)
+    spans.extend(line.spans);
+    Line::from(spans).style(line.style)
 }
 
 /// One block and the rows that separate it from the blocks around it.
@@ -846,22 +836,21 @@ fn header(running: bool, thought: Option<Duration>, ink: Ink) -> Line<'static> {
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
+    before: Option<&Block>,
     width: usize,
     ink: Ink,
     commands: CommandLevel,
 ) {
-    let turn = matches!(block, Block::User(_));
+    // A turn is the one block with more air around it than a block gets: it is the
+    // person's own words, and the eye that finds it is the eye that finds where one
+    // exchange ends and the next begins. The rows on both sides of it are page rows,
+    // never banded — the band is the turn itself.
+    let turn = matches!(block, Block::User(_)) || matches!(before, Some(Block::User(_)));
     let gap = if turn { TURN_GAP } else { BLOCK_GAP };
     for _ in 0..gap {
-        out.push(match turn {
-            true => band(width, ink.band),
-            false => Line::default(),
-        });
+        out.push(Line::default());
     }
     block_lines(out, block, width, ink, commands);
-    if turn {
-        out.push(band(width, ink.band));
-    }
 }
 
 /// One block's lines, appended to `out`.
@@ -878,11 +867,17 @@ fn block_lines(
             // name a background — the text, the padding, the mark — sits on it.
             // Bold on top of the fill would be two signals for one thing.
             let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
+            // The band is the turn's own three rows — air, the words, air — rather
+            // than the row it was given plus whatever its neighbours left blank. A
+            // one-line turn is a three-row band wherever it sits, and it grows only
+            // when the words wrap.
+            out.push(band(width, ink.band));
             let first = rows.remove(0);
             out.push(turned(Some("◆"), &first, width, ink));
             for row in rows {
                 out.push(turned(None, &row, width, ink));
             }
+            out.push(band(width, ink.band));
         }
         Block::Reply {
             text,
@@ -895,8 +890,30 @@ fn block_lines(
             // the only thing on the surface that says it has not stopped; when it
             // ends the mark settles into a dot and the wait it spent is the one
             // thing the row has to report.
-            out.push(header(*running, *thought, ink));
-            for line in markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome) {
+            if let Some(wait) = thought.filter(|wait| *wait >= THOUGHT) {
+                out.push(waited(wait, ink));
+                // One blank row, so the aside about the turn does not run into the
+                // first thing the turn said.
+                out.push(Line::default());
+            }
+            let mark = match running {
+                // The placeholder the transcript patches as the turn turns.
+                true => spinner(0),
+                false => FINISHED,
+            };
+            let style = match running {
+                true => ink.accent,
+                false => ink.faint,
+            };
+            let mut body = markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome)
+                .into_iter();
+            match body.next() {
+                Some(line) => out.push(marked_row(mark, style, line)),
+                // A turn that has said nothing yet is still a turn: the mark is on
+                // the row the first word will land on.
+                None => out.push(marked_row(mark, style, Line::default())),
+            }
+            for line in body {
                 let mut spans = vec![Span::raw(" ".repeat(MARK))];
                 spans.extend(line.spans);
                 out.push(Line::from(spans).style(line.style));
@@ -923,6 +940,17 @@ fn block_lines(
 /// pictures. Beside `running` it says which state the block is in; the word says
 /// what it is.
 const SPINNER: [char; 4] = ['◜', '◝', '◞', '◟'];
+
+/// Whether `row` is the row a turn's mark is on: the one whose second cell is a
+/// wedge or the dot it settles into. The mark's cell is the same for every turn, so
+/// finding it by what it holds is the same answer as finding it by where it is,
+/// and it stays right when a row is added above it.
+fn turning(row: &Line<'_>) -> bool {
+    row.spans
+        .get(1)
+        .and_then(|span| span.content.chars().next().filter(|_| span.content.chars().count() == 1))
+        .is_some_and(|mark| SPINNER.contains(&mark) || mark == FINISHED)
+}
 
 /// The spinner's frame for a phase counter.
 ///
@@ -1803,9 +1831,9 @@ mod tests {
         assert_eq!(mark(ToolState::Running), Some('◜'));
     }
 
-    /// A turn's band is the blank row above it as much as the rows it fills.
+    /// A turn is three banded rows, and the air around it is the page's.
     #[test]
-    fn a_turn_is_banded_across_the_blank_rows_around_it() {
+    fn a_turn_is_a_band_of_its_own_with_page_rows_around_it() {
         let blocks = [
             Block::Reply {
                 text: "Two of them fail.".to_owned(),
@@ -1822,15 +1850,23 @@ mod tests {
             .iter()
             .position(|row| row.to_string().contains('◆'))
             .expect("the turn is drawn");
-        // Two rows of band above the turn, one row of band below it, and the mark
-        // keeps a cell of it in front of itself so the turn is off the edge.
-        for above in [all[mark - 2], all[mark - 1], all[mark + 1]] {
-            assert_eq!(above.spans[0].content, " ".repeat(40));
-            assert_eq!(above.spans[0].style, band);
+        // One row of band above the words and one below them, and the mark keeps a
+        // cell of it in front of itself so the turn is off the edge.
+        for banded in [all[mark - 1], all[mark + 1]] {
+            assert_eq!(banded.spans[0].content, " ".repeat(40));
+            assert_eq!(banded.spans[0].style, band);
         }
         assert_eq!(all[mark].spans[0].content, " ");
         assert_eq!(all[mark].spans[1].content, "◆");
         assert_eq!(all[mark].spans[1].style, palette().style(Role::User));
+        // The rows above and below the band are page rows: a band that reached into
+        // them would be a surface, not a group.
+        assert_eq!(all.len(), mark + 2, "the band is the block's last row");
+        for page in [all[mark - 2], all[mark - 3]] {
+            assert!(page.spans.is_empty() || page.to_string().trim().is_empty());
+            assert_ne!(page.style, band);
+            assert!(page.spans.iter().all(|span| span.style.bg.is_none()));
+        }
     }
 
     /// The transcript does not wrap, so the prompt has to be wrapped for it.
@@ -2076,10 +2112,17 @@ mod tests {
             },
         ];
         let frame = probe_at(&view(&done, &Status::Idle), 80, 16);
-        let (settled, _) = (0..16)
+        let (settled, line) = (0..16)
             .find_map(|y| frame.row(y).find('●').map(|x| (x, y)))
             .expect("a finished reply closes with a dot");
         assert_eq!(settled, turn, "the dot takes the same column");
+        assert!(
+            frame.row(line).contains("looking"),
+            "the mark shares the reply's first line: {}",
+            frame.row(line)
+        );
+        // A finished turn is punctuation, not a status: the faintest ink there is.
+        assert_eq!(frame.hue(settled, line), hue(Role::Faint));
     }
 
     /// The reply says how long it waited, in one dim italic line above it, and says
@@ -2116,6 +2159,26 @@ mod tests {
             let drawn = drawn_at(&view(blocks, &status), 80, 12);
             assert!(!drawn.contains("Thought for"), "{drawn}");
         }
+    }
+
+    /// The wait is an aside above the reply rather than its first line: one blank
+    /// row separates the sentence from the body it is about.
+    #[test]
+    fn the_wait_is_separated_from_the_reply_by_one_blank_row() {
+        let blocks = vec![Block::Reply {
+            text: "the retry budget was never reset".to_owned(),
+            running: false,
+            thought: Some(Duration::from_millis(1_500)),
+        }];
+        let frame = probe_at(&view(&blocks, &Status::Idle), 80, 12);
+        let waited = (0..12)
+            .find(|y| frame.row(*y).contains("Thought for"))
+            .expect("the wait is drawn");
+        let body = (0..12)
+            .find(|y| frame.row(*y).contains("the retry budget"))
+            .expect("the reply is drawn");
+        assert_eq!(body, waited + 2, "one blank row between the two");
+        assert!(frame.row(waited + 1).trim().is_empty());
     }
 
     #[test]
@@ -2183,3 +2246,4 @@ mod tests {
         assert_eq!(count(345_678), "346k");
     }
 }
+
