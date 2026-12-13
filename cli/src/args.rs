@@ -68,7 +68,11 @@ pub(crate) struct RunArgs {
     /// Suppress progress lines on stderr.
     pub quiet: bool,
     /// What a command block says: `description`, `command`, or `output`.
-    pub commands: CommandLevel,
+    ///
+    /// `None` is a flag that was not given, which is not the same as a flag that
+    /// asked for the default: `tui.commands` is the setting between the two, and
+    /// `--commands` is what overrides it.
+    pub commands: Option<CommandLevel>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--resume[=<id>]`: continue a stored session, or the latest one in this
@@ -185,7 +189,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         json: false,
         no_stream: false,
         quiet: false,
-        commands: CommandLevel::default(),
+        commands: None,
         model: None,
         resume: None,
     };
@@ -200,7 +204,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                     )
                 })?;
                 match CommandLevel::parse(&value) {
-                    Some(level) => args.commands = level,
+                    Some(level) => args.commands = Some(level),
                     None => {
                         return Err(Fail::new(
                             format!("`--commands {value}` is not a level"),
@@ -621,7 +625,7 @@ mod tests {
                 json: true,
                 no_stream: false,
                 quiet: true,
-                commands: CommandLevel::Command,
+                commands: None,
                 model: Some("local/llama".to_owned()),
                 resume: None,
             })
@@ -658,15 +662,15 @@ mod tests {
         let Command::Run(args) = command else {
             panic!("expected run")
         };
-        assert_eq!(args.commands, CommandLevel::Output);
+        assert_eq!(args.commands, Some(CommandLevel::Output));
 
-        // The default is the middle level: the description and the command, and
-        // no output to wade through.
+        // A flag that was not given leaves the level unset, so `tui.commands` is
+        // what decides it rather than the flag's own default winning silently.
         let command = parse_args(&["run", "x"]).unwrap();
         let Command::Run(args) = command else {
             panic!("expected run")
         };
-        assert_eq!(args.commands, CommandLevel::Command);
+        assert_eq!(args.commands, None);
 
         let error = parse_args(&["run", "--commands", "verbose", "x"]).unwrap_err();
         assert!(error.to_string().contains("not a level"), "{error}");

@@ -26,7 +26,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use servo_plugin_api::{CommandLevel, FrontendStart, ResumeTarget, SessionManager};
+use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
 
 use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 
@@ -86,18 +86,13 @@ fn main() -> ExitCode {
 
 /// What the terminal surface is asked to start on.
 ///
-/// The one thing it needs from config is how much of a command to show, and that
-/// is read here rather than inside the surface: the surface is handed a session
-/// and nothing else. A config this cannot read is not a reason to refuse to open
-/// — the session reports its own startup failure, and this is a display setting.
+/// How much of a command to show is the one thing it takes from config, and
+/// [`surface`] reads that once the session has said which workspace it runs in:
+/// a resume of another project's session reads that project's setting, so the
+/// reading cannot happen before the workspace is known.
 fn started(resume: Option<ResumeTarget>) -> FrontendStart {
-    let commands = servo_core::Sources::from_process()
-        .ok()
-        .and_then(|sources| servo_core::load_tui_config(&sources).ok())
-        .map_or_else(CommandLevel::default, |tui| tui.commands);
     FrontendStart {
         resume,
-        commands,
         ..FrontendStart::default()
     }
 }
@@ -170,7 +165,7 @@ fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
 /// Which surface to start is a contribution like any other: the build decides it by
 /// which plugin registered a frontend under that id, so a build that links the
 /// terminal frontend starts it with no change here.
-fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
+fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
     // A resume settles what a killed servo left running before anything that can
     // fail: a config that will not load must not end the command with those
     // processes still writing to the workspace. The resume itself is what commits
@@ -210,6 +205,10 @@ fn surface(id: &str, start: FrontendStart, problem: &str, hint: &str) -> ExitCod
             None => missing(problem, hint),
         };
     };
+    // The level comes from the workspace the session runs in, which is known
+    // only here: `started` read it from the directory the command was typed in,
+    // and that is the wrong project whenever one is resumed from another.
+    start.commands = app::commands_at(at.as_deref().map(Path::new));
     let runtime = match runtime() {
         Ok(runtime) => runtime,
         Err(fail) => return usage(fail),

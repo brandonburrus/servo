@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
     DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
-    ShellSettings, Sources, load_prompt_config, load_with, render, render_with, today,
+    ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
+    today,
 };
+use servo_plugin_api::CommandLevel;
 use servo_protocol::PromptEnv;
 
 use crate::args::Fail;
@@ -136,6 +138,26 @@ pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
     let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     PluginSet::load(&plugins::builtins(), &setup.plugin, plugins::REQUIRED).map_err(fail_plugin)
+}
+
+/// The command level a surface starts on, read from a session's own workspace.
+///
+/// `cwd` is the same override [`load_plugins_at`] takes and for the same reason:
+/// a resumed session runs where it was stored, so resuming project A from
+/// project B shows A's `tui.commands` rather than B's. A config this cannot read
+/// is a display setting's failure, not a reason to refuse to open, so it falls
+/// back to the level a run with no setting shows.
+pub(crate) fn commands_at(cwd: Option<&Path>) -> CommandLevel {
+    Sources::from_process().map_or_else(
+        |_| CommandLevel::default(),
+        |sources| command_level(&with_cwd(sources, cwd)),
+    )
+}
+
+/// The level one set of layers names, or the level a config that will not load
+/// leaves the surface on.
+fn command_level(sources: &Sources) -> CommandLevel {
+    load_tui_config(sources).map_or_else(|_| CommandLevel::default(), |tui| tui.commands)
 }
 
 /// Render the prompt for a workspace from what the plugins contributed.
@@ -319,6 +341,24 @@ mod tests {
             }
         }
     }"#;
+
+    /// The level is the workspace's, not the invocation directory's: a session
+    /// resumed from another project shows the project it belongs to.
+    #[test]
+    fn the_command_level_comes_from_the_workspace_that_asked_for_it() {
+        let dir = tree(&[(".servo.json", r#"{"tui": {"commands": "output"}}"#)]);
+        assert_eq!(
+            command_level(&Sources::new(dir.path())),
+            CommandLevel::Output
+        );
+        // A workspace with no setting of its own says nothing, and the level a
+        // run with no flag shows is the one left over.
+        let quiet = tree(&[]);
+        assert_eq!(
+            command_level(&Sources::new(quiet.path())),
+            CommandLevel::default()
+        );
+    }
 
     /// A temp directory with the given files, each written at its own path.
     fn tree(files: &[(&str, &str)]) -> tempfile::TempDir {

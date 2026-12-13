@@ -4,7 +4,9 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use servo_core::TuiConfig;
 use servo_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
+use servo_plugin_api::CommandLevel;
 use servo_plugin_api::Reaped;
 use servo_plugin_api::{EndReason, Error};
 use servo_protocol::{Message, TurnReason};
@@ -20,6 +22,16 @@ use crate::sink::{Mode, StreamSink};
 use crate::style;
 
 const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The level a run shows: the flag when it was given, and `tui.commands` when it
+/// was not.
+///
+/// The flag's own default is not a third answer. `--commands description` and no
+/// flag at all are different requests, and only the first of them outranks the
+/// setting the terminal surface reads from the same file.
+fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
+    flag.unwrap_or(tui.commands)
+}
 
 /// Run one task and return the exit code it earned.
 pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
@@ -117,6 +129,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // Every session reaches this point with its log already read: a resume scanned
     // it above, and `create` hands one back as if it had been.
     let open = Arc::new(open);
+
+    let commands = command_level(commands, &prepared.config.tui);
 
     let sink = Arc::new(StreamSink::new(
         if json {
@@ -563,16 +577,35 @@ mod tests {
     use std::fs;
     use std::io;
 
-    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError};
-    use servo_plugin_api::{Error, Reaped};
+    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig};
+    use servo_plugin_api::{CommandLevel, Error, Reaped};
 
     use crate::assemble::store_prompt;
 
     use super::{
-        Pending, StoreError, answer_since, failure_lines, merge_verdict, pending_outcomes,
-        report_teardown_failure, torn_log_warning, turn_answer,
+        Pending, StoreError, answer_since, command_level, failure_lines, merge_verdict,
+        pending_outcomes, report_teardown_failure, torn_log_warning, turn_answer,
     };
     use servo_protocol::Message;
+
+    /// A run with no `--commands` shows what `tui.commands` asked for, and a run
+    /// that was given the flag shows that instead. The flag's default is not an
+    /// answer of its own, so it cannot stand in for a setting nobody overrode.
+    #[test]
+    fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
+        let configured = TuiConfig {
+            commands: CommandLevel::Output,
+        };
+        assert_eq!(
+            command_level(None, &configured),
+            CommandLevel::Output,
+            "the setting was read and then thrown away"
+        );
+        assert_eq!(
+            command_level(Some(CommandLevel::Description), &configured),
+            CommandLevel::Description
+        );
+    }
 
     /// The sink already showed the model error; the storage failure still has to
     /// be named, because it is the one that changes what the log holds.
