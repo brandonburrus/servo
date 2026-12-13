@@ -248,12 +248,11 @@ fn draw_row(
 
 /// The mark before the branch name on the title row.
 ///
-/// `⎇` is a git branch and nothing else, which is what makes it worth a cell; it is
-/// East Asian Ambiguous, so a terminal configured to draw ambiguous characters wide
-/// draws it in two. That is the reason it is measured rather than assumed, and the
-/// reason it is the only ambiguous character on the surface: where it is wide, the
-/// title row re-spaces and nothing else moves.
-const BRANCH: char = '⎇';
+/// `⊷` (IMAGE OF) is a fork and nothing else, which is what makes it worth a cell.
+/// It is a Narrow character, like everything else the surface draws, so the title
+/// row measures the same on a terminal that widens ambiguous characters and one
+/// that does not.
+const BRANCH: char = '⊷';
 
 /// The title row: where the session runs, and the condition a person has to know
 /// about before it settles.
@@ -501,10 +500,9 @@ impl Rendered {
             dirty.min(self.blocks.len()).min(blocks.len())
         };
         self.blocks.truncate(from);
-        for (at, block) in blocks.iter().enumerate().skip(from) {
+        for block in blocks.iter().skip(from) {
             let mut lines = Vec::new();
-            let before = at.checked_sub(1).and_then(|at| blocks.get(at));
-            spaced(&mut lines, block, before, width, ink, commands);
+            spaced(&mut lines, block, width, ink, commands);
             self.blocks.push(lines);
         }
         &self.blocks
@@ -515,11 +513,12 @@ impl Rendered {
 const DOCK_SHOWN: usize = 2;
 
 /// The rows between a block and its neighbours.
+///
+/// One, everywhere, and it is the whole of the separation. A block's own air lives
+/// inside the block — a turn's band is its words and nothing else — so no two
+/// neighbours can both add a row and leave two, and a turn is no looser a unit
+/// than a reply or a command.
 const BLOCK_GAP: usize = 1;
-
-/// The rows a turn's band takes around it. Two, because a band is a surface: one
-/// row of it reads as a highlighted line rather than as a place a turn sits in.
-const TURN_GAP: usize = 2;
 
 /// The cells a turn's mark keeps for itself, counting the cell in front of it. The
 /// mark's column is the same for every row of a turn, so a wrapped line and the
@@ -532,7 +531,12 @@ const MARK: usize = 3;
 const WEDGE: u64 = 2;
 
 /// The mark a reply settles into when its turn ends.
-const FINISHED: char = '●';
+///
+/// `∙` is Narrow, as the wedge that precedes it is, so the mark's cell measures the
+/// same whether the turn is running or over. `●` (U+25CF) is East Asian Ambiguous
+/// and a terminal that draws it wide would shift the reply's first word when the
+/// turn ended.
+const FINISHED: char = '∙';
 
 /// The shortest wait worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
@@ -763,11 +767,6 @@ fn clip(text: &str, room: usize) -> String {
     out
 }
 
-/// One empty row, filled with a turn's band.
-fn band(width: usize, style: Style) -> Line<'static> {
-    Line::from(Span::styled(" ".repeat(width), style))
-}
-
 /// One row of a turn: the mark when `mark` carries one, then the text, filled to
 /// the edge so the band is a block rather than a highlighted paragraph.
 fn turned(mark: Option<&str>, text: &str, width: usize, ink: Ink) -> Line<'static> {
@@ -828,26 +827,23 @@ fn marked_row(mark: char, style: Style, line: Line<'static>) -> Line<'static> {
 
 /// One block and the rows that separate it from the blocks around it.
 ///
-/// This is the single place the transcript's vertical rhythm is decided. A block
-/// owns the rows above itself, so two neighbours cannot each add a gap and leave
-/// two; a turn owns two above and one below, and its neighbour's own first row
-/// lends it the second. A block that added its own blank row would drift out of
-/// step with every other block the moment one of them stopped.
+/// This is the single place the transcript's vertical rhythm is decided: one blank
+/// row between any two blocks, the same for a turn as for a reply or a command. A
+/// block owns the rows above itself, so two neighbours cannot both add a gap and
+/// leave two; and no block draws a gap of its own, so the rhythm cannot drift
+/// block by block. A turn's band is its words, which is why a band is followed by
+/// the same single row as anything else.
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
-    before: Option<&Block>,
     width: usize,
     ink: Ink,
     commands: CommandLevel,
 ) {
-    // A turn is the one block with more air around it than a block gets: it is the
-    // person's own words, and the eye that finds it is the eye that finds where one
-    // exchange ends and the next begins. The rows on both sides of it are page rows,
-    // never banded — the band is the turn itself.
-    let turn = matches!(block, Block::User(_)) || matches!(before, Some(Block::User(_)));
-    let gap = if turn { TURN_GAP } else { BLOCK_GAP };
-    for _ in 0..gap {
+    // The first block of a transcript draws its row too: the transcript is
+    // bottom-anchored, so that row scrolls away rather than leaving the opening
+    // block against the title row.
+    for _ in 0..BLOCK_GAP {
         out.push(Line::default());
     }
     block_lines(out, block, width, ink, commands);
@@ -866,18 +862,16 @@ fn block_lines(
             // The band is the line's own base style, so every span that does not
             // name a background — the text, the padding, the mark — sits on it.
             // Bold on top of the fill would be two signals for one thing.
+            // The band is the turn's own words and nothing else: one row per line
+            // they take. The single blank row `spaced` puts above and below it is the
+            // whole of the air around a turn, the same row every other block gets, so
+            // a band never claims rows it did not say anything in.
             let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
-            // The band is the turn's own three rows — air, the words, air — rather
-            // than the row it was given plus whatever its neighbours left blank. A
-            // one-line turn is a three-row band wherever it sits, and it grows only
-            // when the words wrap.
-            out.push(band(width, ink.band));
             let first = rows.remove(0);
             out.push(turned(Some("◆"), &first, width, ink));
             for row in rows {
                 out.push(turned(None, &row, width, ink));
             }
-            out.push(band(width, ink.band));
         }
         Block::Reply {
             text,
@@ -1836,7 +1830,7 @@ mod tests {
         assert_eq!(mark(ToolState::Running), Some('◜'));
     }
 
-    /// A turn is three banded rows, and the air around it is the page's.
+    /// A turn's band is its words, and every row around it is the page's.
     #[test]
     fn a_turn_is_a_band_of_its_own_with_page_rows_around_it() {
         let blocks = [
@@ -1855,22 +1849,103 @@ mod tests {
             .iter()
             .position(|row| row.to_string().contains('◆'))
             .expect("the turn is drawn");
-        // One row of band above the words and one below them, and the mark keeps a
-        // cell of it in front of itself so the turn is off the edge.
-        for banded in [all[mark - 1], all[mark + 1]] {
-            assert_eq!(banded.spans[0].content, " ".repeat(40));
-            assert_eq!(banded.spans[0].style, band);
-        }
+        // The band is the row the words are on: it claims no rows above or below
+        // them, because a row it claimed would be a second blank row between the
+        // turn and its neighbour.
+        assert_eq!(all[mark].style, band);
         assert_eq!(all[mark].spans[0].content, " ");
         assert_eq!(all[mark].spans[1].content, "◆");
         assert_eq!(all[mark].spans[1].style, palette().style(Role::User));
-        // The rows above and below the band are page rows: a band that reached into
-        // them would be a surface, not a group.
-        assert_eq!(all.len(), mark + 2, "the band is the block's last row");
-        for page in [all[mark - 2], all[mark - 3]] {
-            assert!(page.spans.is_empty() || page.to_string().trim().is_empty());
-            assert_ne!(page.style, band);
-            assert!(page.spans.iter().all(|span| span.style.bg.is_none()));
+        assert_eq!(all.len(), mark + 1, "the band is the block's last row");
+        // The row above the band is a page row: a band that reached into it would be
+        // a surface, not a group. The turn closes the transcript here, so there is no
+        // row below it to check.
+        let page = all[mark - 1];
+        assert!(page.spans.is_empty() || page.to_string().trim().is_empty());
+        assert!(page.spans.iter().all(|span| span.style.bg.is_none()));
+    }
+
+    /// Every pair of neighbours is separated by exactly one blank row, and the turn
+    /// is no exception: the band adds none of it.
+    #[test]
+    fn exactly_one_blank_row_separates_any_two_blocks() {
+        let reply = |text: &str, thought: Option<Duration>| Block::Reply {
+            text: text.to_owned(),
+            running: false,
+            thought,
+        };
+        let cases: Vec<(&str, Vec<Block>, usize)> = vec![
+            (
+                "a one-line turn",
+                vec![
+                    reply("first", None),
+                    Block::User("a turn of one line".to_owned()),
+                    reply("second", None),
+                ],
+                1,
+            ),
+            (
+                "a turn that wraps",
+                vec![
+                    reply("first", None),
+                    Block::User(
+                        "a turn whose words are long enough to wrap onto another row of the band"
+                            .to_owned(),
+                    ),
+                    reply("second", None),
+                ],
+                2,
+            ),
+            (
+                "a turn followed by a thought",
+                vec![
+                    reply("first", None),
+                    Block::User("a turn".to_owned()),
+                    reply("an answer", Some(Duration::from_millis(1_500))),
+                ],
+                1,
+            ),
+            (
+                "a turn followed by a tool call",
+                vec![
+                    reply("first", None),
+                    Block::User("a turn".to_owned()),
+                    Block::Tool(finished("all tests passed\n")),
+                ],
+                1,
+            ),
+        ];
+        for (what, blocks, band_rows) in cases {
+            let mut rendered = Rendered::default();
+            let rows = rendered.lines(&blocks, 60, 0, ink(), level());
+            let drawn: Vec<&Line<'_>> = rows.iter().flatten().collect();
+            let text: Vec<String> = drawn.iter().map(|row| row.to_string()).collect();
+            let banded: Vec<usize> = drawn
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.style == palette().style(Role::Band))
+                .map(|(at, _)| at)
+                .collect();
+            assert_eq!(banded.len(), band_rows, "{what}: the band is its words");
+            let (first, last) = (banded[0], banded[band_rows - 1]);
+            // The turn is between a reply and its neighbour in every case, so the
+            // rows on both sides of it exist and the ones beyond them are blocks.
+            assert!(first >= 2, "{what}: the turn has a neighbour above it");
+            assert!(text[last + 2].trim() != "", "{what}: {}", text[last + 2]);
+            for (side, gap) in [("above", first - 1), ("below", last + 1)] {
+                assert!(
+                    text[gap].trim().is_empty(),
+                    "{what}: one blank row {side} the turn: {:?}",
+                    text[gap]
+                );
+                assert!(drawn[gap].spans.iter().all(|span| span.style.bg.is_none()));
+                let beyond = if side == "above" { gap - 1 } else { gap + 1 };
+                assert!(
+                    !text[beyond].trim().is_empty(),
+                    "{what}: one row {side} the turn, not two: {:?}",
+                    text[beyond]
+                );
+            }
         }
     }
 
@@ -1881,8 +1956,8 @@ mod tests {
         let mut lines = Vec::new();
         block_lines(&mut lines, &Block::User(prompt.clone()), 20, ink(), level());
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
-        // The mark shares the first row with the text; the band the turn sits on is
-        // laid down around it by the block rhythm rather than by the block.
+        // The mark shares the first row with the text, and every row of the turn is
+        // banded, so a wrapped turn is a wrapped band.
         let body: Vec<&String> = drawn.iter().collect();
         let joined: String = body
             .iter()
@@ -1935,19 +2010,18 @@ mod tests {
     /// status row, and the field between them with a blank row each side.
     #[test]
     fn the_branch_glyph_measures_one_cell_at_every_width() {
-        // `⎇` (U+2387) is East Asian Ambiguous: the harness counts it narrow, which
-        // is what keeps the right group's edge on the edge. A terminal in a locale
-        // that widens ambiguous characters would draw it two cells wide, which is
-        // why the fallback is `↳` (U+21B3), unambiguously narrow, and why only one
-        // of them is allowed on the row at a time.
-        assert_eq!(Line::from("⎇").width(), 1);
+        // `⊷` (U+22B7) is Narrow, as every other mark on the surface is, so the
+        // right group's edge stays on the edge whether or not the terminal widens
+        // East Asian Ambiguous characters. It replaced `⎇` (U+2387), which is
+        // Ambiguous and so measured differently from one terminal to the next.
+        assert_eq!(Line::from("⊷").width(), 1);
         for width in [80, 60] {
             let probe = probe_at(&view(&[], &Status::Idle), width, 24);
             let row = probe.row(0);
             // The row is a left group and a right group with a two-cell gap between
             // them; the cells it takes are the cells the row has, or the edge moves.
             assert_eq!(row.chars().count(), usize::from(width), "{row:?}");
-            assert!(row.contains('⎇'), "{row:?}");
+            assert!(row.contains('⊷'), "{row:?}");
         }
     }
 
@@ -2118,7 +2192,7 @@ mod tests {
         ];
         let frame = probe_at(&view(&done, &Status::Idle), 80, 16);
         let (settled, line) = (0..16)
-            .find_map(|y| frame.row(y).find('●').map(|x| (x, y)))
+            .find_map(|y| frame.row(y).find('∙').map(|x| (x, y)))
             .expect("a finished reply closes with a dot");
         assert_eq!(settled, turn, "the dot takes the same column");
         assert!(

@@ -2,7 +2,7 @@
 source: plugins/tui/src/view.rs
 expression: "drawn(&view(&blocks, &Status::Idle), 24)"
 ---
-~/src/servo  ⎇ agents/tui-visual-design        1.2k in · 340 out
+~/src/servo  ⊷ agents/tui-visual-design        1.2k in · 340 out
 
 $ run the tests                                           ✓ 1.4s
 > cargo test

@@ -52,7 +52,6 @@ typography:
 rounded:
   composer: "corner glyphs ╭ ╮ ╰ ╯"
 spacing:
-  band-pad: "1 row above and below a turn"
   field-inset: "2 cells"
   field-rows: "2 to 5"
   block-gap: "1 row"
@@ -110,9 +109,9 @@ components:
 **Creative North Star: "The Quiet Transcript"**
 
 Servo draws one conversation in a full-screen terminal, read from its newest row
-upwards. Model prose is the document. Your own words are a turn: a green `◆`, the
-words, and one row of band above them and one below so the turn reads as one
-block without becoming a panel. A command is a `$` and what it was for, the
+upwards. Model prose is the document. Your own words are a turn: a green `◆` and the
+words on a band that is exactly those words, so the turn reads as one block
+without becoming a panel. A command is a `$` and what it was for, the
 command under a `>`, and a mark on its right edge that says how it ended. Every
 block is separated from the next by a blank row at the page's own background. The only rounded thing
 on screen is the field you type into, which is the one thing you look at while
@@ -205,7 +204,7 @@ Nothing is ever larger than one cell tall.
 Rows, top to bottom, each at a fixed height except the transcript and the dock:
 
 ```
-title row          1 row   the directory, then `⎇` and the branch
+title row          1 row   the directory, then `⊷` and the branch
 transcript         min 3   turns, replies, command blocks — the band is full-width
 dock               0+      queued turns, while there are any
 completion list    0+      rows the field opens upward into
@@ -227,9 +226,9 @@ status row         1       the model on the left, the keys on the right
 ## Elevation & Depth
 
 There is no elevation: the terminal has one plane. Depth is two fills — the turn
-band, which is the turn's own text plus one row of pad above and below, and the
-selected row in the completion list — and it is used for exactly those two jobs.
-The blank rows between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
+band, which is the turn's own text rows and nothing else, and the selected row in
+the completion list — and it is used for exactly those two jobs. The blank rows
+between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
 
 ## Shapes
@@ -263,10 +262,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **Shape:** the full width — one cell of band, then `◆` and the words. The mark
   never touches the edge of the screen.
-- **The band is the turn's own**, one row of pad above the words and one below:
-  three rows for a one-line turn, growing only when the words wrap. The blank
-  rows that separate it from the blocks around it are drawn outside the band, so
-  the band never reads as a panel and the page keeps its rhythm.
+- **The band is the turn's own words**, one row per line they take and no row
+  of pad: a one-line turn is one banded row and grows only when the words wrap.
+  The blank rows that separate it from the blocks around it are drawn outside
+  the band, so the band never reads as a panel and the page keeps its rhythm.
+  Exactly one blank row sits between any two blocks, and the band contributes
+  none of it.
 - **Queued:** a turn typed while another runs docks above the field under an
   orange `Queued Messages` heading — the two that run next behind an orange `◆`,
   on the same band, then `+ N more`. The count is real.
@@ -311,13 +312,14 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the field; the dock sits against the field again.
 - **One column, down the whole exchange.** The reply opens with a four-frame
   wedge (`◜◝◞◟`) in `ACCENT`, on the column the turn's `◆` occupies, and the
-  reply's first line of body follows it after one cell — `● 1 2 3` — so the mark
+  reply's first line of body follows it after one cell — `∙ 1 2 3` — so the mark
   and the words are one line, not a mark with a gap under it. The body's wrap
   width keeps the same inset, so the column never costs the prose a cell it
   would have had.
-- **It settles in place.** When the turn ends the wedge becomes a `●` in
-  `FAINT` — the quietest ink a mark can take and still be seen. It punctuates a
-  finished turn; it does not report a status.
+- **It settles in place.** When the turn ends the wedge becomes a `∙` (U+2219)
+  in `FAINT` — the quietest ink a mark can take and still be seen. It punctuates
+  a finished turn; it does not report a status. It is Narrow, as the wedge is, so
+  the mark's cell measures the same whether the turn runs or is over.
 - **The thought sits above the body**, as one `DIM` italic line with no indent of
   its own: `Thought for 1.5s`, naming the measured window between submit and the
   first thing the turn produced. It is a duration and only a duration — no
@@ -395,7 +397,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 ### Title row and status row
 
-- **Title row:** the working directory with `$HOME` folded to `~`, then a `⎇`
+- **Title row:** the working directory with `$HOME` folded to `~`, then a `⊷`
   and the branch — the path and the branch both at `DIM`, so colour in this row
   belongs to one thing only, the retry or stop state and the token counts on its
   right.
@@ -464,8 +466,10 @@ keyword survives as a terminal attribute. `storage.type` is not split from
   below. A band that swallows them turns the transcript into a stack of panels.
 - **Do** keep the model's prose and your own words at `PROSE`; the mark and the
   band are what make a turn a turn.
-- **Do** leave one blank row above and below every block, from the one helper
-  that draws them, so the transcript can be skimmed rather than read.
+- **Do** leave exactly one blank row above and below every block, from the one
+  helper that draws them, so the transcript can be skimmed rather than read. No
+  block adds a row of its own: the band a turn sits on is its words, so a turn
+  is separated by the same row as a reply or a command.
 - **Do** measure in display cells, and wrap what must be finished reading while
   clipping only metadata, with `…`.
 
