@@ -223,11 +223,12 @@ Rows, top to bottom, each at a fixed height except the transcript and the dock:
 
 ```
 title row          1 row   the directory, then `⤷` and the branch
-transcript         min 3   turns, replies, command blocks — the band is full-width
+transcript         min 3   turns, replies, command blocks — the band is full-width,
+                           with what the surface is doing on its last row
 dock               0+      queued turns, while there are any
 completion list    0+      rows the field opens upward into
 field              2-5     rounded frame, caret, send control
-status row         1       what the surface is doing, then the keys
+status row         1       the model, then the keys
 ```
 
 - **The transcript gives way first.** It yields rows to the dock, the list, the
@@ -266,7 +267,8 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
-| `◜◝◞◟` | a command is running |
+| `◜◝◞◟` | a command is running, and the surface is at work on its last row |
+| `●` | a reply that has settled — the wedge come to rest |
 | `━` on `─` | the turn is running — the wide sweep |
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
@@ -314,8 +316,9 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The caret is the real terminal cursor**, inside the frame, clear of the `→`,
   and it stays in the field while a turn runs.
 - **Keys:** `Enter` steer · `Ctrl+J` newline (also `Shift+Enter`, `Alt+Enter`) ·
-  `Ctrl+Enter` queue · `Ctrl+C` stop. The queue hint appears only while a turn
-  runs, which is the only time it changes anything.
+  `Ctrl+Enter` queue · `Ctrl+C` stop. What the status row advertises is the
+  `control_hints` component's business, not this one's; the field only answers
+  the keys.
 
 ### Completion list
 
@@ -342,7 +345,7 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the field; the dock sits against the field again.
 - **One column, down the whole exchange.** The reply opens with a four-frame
   wedge (`◜◝◞◟`) in `ACCENT`, on the column the turn's `◆` occupies, and the
-  reply's first line of body follows it after one cell — `∘ 1 2 3` — so the mark
+  reply's first line of body follows it after one cell — `● 1 2 3` — so the mark
   and the words are one line, not a mark with a gap under it. The body's wrap
   width keeps the same inset, so the column never costs the prose a cell it
   would have had.
@@ -353,15 +356,14 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   reply's text, not on whether a turn happened, and the block takes no blank row
   either — the rule that a block owns one row above itself only applies to a
   block that drew something.
-- **It settles in place.** When the turn ends the wedge becomes a `∘` (RING
-  OPERATOR, U+2218) in `ACCENT`, the same tone the wedge turned in and the same
-  tone as the `$` and the branch glyph. The ring is the same ink as the thing it
+- **It settles in place.** When the turn ends the wedge becomes a `●` (BLACK
+  CIRCLE, U+25CF) in `ACCENT`, the same tone the wedge turned in and the same
+  tone as the `$` and the branch glyph. The disc is the same ink as the thing it
   replaced, so the end of a turn is the wedge coming to rest rather than a change
-  of subject; it stays quiet because it is one Narrow glyph with the words
-  immediately beside it, and being Narrow like the wedge, it keeps the cell the
-  same width either way. The wedge is a quarter arc and the ring is that arc
-  closed, so the mark is the spinner's own resting state rather than a second
-  symbol.
+  of subject. It is the *same block* as the turn's `◆` — one solid shape of one
+  size — so the gutter's marks read as two ends of the same conversation rather
+  than a big mark for you and a small one for the model. A hollow mark would read
+  as an outline of the turn's mark, which is a state the reply is not in.
 - **The thought sits above the body**, as one `DIM` italic line with no indent of
   its own: `Thought for 1.5s`, naming the measured window between submit and the
   first thing the turn produced. It is a duration and only a duration — no
@@ -463,23 +465,29 @@ inferred from the words, and the two never trade places.
 
 ### `/help` listing
 
-- **One line per command.** A name, then its summary, and an alias is named on
-  the command's own line — ``- `/quit` (alias: `/exit`) — Leave the surface`` —
-  dimmed like any other metadata and backticked so it still reads as something
-  to type. An alias is never a row of its own, so the left column stays a list
-  of commands.
-- **The alias gives way first.** At a width where the line will not fit, the
-  parenthetical is dropped before the summary is clipped. The listing fits at
-  every surface width down to 58 cells with the alias in place.
+- **A table with no header.** One row per command: the name in the first cell,
+  its summary in the second. The header row is empty on purpose — a command and
+  its summary need no captions, and a header would be a row of chrome above a
+  list that explains itself — and an all-empty row is not drawn at all, so the
+  table starts at its first command.
+- **An alias is named at the end of the summary**: ``Leave the surface (alias:
+  `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
+  the left column stays one clean list of what you can type; backticked, so it
+  still reads as something to type rather than as prose.
+- **What a command says is a sentence.** Everything a slash command prints is
+  capitalised and ends without a full stop — *Model is currently set to
+  `provider/model`* — because it is a line of the conversation, not a log line.
+  The same applies to what a command says on the way out (`Error:`, `Hint:`,
+  `Resume with:`) in both surfaces.
 
 ### Command block
 
 - **Every mark shares one column.** `$` and `↳` sit in the cell the turn's `◆`
-  and the reply's `∘` sit in, and their bodies start in the cell after it, so no
+  and the reply's `●` sit in, and their bodies start in the cell after it, so no
   block on the surface hangs off the left edge and the transcript has one edge
   rather than one per block type. The mark column is one constant and every
   block derives its inset from it, so a fourth block type cannot drift. The
-  `$`, the turn's `◆` and the reply's `∘` are the same role in one column, so a
+  `$`, the turn's `◆` and the reply's `●` are the same role in one column, so a
   reader learns the mark's tone once; `↳` stays `DIM` because it is a
   continuation of the `$` line rather than a mark of its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
@@ -495,7 +503,9 @@ inferred from the words, and the two never trade places.
   comes down and turns away is the same gesture the title row's `⤷` makes, one
   step in: the branch is the line the session came from, the command is a step
   down from it, and `↳` does not point at the words the way `→` does.
-- **Output:** indented under the `↳`, `DIM`, last four rows with `… N more lines`,
+- **Output:** starts in the body's column — the column every mark's words start
+  in, `$` and `↳` included — so what a command printed and what a command is
+  read as one block with one left edge. `DIM`, last four rows with `… N more lines`,
   and shown in full when expanded. **The capture is never named on the surface.**
   The block keeps the path so an expanded one can read the file back, and draws
   the output rather than a row saying where it went: a path in the middle of a
@@ -508,11 +518,11 @@ inferred from the words, and the two never trade places.
   `--commands LEVEL` overrides it. A failure always shows its output, because the
   output is the failure.
 
-### Title row and status row
+### The readout, the title row and the status row
 
 - **Title row:** the working directory with `$HOME` folded to `~`, then a `⤷` in
   `ACCENT` and the branch name at `DIM`. The glyph is the row's one saturated
-  cell, on purpose: it is the same tone as a command's `$` and a reply's `∘`, so
+  cell, on purpose: it is the same tone as a command's `$` and a reply's `●`, so
   the surface has one tone for "the thing the session is attached to", and it
   sits between the dim path and the dim name where it reads as a pointer rather
   than as a label competing with the model. **One cell** separates the path from
@@ -520,26 +530,50 @@ inferred from the words, and the two never trade places.
   it is on are one answer to one question. The rest of the row's colour belongs
   to the token counts on its right, and to the retry or stop state when there is
   one.
-- **Status row:** what the surface is doing on the left, the keys on the right.
-  The state is one word at `DIM` — `ready`, `thinking`, `writing`, `running`,
-  `stopping`, with `retrying, attempt N` in `WARN` — and a spinner in `ACCENT`
-  before it whenever it is not `ready`. **The spinner is the point.** A word is a
+- **The readout is the transcript's last row.** What the surface is doing sits
+  under the block it is doing it to, at `ACCENT` for the spinner and `DIM` for
+  the word: `thinking`, `writing`, `running`, `stopping`, with
+  `retrying, attempt N` in `WARN`. **The spinner is the point.** A word is a
   label that happens to be there; a word that is also turning is a surface at
   work, and it is the only thing that tells a person watching a turn which has
-  produced nothing yet that nothing is wrong. The word stays coarse because the
+  produced nothing yet that nothing is wrong. It is there while there is
+  something to say and gone when there is not — idle has no word, because `ready`
+  was a row of chrome spent saying nothing — and it stays whatever row the
+  reader has scrolled to, because a transcript scrolled away from a live reply
+  looks exactly like a surface doing nothing. The word stays coarse because the
   stream is coarse: it carries deltas and command outcomes, so anything finer
   would be invented.
+- **Status row:** the name of the model on the left at `PROSE`, the keys on the
+  right. The model leads because it is the one thing on the surface the reader
+  cannot infer, and it is never spent on a hint: the row gives up its keys from
+  the front first, so the last one left is the way out of a turn that will not
+  stop. The name is clipped only when the row cannot hold it either.
+- **The right side is `control_hints`, and it is chosen by focus.** Up to three
+  key-and-verb pairs, each a bright key cap and a dim verb, separated from the
+  model by the group gap. They are read from what the surface is currently
+  answering: a picker or a menu open teaches the keys that move and close it
+  (`↑/↓ move`, `Tab complete`, `Esc close`); a bare field teaches the ones that
+  are not obvious (`Shift+Enter newline`, `Ctrl+O output`) and adds `Ctrl+Enter
+  queue` only while a turn runs, because that is the only time it changes
+  anything. `Ctrl+C stop` is deliberately not among them: a hint is for a key you
+  would not find, and a stop key is one you reach for in a hurry, not read. The
+  set is a function of focus, not of a keystroke, so a hint can never describe a
+  surface that is no longer on screen.
+- **The model leads.** The left side names the model in `PROSE`, and nothing else
+  does — a status word like `ready` would be the row's loudest claim while saying
+  the least, and the surface's state is said on the transcript's last row where
+  the work is.
 - **The preview is an excerpt, not a sentence.** While a reply is being written,
-  the last non-empty line of it rides on the row at `DIM`, flattened to one row,
-  clamped at forty cells, prefixed with `…` so it is never mistaken for a whole
-  line. It stays whatever row the reader has scrolled to, because a transcript
-  scrolled away from a reply looks exactly like a surface doing nothing. The
-  model name follows it at `PROSE` and is the first thing to go.
+  the last non-empty line of it rides after the model at `DIM`, flattened to one
+  row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
+  whole line. It is a reminder of what the model just said, not the place it is
+  read — the readout says the surface is at work and the transcript says at what
+  — so it is the first piece of the left side to go.
 - **Degradation:** a row that does not fit drops a whole group — position from
-  the outside in, whole hints, whole names — rather than clipping mid-word. The
-  status row drops its model and then its hints from the front while the spinner
-  is up, because a narrowed row that kept its keys and lost its state would be a
-  surface that looks idle while it works.
+  the outside in, whole hints, whole names — rather than clipping mid-word. Both
+  chrome rows keep their left and shed their right from the front, so a narrowed
+  status row teaches one key fewer rather than losing the model, and a narrowed
+  title row loses the branch before the checkout.
 - **Not on a row yet:** the session id is printed on exit, and usage has no
   progress bar because the protocol carries no context window. The six
   `tui.components.*` keys that will make these rows configurable are not
@@ -617,7 +651,7 @@ keyword survives as a terminal attribute. `storage.type` is not split from
 - **Don't** reuse a role for a second job; add a role instead, or leave it alone.
 - **Don't** use `❯`, `▸` or `▌`, or any box drawing outside the field.
 - **Don't** colour a word. Hue on this surface belongs to marks — the turn's
-  `◆`, the spinner and its `∘`, a command's `$`, the title row's `⤷` — and to
+  `◆`, the settled `●`, a command's `$`, the title row's `⤷` — and to
   states; never to the branch name, the word `running`, or a command's own text.
 - **Don't** emit an escape sequence on a stream that is not a terminal, and do not
   write a hue straight to stdout in `cli/`.
