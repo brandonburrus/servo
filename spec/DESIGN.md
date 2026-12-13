@@ -534,9 +534,11 @@ inferred from the words, and the two never trade places.
   the output rather than a row saying where it went: a path in the middle of a
   row is chrome that spends the summary's cells, and it names the file rather
   than being it. `Ctrl+O` is the shorter way to the same output. **`Ctrl+O`
-  toggles the newest block**, the one the eye is already on, and Esc collapses
-  every block at once — one block at a time, because a reader who wants one
-  command's output is not asking to turn the transcript into a log.
+  toggles the command block the transcript is showing** — the newest one while
+  the latest rows are on screen, and the older one it has been scrolled back to,
+  because the block the eye is on is the block the reader means — and Esc
+  collapses every block at once. One block at a time, because a reader who wants
+  one command's output is not asking to turn the transcript into a log.
 - **Level:** `tui.commands` = `description`, `command` (default) or `output`;
   `--commands LEVEL` overrides it. A failure always shows its output, because the
   output is the failure.

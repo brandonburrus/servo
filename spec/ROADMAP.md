@@ -303,7 +303,8 @@ land independently when their dependencies are ready.
       Ctrl+Shift+Arrow (a row), restoring the follow when the view reaches the bottom again, and capture the mouse on the
       alternate screen and give it back with the screen on every exit including the panic hook: there is no scrollback to
       reach behind the screen, so a wheel the surface does not take moves nothing
-    - [x] **S406** — Expand the block the eye is on: `Ctrl+O` toggles the newest command block and Esc collapses all of them,
+    - [x] **S406** — Expand the block the eye is on: `Ctrl+O` toggles command block the transcript is showing — the newest
+      one at the latest rows, an older one it has been scrolled back to — and Esc collapses all of them,
       and no block draws its capture's path. A path in the middle of a row spends the summary's cells on the file's name
       rather than on being the file, and the TUI keeps the path only so an expanded block can read it back
     - [x] **S407** — Grow the field upward and keep five transcript rows: every row a wrapped line needs comes out of the

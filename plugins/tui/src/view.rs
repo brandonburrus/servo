@@ -129,6 +129,10 @@ pub(crate) struct Settled {
     /// How many rows of transcript the view showed, which is a page to the keys
     /// that move by one.
     pub(crate) height: usize,
+    /// The newest command block the view showed, which is the one `Ctrl+O` opens:
+    /// a reader who scrolled back to an earlier command is looking at that one,
+    /// and the block below it may be off the screen.
+    pub(crate) command: Option<usize>,
 }
 
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
@@ -413,11 +417,12 @@ struct Hint {
 ///
 /// The row teaches what the next keypress can do, so it answers to the focus: a
 /// list standing open over the field is moved through with the arrows and taken
-/// with `Tab`, a picker holds the whole surface and is moved through with `j`/`k`
-/// and closed with `Esc`, and the field — the focus nearly all of the time — takes
-/// `Shift+Enter` for a new line and `Ctrl+O` for a command's output. `Ctrl+Enter`
-/// joins them only while a turn is running, because that is the one time it changes
-/// what the next line does.
+/// with `Tab` — or, when it has nothing to offer and the arrows walk history
+/// instead, closed with `Esc` alone — a picker holds the whole surface and is
+/// moved through with `j`/`k` and closed with `Esc`, and the field — the focus
+/// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
+/// command's output. `Ctrl+Enter` joins them only while a turn is running, because
+/// that is the one time it changes what the next line does.
 ///
 /// Order is read left to right and shed from the front, so each list ends on the
 /// key that leaves: `Esc` out of a list, and the field's own last word.
@@ -438,7 +443,16 @@ fn control_hints(view: &View<'_>) -> Vec<Hint> {
             },
         ];
     }
-    if view.menu.is_some() {
+    if let Some(menu) = &view.menu {
+        // A list with nothing to offer draws the box that says so, and the arrows
+        // walk the line's history rather than rows that are not there: the only
+        // key it can teach is the one that closes it.
+        if menu.rows.is_empty() {
+            return vec![Hint {
+                keys: &["Esc"],
+                verb: "close",
+            }];
+        }
         return vec![
             Hint {
                 keys: &["↑/↓"],
@@ -505,7 +519,14 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     // The row after the last block: a block ends with room after it, the same as
     // it has room before it.
     let total: usize = blocks.iter().map(Vec::len).sum::<usize>() + 1;
-    let bottom = total.saturating_sub(height);
+    // The marker that says the view is scrolled takes a row of its own, so the
+    // last row is reached from one row further up than a transcript that fits
+    // does — and a window too short for both shows the row without the marker.
+    let bottom = match (total > height, height > 1) {
+        (true, true) => total - height + 1,
+        (true, false) => total - height,
+        (false, _) => 0,
+    };
     let (top, follow) = if view.follow {
         (bottom, true)
     } else {
@@ -513,17 +534,16 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         // Paging down to the end is how the view starts following again.
         (top, top >= bottom)
     };
-    let end = (top + height).min(total);
     // Rows above the one the view starts at are still there, and a transcript
     // that began mid-sentence would read as one that lost its beginning rather
     // than one scrolled away from it.
     let marker = top > 0;
-    let body = if marker {
+    let content = if marker {
         height.saturating_sub(1)
     } else {
         height
     };
-    let end = end.min(top + body);
+    let end = (top + content).min(total);
     let mut visible: Vec<Line<'static>> = Vec::with_capacity(end - top + 1);
     if marker {
         visible.push(Line::from(Span::styled(
@@ -533,6 +553,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     }
     let mut at = 0;
     let mut running = None;
+    let mut command = None;
     for (index, block) in blocks.iter().enumerate() {
         if matches!(
             view.blocks.get(index),
@@ -541,6 +562,11 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
             running = Some((at, block.len()));
         }
         let block_end = at + block.len();
+        // The last command the window holds, found while the rows are counted:
+        // nothing else knows where a block sits on the screen.
+        if matches!(view.blocks.get(index), Some(Block::Tool(_))) && block_end > top && at < end {
+            command = Some(index);
+        }
         if block_end <= top {
             at = block_end;
             continue;
@@ -604,7 +630,10 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     Settled {
         top,
         follow,
-        height,
+        // The rows the transcript gave up to the marker are not a page: paging by
+        // them would step past a row the reader never saw.
+        height: content,
+        command,
     }
 }
 
@@ -1839,6 +1868,7 @@ mod tests {
             top: usize::MAX,
             follow: false,
             height: 0,
+            command: None,
         };
         terminal
             .draw(|frame| settled = draw(frame, &view))
@@ -1873,6 +1903,7 @@ mod tests {
             top: 0,
             follow: true,
             height: 0,
+            command: None,
         };
         terminal
             .draw(|frame| settled = draw(frame, &view(&blocks, &Status::Idle)))
