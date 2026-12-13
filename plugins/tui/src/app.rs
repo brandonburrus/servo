@@ -160,6 +160,8 @@ pub(crate) struct App {
     pub(crate) candidates: Vec<Candidate>,
     /// The list the field has open, while it is naming a command.
     pub(crate) menu: Option<Menu>,
+    /// The list a command is asking the person to choose from, while it waits.
+    pub(crate) picker: Option<crate::picker::Picker>,
     /// Whether escape closed the list on a line that is still naming one.
     ///
     /// Only a key that changes the line opens it again: closing it is how a reader
@@ -203,6 +205,7 @@ impl App {
             commands: CommandLevel::default(),
             candidates: Vec::new(),
             menu: None,
+            picker: None,
             dismissed: false,
             turn: None,
             quit: false,

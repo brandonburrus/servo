@@ -17,6 +17,7 @@ use ratatui::widgets::Paragraph;
 use crate::app::{App, Block, Status, Tool, ToolState};
 use crate::menu::Menu;
 use crate::palette::{Palette, Role};
+use crate::picker::Picker;
 use servo_plugin_api::CommandLevel;
 use servo_protocol::Usage;
 
@@ -49,6 +50,8 @@ pub(crate) struct View<'a> {
     pub(crate) commands: CommandLevel,
     /// The list the field has open, while it is naming a command.
     pub(crate) menu: Option<&'a Menu>,
+    /// The list a command is asking a person to choose from, while it waits.
+    pub(crate) picker: Option<&'a Picker>,
     /// The tones every mark on the surface is drawn from.
     pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
@@ -73,6 +76,7 @@ impl<'a> From<&'a App> for View<'a> {
             queued: &app.queued,
             commands: app.commands,
             menu: app.menu.as_ref(),
+            picker: app.picker.as_ref(),
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
@@ -121,7 +125,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(open) = view.menu {
         crate::menu::draw(frame, layout[4], open, view.palette);
     }
-    draw_prompt(frame, layout[5], view, rows);
+    draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+    // Over the transcript and everything under it: while a command is choosing for
+    // the person, the keys are the box's and the surface behind it is context.
+    if let Some(open) = view.picker {
+        crate::picker::draw(frame, area, open, view.palette);
+    }
     draw_status(frame, layout[7], view);
     settled
 }
@@ -514,7 +523,7 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// How much the field's frame takes from each side: a border cell and a space.
 const FIELD_INSET: usize = 2;
 
-fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
+fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
     let width = area.width as usize;
     let inner = width.saturating_sub(FIELD_INSET * 2).max(1);
     let lines = prompt_lines(view.prompt, inner);
@@ -572,7 +581,12 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) 
 
     // The prompt takes keys whatever the session is doing — a line typed over a
     // running turn joins the queue — so the cursor sits in it the whole time,
-    // inside the frame and clear of the control that shares its last row.
+    // inside the frame and clear of the control that shares its last row. While a
+    // command's box is up the keys are the box's, and a caret in a field that is
+    // not taking them would say otherwise.
+    if !cursor {
+        return;
+    }
     let x = area.x + FIELD_INSET as u16 + column as u16;
     let y = area.y + 1 + (row.saturating_sub(first)) as u16;
     frame.set_cursor_position((
@@ -1023,6 +1037,7 @@ mod tests {
     use servo_protocol::{CallId, Usage};
 
     use ratatui::style::Color;
+    use servo_plugin_api::PickItem;
 
     use super::*;
 
@@ -1141,6 +1156,7 @@ mod tests {
             queued,
             commands: CommandLevel::Command,
             menu: None,
+            picker: None,
             palette: palette(),
             cache: None,
             dirty: 0,
@@ -1714,6 +1730,121 @@ mod tests {
         view.prompt = "and check the retry budget";
         view.cursor = view.prompt.len();
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    }
+
+    /// The sessions `/resume` offers, as the box is handed them.
+    fn sessions() -> Vec<PickItem> {
+        [
+            (
+                "fix the flaky retry budget",
+                "2026-03-02 09:14 · claude-sonnet-5",
+                "01JQ7ZK4X2M9V1T3B6C8D0F4GH",
+            ),
+            (
+                "port the sandbox to bwrap",
+                "2026-03-01 18:02 · claude-opus-5",
+                "01JQ61R8N3K5W7Y9A2C4E6G8JM",
+            ),
+            (
+                "rebuild the spec as an OKF bundle",
+                "2026-02-28 11:40 · gpt-6",
+                "01JPXY2D4F6H8K0M2P4R6T8VWX",
+            ),
+        ]
+        .into_iter()
+        .map(|(label, detail, id)| {
+            PickItem::new(label)
+                .with_detail(detail.to_owned())
+                .with_trailing(id.to_owned())
+        })
+        .collect()
+    }
+
+    /// A view with a command's box open over it.
+    fn picking<'a>(blocks: &'a [Block], status: &'a Status, open: &'a Picker) -> View<'a> {
+        View {
+            picker: Some(open),
+            ..queued_view(blocks, status, &[])
+        }
+    }
+
+    /// The question is on the box's edge and each row holds its id against the
+    /// right edge, dim, so which row this is can be read without reading the label.
+    #[test]
+    fn the_picker_names_each_row_and_holds_its_id_on_the_right() {
+        let rows = sessions();
+        let open = Picker::new("Resume which session?", rows, 12);
+        let blocks = vec![Block::User("/resume".to_owned())];
+        let status = Status::Idle;
+        let view = picking(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 80, 24));
+    }
+
+    /// The box is the field's language at a smaller size: rounded, dim, and the
+    /// chosen row marked by its left edge and a fill rather than by a glyph.
+    #[test]
+    fn the_picker_marks_the_chosen_row_with_its_left_edge() {
+        let rows = sessions();
+        let mut open = Picker::new("Resume which session?", rows, 12);
+        open.step(true);
+        let blocks = vec![Block::User("/resume".to_owned())];
+        let status = Status::Idle;
+        let view = picking(&blocks, &status, &open);
+        let frame = probe_at(&view, 80, 24);
+        let row_of = |text: &str| {
+            (0..24)
+                .find(|y| frame.row(*y).contains(text))
+                .unwrap_or_else(|| panic!("the row saying {text:?} is drawn"))
+        };
+        let y = row_of("port the sandbox");
+        let plain = row_of("fix the flaky");
+        let edges = |y: usize| {
+            let row = frame.row(y);
+            let left = row.find('│').expect("a left edge");
+            let right = row.rfind('│').expect("a right edge");
+            (left, right)
+        };
+        let (chosen, right) = edges(y);
+        let (quiet, quiet_right) = edges(plain);
+        // The mark points into the row: a brighter left edge, and a right edge
+        // that is the same as every other row's.
+        assert_eq!(frame.hue(chosen, y), hue(Role::Prose));
+        assert_eq!(frame.hue(quiet, plain), hue(Role::Dim));
+        assert_eq!(frame.hue(right, y), frame.hue(quiet_right, plain));
+        assert_eq!(chosen, quiet, "every row is the same width");
+    }
+
+    /// A list longer than the terminal is moved through rather than cut: the row
+    /// the cursor is on is in the box, and the box is inside the terminal.
+    #[test]
+    fn the_picker_scrolls_a_list_that_does_not_fit() {
+        let rows: Vec<PickItem> = (0..40)
+            .map(|at| PickItem::new(format!("session {at}")))
+            .collect();
+        let mut open = Picker::new("Resume which session?", rows, 6);
+        for _ in 0..9 {
+            open.step(true);
+        }
+        assert_eq!(open.picked(), Some(9));
+        assert!(open.window.first > 0, "the box moved down the list");
+        let blocks = vec![Block::User("/resume".to_owned())];
+        let status = Status::Idle;
+        let view = picking(&blocks, &status, &open);
+        let drawn = drawn_at(&view, 80, 12);
+        assert!(drawn.contains("session 9"), "the chosen row is drawn");
+        assert!(!drawn.contains("session 0"), "the top of the list scrolled");
+    }
+
+    /// At sixty columns the id keeps its column and the label gives way, because
+    /// which session to resume is the id and the title is how it is recognised.
+    #[test]
+    fn the_picker_reads_at_sixty_columns() {
+        let rows = sessions();
+        let open = Picker::new("Resume which session?", rows, 12);
+        let blocks = vec![Block::User("/resume".to_owned())];
+        let status = Status::Idle;
+        let view = picking(&blocks, &status, &open);
+        insta::assert_snapshot!(drawn_at(&view, 60, 24));
     }
 
     #[test]

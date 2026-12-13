@@ -103,6 +103,9 @@ pub struct PickItem {
     pub label: String,
     /// The second line, when there is something more to say than the label.
     pub detail: Option<String>,
+    /// A column the row is known by, drawn at the right edge and dimmed: the id
+    /// of what the label names. It gives up width before the label does.
+    pub trailing: Option<String>,
 }
 
 impl PickItem {
@@ -112,6 +115,7 @@ impl PickItem {
         Self {
             label: label.into(),
             detail: None,
+            trailing: None,
         }
     }
 
@@ -119,6 +123,13 @@ impl PickItem {
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// The same row with a dimmed column at its right edge.
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: impl Into<String>) -> Self {
+        self.trailing = Some(trailing.into());
         self
     }
 }
@@ -168,6 +179,9 @@ pub trait FrontendServices: Send + Sync {
     async fn ask(&self, question: &str) -> Result<String>;
 
     /// Offer a list and return the row chosen, or `None` if the owner backed out.
+    ///
+    /// The list is drawn and moved through where it is shown, so which keys move
+    /// and which select belong to the frontend rather than to the command.
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>>;
 
     /// The manager, for opening, listing, and closing sessions.

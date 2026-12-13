@@ -155,8 +155,16 @@ async fn choose(
         .entries
         .iter()
         .map(|meta| {
-            let label = meta.title.clone().unwrap_or_else(|| meta.id.to_string());
-            PickItem::new(label).with_detail(format!("{} · {}", meta.updated_at, meta.model))
+            // The title says which session this is and the id says which one it
+            // is to `--resume`; a session that was never titled is still named by
+            // what it is rather than by the id twice.
+            let label = meta
+                .title
+                .clone()
+                .unwrap_or_else(|| "untitled session".to_owned());
+            PickItem::new(label)
+                .with_detail(format!("{} · {}", meta.updated_at, meta.model))
+                .with_trailing(meta.id.to_string())
         })
         .collect();
     let Some(at) = services.pick("Resume which session?", items).await? else {

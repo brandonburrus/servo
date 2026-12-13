@@ -6,7 +6,6 @@
 //! locks rather than owned by the loop — a command's `await` points are ones the
 //! loop resumes from inside itself, and the two cannot both hold it.
 
-use std::fmt::Write as _;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -25,6 +24,7 @@ use servo_plugin_api::{
 
 use crate::app::{App, Block};
 use crate::frontend::TICK;
+use crate::picker::{self, Picker};
 use crate::terminal::Screen;
 use crate::view::{self, View};
 
@@ -202,6 +202,70 @@ impl Shared {
         self.app().drop_answer();
         String::new()
     }
+
+    /// Move the box's cursor until a row is taken or the box is dismissed.
+    async fn choosing(&self) -> Result<Option<usize>> {
+        loop {
+            self.draw()?;
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                // Nothing was typed: the wait is resumed rather than ended, for the
+                // same reasons an ask's is. Drawing also takes the terminal back,
+                // which is what lets a ctrl-c in cooked mode arrive as a key.
+                Err(_) => continue,
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    match key.code {
+                        KeyCode::Esc => return Ok(None),
+                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            return Ok(None);
+                        }
+                        // Both keys take the row: a list is chosen from with either
+                        // the hand on the arrows or the hand on the letters, and
+                        // space is what a list reader already expects to take one.
+                        KeyCode::Enter | KeyCode::Char(' ') => {
+                            return Ok(self.app().picker.as_ref().and_then(Picker::picked));
+                        }
+                        KeyCode::Char('j') | KeyCode::Down => {
+                            if let Some(open) = self.app().picker.as_mut() {
+                                open.step(true);
+                            }
+                        }
+                        KeyCode::Char('k') | KeyCode::Up => {
+                            if let Some(open) = self.app().picker.as_mut() {
+                                open.step(false);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Input::Resize(_, height) => {
+                    if let Some(open) = self.app().picker.as_mut() {
+                        open.resize(height);
+                    }
+                }
+                Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+            }
+        }
+    }
+
+    /// How many rows the terminal has, for a box that has to be sized before the
+    /// frame that draws it is built.
+    ///
+    /// The view sizes everything from the frame it is given; a box that scrolls is
+    /// moved through between frames, so it needs the height a frame early. The
+    /// terminal is asked once, and a resize keeps it true after that.
+    fn height(&self) -> u16 {
+        self.terminal
+            .lock()
+            .map(|terminal| terminal.size().map_or(DEFAULT_ROWS, |size| size.height))
+            .unwrap_or(DEFAULT_ROWS)
+    }
 }
 
 /// The command `name` routes to, by its own name or by an alias.
@@ -277,24 +341,29 @@ impl FrontendServices for Shared {
         }
     }
 
+    /// Choose one of the rows, with the keys a list takes rather than a number
+    /// typed into the prompt.
+    ///
+    /// The box is the app's while it is up, so the frame the loop draws and the
+    /// keys this waits for are the same box: one draw path, one set of keys, and a
+    /// resize that reaches both. Nothing is printed first — what is offered is the
+    /// box, and the transcript keeps the turn that asked.
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>> {
         if items.is_empty() {
             return Ok(None);
         }
-        let mut list = String::new();
-        // Every row is drawn: a picker that stopped at the screen would leave the
-        // rest of what a command offered impossible to name, and `/resume` can
-        // supply more sessions than fit. The terminal scrolls; a choice does not.
-        for (at, item) in items.iter().enumerate() {
-            let _ = write!(list, "{}. {}", at + 1, item.label);
-            if let Some(detail) = &item.detail {
-                let _ = write!(list, " — {detail}");
-            }
-            list.push('\n');
+        let room = picker::room(self.height());
+        {
+            let mut app = self.app();
+            app.picker = Some(Picker::new(title, items, room));
+            app.input.clear();
         }
-        self.print(&list);
-        let answer = self.ask(title).await?;
-        Ok(picked(&answer, items.len()))
+        let chosen = self.choosing().await;
+        // The box comes down whatever ended it, and the frame that follows is the
+        // surface the person was looking at before they were asked.
+        self.app().picker = None;
+        self.draw()?;
+        chosen
     }
 
     fn manager(&self) -> Arc<dyn SessionManager> {
@@ -447,10 +516,8 @@ struct Frame {
     delta: Option<Duration>,
 }
 
-fn picked(answer: &str, len: usize) -> Option<usize> {
-    let named = answer.trim().parse::<usize>().ok()?;
-    named.checked_sub(1).filter(|at| *at < len)
-}
+/// The rows a terminal is assumed to have when it will not say.
+const DEFAULT_ROWS: u16 = 24;
 
 /// A terminal that cannot be driven is a surface that cannot run.
 pub(crate) fn terminal_error(error: io::Error) -> Error {
@@ -491,19 +558,6 @@ mod tests {
         assert!(typed(&Input::Paste("a".to_owned())));
         assert!(!typed(&Input::Resize(80, 24)));
         assert!(!typed(&Input::FocusGained));
-    }
-
-    /// An answer names the row it was read from, so the first row is one and the
-    /// math that turns it into an index has to subtract exactly once.
-    #[test]
-    fn an_answer_names_the_row_it_was_read_from() {
-        assert_eq!(picked("1", 3), Some(0));
-        assert_eq!(picked("3", 3), Some(2));
-        assert_eq!(picked(" 2 ", 3), Some(1));
-        assert_eq!(picked("0", 3), None, "the list starts at one");
-        assert_eq!(picked("4", 3), None, "there is no fourth row");
-        assert_eq!(picked("", 3), None);
-        assert_eq!(picked("two", 3), None);
     }
 
     /// An answer is submitted on a plain Enter: the modified Enter that inserts a
@@ -554,11 +608,11 @@ mod tests {
         );
     }
 
-    /// Every row a command offered is drawn, so a long list is still a list where
-    /// the last row can be named.
+    /// The box's size is the terminal's, not a constant: a short terminal gets a
+    /// short box rather than one drawn off the screen.
     #[test]
-    fn the_last_row_of_a_long_list_can_be_named() {
-        assert_eq!(picked("50", 50), Some(49));
-        assert_eq!(picked("51", 50), None, "there is no fifty-first row");
+    fn a_short_terminal_gets_a_short_box() {
+        assert!(picker::room(12) < picker::room(40));
+        assert!(picker::room(3) >= 1, "one row is always worth showing");
     }
 }

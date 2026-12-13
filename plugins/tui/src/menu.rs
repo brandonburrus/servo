@@ -7,10 +7,11 @@
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use crate::list;
 use crate::palette::{Palette, Role};
 
 /// The most rows the list shows before it stops growing. A box that filled the
@@ -19,9 +20,6 @@ pub(crate) const SHOWN: usize = 5;
 
 /// How far in the field's text starts, which is how far in a row's name starts.
 const INSET: usize = 2;
-
-/// The columns between a name and its summary, at the least.
-const GAP: usize = 2;
 
 /// One command the list can offer: what it is called and what it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,21 +87,14 @@ impl Menu {
 
     /// Move the pick one row, wrapping so holding the key does not dead-end.
     pub(crate) fn step(&mut self, down: bool) {
-        if self.rows.is_empty() {
-            return;
-        }
-        let len = self.rows.len();
-        self.picked = if down {
-            (self.picked + 1) % len
-        } else {
-            (self.picked + len - 1) % len
-        };
         let height = self.height();
-        if self.picked < self.first {
-            self.first = self.picked;
-        } else if self.picked >= self.first + height {
-            self.first = self.picked + 1 - height;
-        }
+        let mut window = list::Window {
+            picked: self.picked,
+            first: self.first,
+        };
+        window.step(self.rows.len(), height, down);
+        self.picked = window.picked;
+        self.first = window.first;
     }
 
     /// How many rows the box draws: at least one, because a list with nothing to
@@ -127,7 +118,7 @@ impl Menu {
 pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Palette) {
     let width = area.width as usize;
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(menu.height() + 1);
-    drawn.push(edge('╭', '╮', width, palette.style(Role::Dim)));
+    drawn.push(list::edge('╭', '╮', width, palette.style(Role::Dim)));
     if menu.rows.is_empty() {
         drawn.push(nothing(width, palette));
     } else {
@@ -142,15 +133,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, menu: &Menu, palette: &Pal
 /// The seam the box and the field meet on, which is the field's top edge while
 /// the box is open.
 pub(crate) fn seam(width: usize, palette: &Palette) -> Line<'static> {
-    edge('├', '┤', width, palette.style(Role::Dim))
-}
-
-/// One border row, from `left` to `right` with a rule between them.
-fn edge(left: char, right: char, width: usize, style: Style) -> Line<'static> {
-    Line::from(Span::styled(
-        format!("{left}{}{right}", "─".repeat(width.saturating_sub(2))),
-        style,
-    ))
+    list::edge('├', '┤', width, palette.style(Role::Dim))
 }
 
 /// The row a list with nothing to offer shows: what happened, and what `Enter`
@@ -158,7 +141,7 @@ fn edge(left: char, right: char, width: usize, style: Style) -> Line<'static> {
 fn nothing(width: usize, palette: &Palette) -> Line<'static> {
     let left = "no command matches";
     let right = "enter sends it as text";
-    let pad = width.saturating_sub(INSET + cells(left) + cells(right) + 1);
+    let pad = width.saturating_sub(INSET + list::cells(left) + list::cells(right) + 1);
     Line::from(vec![
         Span::styled("│", palette.style(Role::Dim)),
         Span::raw(" "),
@@ -173,9 +156,8 @@ fn nothing(width: usize, palette: &Palette) -> Line<'static> {
 /// One row: the name with the typed part of it bold, and what it does against the
 /// right edge.
 ///
-/// The picked row is marked by the fill and by a brighter left edge, and by
-/// nothing else: its right edge stays like every other row's, so the mark reads as
-/// pointing into the row rather than boxing it.
+/// The name is fitted to what the summary leaves, so a long name is cut rather than
+/// the summary pushed off the row.
 fn line(
     width: usize,
     row: &Candidate,
@@ -184,65 +166,24 @@ fn line(
     palette: &Palette,
 ) -> Line<'static> {
     let name = format!("/{}", row.name);
-    let inner = width.saturating_sub(2);
-    // The summary gets what the name, its leading space, one gap, and the space
-    // before the right edge leave it; a name too long for the row takes the row.
-    let room = inner.saturating_sub(1 + cells(&name) + GAP + 1);
-    let summary = fit(&row.summary, room);
     let prose = palette.style(Role::Prose);
-    let dim = palette.style(Role::Dim);
     // The slash came with the line, not from the list: only what was typed after
     // it is the part the row answered.
-    let matched = (cells(typed) + 1).min(cells(&name));
+    let matched = (list::cells(typed) + 1).min(list::cells(&name));
     let split = name
         .char_indices()
         .nth(matched)
         .map_or(name.len(), |(at, _)| at);
     let (head, tail) = name.split_at(split);
-    let pad = inner.saturating_sub(1 + cells(&name) + GAP + cells(&summary) + 1);
-
-    let mut spans = vec![
-        Span::styled(
-            "│",
-            if selected {
-                prose.patch(palette.style(Role::Selected))
-            } else {
-                dim
-            },
-        ),
-        Span::raw(" "),
+    let left = vec![
         Span::styled(head.to_owned(), prose.add_modifier(Modifier::BOLD)),
         Span::styled(tail.to_owned(), prose),
-        Span::raw(" ".repeat(GAP + pad)),
-        Span::styled(summary, dim),
-        Span::raw(" "),
-        Span::styled("│", dim),
     ];
-    if selected {
-        // Everything inside the edges takes the fill; the right edge does not, so
-        // the mark is the left bar and the fill together.
-        let fill = palette.style(Role::Selected);
-        let last = spans.len() - 1;
-        for span in spans.iter_mut().take(last).skip(1) {
-            span.style = span.style.patch(fill);
-        }
-    }
-    Line::from(spans)
-}
-
-/// A summary cut to fit, with the mark that says it was cut.
-fn fit(text: &str, room: usize) -> String {
-    if room == 0 {
-        return String::new();
-    }
-    if cells(text) <= room {
-        return text.to_owned();
-    }
-    let kept: String = text.chars().take(room - 1).collect();
-    format!("{kept}…")
-}
-
-/// The cells a string takes, which is what the row's arithmetic is in.
-fn cells(text: &str) -> usize {
-    Line::from(text).width()
+    let inner = width.saturating_sub(2);
+    let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
+    let right = vec![Span::styled(
+        list::fit(&row.summary, room),
+        palette.style(Role::Dim),
+    )];
+    list::row(width, left, right, selected, palette)
 }

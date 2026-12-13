@@ -286,6 +286,24 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   fill and a bright left edge, and its right edge stays plain like every other
   row. The left edge marks the row; the right edge stays quiet.
 
+### Picker
+
+- **A box over the transcript**: the field's rounded, dim border language at a
+  smaller size, the question on its top edge (`╭ Resume which session? ─────╮`),
+  cleared underneath so nothing shows through.
+- **Rows** carry the label at the left and a trailing column against the right
+  edge in `DIM` — `/resume` puts the session id there — and the trailing column
+  gives up its cells before the label truncates. A second line under a row holds
+  the update time and the model in `FAINT`.
+- **The selection is the completion list's**, from the same code: `#332d3f` fill
+  and a bright left edge, plain right edge. The second line keeps the fill and
+  not the bright edge.
+- **Keys:** `j`/`k`, Down/Up, `Enter`/Space, Esc. Nothing else.
+- **It scrolls** rather than growing past the terminal, and the field's caret is
+  not drawn while it is up.
+- `/resume` and `/model` are both this box; a command hands over rows and waits,
+  the surface draws and moves it.
+
 ### Command block
 
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping with the
