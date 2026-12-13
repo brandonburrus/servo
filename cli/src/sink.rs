@@ -12,9 +12,10 @@
 
 use std::ffi::OsStr;
 use std::io::{IsTerminal, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+use std::time::Duration;
 
 use servo_core::EventSink;
 use servo_plugin_api::CommandLevel;
@@ -34,10 +35,13 @@ pub(crate) enum Mode {
     Human { quiet: bool, commands: CommandLevel },
 }
 
-/// How many events may be waiting for the writer.
+/// How far behind the writer may fall before output on its way to a screen is
+/// dropped rather than queued.
 ///
-/// Deep enough to ride out a frontend that is briefly behind, and bounded so a
-/// frontend that never reads cannot grow the process without limit.
+/// Deep enough to ride out a frontend that is briefly behind. Nothing the
+/// transcript is built from is ever dropped, so this is a latency budget for
+/// drawing, not a memory cap: a frontend that never reads slows the writer and
+/// costs the run its progress lines, and the process still exits.
 const QUEUE: usize = 1024;
 
 /// How long the queue may take to empty when the process is done with it.
@@ -94,16 +98,24 @@ pub(crate) struct StreamSink {
     /// whole reply, so its deltas are the answer arriving in one piece behind the
     /// turn rather than a line being written, and none of it is drawn here.
     stream: bool,
-    jobs: SyncSender<Job>,
+    /// Unbounded on purpose. A bounded queue makes the run wait on the frontend,
+    /// and a frontend whose reader stopped is a wait that never ends: the send
+    /// would block the thread driving the turn, and Ctrl+C could not reach it.
+    /// Backpressure lives in `behind` instead, where only the drawing is lost.
+    jobs: Sender<Job>,
+    /// How many jobs are queued and not yet written.
+    behind: Arc<AtomicUsize>,
 }
 
 impl StreamSink {
     pub(crate) fn new(mode: Mode, stream: bool, context: hint::Context) -> Self {
-        let (jobs, queue) = sync_channel(QUEUE);
+        let (jobs, queue) = channel();
+        let behind = Arc::new(AtomicUsize::new(0));
+        let reached = Arc::clone(&behind);
         let writer = Writer::new(mode, stream, context);
         std::thread::Builder::new()
             .name("servo-events".to_owned())
-            .spawn(move || writer.run(queue))
+            .spawn(move || writer.run(queue, &reached))
             .expect("the event writer thread");
         Self {
             told: AtomicBool::new(false),
@@ -111,6 +123,7 @@ impl StreamSink {
             mode,
             stream,
             jobs,
+            behind,
         }
     }
 
@@ -120,7 +133,7 @@ impl StreamSink {
     /// same writer: printing it here instead would put it inside the block of the
     /// command that produced it whenever the stream was behind.
     pub(crate) fn answer(&self, text: String) {
-        let _ = self.jobs.send(Job::Answer(text));
+        self.post(Job::Answer(text));
     }
 
     /// Whether any of the answer reached the answer stream as it arrived.
@@ -137,11 +150,11 @@ impl StreamSink {
     /// text rather than in front of it. A reply that was never streamed is not
     /// closed, because the answer the run hands over later is not open.
     pub(crate) fn break_line(&self) {
-        let _ = self.jobs.send(Job::Break);
+        self.post(Job::Break);
         // Waited for, not just queued: whatever the run says next — a failure in
         // words, the exit — goes to a different stream, and a line still open
         // there would put the first word of it on the end of the reply.
-        settle(&self.jobs);
+        settle(&self.jobs, &self.behind);
     }
 
     /// Whether the sink has already told the person what went wrong.
@@ -160,36 +173,24 @@ impl StreamSink {
 /// unwritten would have dropped the end of its own stream.
 impl Drop for StreamSink {
     fn drop(&mut self) {
-        settle(&self.jobs);
+        settle(&self.jobs, &self.behind);
     }
 }
 
 /// Ask the writer to finish what it has, giving up after `SETTLE`.
 ///
-/// The marker goes in behind whatever is already queued, so it waits for room: a
-/// queue filled by the turn's last committed event would otherwise take the drop
-/// with it, and the process would exit having drawn everything but the end of its
-/// own stream. The wait for the marker to be answered comes out of the same
-/// budget, not on top of it.
-fn settle(jobs: &SyncSender<Job>) {
+/// The marker goes in behind whatever is already queued, so nothing drops the
+/// turn's last committed event: the process would otherwise exit having drawn
+/// everything but the end of its own stream. The wait for the marker to be
+/// answered is the whole budget, and it is measured from the drop.
+fn settle(jobs: &Sender<Job>, behind: &AtomicUsize) {
     let (ack, settled) = sync_channel(1);
-    let deadline = Instant::now() + SETTLE;
-    let mut marker = Job::Flush(ack);
-    loop {
-        match jobs.try_send(marker) {
-            Ok(()) => break,
-            Err(TrySendError::Full(job)) => {
-                if Instant::now() >= deadline {
-                    return;
-                }
-                marker = job;
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(TrySendError::Disconnected(_)) => return,
-        }
+    behind.fetch_add(1, Ordering::Relaxed);
+    if jobs.send(Job::Flush(ack)).is_err() {
+        behind.fetch_sub(1, Ordering::Relaxed);
+        return;
     }
-    let left = deadline.saturating_duration_since(Instant::now());
-    let _ = settled.recv_timeout(left);
+    let _ = settled.recv_timeout(SETTLE);
 }
 
 impl EventSink for StreamSink {
@@ -200,20 +201,33 @@ impl EventSink for StreamSink {
         if matches!(&event.payload, EventPayload::ModelError { .. }) {
             self.told.store(true, Ordering::Relaxed);
         }
-        if waits_for_room(&event) || self.is_streamed_text(&event) {
+        if commits(&event) || self.is_streamed_text(&event) {
             // Part of the turn's own record: the frontend gets it however far
-            // behind it is.
-            let _ = self.jobs.send(Job::Event(Box::new(event)));
-        } else {
+            // behind it is, and the turn does not wait for room to be made.
+            self.post(Job::Event(Box::new(event)));
+        } else if self.behind.load(Ordering::Relaxed) < QUEUE {
             // A piece of output on its way to a screen. It is worth drawing and not
-            // worth waiting for, so a frontend that is behind loses it.
-            let _ = self.jobs.try_send(Job::Event(Box::new(event)));
+            // worth a backlog, so a frontend that has fallen this far behind stops
+            // being told about it.
+            self.post(Job::Event(Box::new(event)));
         }
         Ok(())
     }
 }
 
 impl StreamSink {
+    /// Queue a job and count it as unwritten.
+    ///
+    /// Never waits: the queue is unbounded, so the only thing a stalled frontend
+    /// can cost is memory, and the only thing a stalled frontend must not cost is
+    /// the turn's ability to be interrupted.
+    fn post(&self, job: Job) {
+        self.behind.fetch_add(1, Ordering::Relaxed);
+        if self.jobs.send(job).is_err() {
+            self.behind.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+
     /// Whether this event is a piece of an answer being streamed to a person.
     ///
     /// Such a piece is not a record and it is not droppable either: a reader that
@@ -239,8 +253,8 @@ impl StreamSink {
 ///
 /// A committed event is one the transcript is built from, and a stream missing one
 /// would disagree with the log. A transient one is output the log keeps in full
-/// anyway.
-fn waits_for_room(event: &Event) -> bool {
+/// anyway, which is why only this one is queued past the backlog budget.
+fn commits(event: &Event) -> bool {
     event.seq.is_some()
 }
 
@@ -295,7 +309,7 @@ impl Writer<Box<dyn Write + Send>, Box<dyn Write + Send>, Box<dyn Write + Send>>
 
 impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
     /// Write until the sink is dropped, answering a flush when one arrives.
-    fn run(mut self, queue: Receiver<Job>) {
+    fn run(mut self, queue: Receiver<Job>, behind: &AtomicUsize) {
         for job in queue {
             match job {
                 Job::Event(event) => self.event(&event),
@@ -307,6 +321,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     let _ = ack.send(());
                 }
             }
+            behind.fetch_sub(1, atomic::Ordering::Relaxed);
         }
     }
 
@@ -617,14 +632,14 @@ fn failure_line(
 #[cfg(test)]
 mod tests {
     use super::{
-        Ink, Job, Mode, QUEUE, SETTLE, Writer, failure_line, reaped, settle, waits_for_room,
+        AtomicUsize, Ink, Job, Mode, Ordering, QUEUE, SETTLE, Writer, channel, commits,
+        failure_line, reaped, settle,
     };
     use crate::hint;
     use servo_plugin_api::CommandLevel;
     use servo_protocol::{ErrorKind, Event, EventPayload, ReapOutcome, ReqId, TurnId, TurnReason};
     use servo_tui::palette::{Palette, Role};
     use std::io::Write;
-    use std::sync::mpsc::sync_channel;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
@@ -833,12 +848,13 @@ mod tests {
             answer: log.clone(),
             open: false,
         };
-        let (jobs, queue) = sync_channel(QUEUE);
+        let (jobs, queue) = channel();
         jobs.send(Job::Event(Box::new(printed("what the command said"))))
             .expect("the queue takes the block");
         jobs.send(Job::Answer("what the model said".to_owned()))
             .expect("the queue takes the answer");
-        let drawing = std::thread::spawn(move || writer.run(queue));
+        let behind = AtomicUsize::new(0);
+        let drawing = std::thread::spawn(move || writer.run(queue, &behind));
         drop(jobs);
         drawing.join().expect("the writer finishes");
 
@@ -926,8 +942,8 @@ mod tests {
     /// on, and never the events the transcript is rebuilt from.
     #[test]
     fn output_may_be_dropped_but_the_record_may_not() {
-        assert!(!waits_for_room(&output("a line of output")), "output waits");
-        assert!(waits_for_room(&finished()), "the record was dropped");
+        assert!(!commits(&output("a line of output")), "output waits");
+        assert!(commits(&finished()), "the record was dropped");
     }
 
     /// A log with a line of prose in it is a log no one can parse, so a failure
@@ -963,11 +979,12 @@ mod tests {
     }
 
     /// The drop hands the writer a marker so the last of the stream is drawn
-    /// before the process exits. A queue full at that moment must not take it:
-    /// waiting is the whole point of the settle.
+    /// before the process exits. A writer that is behind at that moment must not
+    /// lose it: waiting is the whole point of the settle.
     #[test]
-    fn a_drop_that_finds_a_full_queue_still_gets_its_flush() {
-        let (jobs, queue) = sync_channel(1);
+    fn a_drop_that_finds_the_writer_behind_still_gets_its_flush() {
+        let (jobs, queue) = channel();
+        let behind = AtomicUsize::new(1);
         let worker = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
             let mut taken = 0;
@@ -981,13 +998,39 @@ mod tests {
         });
         jobs.send(Job::Event(Box::new(output("last"))))
             .expect("the queue takes one event");
-        settle(&jobs);
+        settle(&jobs, &behind);
         drop(jobs);
         assert_eq!(worker.join().expect("the writer finishes"), 2);
         assert!(
             SETTLE >= Duration::from_millis(50),
             "a settle worth waiting for"
         );
+    }
+
+    /// A frontend whose reader stopped must not stop the run.
+    ///
+    /// The queue is what the turn is not allowed to wait on: a bounded one turns
+    /// a stalled reader into a blocked send on the thread driving the turn, and a
+    /// blocked thread never reaches the point where it could notice Ctrl+C.
+    #[test]
+    fn a_reader_that_stopped_never_blocks_the_sender() {
+        let (jobs, queue) = channel::<Job>();
+        let behind = AtomicUsize::new(0);
+        let started = std::time::Instant::now();
+        for _ in 0..QUEUE * 4 {
+            behind.fetch_add(1, Ordering::Relaxed);
+            jobs.send(Job::Event(Box::new(output("a line nobody reads"))))
+                .expect("the queue keeps every event it is handed");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the sender waited on a reader that stopped"
+        );
+        assert!(
+            behind.load(Ordering::Relaxed) > QUEUE,
+            "the backlog is not counted, so nothing would ever be dropped"
+        );
+        drop(queue);
     }
 
     /// The block a redirected stream gets: the description, the command under
