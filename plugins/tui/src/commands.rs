@@ -163,7 +163,7 @@ async fn choose(
                 .clone()
                 .unwrap_or_else(|| "untitled session".to_owned());
             PickItem::new(label)
-                .with_detail(format!("{} · {}", meta.updated_at, meta.model))
+                .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
                 .with_trailing(meta.id.to_string())
         })
         .collect();
@@ -174,6 +174,77 @@ async fn choose(
         .entries
         .get(at)
         .map(|meta| ResumeTarget::Id(meta.id.to_string())))
+}
+
+/// The months a row can say, in the order a calendar has them.
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// How a session's last change reads beside its name.
+///
+/// A row is a choice between sessions, and two sessions of the same afternoon are
+/// told apart by the time and not by the date; two from different weeks are told
+/// apart by the date. So a session touched today shows the time it was touched,
+/// one from this year shows its day, and one older than that carries its year too.
+/// The stamp is the store's, and the store keeps UTC.
+fn when(stamp: &str) -> String {
+    when_at(stamp, today())
+}
+
+/// [`when`] against a clock the caller supplies, in days since the epoch.
+fn when_at(stamp: &str, today: i64) -> String {
+    let Some((day, clock)) = stamp.split_once('T') else {
+        return stamp.to_owned();
+    };
+    let mut parts = day.split('-');
+    let (Some(year), Some(month), Some(date)) = (parts.next(), parts.next(), parts.next()) else {
+        return stamp.to_owned();
+    };
+    let (Ok(year), Ok(month), Ok(date)) = (
+        year.parse::<i64>(),
+        month.parse::<usize>(),
+        date.parse::<i64>(),
+    ) else {
+        return stamp.to_owned();
+    };
+    if !(1..=12).contains(&month) {
+        return stamp.to_owned();
+    }
+    let ago = today - days(year, month as i64, date);
+    if ago == 0 {
+        return clock.get(..5).unwrap_or(clock).to_owned();
+    }
+    let month = MONTHS[month - 1];
+    match ago < 365 {
+        true => format!("{month} {date}"),
+        false => format!("{month} {date} {year}"),
+    }
+}
+
+/// The day a clock says it is, in days since the epoch, which is the unit [`when`]
+/// compares in. A stamp the clock cannot be read for is treated as today, so a
+/// machine with no clock at all still lists its sessions.
+fn today() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| (since.as_secs() / 86_400) as i64)
+}
+
+/// Days from the civil calendar, counted from the epoch.
+///
+/// The store stamps a session with a wall-clock date, and the list compares one
+/// date to another; this is that comparison in a day count, which is the one form
+/// a date can be subtracted in. It is a dozen lines rather than a dependency for a
+/// row that says `14:02`.
+fn days(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let shifted = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * shifted + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// `/model`: which model this session asks.
@@ -501,6 +572,18 @@ mod tests {
         let exit = named(&commands, "exit").expect("`/exit` is the same command");
         assert_eq!(quit.name(), exit.name());
         assert!(named(&commands, "nothing").is_none());
+    }
+
+    /// A session's last change reads as a time on the day it happened, a day within
+    /// the year, and a dated day once the year is the thing that tells it apart.
+    #[test]
+    fn a_session_is_dated_by_how_long_ago_it_moved() {
+        let today = days(2026, 3, 4);
+        assert_eq!(days(1970, 1, 1), 0, "the day count is from the epoch");
+        assert_eq!(when_at("2026-03-04T14:02:33.123Z", today), "14:02");
+        assert_eq!(when_at("2026-02-26T09:00:00.000Z", today), "Feb 26");
+        assert_eq!(when_at("2024-02-26T09:00:00.000Z", today), "Feb 26 2024");
+        assert_eq!(when_at("not a stamp", today), "not a stamp");
     }
 
     /// Switching the model is asked of the session, and asked of it only when it

@@ -59,10 +59,11 @@ pub(crate) fn row(
         Span::raw(" "),
     ];
     spans.extend(left);
-    if !right.is_empty() {
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.extend(right);
-    }
+    // The gap is filled whether or not a right column lands in it: a row with
+    // nothing to hold against its end is still the width of the box, or the right
+    // edge of the box moves in to meet the words.
+    spans.push(Span::raw(" ".repeat(gap)));
+    spans.extend(right);
     spans.push(Span::raw(" "));
     spans.push(Span::styled("│", dim));
     if selected {
@@ -87,6 +88,34 @@ pub(crate) fn fit(text: &str, room: usize) -> String {
     }
     let kept: String = text.chars().take(room - 1).collect();
     format!("{kept}…")
+}
+
+/// A row's content cut to fit from its middle, with the head and the tail and the
+/// mark between them.
+///
+/// Cutting from the end is right for a label and wrong for an id: what an id is
+/// known by is its beginning and its end. Keeping both ends is what leaves the
+/// column still reading as one.
+pub(crate) fn mid(text: &str, room: usize) -> String {
+    if room == 0 {
+        return String::new();
+    }
+    if cells(text) <= room {
+        return text.to_owned();
+    }
+    if room < 3 {
+        return fit(text, room);
+    }
+    let kept = room - 1;
+    let head = kept - kept / 2;
+    let tail = kept / 2;
+    let chars: Vec<char> = text.chars().collect();
+    let start: String = chars.iter().take(head).collect();
+    let end: String = chars
+        .iter()
+        .skip(chars.len().saturating_sub(tail))
+        .collect();
+    format!("{start}…{end}")
 }
 
 /// The cells a string takes, which is what a row's arithmetic is in.
@@ -125,16 +154,18 @@ impl Window {
         }
     }
 
-    /// Scroll until the cursor's row is the last one the box has room for.
+    /// Scroll up until everything from the first row to the cursor fits.
     ///
-    /// `lines` is how many rows of the box `row` takes, since a row that carries a
-    /// second line is two of them.
-    pub(crate) fn follow(&mut self, visible: impl Fn(usize) -> usize, room: usize) {
+    /// `lines` is how many rows of the box one row of the list takes. A box whose
+    /// rows are one line each passes `|_| 1`; a box that drew a second line under
+    /// a row passes what that row takes, which is what keeps a two-line row from
+    /// being the one that is half off the bottom.
+    pub(crate) fn follow(&mut self, lines: impl Fn(usize) -> usize, room: usize) {
         if self.picked < self.first {
             self.first = self.picked;
         }
         while self.first < self.picked {
-            let taken: usize = (self.first..=self.picked).map(&visible).sum();
+            let taken: usize = (self.first..=self.picked).map(&lines).sum();
             if taken <= room {
                 return;
             }

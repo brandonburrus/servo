@@ -2,12 +2,16 @@
 source: plugins/tui/src/view.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo  agents/tui-visual-design                          1.2k in · 340 out
-◆ run the tests
+~/src/servo  ⎇ agents/tui-visual-design                        1.2k in · 340 out
 
-Two of them fail.
 
-Looking at the second one now.
+ ◆ run the tests
+
+
+ ●
+   Two of them fail.
+
+   Looking at the second one now.
 
 $ run the tests                                                           ✓ 1.4s
 > cargo test
@@ -17,10 +21,6 @@ $ run the tests                                                           ✓ 1.
 
 
 
-
-
-
-Working…                                                                 ━──────
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ and check the retry budget                                           queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯

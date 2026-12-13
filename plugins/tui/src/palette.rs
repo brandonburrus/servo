@@ -84,7 +84,10 @@ const DARK: Tones = Tones {
     alert: Color::Rgb(0xff, 0x50, 0x50),
     warn: Color::Rgb(0xe0, 0xb0, 0x50),
     heading: Color::Rgb(0x70, 0xb9, 0x50),
-    band: Color::Rgb(0x2a, 0x26, 0x32),
+    // The band groups a turn; it is not a surface competing with the words on it.
+    // Half a step off the page is all it takes to read as one region, and the
+    // smaller step is what keeps dim metadata legible on it.
+    band: Color::Rgb(0x26, 0x22, 0x2d),
     selected: Color::Rgb(0x33, 0x2d, 0x3f),
 };
 
@@ -106,7 +109,7 @@ const PAPER: Tones = Tones {
     alert: Color::Rgb(0xb3, 0x26, 0x1e),
     warn: Color::Rgb(0x7d, 0x5c, 0x0a),
     heading: Color::Rgb(0x44, 0x6c, 0x1d),
-    band: Color::Rgb(0xf2, 0xec, 0xdc),
+    band: Color::Rgb(0xf7, 0xf1, 0xe1),
     selected: Color::Rgb(0xef, 0xe5, 0xcd),
 };
 

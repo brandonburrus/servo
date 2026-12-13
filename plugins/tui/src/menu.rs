@@ -18,9 +18,6 @@ use crate::palette::{Palette, Role};
 /// window would be a list to scroll through, and choosing a command is not that.
 pub(crate) const SHOWN: usize = 5;
 
-/// How far in the field's text starts, which is how far in a row's name starts.
-const INSET: usize = 2;
-
 /// One command the list can offer: what it is called and what it does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Candidate {
@@ -28,6 +25,12 @@ pub(crate) struct Candidate {
     pub(crate) name: String,
     /// The one line `/help` gives it.
     pub(crate) summary: String,
+    /// The other names it answers to, without the slash.
+    ///
+    /// A row is offered when the line names the command by any of them: `/exit`
+    /// runs `quit`, so a list that only knew `quit` would answer a line that works
+    /// with "no command matches".
+    pub(crate) aliases: Vec<String>,
 }
 
 /// The rows the field is offering, and which of them `Enter` would take.
@@ -56,7 +59,13 @@ impl Menu {
         let needle = typed.to_ascii_lowercase();
         let rows: Vec<Candidate> = candidates
             .iter()
-            .filter(|candidate| candidate.name.to_ascii_lowercase().starts_with(&needle))
+            .filter(|candidate| {
+                candidate.name.to_ascii_lowercase().starts_with(&needle)
+                    || candidate
+                        .aliases
+                        .iter()
+                        .any(|alias| alias.to_ascii_lowercase().starts_with(&needle))
+            })
             .cloned()
             .collect();
         Some(Self {
@@ -75,8 +84,14 @@ impl Menu {
     /// Whether `Enter` would run the line rather than take a row: a row that is
     /// already the whole name has nothing left to complete.
     pub(crate) fn is_exact(&self) -> bool {
-        self.picked()
-            .is_some_and(|row| row.name.to_ascii_lowercase() == self.typed)
+        // A row named by one of its other spellings is as whole as its own name:
+        // `Enter` on `/exit` runs `/quit` rather than finishing a name the line
+        // already says.
+        self.picked().is_some_and(|row| {
+            std::iter::once(&row.name)
+                .chain(row.aliases.iter())
+                .any(|name| name.to_ascii_lowercase() == self.typed)
+        })
     }
 
     /// The line the picked row makes: its name, and the space its arguments
@@ -138,16 +153,27 @@ pub(crate) fn seam(width: usize, palette: &Palette) -> Line<'static> {
 
 /// The row a list with nothing to offer shows: what happened, and what `Enter`
 /// still does with the line.
+///
+/// The row is the box's own width. Counting the gap from the inside of the two
+/// edges is what keeps the right edge on the screen: a row one cell over pushes it
+/// off, and a box whose edge is missing stops reading as one object.
 fn nothing(width: usize, palette: &Palette) -> Line<'static> {
-    let left = "no command matches";
-    let right = "enter sends it as text";
-    let pad = width.saturating_sub(INSET + list::cells(left) + list::cells(right) + 1);
+    let room = width.saturating_sub(4);
+    // What happened is kept whole; what `Enter` still does gives its cells up
+    // first, because a line that matches nothing is about to be sent as text
+    // whether or not the row can say so.
+    let left = list::fit("no command matches", room);
+    let right = list::fit(
+        "enter sends it as text",
+        room.saturating_sub(list::cells(&left) + 1),
+    );
+    let pad = room.saturating_sub(list::cells(&left) + list::cells(&right));
     Line::from(vec![
         Span::styled("│", palette.style(Role::Dim)),
         Span::raw(" "),
-        Span::styled(left.to_owned(), palette.style(Role::Prose)),
+        Span::styled(left, palette.style(Role::Prose)),
         Span::raw(" ".repeat(pad)),
-        Span::styled(right.to_owned(), palette.style(Role::Dim)),
+        Span::styled(right, palette.style(Role::Dim)),
         Span::raw(" "),
         Span::styled("│", palette.style(Role::Dim)),
     ])
@@ -165,7 +191,11 @@ fn line(
     selected: bool,
     palette: &Palette,
 ) -> Line<'static> {
-    let name = format!("/{}", row.name);
+    let inner = width.saturating_sub(2);
+    // Both ends are fitted here rather than left to the paragraph: a row wider
+    // than the box pushes the right edge off the screen, and a box whose edge is
+    // missing stops reading as one object.
+    let name = list::fit(&format!("/{}", row.name), inner.saturating_sub(4).max(2));
     let prose = palette.style(Role::Prose);
     // The slash came with the line, not from the list: only what was typed after
     // it is the part the row answered.
@@ -179,11 +209,57 @@ fn line(
         Span::styled(head.to_owned(), prose.add_modifier(Modifier::BOLD)),
         Span::styled(tail.to_owned(), prose),
     ];
-    let inner = width.saturating_sub(2);
     let room = inner.saturating_sub(2 + list::cells(&name) + list::GAP);
     let right = vec![Span::styled(
         list::fit(&row.summary, room),
         palette.style(Role::Dim),
     )];
     list::row(width, left, right, selected, palette)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn width(line: &Line<'_>) -> usize {
+        line.spans.iter().map(Span::width).sum()
+    }
+
+    /// Every row of the box is the box's width, however little it has to say: a
+    /// row that is one cell over loses the right edge, and the list stops reading
+    /// as one box.
+    #[test]
+    fn every_row_is_the_boxes_own_width() {
+        let palette = Palette::new(true, false, false);
+        for width_in in [80, 60, 43, 40, 20] {
+            assert_eq!(width(&nothing(width_in, &palette)), width_in);
+        }
+        let rows = [
+            Candidate {
+                name: "resume".to_owned(),
+                summary: "Resume a session from this directory".to_owned(),
+                aliases: Vec::new(),
+            },
+            Candidate {
+                name: "a-command-whose-name-is-longer-than-the-terminal-it-is-listed-in".to_owned(),
+                summary: "and whose summary does not fit either, which is the point".to_owned(),
+                aliases: Vec::new(),
+            },
+        ];
+        for width_in in [80, 60, 40, 24] {
+            for row in &rows {
+                for selected in [false, true] {
+                    assert_eq!(
+                        width(&line(width_in, row, "re", selected, &palette)),
+                        width_in,
+                        "a row of {width_in} cells"
+                    );
+                }
+            }
+            assert_eq!(
+                width(&list::edge('╭', '╮', width_in, palette.style(Role::Dim))),
+                width_in
+            );
+        }
+    }
 }

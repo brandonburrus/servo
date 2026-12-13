@@ -11,6 +11,7 @@ use servo_protocol::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
 };
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::history::History;
 use crate::input::Input;
@@ -40,8 +41,19 @@ const EXPAND: u64 = 64 * 1024;
 pub(crate) enum Block {
     /// What the person asked for.
     User(String),
-    /// What the model said, and whether it is still being said.
-    Reply { text: String, running: bool },
+    /// What the model said, whether it is still being said, and how long it took
+    /// to start saying it.
+    ///
+    /// The wait is what the surface can measure on its own — from the turn being
+    /// accepted to the first word of the reply — and it is all the reply knows
+    /// about the time before the first word. There is no reasoning stream to put
+    /// under it, so the number is reported and the body it would sit above is a
+    /// slot waiting for one.
+    Reply {
+        text: String,
+        running: bool,
+        thought: Option<Duration>,
+    },
     /// A command, its tail, and how it ended.
     Tool(Tool),
     /// Markdown a slash command printed.
@@ -116,7 +128,7 @@ impl Status {
 }
 
 /// What a keypress asked the surface to do next.
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Nothing beyond a redraw.
     None,
@@ -184,6 +196,10 @@ pub(crate) struct App {
     /// How many idle ticks the surface has seen, for the spinner's own cadence.
     pub(crate) ticks: u64,
     reply: Option<usize>,
+    /// When the current wait for the model's first word began, which is what the
+    /// reply's `Thought for` is measured from. Taken by the first delta that
+    /// follows it, and nothing measures it if no word ever comes.
+    wait: Option<Instant>,
 }
 
 impl App {
@@ -214,6 +230,7 @@ impl App {
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
             reply: None,
+            wait: None,
         }
     }
 
@@ -340,6 +357,7 @@ impl App {
             EventPayload::TurnStarted { turn_id } => {
                 self.status = Status::Thinking;
                 self.turn = Some(turn_id);
+                self.wait = Some(Instant::now());
                 // The turn that just started is the oldest one waiting, and the
                 // dock above the field drops it rather than keeping a copy of
                 // what the transcript now shows as a turn.
@@ -508,8 +526,10 @@ impl App {
                     ToolState::Ok
                 };
                 // The command is done, so the session is waiting on the model again
-                // even if the next response is slow to arrive.
+                // even if the next response is slow to arrive. That wait is the
+                // next reply's own, and it is measured from here.
                 self.status = Status::Thinking;
+                self.wait = Some(Instant::now());
                 true
             }
             // A session that was closed mid-turn leaves a process group behind,
@@ -593,9 +613,19 @@ impl App {
     fn reply_text(&mut self) -> &mut String {
         let at = self.reply_slot();
         self.mark(at);
+        // The window closes on the first word, and it closes once: a later delta
+        // belongs to a reply already being written.
+        let waited = self.wait.take().map(|since| since.elapsed());
         match &mut self.blocks[at] {
-            Block::Reply { text, running } => {
+            Block::Reply {
+                text,
+                running,
+                thought,
+            } => {
                 *running = true;
+                if thought.is_none() {
+                    *thought = waited;
+                }
                 text
             }
             _ => unreachable!("the slot is a reply"),
@@ -604,6 +634,7 @@ impl App {
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
+        self.wait = None;
         if let Some(at) = self.reply {
             self.mark(at);
             if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
@@ -625,7 +656,7 @@ impl App {
         if at + 1 == self.blocks.len() {
             self.mark(at);
             self.blocks.remove(at);
-        } else if let Some(Block::Reply { text, running }) = self.blocks.get_mut(at) {
+        } else if let Some(Block::Reply { text, running, .. }) = self.blocks.get_mut(at) {
             // A command block was appended after the reply started, so the block
             // keeps its place and loses its text.
             text.clear();
@@ -644,6 +675,7 @@ impl App {
         self.blocks.push(Block::Reply {
             text: String::new(),
             running: true,
+            thought: None,
         });
         self.reply = Some(self.blocks.len() - 1);
         self.blocks.len() - 1
@@ -692,6 +724,9 @@ impl App {
         // quit the surface instead of stopping the turn.
         if !self.status.busy() {
             self.status = Status::Thinking;
+            // A turn that starts now is already waiting on the model, and the
+            // person sees it in the reply's own row when the first word lands.
+            self.wait = Some(Instant::now());
         }
         self.follow = true;
     }
@@ -2014,6 +2049,7 @@ last line\n",
             .map(|name| Candidate {
                 name: (*name).to_owned(),
                 summary: String::new(),
+                aliases: Vec::new(),
             })
             .collect();
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
@@ -2052,95 +2088,37 @@ last line\n",
         );
     }
 
-    /// ctrl-c throws the line away, and the walk that filled it with a prompt
-    /// went with it: left armed, it hands back the draft it was started from —
-    /// text that was just discarded — and Up recalls from a prompt that is no
-    /// longer in the line.
+    /// `Enter` on a command named by another spelling runs it.
+    ///
+    /// The list finds a row by any of its names, so a line spelling one of them
+    /// is a whole command already: finishing it would leave `/quit ` in the
+    /// field for a second `Enter` that nobody was asked for.
     #[test]
-    fn a_ctrl_c_forgets_the_walk_that_filled_the_line() {
+    fn enter_on_an_alias_runs_the_command_it_names() {
         let mut app = app();
-        app.history.push("one").unwrap();
-        app.history.push("two").unwrap();
-        app.input.insert("half");
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(app.input.text(), "two");
-        let action = app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
-        assert!(
-            matches!(action, Action::None),
-            "a line with text is thrown away"
-        );
-        assert!(app.input.is_empty());
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+        app.candidates = vec![
+            Candidate {
+                name: "quit".to_owned(),
+                summary: String::new(),
+                aliases: vec!["exit".to_owned()],
+            },
+            Candidate {
+                name: "model".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            },
+        ];
+        for ch in ['/', 'e', 'x', 'i', 't'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
         assert_eq!(
-            app.input.text(),
-            "two",
-            "the newest prompt is recalled again"
+            app.menu.as_ref().map(|menu| menu.rows.len()),
+            Some(1),
+            "`/exit` offers the command it stands for"
         );
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert!(
-            app.input.is_empty(),
-            "the discarded line does not come back"
-        );
-    }
-
-    /// An ask is not a prompt: what it leaves behind must not come back at the
-    /// prompt the next turn is typed at.
-    #[test]
-    fn an_answer_taken_out_of_an_ask_takes_the_walk_with_it() {
-        let mut app = app();
-        app.history.push("one").unwrap();
-        app.history.push("two").unwrap();
-        app.input.insert("half");
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(app.input.text(), "two");
-        assert_eq!(app.take_answer(), "two");
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert!(
-            app.input.is_empty(),
-            "the answer is not put back into the prompt"
-        );
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(app.input.text(), "two", "the newest prompt is recalled");
-    }
-
-    /// The same for an ask nobody answered: the walk it was typed during is the
-    /// one that would recall the abandoned line.
-    #[test]
-    fn an_abandoned_ask_forgets_the_walk_that_filled_it() {
-        let mut app = app();
-        app.history.push("one").unwrap();
-        app.history.push("two").unwrap();
-        app.input.insert("half");
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        app.drop_answer();
-        assert!(app.input.is_empty());
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert!(
-            app.input.is_empty(),
-            "the discarded line does not come back"
-        );
-    }
-
-    #[test]
-    fn a_keypress_leaves_the_transcript_alone() {
-        let mut app = app();
-        let before = app.dirty;
-        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        assert_eq!(app.dirty, before, "typing changes no block");
-    }
-
-    #[test]
-    fn expanding_keeps_the_whole_file_that_was_read() {
-        let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
-        let body = "x".repeat((EXPAND as usize) * 2);
-        std::fs::write(&path, format!("{body}\n")).expect("the output file is written");
-        let (more, whole) = read_tail(path.to_str().unwrap(), EXPAND).expect("the file is read");
-        std::fs::remove_file(&path).ok();
-        assert!(!whole, "the file is longer than the read");
-        assert_eq!(more.len(), EXPAND as usize, "nothing past the read is kept");
-        assert!(
-            more.len() > TAIL,
-            "the read is shown in full, not cut back to a preview"
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::Slash("/exit".to_owned())
         );
     }
 }

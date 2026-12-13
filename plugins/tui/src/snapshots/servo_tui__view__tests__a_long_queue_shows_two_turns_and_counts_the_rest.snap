@@ -2,8 +2,11 @@
 source: plugins/tui/src/view.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo  agents/tui-visual-design                          1.2k in · 340 out
-◆ run the tests
+~/src/servo  ⎇ agents/tui-visual-design                        1.2k in · 340 out
+
+
+ ◆ run the tests
+
 
 $ run the tests                                                        ◜ running
 > cargo test
@@ -14,13 +17,10 @@ $ run the tests                                                        ◜ runni
 
 
 
-
-
 Queued Messages
-◆ first
-◆ second
+ ◆ first
+ ◆ second
 + 2 more
-Working…                                                                 ━──────
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ run the tests                                                        queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯

@@ -217,6 +217,11 @@ impl Interactive {
             .map(|command| crate::menu::Candidate {
                 name: command.name().to_owned(),
                 summary: command.summary().to_owned(),
+                aliases: command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect(),
             })
             .collect();
         let shared = Shared::new(app, screen, terminal, commands, Arc::clone(&manager));

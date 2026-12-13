@@ -2,14 +2,14 @@
 source: plugins/tui/src/view.rs
 expression: drawn
 ---
-~/src/servo  agents/tui-visual-design                          1.2k in · 340 out
-◆ run the tests
-
-Two of them fail.
+~/src/servo  ⎇ agents/tui-visual-design                        1.2k in · 340 out
 
 
+ ◆ run the tests
 
 
+ ●
+   Two of them fail.
 
 
 
@@ -20,7 +20,7 @@ Two of them fail.
 
 
 Queued Messages
-◆ fix both, then run them again
+ ◆ fix both, then run them again
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
