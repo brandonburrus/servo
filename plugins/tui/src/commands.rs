@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use servo_plugin_api::{
-    CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, ResumeOpts, ResumeTarget,
-    SessionHandle, SlashCommand,
+    CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, ResumeOpts,
+    ResumeTarget, SessionHandle, SlashCommand,
 };
 
 use crate::frontend::here;
@@ -26,7 +26,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
     ]
 }
 
-/// `/help`: what this build can be asked to do.
+/// `/help`: what this build can be asked to do, command by command.
 struct Help;
 
 #[async_trait]
@@ -35,20 +35,34 @@ impl SlashCommand for Help {
         "help"
     }
 
+    fn usage(&self) -> &str {
+        "[command]"
+    }
+
     fn summary(&self) -> &str {
-        "List the commands this build has"
+        "Show this help message, or view the help of a specific command"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument it lists every command this build has, with the arguments \
+         each one takes. With a name it says what that command does, and a command's \
+         other spellings reach it too, so `/help q` answers for `/help quit`."
     }
 
     async fn run(
         &self,
-        _args: &str,
+        args: &str,
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        services.print(&listing(
-            services.slash_commands(),
-            services.slash_aliases(),
-        ));
+        let docs = services.slash_docs();
+        match args.trim() {
+            // Asked for nothing it answers with the whole list, and asked for a
+            // name it answers for that name alone: one list read two ways, so a
+            // command that can be typed can be explained.
+            "" => services.print(&listing(docs)),
+            name => services.print(&explained(&docs, name)),
+        }
         Ok(())
     }
 }
@@ -63,45 +77,64 @@ const LISTED: [&str; 5] = ["new", "resume", "model", "help", "quit"];
 ///
 /// It is written from the same list the loop routes against, so a command cannot
 /// be added without appearing here or removed without leaving. One row per
-/// command, two columns and no headers: the command a reader can type, and what
-/// asking for it does. An alias is a spelling of that command rather than a
-/// command of its own, so it is named once, at the end of the description, where
-/// a reader who has already read what the command does learns the shorter way to
-/// say it.
-fn listing(commands: Vec<(String, String)>, aliases: Vec<(String, Vec<String>)>) -> String {
-    let mut commands = commands;
-    commands.sort_by_key(|(name, _)| {
+/// command, two columns and no headers: the command a reader can type, with the
+/// arguments it takes, and what asking for it does. An alias is a spelling of that
+/// command rather than a command of its own, so it is named once, at the end of
+/// the description, where a reader who has already read what the command does
+/// learns the shorter way to say it.
+fn listing(mut docs: Vec<CommandDoc>) -> String {
+    docs.sort_by_key(|doc| {
         LISTED
             .iter()
-            .position(|listed| listed == name)
+            .position(|listed| *listed == doc.name)
             .unwrap_or(LISTED.len())
     });
     // An empty header row is how a Markdown table says it has no headers: the
     // surface draws the rows and nothing above them.
     let mut text = String::from("| | |\n| - | - |\n");
-    for (name, summary) in commands {
-        let spelled = aliases
-            .iter()
-            .find(|(row, _)| *row == name)
-            .map(|(_, others)| {
-                others
-                    .iter()
-                    .map(|alias| format!("`/{alias}`"))
-                    .collect::<Vec<String>>()
-                    .join(", ")
-            })
-            .filter(|spelled| !spelled.is_empty());
-        let summary = match spelled {
-            Some(spelled) => format!("{summary} (alias: {spelled})"),
-            None => summary,
+    for doc in docs {
+        let summary = match doc.aliases.is_empty() {
+            true => doc.summary.clone(),
+            false => format!("{} (alias: {})", doc.summary, spellings(&doc.aliases)),
         };
-        let _ = writeln!(text, "| `/{name}` | {summary} |");
+        let _ = writeln!(text, "| `{}` | {summary} |", doc.spelled());
     }
-    text.push_str(
-        "\nA command runs here, in the surface; it is not sent to the model and does \
-         not become part of the session.",
-    );
     text
+}
+
+/// What `/help <name>` says about one command.
+///
+/// The name is resolved the way the prompt resolves it, aliases included, so what
+/// can be typed can be asked about. A spelling nothing answers to is reported as a
+/// name nobody has rather than as a failure, because the person is looking for
+/// something they saw somewhere: the list that has it is a keystroke away.
+fn explained(docs: &[CommandDoc], name: &str) -> String {
+    let wanted = name.trim().trim_start_matches('/').to_lowercase();
+    let Some(doc) = docs
+        .iter()
+        .find(|doc| doc.name == wanted || doc.aliases.contains(&wanted))
+    else {
+        return format!(
+            "There is no command named `/{wanted}`; `/help` lists the ones this build has"
+        );
+    };
+    let mut text = format!("**`{}`**\n\n{}", doc.spelled(), doc.summary);
+    if !doc.details.is_empty() {
+        let _ = write!(text, "\n\n{}", doc.details);
+    }
+    if !doc.aliases.is_empty() {
+        let _ = write!(text, "\n\nOther spellings: {}", spellings(&doc.aliases));
+    }
+    text
+}
+
+/// How a list of aliases reads inside a sentence: `` `/exit`, `/q` ``.
+fn spellings(aliases: &[String]) -> String {
+    aliases
+        .iter()
+        .map(|alias| format!("`/{alias}`"))
+        .collect::<Vec<String>>()
+        .join(", ")
 }
 
 /// `/new`: a session of its own, with nothing carried over but this surface.
@@ -115,6 +148,13 @@ impl SlashCommand for New {
 
     fn summary(&self) -> &str {
         "Start a fresh session in this directory and switch to it"
+    }
+
+    fn details(&self) -> &str {
+        "The session starts in this directory with a log of its own. Nothing is \
+         carried over but the surface: the transcript this one showed stays out of \
+         the new session, and the session it replaces is closed when the switch \
+         finishes."
     }
 
     async fn run(
@@ -143,6 +183,17 @@ impl SlashCommand for Resume {
 
     fn summary(&self) -> &str {
         "Open a session this directory already ran"
+    }
+
+    fn usage(&self) -> &str {
+        "[session-id]"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument it lists the sessions this directory has run, newest first, \
+         and opens the one picked. With an id it opens that session directly and \
+         shows no list; a prefix of the id is enough while only one session answers \
+         to it. A session another process is writing is reported rather than opened."
     }
 
     async fn run(
@@ -313,6 +364,19 @@ impl SlashCommand for Model {
         "Show or change the model this session runs"
     }
 
+    fn usage(&self) -> &str {
+        "[provider/model]"
+    }
+
+    fn details(&self) -> &str {
+        "With no argument it reports the model this session will ask: the configured \
+         default until the session has run a turn, and the session's own choice after \
+         that. With a name it switches the provider and model the session asks; a \
+         name that does not resolve leaves the session on the model it had. A switch \
+         is applied between turns, so a turn already running has to be interrupted \
+         first."
+    }
+
     async fn run(
         &self,
         args: &str,
@@ -390,6 +454,11 @@ impl SlashCommand for Quit {
 
     fn summary(&self) -> &str {
         "Leave the surface"
+    }
+
+    fn details(&self) -> &str {
+        "The session is closed the way a finished turn closes it, so resuming it later \
+         picks up where this surface left off."
     }
 
     async fn run(
@@ -611,46 +680,43 @@ mod tests {
             Ok(())
         }
 
-        fn slash_commands(&self) -> Vec<(String, String)> {
-            Vec::new()
-        }
-
-        fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
-            Vec::new()
+        fn slash_docs(&self) -> Vec<CommandDoc> {
+            crate::surface::listed(&builtins())
         }
 
         fn quit(&self) {}
     }
 
     /// Every spelling this surface contributes is listed, so `/help` and the
-    /// routing are one list read twice.
+    /// routing are one list read twice — and what can be typed can be asked about.
     #[test]
     fn what_help_lists_is_what_can_be_asked_for() {
-        let commands = builtins();
-        let aliases = commands
-            .iter()
-            .map(|command| {
-                let aliases = command
-                    .aliases()
-                    .iter()
-                    .map(|alias| (*alias).to_owned())
-                    .collect();
-                (command.name().to_owned(), aliases)
-            })
-            .collect();
-        let said = listing(crate::surface::listed(&commands), aliases);
-        for name in commands.iter().flat_map(|command| {
-            std::iter::once(command.name()).chain(command.aliases().iter().copied())
-        }) {
+        let docs = crate::surface::listed(&builtins());
+        let said = listing(docs.clone());
+        for doc in &docs {
             assert!(
-                said.contains(&format!("`/{name}`")),
-                "`/{name}` is not listed: {said}"
+                said.contains(&format!("`{}`", doc.spelled())),
+                "{} is not listed: {said}",
+                doc.spelled()
             );
+            assert!(
+                !explained(&docs, &doc.name).contains("There is no command"),
+                "/{} explains itself",
+                doc.name
+            );
+            for alias in &doc.aliases {
+                assert!(
+                    said.contains(&format!("`/{alias}`")),
+                    "`/{alias}` is not listed: {said}"
+                );
+                assert_eq!(
+                    explained(&docs, alias),
+                    explained(&docs, &doc.name),
+                    "`/{alias}` is another way to say /{}",
+                    doc.name
+                );
+            }
         }
-        assert!(
-            said.contains("not sent to the model"),
-            "the list says what a command does not do: {said}"
-        );
     }
 
     /// An alias is a spelling of its command, not a command of its own: it is named
@@ -658,18 +724,7 @@ mod tests {
     #[test]
     fn an_alias_is_named_at_the_end_of_its_commands_line() {
         let commands = builtins();
-        let aliases = commands
-            .iter()
-            .map(|command| {
-                let aliases = command
-                    .aliases()
-                    .iter()
-                    .map(|alias| (*alias).to_owned())
-                    .collect();
-                (command.name().to_owned(), aliases)
-            })
-            .collect();
-        let said = listing(crate::surface::listed(&commands), aliases);
+        let said = listing(crate::surface::listed(&commands));
         let quit = said
             .lines()
             .find(|line| line.contains("`/quit`"))
@@ -691,29 +746,83 @@ mod tests {
     }
 
     /// `/help` is a table with no headers: two columns, a gap between them, and
-    /// nothing above the first command.
+    /// nothing above the first command. The first column is the command as it is
+    /// typed, arguments included, so the list says what each one takes.
     #[test]
     fn help_is_a_table_without_headers() {
         let commands = builtins();
-        let aliases = commands
-            .iter()
-            .map(|command| {
-                let aliases = command
-                    .aliases()
-                    .iter()
-                    .map(|alias| (*alias).to_owned())
-                    .collect();
-                (command.name().to_owned(), aliases)
-            })
-            .collect();
-        let said = listing(crate::surface::listed(&commands), aliases);
+        let said = listing(crate::surface::listed(&commands));
         let rows: Vec<&str> = said.lines().take(3).collect();
         assert_eq!(rows[0], "| | |", "the header row is empty: {said}");
         assert_eq!(rows[1], "| - | - |", "the delimiter says it is a table");
         assert!(rows[2].starts_with("| `/new` | "), "{:?}", rows[2]);
         assert!(
+            said.lines()
+                .any(|line| line.starts_with("| `/resume [session-id]` | ")),
+            "the row says what the command takes: {said}"
+        );
+        assert!(
             !said.contains(" — "),
             "a cell is the description, not an em dash: {said}"
+        );
+        assert!(
+            !said.contains("not sent to the model"),
+            "the table is the list and nothing after it: {said}"
+        );
+    }
+
+    /// `/help <name>` answers for the name it is given, an alias or a spelling with
+    /// the slash still on it, and says so plainly when the name is not one this
+    /// build has.
+    #[test]
+    fn help_of_a_command_is_that_commands_own_answer() {
+        let docs = crate::surface::listed(&builtins());
+        let said = explained(&docs, "resume");
+        assert!(said.starts_with("**`/resume [session-id]`**"), "{said}");
+        assert!(
+            said.contains("newest first"),
+            "the detail says what the list is: {said}"
+        );
+        assert_eq!(
+            explained(&docs, "/resume"),
+            said,
+            "the slash is the prompt's, not the name's"
+        );
+        let quit = explained(&docs, "q");
+        assert!(
+            quit.starts_with("**`/quit`**"),
+            "the heading is the name the command is typed by: {quit}"
+        );
+        assert!(quit.contains("Other spellings: `/exit`, `/q`"), "{quit}");
+        assert_eq!(
+            explained(&docs, "nope"),
+            "There is no command named `/nope`; `/help` lists the ones this build has"
+        );
+    }
+
+    /// `/help <name>` is a question about one command, not a listing: the answer
+    /// starts with the way that command is typed and does not repeat the table.
+    #[tokio::test]
+    async fn help_takes_a_command_name_and_answers_for_it() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "help").expect("`/help` is a command");
+        command
+            .run("resume", &surface, Fake::ready())
+            .await
+            .expect("asking about a command is not an error");
+
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "one answer: {said:?}");
+        assert!(
+            said[0].starts_with("**`/resume [session-id]`**"),
+            "{:?}",
+            said[0]
+        );
+        assert!(
+            !said[0].contains("| `"),
+            "the answer is not the table: {:?}",
+            said[0]
         );
     }
 
@@ -723,15 +832,12 @@ mod tests {
     #[test]
     fn help_lists_the_commands_in_the_order_a_session_uses_them() {
         let commands = builtins();
-        let aliases = commands
-            .iter()
-            .map(|command| (command.name().to_owned(), Vec::new()))
-            .collect();
-        let said = listing(crate::surface::listed(&commands), aliases);
+        let said = listing(crate::surface::listed(&commands));
         let named: Vec<&str> = said
             .lines()
             .skip(2)
             .filter_map(|row| row.split('`').nth(1))
+            .map(|spelled| spelled.split_whitespace().next().unwrap_or(spelled))
             .collect();
         assert_eq!(named, vec!["/new", "/resume", "/model", "/help", "/quit"]);
     }

@@ -18,8 +18,8 @@ use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
-    CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager,
-    SlashCommand, StreamItem,
+    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle,
+    SessionManager, SlashCommand, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -392,22 +392,8 @@ impl FrontendServices for Shared {
         Ok(())
     }
 
-    fn slash_commands(&self) -> Vec<(String, String)> {
+    fn slash_docs(&self) -> Vec<CommandDoc> {
         listed(&self.commands)
-    }
-
-    fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
-        self.commands
-            .iter()
-            .map(|command| {
-                let aliases = command
-                    .aliases()
-                    .iter()
-                    .map(|alias| (*alias).to_owned())
-                    .collect();
-                (command.name().to_owned(), aliases)
-            })
-            .collect()
     }
 
     fn quit(&self) {
@@ -449,15 +435,25 @@ fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel
     app
 }
 
-/// The rows `/help` lists, from the commands the build registered.
+/// The commands `/help` reads, from the commands the build registered.
 ///
-/// One row per command, under the name it is typed by. An alias is a spelling of a
-/// command and not a second one, so it belongs on that command's row rather than as
-/// a peer: see [`crate::commands::listing`], which is where it is named.
-pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)> {
+/// One entry per command, under the name it is typed by. An alias is a spelling of
+/// a command and not a second one, so it belongs on that command's entry rather
+/// than as a peer: see [`crate::commands::listing`], which is where it is named.
+pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
     commands
         .iter()
-        .map(|command| (command.name().to_owned(), command.summary().to_owned()))
+        .map(|command| CommandDoc {
+            name: command.name().to_owned(),
+            usage: command.usage().to_owned(),
+            summary: command.summary().to_owned(),
+            details: command.details().to_owned(),
+            aliases: command
+                .aliases()
+                .iter()
+                .map(|alias| (*alias).to_owned())
+                .collect(),
+        })
         .collect()
 }
 

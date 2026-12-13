@@ -156,6 +156,23 @@ pub trait SlashCommand: Send + Sync + 'static {
     /// One line for `/help`.
     fn summary(&self) -> &str;
 
+    /// The arguments the command takes, as `/help` writes them: `[session-id]`,
+    /// or `[provider/model]`. Empty when it takes none, which is not the same as
+    /// unknown, so a command that forgets to say still lists without arguments.
+    fn usage(&self) -> &str {
+        ""
+    }
+
+    /// What the command does in full, for `/help <name>`: a sentence or two of
+    /// Markdown, written for someone who is about to type it.
+    ///
+    /// The summary is the one line a listing has room for; this is the place for
+    /// what does not fit, such as what the arguments do and what the command
+    /// refuses. Empty when the summary is all there is to say.
+    fn details(&self) -> &str {
+        ""
+    }
+
     /// Run it against the session the frontend is showing.
     async fn run(
         &self,
@@ -193,21 +210,47 @@ pub trait FrontendServices: Send + Sync {
     /// Show a different session from now on.
     async fn switch_to(&self, session: Arc<dyn SessionHandle>) -> Result<()>;
 
-    /// Every slash command the build has, as `(name, summary)`, including aliases
-    /// resolved to the name they route to.
-    fn slash_commands(&self) -> Vec<(String, String)>;
-
-    /// The other spellings each command answers to, by the command's own name.
+    /// Every slash command the build has, as `/help` reads them, including the
+    /// spellings each one answers to.
     ///
-    /// Routing wants an alias collapsed onto the command it reaches; a listing wants
-    /// the spelling, because a name nobody is told about is a name nobody types.
-    /// Empty by default: a build whose commands have no aliases has nothing here.
-    fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
-        Vec::new()
-    }
+    /// Routing wants an alias collapsed onto the command it reaches; a listing
+    /// wants the spelling, because a name nobody is told about is a name nobody
+    /// types. One list carries both, so a command cannot be routable and
+    /// undescribed, or described and unroutable.
+    fn slash_docs(&self) -> Vec<CommandDoc>;
 
     /// Leave the frontend, as `/quit` does.
     fn quit(&self);
+}
+
+/// One command as `/help` reads it.
+///
+/// It is the command's own answers gathered once, because a listing is written
+/// from the list the loop routes against: a command that exists is a command that
+/// is described, in the one place both are read from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandDoc {
+    /// The name, without the slash.
+    pub name: String,
+    /// The arguments it takes, without the name: `[session-id]`.
+    pub usage: String,
+    /// One line, for the listing.
+    pub summary: String,
+    /// What it does in full, for `/help <name>`.
+    pub details: String,
+    /// The other spellings it answers to.
+    pub aliases: Vec<String>,
+}
+
+impl CommandDoc {
+    /// The name as it is typed, with the arguments it takes: `/resume [session-id]`.
+    #[must_use]
+    pub fn spelled(&self) -> String {
+        match self.usage.is_empty() {
+            true => format!("/{}", self.name),
+            false => format!("/{} {}", self.name, self.usage),
+        }
+    }
 }
 
 impl fmt::Debug for dyn FrontendServices {

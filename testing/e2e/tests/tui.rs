@@ -384,7 +384,9 @@ fn help_lists_the_commands_this_build_has() {
     surface.type_at("/help\r");
     surface.wait_for("/model");
     surface.wait_for("/fixture-thing");
-    surface.wait_for("not sent to the model");
+    // The alias suffix is the table's second column, so waiting on it waits for
+    // the listing itself rather than for a name the completion list also shows.
+    surface.wait_for("alias:");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
     // `/exit` is the other name `/quit` answers to.
@@ -414,7 +416,7 @@ fn a_switched_surface_still_completes() {
     surface.wait_for(SETTLED);
     // The first Enter finishes the name, the second runs it.
     surface.type_at("/he\r\r");
-    surface.wait_for("it is not sent to the model");
+    surface.wait_for("alias:");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
