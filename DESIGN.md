@@ -91,6 +91,12 @@ components:
     marker: "$ in {colors.accent-cyan}"
     command: "{colors.dim}"
     status: "{colors.dim}"
+  note-remark:
+    marker: "~ in {colors.dim}"
+  note-question:
+    marker: "? in {colors.accent-cyan}"
+  note-warning:
+    marker: "! in {colors.warn-amber}"
   outcome-ok:
     textColor: "{colors.prose}"
   outcome-failed:
@@ -154,12 +160,12 @@ hue is a new role, and that is a decision.
 | `Dim` | `#bababa` | `#5f5a66` | a command, a state word, a verb in a hint, the field's border |
 | `Faint` | `#757575` | `#6f6a63` | a rule, a count, a link's target |
 | `Rule` | `#dddddd` | `#b3ab96` | a table's cell boundary |
-| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code |
+| `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
 | `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts a turn |
-| `Alert` | `#ff5050` | `#b3261e` | a failure |
-| `Warn` | `#e0b050` | `#7d5c0a` | something to read before it is a failure |
+| `Alert` | `#ff5050` | `#b3261e` | a failure — the `!` of a problem that stopped what was asked |
+| `Warn` | `#e0b050` | `#7d5c0a` | a warning — the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
 | `Heading` | `#70b950` | `#446c1d` | a heading in a reply |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
@@ -250,8 +256,9 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | Glyph | Meaning |
 |---|---|
 | `◆` | your turn — green sent, orange queued, red when it did not run |
-| `!` | a failure, in the cell the marks take |
-| `·` | a note: something the surface says on its own |
+| `!` | a problem: `ALERT` when it stopped what was asked, `WARN` when the surface carried on |
+| `~` | a remark: the machine saying what it did to itself |
+| `?` | the surface waiting on an answer |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
 | `◜◝◞◟` | a command is running |
@@ -368,11 +375,34 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   person learns the shape once.
 - **The problem outranks the fix.** The hint steps back in `DIM` rather than
   matching the error: what failed is the news, what to do about it is the aside.
-- **`!` is ASCII** (U+0021), so a failure is never the block that reflows on a
+- **One mark, two tones.** `!` is the only mark a problem takes: `ALERT` red when
+  what was asked for did not run, `WARN` amber when the surface carried on
+  regardless. A reader learns one shape and reads the colour as how bad.
+- **`!` is ASCII** (U+0021), so a problem is never the block that reflows on a
   terminal that widens ambiguous characters.
-- **A note is not a failure.** `·` in `WARN` still says what is not a problem —
-  a child process started, a command reaped, a question the surface is asking. A
-  note that is really a failure is a failure block, not an amber line.
+
+### A remark and a question
+
+The mark names the kind of note; the tone says how much it matters. Neither is
+inferred from the words, and the two never trade places.
+
+| Mark | Kind | Tone | What it says |
+|---|---|---|---|
+| `~` | remark | `DIM` | The machine's own working: a session started, a leftover command stopped. True, and not news. |
+| `?` | question | `ACCENT` | The surface is asking, and will not go on without an answer. |
+| `!` | warning | `WARN` | Something to look twice at, where the surface carried on: a command it could not confirm stopped, events it could not keep up with, a session whose hooks did not close. |
+
+- **Amber is earned.** `WARN` is for the reader to look twice at and for nothing
+  else — information the surface carried on past is `DIM`, not amber. A remark
+  that was amber would make the tone a decoration, and the one time it matters
+  would read as another remark.
+- **A note is not a failure.** What stopped what was asked is a failure block,
+  not an amber line. A question takes the accent because an unanswered one is the
+  most actionable thing on the surface — the turn is blocked on it — so it cannot
+  be the quietest thing on screen.
+- **All three are ASCII**, one cell each, so a note cannot be the block that
+  reflows on a terminal that widens ambiguous characters. The `·` they replaced
+  was East Asian Ambiguous and drew two cells on such a terminal.
 
 ### The line that names what to type
 

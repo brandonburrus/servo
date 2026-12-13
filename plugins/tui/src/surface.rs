@@ -299,7 +299,7 @@ impl FrontendServices for Shared {
     async fn ask(&self, question: &str) -> Result<String> {
         {
             let mut app = self.app();
-            app.note(question.to_owned());
+            app.question(question.to_owned());
             app.input.clear();
         }
         self.draw()?;

@@ -596,7 +596,7 @@ async fn switch(
     if let Err(error) = manager.close(old, reason).await {
         shared
             .app()
-            .note(format!("the previous session could not be closed: {error}"));
+            .warning(format!("the previous session could not be closed: {error}"));
     }
     Ok(stream)
 }

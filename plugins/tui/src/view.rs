@@ -22,7 +22,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use crate::app::{App, Block, Status, Tool, ToolState};
+use crate::app::{App, Block, NoteKind, Status, Tool, ToolState};
 use crate::menu::Menu;
 use crate::palette::{Palette, Role};
 use crate::picker::Picker;
@@ -267,26 +267,35 @@ const BRANCH: char = '⤷';
 const CALL: char = '$';
 const COMMAND: char = '↳';
 
-/// The dot that starts a note: the surface talking about the turn rather than
-/// answering it. `·` (MIDDLE DOT, U+00B7) is East Asian **Ambiguous** — the second
-/// character on the surface that is not Narrow, after the field's `→` — so a note's
-/// marker is one cell on most terminals and two on one that widens ambiguous
-/// characters.
-const NOTE: char = '·';
+/// The mark a passing remark takes: `~` (TILDE, U+007E), the machine talking about
+/// itself — a session started, a leftover command stopped.
+///
+/// ASCII, so it is one cell in every character-width mode. The `·` it replaced was
+/// East Asian **Ambiguous**, and a mark that widens is a mark that moves the words
+/// after it on the one terminal that does.
+const REMARK: char = '~';
 
-/// The mark a failure takes: `!` (EXCLAMATION MARK, U+0021), the command line's
-/// own glyph for a problem, in the same cell every other mark takes. It is ASCII,
-/// so it is one cell everywhere, in every character-width mode — a failure may not
-/// be the block that reflows on a terminal that widens ambiguous characters.
+/// The mark the surface takes when it is waiting on the person: `?` (QUESTION
+/// MARK, U+003F), ASCII and one cell.
+const ASKED: char = '?';
+
+/// The mark a problem takes: `!` (EXCLAMATION MARK, U+0021), the command line's
+/// own glyph, in the same cell every other mark takes.
+///
+/// One glyph, two tones: amber when the surface carried on, red when what was
+/// asked for did not run. A reader learns one shape and reads the colour as how
+/// bad, and it is ASCII, so it is one cell everywhere, in every character-width
+/// mode — a problem may not be the block that reflows on a terminal that widens
+/// ambiguous characters.
 const FAULT: char = '!';
 
 /// The cell every mark on the surface sits in, and the cells a block's words start
 /// after.
 ///
-/// The turn's `◆`, the reply's wedge and ring, a command's `$` and `↳`, and a note's
-/// dot all take the same column, so the transcript has one ragged edge instead of
-/// one per block type. A body starts in the cell after the mark, which is what makes
-/// a wrapped row and its first row line up.
+/// The turn's `◆`, the reply's wedge and ring, a command's `$` and `↳`, and a
+/// note's `~`, `?` or `!` all take the same column, so the transcript has one ragged
+/// edge instead of one per block type. A body starts in the cell after the mark,
+/// which is what makes a wrapped row and its first row line up.
 const MARK: usize = 3;
 
 /// The title row: where the session runs, and the condition a person has to know
@@ -992,14 +1001,24 @@ fn block_lines(
         Block::Output(text) => {
             out.extend(markdown::render(text, width, ink.chrome));
         }
-        Block::Note(text) => {
+        Block::Note { kind, text } => {
+            // The mark names the kind and the tone says how much it matters: `~`
+            // for the machine's own working, `?` while the surface waits on an
+            // answer, `!` amber for something to look twice at. Only a failure
+            // gets the lighter shape, because only a failure stopped what was
+            // asked for.
+            let (mark, style) = match kind {
+                NoteKind::Remark => (REMARK, ink.dim),
+                NoteKind::Question => (ASKED, ink.accent),
+                NoteKind::Warning => (FAULT, ink.warn),
+            };
             // A note cannot be expanded and the transcript does not scroll
             // sideways, so each of its lines is wrapped to what the row has left
             // after the marker. A provider's complaint is usually longer than the
             // terminal is wide, and its end is the part that says what to do.
             for line in prompt_lines(text, width.saturating_sub(MARK).max(1)) {
-                let mut spans = lead(NOTE, ink.warn);
-                spans.push(Span::styled(line, ink.warn));
+                let mut spans = lead(mark, style);
+                spans.push(Span::styled(line, style));
                 out.push(Line::from(spans));
             }
         }
@@ -1520,7 +1539,10 @@ mod tests {
     #[test]
     fn a_note_longer_than_the_terminal_wraps() {
         let note = format!("{}end", "z".repeat(50));
-        let blocks = vec![Block::Note(note.clone())];
+        let blocks = vec![Block::Note {
+            kind: NoteKind::Warning,
+            text: note.clone(),
+        }];
         let drawn = drawn_at(&view(&blocks, &Status::Idle), 30, 16);
         let shown: String = drawn.chars().filter(|c| c.is_alphanumeric()).collect();
         assert!(
@@ -1611,7 +1633,10 @@ mod tests {
             .draw(|frame| settled = draw(frame, &scrolled))
             .expect("the frame renders");
         let anchor = drawn_at(&scrolled, 40, 12);
-        blocks.push(Block::Note("a note that arrived later".to_owned()));
+        blocks.push(Block::Note {
+            kind: NoteKind::Remark,
+            text: "a note that arrived later".to_owned(),
+        });
         let longer = View {
             scroll: settled.top,
             follow: false,
@@ -2116,15 +2141,21 @@ mod tests {
     /// status row, and the field between them with a blank row each side.
     #[test]
     fn the_branch_glyph_measures_one_cell_at_every_width() {
-        // `⤷` (U+2937) is Narrow, so the right group's edge stays on the edge whether
-        // or not the terminal widens East Asian Ambiguous characters. The field's
-        // `→` (U+2192) and a note's `·` (U+00B7) are the surface's ambiguous marks,
-        // and neither is measured into this row.
+        // `⤷` (U+2937) is Narrow, so the right group's edge stays on the edge
+        // whether or not the terminal widens East Asian Ambiguous characters. The
+        // field's `→` (U+2192) is the one ambiguous mark the surface still draws,
+        // and it is not measured into this row.
         assert_eq!(Line::from("⤷").width(), 1);
         // The command block's glyphs, one cell each so the mark column measures the
         // same whether a command is being described, run, or stepped away from.
         assert_eq!(Line::from("↳").width(), 1);
         assert_eq!(Line::from("$").width(), 1);
+        // A note's three marks: ASCII, so one cell each in every character-width
+        // mode, which the `·` they replaced (U+00B7, Ambiguous) was not.
+        for mark in [REMARK, ASKED, FAULT] {
+            assert!(mark.is_ascii(), "{mark:?} is ASCII");
+            assert_eq!(Line::from(mark.to_string()).width(), 1, "{mark:?}");
+        }
         for width in [80, 60] {
             let probe = probe_at(&view(&[], &Status::Idle), width, 24);
             let row = probe.row(0);
@@ -2362,6 +2393,69 @@ mod tests {
         assert_eq!(frame.hue(body, hint), hue(Role::Dim));
     }
 
+    /// The mark names the kind of note and the tone says how much it matters, so a
+    /// reader never has to infer either from the words: a remark is dim, a question
+    /// the surface is waiting on takes the accent, and a warning is amber. Amber is
+    /// spent on nothing else — information the surface carried on past is not news.
+    #[test]
+    fn a_note_says_its_kind_by_its_mark_and_its_tone() {
+        let blocks = vec![
+            Block::Note {
+                kind: NoteKind::Remark,
+                text: "started session 01JQ".to_owned(),
+            },
+            Block::Note {
+                kind: NoteKind::Question,
+                text: "which model?".to_owned(),
+            },
+            Block::Note {
+                kind: NoteKind::Warning,
+                text: "the log has a gap".to_owned(),
+            },
+        ];
+        let frame = probe_at(&view(&blocks, &Status::Idle), 80, 16);
+        let at = |words: &str| {
+            let y = (0..16)
+                .find(|y| frame.row(*y).contains(words))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{words:?} is drawn: {}",
+                        drawn_at(&view(&blocks, &Status::Idle), 80, 16)
+                    )
+                });
+            let mark = frame
+                .row(y)
+                .chars()
+                .nth(MARK - 2)
+                .expect("the mark's cell is drawn");
+            let body = frame.row(y).find(words).expect("the words are there");
+            (mark, y, body)
+        };
+
+        let (mark, y, body) = at("started session");
+        assert_eq!(mark, REMARK, "a remark's mark");
+        assert_eq!(frame.hue(MARK - 2, y), hue(Role::Dim), "a remark is dim");
+        assert_eq!(frame.hue(body, y), hue(Role::Dim));
+
+        let (mark, y, body) = at("which model?");
+        assert_eq!(mark, ASKED, "a question's mark");
+        assert_eq!(
+            frame.hue(MARK - 2, y),
+            hue(Role::Accent),
+            "a question the surface waits on takes the accent"
+        );
+        assert_eq!(frame.hue(body, y), hue(Role::Accent));
+
+        let (mark, y, body) = at("the log has a gap");
+        assert_eq!(mark, FAULT, "a warning's mark is the problem's mark");
+        assert_eq!(
+            frame.hue(MARK - 2, y),
+            hue(Role::Warn),
+            "a warning is amber"
+        );
+        assert_eq!(frame.hue(body, y), hue(Role::Warn));
+    }
+
     /// A row cannot be recoloured after it is written, so the failure is decided
     /// on the turn's own state: the band the line was submitted from turns red in
     /// the same call that prints the failure, and a turn that ran keeps its green.
@@ -2503,15 +2597,19 @@ mod tests {
                 thought: None,
             },
             Block::Tool(finished("ok\n")),
-            Block::Note("the provider said no".to_owned()),
+            Block::Note {
+                kind: NoteKind::Warning,
+                text: "the provider said no".to_owned(),
+            },
         ];
         let status = Status::Idle;
         let mut commands = view(&blocks, &status);
         commands.commands = CommandLevel::Output;
         let held = view(&blocks, &status);
         let frame = probe_at(&held, 80, 20);
-        // The status row separates its fields with the same dot a note carries, so
-        // a mark is found on the row that holds the block's own words.
+        // A mark is found on the row that holds the block's own words, so the note
+        // is read from its sentence rather than from the mark it happens to share
+        // with a failure.
         let column = |mark: char, words: &str| {
             (0..20)
                 .filter(|y| frame.row(*y).contains(words))
@@ -2521,7 +2619,7 @@ mod tests {
         let turn = column('◆', "run the tests");
         assert_eq!(column(FINISHED, "retry budget"), turn, "the reply's mark");
         assert_eq!(column(CALL, "run the tests"), turn, "the command's `$`");
-        assert_eq!(column(NOTE, "provider said no"), turn, "the note's dot");
+        assert_eq!(column(FAULT, "provider said no"), turn, "the warning's `!`");
         // The stepped row only exists once the surface was asked for the command.
         let stepped = probe_at(&commands, 80, 20);
         let found = (0..20)

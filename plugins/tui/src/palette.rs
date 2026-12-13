@@ -41,9 +41,9 @@ pub enum Role {
     Queued,
     /// The act: the `→` that steers.
     Steer,
-    /// A failure.
+    /// A failure: the `!` of a problem that stopped what was asked.
     Alert,
-    /// Something to read before it is a failure.
+    /// A warning: a stopped tool, a retry, a `!` the surface carried on past.
     Warn,
     /// A heading in a reply.
     Heading,

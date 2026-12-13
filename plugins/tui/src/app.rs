@@ -37,6 +37,23 @@ const TAIL: usize = 4096;
 /// to make use of it. The path the summary carries is the rest.
 const EXPAND: u64 = 64 * 1024;
 
+/// What kind of thing a note is, which is what its mark says.
+///
+/// The mark names the kind and the tone says how much it matters, so neither has
+/// to be inferred from the words: `~` is the machine talking about itself, `?` is
+/// the surface waiting on the person, and `!` is a problem — amber while the
+/// surface carried on, red when it did not.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NoteKind {
+    /// The machine saying what it did to itself: a session started, a leftover
+    /// command stopped. True, and not news.
+    Remark,
+    /// The surface is asking, and will not go on without an answer.
+    Question,
+    /// Something to look twice at, where the surface carried on regardless.
+    Warning,
+}
+
 /// One piece of the transcript.
 pub(crate) enum Block {
     /// What the person asked for, and what became of it.
@@ -68,7 +85,7 @@ pub(crate) enum Block {
     /// command talks to the person, so nothing it says is logged or sent.
     Output(String),
     /// Something the session could not do, or wants read.
-    Note(String),
+    Note { kind: NoteKind, text: String },
     /// A line that did not run, and what to do about it when there is a next step.
     ///
     /// Drawn with the command line's own two words, `error:` and `hint:`, so a
@@ -316,7 +333,10 @@ impl App {
             self.apply(item);
         }
         for warning in warnings {
-            self.push_block(Block::Note(warning.clone()));
+            self.push_block(Block::Note {
+                kind: NoteKind::Warning,
+                text: warning.clone(),
+            });
         }
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
@@ -334,9 +354,13 @@ impl App {
     fn fold(&mut self, item: StreamItem) -> bool {
         match item {
             StreamItem::Lagged { dropped } => {
-                self.push_block(Block::Note(format!(
-                    "{dropped} events were dropped: this surface could not keep up"
-                )));
+                // The transcript a reader is looking at is missing events, and
+                // nothing else on the surface says so: the surface carried on, but
+                // not with everything it was given.
+                self.push_block(Block::Note {
+                    kind: NoteKind::Warning,
+                    text: format!("{dropped} events were dropped: this surface could not keep up"),
+                });
                 true
             }
             StreamItem::Event { event, .. } => self.event(*event),
@@ -571,18 +595,21 @@ impl App {
                 outcome,
                 reason,
             } => {
-                let text = match outcome {
-                    ReapOutcome::Stopped => format!(
+                // Stopping the leftover is the machine tidying up after itself,
+                // and it worked; failing to confirm it is a thing to look twice
+                // at, because nothing else on the surface says the workspace may
+                // still be changing under it.
+                match outcome {
+                    ReapOutcome::Stopped => self.remark(format!(
                         "stopped the command the last session left running (process group {pid})"
-                    ),
+                    )),
                     ReapOutcome::Unverified => {
                         let reason = reason.as_deref().unwrap_or("it could not be confirmed");
-                        format!(
+                        self.warning(format!(
                             "could not confirm the command the last session left was stopped ({reason}): process group {pid} may still be running"
-                        )
+                        ));
                     }
-                };
-                self.push_block(Block::Note(text));
+                }
                 true
             }
             EventPayload::ToolVetoed {
@@ -608,7 +635,7 @@ impl App {
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
-                self.push_block(Block::Note(format!("started session {child_id}")));
+                self.remark(format!("started session {child_id}"));
                 true
             }
             EventPayload::TurnFinished {
@@ -633,12 +660,18 @@ impl App {
                     };
                 }
                 if let Some(stopped) = stopped_by {
-                    self.push_block(Block::Note(format!("the turn was stopped by {stopped:?}")));
+                    // Asked for and not done: the turn ends here, whatever was
+                    // being written is finished, so the turn's own failure shape
+                    // is what it takes.
+                    self.push_block(Block::Failure {
+                        problem: format!("{} stopped the turn: {}", stopped.plugin, stopped.reason),
+                        hint: None,
+                    });
                 }
                 true
             }
             EventPayload::Warning { message, .. } => {
-                self.push_block(Block::Note(message));
+                self.warning(message);
                 true
             }
             _ => false,
@@ -773,10 +806,28 @@ impl App {
         self.follow = true;
     }
 
-    /// A line the surface says on its own: a question, an error, what a command
-    /// declined to do.
-    pub(crate) fn note(&mut self, text: impl Into<String>) {
-        self.push_block(Block::Note(text.into()));
+    /// The machine saying what it did to itself — a session started, a leftover
+    /// command stopped — rather than anything the person has to act on.
+    pub(crate) fn remark(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Remark, text);
+    }
+
+    /// The surface is waiting on the person, and says so in its own mark.
+    pub(crate) fn question(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Question, text);
+    }
+
+    /// Something to look twice at that did not stop what was asked. A problem
+    /// that did is [`App::failed`].
+    pub(crate) fn warning(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Warning, text);
+    }
+
+    fn note(&mut self, kind: NoteKind, text: impl Into<String>) {
+        self.push_block(Block::Note {
+            kind,
+            text: text.into(),
+        });
         self.follow = true;
     }
 
@@ -1305,7 +1356,7 @@ fn boundary(text: &str, at: usize) -> usize {
 mod tests {
     use super::*;
     use servo_protocol::{
-        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, Sha256Hex, TurnId,
+        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, Sha256Hex, StoppedBy, TurnId,
     };
     fn app() -> App {
         App::new("a/model".to_owned(), History::at(None))
@@ -1342,7 +1393,7 @@ mod tests {
         app.blocks
             .iter()
             .filter_map(|block| match block {
-                Block::Note(text) => Some(text.as_str()),
+                Block::Note { text, .. } => Some(text.as_str()),
                 _ => None,
             })
             .collect()
@@ -1688,7 +1739,7 @@ mod tests {
         );
         owed(
             &mut app,
-            |app| app.note("no `/nope` here"),
+            |app| app.remark("no `/nope` here"),
             "a line the surface says on its own",
         );
         owed(
@@ -2146,6 +2197,39 @@ last line\n",
         }));
         assert_eq!(replies(&app), ["the newer reply"]);
         assert!(app.status.busy(), "the newer turn is still running");
+    }
+
+    /// A plugin stopping a turn is the turn not happening, so it takes the
+    /// failure shape and says which plugin and why, rather than printing the
+    /// stop's debug rendering at a reader.
+    #[test]
+    fn a_turn_a_plugin_stopped_is_a_failure_naming_it() {
+        let mut app = app();
+        let turn = TurnId::from("t1".to_owned());
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        }));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: TurnReason::Error,
+            stopped_by: Some(StoppedBy {
+                plugin: "guard".to_owned(),
+                reason: "it asked for a secret".to_owned(),
+            }),
+        }));
+        let failures: Vec<&str> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Failure { problem, .. } => Some(problem.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            failures,
+            ["guard stopped the turn: it asked for a secret"],
+            "the stop is said in prose, as a failure"
+        );
     }
 
     /// The list is in front of the field, so it takes the keys that move through
