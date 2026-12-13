@@ -1,17 +1,16 @@
 ---
 source: plugins/tui/src/view.rs
-assertion_line: 994
 expression: "drawn(&view, 12)"
 ---
+~/src/servo  ⤷ agents/tui-visual-design        1.2k in · 340 out
+  ⋯ 76 earlier rows
 
-›
-  question 38
+ ◆ question 39
 
-›
-  question 39
+ ◆ question 40
 
-›
-  question 40
+╭──────────────────────────────────────────────────────────────╮
+│                                                            → │
+╰──────────────────────────────────────────────────────────────╯
 
-›
-claude-sonnet-5 · ready · 1.2k in · 340 out
+claude-sonnet-5         Enter steer  Ctrl+J newline  Ctrl+C stop

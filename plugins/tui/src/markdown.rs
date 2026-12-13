@@ -16,15 +16,49 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{Theme, ThemeSet};
+use syntect::highlighting::FontStyle;
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
 
 /// How deeply an indent nests before a line has no room left to say anything.
 const MAX_INDENT: usize = 12;
 
-/// The accent a heading and a bullet are drawn in.
-const ACCENT: Color = Color::Cyan;
+/// The roles a reply's furniture is drawn in, resolved once for the frame.
+///
+/// A reply has chrome of its own — a heading, a bullet, a table's delimiter, a
+/// link's target, the accent an inline quote gets — and every piece of it is one
+/// of the surface's roles rather than a colour picked here. Passing the resolved
+/// styles in keeps this module testable without a terminal: what a reply looks
+/// like is a function of its text and these five styles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct Chrome {
+    pub dim: Style,
+    pub faint: Style,
+    pub rule: Style,
+    pub accent: Style,
+    pub heading: Style,
+    /// Whether the frame has no colour at all, so a snippet keeps its shapes and
+    /// drops its hues.
+    pub plain: bool,
+    /// Whether the frame is drawn on paper, which a snippet's hues have to
+    /// answer to: the scheme is an editor's and an editor is dark.
+    pub paper: bool,
+}
+
+impl Chrome {
+    pub(crate) fn new(palette: &crate::palette::Palette) -> Self {
+        use crate::palette::Role;
+        Self {
+            dim: palette.style(Role::Dim),
+            faint: palette.style(Role::Faint),
+            rule: palette.style(Role::Rule),
+            accent: palette.style(Role::Accent),
+            heading: palette.style(Role::Heading),
+            plain: palette.plain(),
+            paper: palette.paper(),
+        }
+    }
+}
 
 /// One line as the markdown said it, before the terminal's width is known.
 struct Logical {
@@ -35,16 +69,20 @@ struct Logical {
 }
 
 /// A reply as lines that fit in `width` cells.
-pub(crate) fn render(text: &str, width: usize) -> Vec<Line<'static>> {
+///
+/// The chrome is the surface's chrome: a heading, a bullet, a link target, a
+/// table's delimiter and inline code each take one of the five roles in
+/// [`Chrome`], and nothing here picks a colour of its own.
+pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
     let width = width.max(1);
-    wrap(logical(text), width)
+    wrap(logical(text, chrome), width)
         .into_iter()
         .map(|line| Line::from(line.spans))
         .collect()
 }
 
 /// The blocks of a reply, one logical line each.
-fn logical(text: &str) -> Vec<Logical> {
+fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
     let mut out = Lines::default();
     let mut inline = Style::new();
     // The inline modifiers open right now, so ending one puts back the ones
@@ -58,6 +96,7 @@ fn logical(text: &str) -> Vec<Logical> {
     let mut link: Option<String> = None;
     // How many cells of the current table row have been drawn.
     let mut cells = 0usize;
+    let mut header = false;
 
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
@@ -70,7 +109,7 @@ fn logical(text: &str) -> Vec<Logical> {
                 Tag::Heading { level, .. } => {
                     out.blank();
                     heading = Some(level);
-                    inline = innermost(Some(level), &emphases);
+                    inline = innermost(Some(level), &emphases, chrome);
                 }
                 Tag::BlockQuote(_) => {
                     out.blank();
@@ -93,7 +132,7 @@ fn logical(text: &str) -> Vec<Logical> {
                         _ => "• ".to_owned(),
                     };
                     out.start_line(item_indent);
-                    out.push(&marker, Style::new().fg(ACCENT));
+                    out.push(&marker, chrome.dim);
                 }
                 Tag::CodeBlock(kind) => {
                     out.blank();
@@ -105,35 +144,39 @@ fn logical(text: &str) -> Vec<Logical> {
                 }
                 Tag::Emphasis => {
                     emphases.push(Modifier::ITALIC);
-                    inline = innermost(heading, &emphases);
+                    inline = innermost(heading, &emphases, chrome);
                 }
                 Tag::Strong => {
                     emphases.push(Modifier::BOLD);
-                    inline = innermost(heading, &emphases);
+                    inline = innermost(heading, &emphases, chrome);
                 }
                 Tag::Strikethrough => {
                     emphases.push(Modifier::CROSSED_OUT);
-                    inline = innermost(heading, &emphases);
+                    inline = innermost(heading, &emphases, chrome);
                 }
                 Tag::Table(_) => {
                     out.blank();
                     cells = 0;
                 }
-                Tag::TableHead | Tag::TableRow => cells = 0,
+                Tag::TableHead => {
+                    cells = 0;
+                    header = true;
+                }
+                Tag::TableRow => {
+                    cells = 0;
+                    header = false;
+                }
                 Tag::TableCell => {
                     // A cell boundary is the separator a table row needs: without
                     // one the cells of a row would read as one run of text.
                     if cells > 0 {
-                        out.push(" │ ", Style::new().add_modifier(Modifier::DIM));
+                        out.push(" │ ", chrome.rule);
                     }
                     cells += 1;
                 }
                 Tag::Link { dest_url, .. } => link = Some(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => {
-                    out.push(
-                        &format!("[image]({dest_url})"),
-                        Style::new().add_modifier(Modifier::DIM),
-                    );
+                    out.push(&format!("[image]({dest_url})"), chrome.dim);
                 }
                 _ => {}
             },
@@ -144,7 +187,7 @@ fn logical(text: &str) -> Vec<Logical> {
                 }
                 TagEnd::Heading(_) => {
                     heading = None;
-                    inline = innermost(None, &emphases);
+                    inline = innermost(None, &emphases, chrome);
                     out.break_line();
                     out.blank();
                 }
@@ -161,13 +204,16 @@ fn logical(text: &str) -> Vec<Logical> {
                 }
                 TagEnd::CodeBlock => {
                     let language = code.take().unwrap_or_default();
-                    for line in highlight(&code_text, &language) {
+                    for line in highlight(&code_text, &language, chrome) {
                         out.code_line(quote * 2 + 2, line);
                     }
                     out.blank();
                 }
                 // A row is a line, so the cells of the next one start their own.
-                TagEnd::TableHead | TagEnd::TableRow => out.break_line(),
+                TagEnd::TableHead | TagEnd::TableRow => {
+                    header = false;
+                    out.break_line();
+                }
                 TagEnd::Table => {
                     out.break_line();
                     out.blank();
@@ -176,45 +222,49 @@ fn logical(text: &str) -> Vec<Logical> {
                     if let Some(url) = link.take()
                         && url != out.last_text()
                     {
-                        out.push(
-                            &format!(" ({url})"),
-                            Style::new().add_modifier(Modifier::DIM),
-                        );
+                        out.push(&format!(" ({url})"), chrome.dim);
                     }
                 }
                 TagEnd::Emphasis => {
                     ended(&mut emphases, Modifier::ITALIC);
-                    inline = innermost(heading, &emphases);
+                    inline = innermost(heading, &emphases, chrome);
                 }
                 TagEnd::Strong => {
                     ended(&mut emphases, Modifier::BOLD);
-                    inline = innermost(heading, &emphases);
+                    inline = innermost(heading, &emphases, chrome);
                 }
                 TagEnd::Strikethrough => {
                     ended(&mut emphases, Modifier::CROSSED_OUT);
-                    inline = innermost(heading, &emphases);
+                    inline = innermost(heading, &emphases, chrome);
                 }
                 _ => {}
             },
             Event::Text(text) => match &mut code {
                 Some(_) => code_text.push_str(&text),
-                None => out.push(&text, inline),
+                // A table's header row is one word per column and has no other
+                // way to say it is the header: the delimiter under it is the
+                // same delimiter every row has.
+                None => out.push(
+                    &text,
+                    if header {
+                        inline.add_modifier(Modifier::BOLD)
+                    } else {
+                        inline
+                    },
+                ),
             },
-            Event::Code(code) => out.push(
-                &code,
-                Style::new().fg(Color::Yellow).add_modifier(Modifier::DIM),
-            ),
+            Event::Code(code) => out.push(&code, chrome.accent),
             Event::SoftBreak => out.push(" ", Style::new()),
             Event::HardBreak => out.continue_line(),
             Event::Rule => {
                 out.blank();
                 out.start_line(quote * 2);
-                out.push(&"─".repeat(40), Style::new().add_modifier(Modifier::DIM));
+                out.push(&"─".repeat(40), chrome.faint);
                 out.break_line();
                 out.blank();
             }
             Event::Html(html) | Event::InlineHtml(html) => {
-                out.push(html.trim(), Style::new().add_modifier(Modifier::DIM));
+                out.push(html.trim(), chrome.dim);
             }
             Event::TaskListMarker(done) => {
                 out.push(if done { "[x] " } else { "[ ] " }, Style::new());
@@ -227,9 +277,9 @@ fn logical(text: &str) -> Vec<Logical> {
 
 /// The style inline text is drawn in: the heading's, plus every emphasis still
 /// open, outermost first.
-fn innermost(heading: Option<HeadingLevel>, emphases: &[Modifier]) -> Style {
+fn innermost(heading: Option<HeadingLevel>, emphases: &[Modifier], chrome: Chrome) -> Style {
     let mut style = match heading {
-        Some(level) => style_of(level),
+        Some(level) => style_of(level, chrome),
         None => Style::new(),
     };
     for modifier in emphases {
@@ -246,8 +296,8 @@ fn ended(emphases: &mut Vec<Modifier>, modifier: Modifier) {
 }
 
 /// The style a heading level is drawn in.
-fn style_of(level: HeadingLevel) -> Style {
-    let style = Style::new().fg(ACCENT).add_modifier(Modifier::BOLD);
+fn style_of(level: HeadingLevel, chrome: Chrome) -> Style {
+    let style = chrome.heading.add_modifier(Modifier::BOLD);
     match level {
         HeadingLevel::H1 => style.add_modifier(Modifier::UNDERLINED),
         _ => style,
@@ -259,14 +309,14 @@ fn style_of(level: HeadingLevel) -> Style {
 /// The syntax and theme sets are loaded once per process: they are a few
 /// milliseconds and a few hundred kilobytes, and a session with no fenced code in
 /// it should not pay for them at all.
-fn highlight(code: &str, language: &str) -> Vec<Vec<Span<'static>>> {
-    let plain = || {
+fn highlight(code: &str, language: &str, chrome: Chrome) -> Vec<Vec<Span<'static>>> {
+    let unhighlighted = || {
         code.lines()
             .map(|line| vec![Span::styled(line.to_owned(), Style::new())])
             .collect::<Vec<_>>()
     };
     let syntaxes = syntaxes();
-    let theme = theme();
+    let theme = crate::neonchalk::theme(chrome.paper);
     let syntax = if language.is_empty() {
         syntaxes.find_syntax_plain_text()
     } else {
@@ -279,15 +329,29 @@ fn highlight(code: &str, language: &str) -> Vec<Vec<Span<'static>>> {
     for line in code.lines() {
         let ranges = match highlighter.highlight_line(line, syntaxes) {
             Ok(ranges) => ranges,
-            Err(_) => return plain(),
+            Err(_) => return unhighlighted(),
         };
         let mut spans = Vec::new();
         for (style, text) in ranges {
             let color = style.foreground;
-            spans.push(Span::styled(
-                text.to_owned(),
-                Style::new().fg(Color::Rgb(color.r, color.g, color.b)),
-            ));
+            let mut span = if chrome.plain {
+                Style::new()
+            } else {
+                Style::new().fg(Color::Rgb(color.r, color.g, color.b))
+            };
+            // The scheme carries two of its groups by attribute as well as hue —
+            // keyword and the marker that opens a comment are italic — and a
+            // no-colour terminal is the one place an attribute still reads.
+            if style.font_style.contains(FontStyle::ITALIC) {
+                span = span.add_modifier(Modifier::ITALIC);
+            }
+            if style.font_style.contains(FontStyle::BOLD) {
+                span = span.add_modifier(Modifier::BOLD);
+            }
+            if style.font_style.contains(FontStyle::UNDERLINE) {
+                span = span.add_modifier(Modifier::UNDERLINED);
+            }
+            spans.push(Span::styled(text.to_owned(), span));
         }
         out.push(spans);
     }
@@ -300,18 +364,6 @@ fn syntaxes() -> &'static SyntaxSet {
     // built for whole newline-terminated files lets a newline-delimited scope, a
     // line comment most of all, carry into the lines after the one that opened it.
     SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
-}
-
-fn theme() -> &'static Theme {
-    static THEME: OnceLock<Theme> = OnceLock::new();
-    THEME.get_or_init(|| {
-        let mut themes = ThemeSet::load_defaults();
-        themes
-            .themes
-            .remove("base16-ocean.dark")
-            .or_else(|| themes.themes.into_values().next())
-            .unwrap_or_default()
-    })
 }
 
 /// The line being built, and the lines already finished.
@@ -662,6 +714,25 @@ fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::palette::Role;
+
+    /// One palette for every test: what a line says does not depend on the
+    /// terminal it will be said on, and a test that checks a hue checks the hue
+    /// a dark 24-bit terminal gets.
+    fn palette() -> &'static crate::palette::Palette {
+        static ONCE: OnceLock<crate::palette::Palette> = OnceLock::new();
+        ONCE.get_or_init(|| crate::palette::Palette::new(true, false, false))
+    }
+
+    /// The render every layout test wants: the palette is the frame's problem.
+    fn render(text: &str, width: usize) -> Vec<Line<'static>> {
+        super::render(text, width, Chrome::new(palette()))
+    }
+
+    /// The frame's chrome, resolved the way a dark 24-bit terminal resolves it.
+    fn chrome() -> Chrome {
+        Chrome::new(palette())
+    }
 
     fn display_width(text: &str) -> usize {
         width_of(std::iter::once(text))
@@ -687,7 +758,7 @@ mod tests {
     /// the code under it.
     #[test]
     fn a_line_comment_does_not_colour_the_line_after_it() {
-        let lines = highlight("// note\nlet x = 1;", "javascript");
+        let lines = highlight("// note\nlet x = 1;", "javascript", chrome());
         let colour = |line: &Vec<Span<'static>>, of: &str| {
             line.iter()
                 .find(|span| span.content.contains(of))
@@ -698,6 +769,78 @@ mod tests {
         assert_ne!(
             comment, code,
             "the code under a comment is not comment-coloured"
+        );
+    }
+
+    /// The scheme is the author's editor, not a stock theme: a keyword is its
+    /// own violet-pink and italic, a string is red, and no two groups share a
+    /// hue. A regression to a bundled theme fails this on the first token.
+    #[test]
+    fn a_fenced_block_is_highlighted_in_the_neonchalk_groups() {
+        let lines = highlight("let s = \"hi\"; // note", "rust", chrome());
+        let find = |of: &str| {
+            lines[0]
+                .iter()
+                .find(|span| span.content.contains(of))
+                .unwrap_or_else(|| panic!("`{of}` is on the line"))
+        };
+        let keyword = find("let").style;
+        let string = find("hi").style;
+        let comment = find("note").style;
+        assert_eq!(keyword.fg, Some(Color::Rgb(0xda, 0x0c, 0xaa)), "keyword");
+        assert_eq!(string.fg, Some(Color::Rgb(0xe8, 0x21, 0x2f)), "string");
+        assert_eq!(comment.fg, Some(Color::Rgb(0x41, 0xb6, 0x45)), "comment");
+        assert!(
+            keyword.add_modifier.contains(Modifier::ITALIC),
+            "the scheme carries its keyword weight as an attribute, which is the\
+             only half that survives a terminal with no colour"
+        );
+        assert_ne!(keyword, string);
+    }
+
+    /// A frame with no colour keeps the scheme's attributes, because an italic
+    /// keyword is still a keyword when the hue is gone.
+    #[test]
+    fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
+        let plain = Chrome::new(&crate::palette::Palette::new(false, false, true));
+        let lines = highlight("let s = 1;", "rust", plain);
+        let keyword = lines[0]
+            .iter()
+            .find(|span| span.content.contains("let"))
+            .expect("the keyword is on the line");
+        assert_eq!(keyword.style.fg, None, "no hue is asked for");
+        assert!(keyword.style.add_modifier.contains(Modifier::ITALIC));
+    }
+
+    /// A fence on paper is drawn in the scheme's hues brought down to read
+    /// against the page. Its unlabelled case is the one that has no language to
+    /// hand it a colour, so it takes the prose tone — which on the dark scheme is
+    /// a near-white and on paper has to be ink.
+    #[test]
+    fn a_block_on_paper_is_drawn_in_ink() {
+        let paper = Chrome::new(&crate::palette::Palette::new(true, true, false));
+        let lines = highlight("echo plain", "", paper);
+        let span = lines[0].first().expect("the line has text");
+        let fg = span.style.fg.expect("a coloured frame asks for a hue");
+        let luminance = match fg {
+            ratatui::style::Color::Rgb(r, g, b) => {
+                let channel = |v: u8| {
+                    let v = f64::from(v) / 255.0;
+                    if v <= 0.039_28 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+            }
+            other => panic!("a snippet is drawn in 24-bit colour, not {other:?}"),
+        };
+        // `#201d26` is the dark page's ink, so a tone that reads on paper is far
+        // above it: the defect was a near-white landing here instead.
+        assert!(
+            luminance > 0.05,
+            "the prose tone holds {luminance:.3} of luminance, which is white-on-white"
         );
     }
 
@@ -855,8 +998,59 @@ mod tests {
 
     /// A blank line inside a fenced block is one of its lines, not spacing.
     #[test]
-    fn a_blank_line_in_code_is_kept() {
+    fn a_blank_line_is_kept_inside_a_code_block() {
         let lines = text(&render("```\na\n\nb\n```\n", 80));
         assert_eq!(lines, ["  a", "", "  b"]);
+    }
+
+    /// The span that says `needle`, with the style it carries the first time.
+    fn span_of<'a>(lines: &'a [Line<'static>], needle: &str) -> &'a Span<'static> {
+        lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .find(|span| span.content == needle)
+            .expect("a span saying that")
+    }
+
+    fn hue(role: Role) -> Option<Color> {
+        palette().style(role).fg
+    }
+
+    /// A reply's furniture is the surface's furniture: every piece of chrome
+    /// asks the palette for a role rather than picking a colour.
+    #[test]
+    fn a_replys_chrome_is_drawn_in_the_palettes_roles() {
+        let lines = render(
+            "# title\n\n- one\n\n> quoted\n\nsee [the spec](spec/index.md) and `x`\n",
+            80,
+        );
+        assert_eq!(span_of(&lines, "title").style.fg, hue(Role::Heading));
+        assert_eq!(span_of(&lines, "•").style.fg, hue(Role::Dim));
+        assert_eq!(span_of(&lines, "x").style.fg, hue(Role::Accent));
+        assert_eq!(
+            span_of(&lines, "(spec/index.md)").style.fg,
+            hue(Role::Dim),
+            "a link's target is metadata"
+        );
+    }
+
+    /// The delimiter is the only thing separating two cells, and the header is
+    /// the only row that has no other way of saying it is the header.
+    #[test]
+    fn a_table_divides_its_cells_in_the_rule_hue_and_bolds_the_header() {
+        let lines = render("| name | cost |\n| - | - |\n| one | two |\n", 80);
+        assert_eq!(span_of(&lines, "│").style.fg, hue(Role::Rule));
+        assert!(
+            span_of(&lines, "name")
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+        assert!(
+            !span_of(&lines, "one")
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
     }
 }

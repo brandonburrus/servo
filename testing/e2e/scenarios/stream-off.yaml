@@ -1,0 +1,23 @@
+# `--no-stream`: the same turn, with the whole reply fetched instead of its
+# deltas. Only the turn's answer reaches stdout, once, and the round that ran a
+# command is not drawn at all — which is the difference the flag buys.
+reply:
+  - assert:
+      messages: 2
+    text: "the first round says this"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "true"
+          description: "Do nothing"
+  - assert:
+      messages: 4
+    text: "the second round says this"
+actions:
+  - run: ["run", "--no-stream", "two rounds"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains: ["the second round says this"]
+      stdout_absent: ["the first round says this"]

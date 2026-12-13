@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2025-08-05T00:00:00.000Z",
+  "title": "Design System: Servo",
+  "extensions": {
+    "colorMeta": {
+      "prose": {
+        "role": "text",
+        "displayName": "Prose",
+        "canonical": "#e8e8e8",
+        "paper": "#201d26",
+        "purpose": "The model's words, your words, the model's name.",
+        "runtime": "Role::Prose (fg)",
+        "contrast": {
+          "darkOnPage": 13.55,
+          "paperOnPage": 15.39
+        }
+      },
+      "dim": {
+        "role": "text-muted",
+        "displayName": "Dim",
+        "canonical": "#bababa",
+        "paper": "#5f5a66",
+        "purpose": "A command, a state word, a verb in a hint, the field's border.",
+        "runtime": "Role::Dim (fg)",
+        "contrast": {
+          "darkOnPage": 8.55,
+          "paperOnPage": 6.2
+        }
+      },
+      "faint": {
+        "role": "text-meta",
+        "displayName": "Faint",
+        "canonical": "#757575",
+        "paper": "#6f6a63",
+        "purpose": "A rule, a count, a link's target.",
+        "runtime": "Role::Faint (fg)",
+        "contrast": {
+          "darkOnPage": 3.6,
+          "paperOnPage": 4.97
+        }
+      },
+      "rule": {
+        "role": "border",
+        "displayName": "Rule",
+        "canonical": "#dddddd",
+        "paper": "#b3ab96",
+        "purpose": "A table's cell boundary.",
+        "runtime": "Role::Rule (fg)",
+        "contrast": {
+          "darkOnPage": 12.22,
+          "paperOnPage": 2.12
+        }
+      },
+      "accent-cyan": {
+        "role": "primary",
+        "displayName": "Accent",
+        "canonical": "#49c0b6",
+        "paper": "#17756c",
+        "purpose": "`$`, the spinner, the settled reply's `\u2218`, the title row's `\u2937`, inline code, and the `?` of a note the surface is waiting on.",
+        "runtime": "Role::Accent (fg)",
+        "contrast": {
+          "darkOnPage": 7.51,
+          "paperOnPage": 5.13
+        }
+      },
+      "user-green": {
+        "role": "identity",
+        "displayName": "User",
+        "canonical": "#82cb4d",
+        "paper": "#2f6e1c",
+        "purpose": "The `\u25c6` in front of your turn.",
+        "runtime": "Role::User (fg)",
+        "contrast": {
+          "darkOnPage": 8.38,
+          "paperOnPage": 5.78
+        }
+      },
+      "queued-orange": {
+        "role": "identity",
+        "displayName": "Queued",
+        "canonical": "#ff8c00",
+        "paper": "#a84700",
+        "purpose": "The docked `\u25c6` and the heading over it.",
+        "runtime": "Role::Queued (fg)",
+        "contrast": {
+          "darkOnPage": 7.12,
+          "paperOnPage": 5.46
+        }
+      },
+      "steer-blue": {
+        "role": "action",
+        "displayName": "Steer",
+        "canonical": "#02a7ff",
+        "paper": "#0d5f8f",
+        "purpose": "The `\u2192` that starts a turn.",
+        "runtime": "Role::Steer (fg)",
+        "contrast": {
+          "darkOnPage": 6.3,
+          "paperOnPage": 6.38
+        }
+      },
+      "alert-red": {
+        "role": "semantic",
+        "displayName": "Alert",
+        "canonical": "#ff5050",
+        "paper": "#b3261e",
+        "purpose": "A failure \u2014 the `!` of a problem that stopped what was asked, and the `\u25c6` of the turn that carried it.",
+        "runtime": "Role::Alert (fg)",
+        "contrast": {
+          "darkOnPage": 5.15,
+          "paperOnPage": 6.06
+        }
+      },
+      "warn-amber": {
+        "role": "semantic",
+        "displayName": "Warn",
+        "canonical": "#e0b050",
+        "paper": "#7d5c0a",
+        "purpose": "A warning \u2014 the `\u25a0` of a stopped tool, a retry, and the `!` of a problem the surface carried on past.",
+        "runtime": "Role::Warn (fg)",
+        "contrast": {
+          "darkOnPage": 8.3,
+          "paperOnPage": 5.71
+        }
+      },
+      "heading-green": {
+        "role": "semantic",
+        "displayName": "Heading",
+        "canonical": "#70b950",
+        "paper": "#446c1d",
+        "purpose": "A heading in a reply.",
+        "runtime": "Role::Heading (fg)",
+        "contrast": {
+          "darkOnPage": 6.91,
+          "paperOnPage": 5.71
+        }
+      },
+      "turn-band": {
+        "role": "surface",
+        "displayName": "Band",
+        "canonical": "#26222d",
+        "paper": "#f7f1e1",
+        "purpose": "The fill behind a turn.",
+        "runtime": "Role::Band (bg)",
+        "contrast": {
+          "darkOnPage": 1.12,
+          "paperOnPage": 1.09
+        }
+      },
+      "selected-fill": {
+        "role": "surface",
+        "displayName": "Selected",
+        "canonical": "#332d3f",
+        "paper": "#efe5cd",
+        "purpose": "The fill under the completion cursor.",
+        "runtime": "Role::Selected (bg)",
+        "contrast": {
+          "darkOnPage": 1.26,
+          "paperOnPage": 1.16
+        }
+      }
+    },
+    "typographyMeta": {
+      "prose": {
+        "displayName": "Prose",
+        "family": "terminal monospace",
+        "weight": 400,
+        "purpose": "The model's words and yours."
+      },
+      "prose-strong": {
+        "displayName": "Prose strong",
+        "family": "terminal monospace",
+        "weight": 700,
+        "purpose": "A matched name in the completion list, and markdown bold."
+      },
+      "metadata": {
+        "displayName": "Metadata",
+        "family": "terminal monospace",
+        "weight": 400,
+        "notes": "Role::Dim \u2014 the whole second tier."
+      },
+      "code-keyword": {
+        "displayName": "Keyword",
+        "family": "terminal monospace",
+        "weight": 400,
+        "style": "italic",
+        "canonical": "#da0caa",
+        "purpose": "Survives as a terminal attribute; without it the editor snapshot is lost."
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "spinner",
+        "frames": [
+          "\u25dc",
+          "\u25dd",
+          "\u25de",
+          "\u25df"
+        ],
+        "interval": "120ms (every other 60ms tick)",
+        "role": "Accent",
+        "settlesTo": [
+          "\u2713",
+          "\u2717",
+          "\u25a0"
+        ],
+        "notes": "The only motion on the surface."
+      }
+    ],
+    "breakpoints": [],
+    "terminal": {
+      "surface": "full-screen alt-screen; title row, transcript, dock, completion list, field, status row",
+      "grid": "one cell; widths measured in display cells",
+      "hierarchyTools": [
+        "BOLD",
+        "DIM",
+        "ITALIC",
+        "CROSSED_OUT",
+        "indent",
+        "glyph"
+      ],
+      "fills": [
+        "Role::Band",
+        "Role::Selected"
+      ],
+      "glyphs": {
+        "\u25c6": "your turn \u2014 green sent, orange queued",
+        "$": "a command block's description line",
+        ">": "the command that was run",
+        "\u25dc\u25dd\u25de\u25df": "a command is running",
+        "\u2713": "exited 0",
+        "\u2717": "failed, signalled, or timed out",
+        "\u25a0": "stopped by the session",
+        "\u2192": "the send control",
+        "\u2022": "unordered list item",
+        "\u2502": "a table's cell boundary",
+        "\u2500": "a markdown horizontal rule, 40 cells",
+        "\u2026": "content omitted or clipped",
+        "\u256d \u256e \u2570 \u256f \u251c \u2524": "the field, and the seam it opens its list on"
+      },
+      "bannedGlyphs": [
+        "\u276f",
+        "\u25b8",
+        "\u258c"
+      ],
+      "components": {
+        "turn": "\u25c6 + words on the band, which takes the blank rows above and below it",
+        "dock": "queued turns above the field under an orange `Queued Messages` heading, two shown plus `+ N more`",
+        "field": "rounded dim frame with the real cursor and a `\u2192` that reports the action",
+        "completion": "one-tone bordered list sharing the field's seam; bold match, selected fill, bright left edge only",
+        "commandBlock": "$ description / > command / indented output / mark and cost on the right edge",
+        "titleRow": "directory (~ folded) and branch, uncoloured; retry, stop and counts on the right",
+        "statusRow": "model on the left, key caps and verbs on the right"
+      },
+      "runStream": "the same block and roles on both stdout and stderr, each stream painted only when it is a terminal and NO_COLOR is unset"
+    }
+  },
+  "components": [],
+  "narrative": {
+    "northStar": "The Quiet Transcript",
+    "overview": "Servo draws one conversation in a full-screen terminal, read from its newest row upwards. Model prose is the document. Your own words are a turn: a green `\u25c6`, the words, and a band that takes the blank rows above and below them. A command is a `$` and what it was for, the command under a `>`, and a mark on its right edge. The only rounded thing on screen is the field you type into.",
+    "keyCharacteristics": [
+      "Terminal-native: monospace, one-cell grid, no fonts, no images, no shadows.",
+      "One role table for every surface, including `servo run`.",
+      "Hierarchy from weight, dim, indent and glyphs; there is no size scale.",
+      "One fill for a turn, one for a selection, and no third.",
+      "Fallback is designed: 24-bit, then the 16 slots, then attributes.",
+      "Motion is one 120ms wedge on a 60ms tick, and nothing else moves."
+    ]
+  }
+}

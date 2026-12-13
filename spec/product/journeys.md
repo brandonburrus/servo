@@ -35,9 +35,9 @@ Servo is a personal tool, so awareness and consideration are replaced by buildin
 - Trigger: the owner opens a terminal in a repository and has a coding task.
 - Goal: "Get this change made while I watch and steer."
 - Steps:
-  1. Run `servo` in the repository; the terminal UI opens with the model name, session id, and an input box.
+  1. Run `servo` in the repository; the terminal UI opens with the directory and branch on the title row, the model and the keys on the status row, and a rounded input box.
   2. Type the task; the model's reply streams in as formatted Markdown.
-  3. Each bash command appears as a collapsible block with the command, a short output preview, exit code, and duration.
+  3. Each bash command appears as a block — what it was for, the command, and the output as far as the configured level asks — closed by a mark, its duration, and a nonzero exit code where there is one.
   4. The owner types follow-ups while reviewing changes in their own editor.
   5. The owner presses Ctrl-C to stop a wrong direction; the model's turn and any running command stop and the owner redirects.
 - Error states: the model endpoint is unreachable → the UI shows the error, retries automatically, and keeps the input so nothing is lost; a command runs past its timeout → it is killed and the model sees that it timed out; output is huge → the model and the UI see a shortened version plus where the full output was saved.

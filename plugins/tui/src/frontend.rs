@@ -28,7 +28,7 @@ use servo_plugin_api::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
     SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
 };
-use servo_protocol::{EventPayload, SessionId, TurnId, TurnReason};
+use servo_protocol::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
@@ -185,8 +185,14 @@ impl Interactive {
         warnings: Vec<String>,
         session: &mut Arc<dyn SessionHandle>,
     ) -> Result<u8> {
-        let model = model_of(&**session)
-            .await
+        // One read of the session says both what model it is on and where it
+        // runs, and the second is the one a resume of another project's session
+        // needs: the title belongs to the session, not to the directory `servo`
+        // was typed in.
+        let info = info_of(&**session).await;
+        let model = info
+            .as_ref()
+            .map(|info| info.model.clone())
             .or_else(|| start.model.clone())
             .unwrap_or_default();
 
@@ -195,7 +201,11 @@ impl Interactive {
         // went. The replay `subscribe(Some(0))` starts with is already in hand, so
         // it is drained before the first frame; what follows arrives live.
         let mut stream = session.subscribe(Some(0)).await?;
-        let mut app = App::new(Arc::clone(session), model, History::load());
+        let mut app = App::new(model, History::load());
+        if let Some(info) = &info {
+            app.opened(&info.cwd);
+        }
+        app.commands = start.commands;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
         // A task the command line named is the session's first turn, sent the way a
@@ -350,7 +360,10 @@ impl Interactive {
                             shared.app().quit = true;
                         }
                     }
-                    _ = tick.tick() => dirty = true,
+                    _ = tick.tick() => {
+                        shared.app().spin();
+                        dirty = true;
+                    }
                 }
             }
             Ok::<(), Error>(())
@@ -453,7 +466,7 @@ fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
             notice::hint("check that the session directory is writable, then run it again")
         );
     }
-    eprintln!("resume with: servo session resume {id}");
+    eprintln!("{}", notice::resume(id));
     match closed {
         Some(_) => exit_code(reason).max(1),
         None => exit_code(reason),
@@ -510,15 +523,16 @@ async fn slash(
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
     let Some(command) = shared.find(&name).cloned() else {
-        shared.app().note(format!(
-            "there is no `/{name}`: /help lists what this build has"
-        ));
+        shared.app().failed(
+            format!("there is no `/{name}`"),
+            Some("/help lists what this build has".to_owned()),
+        );
         let _ = shared.draw();
         return None;
     };
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
-        shared.app().note(said);
+        shared.app().failed(said, None);
     }
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
@@ -564,13 +578,20 @@ async fn switch(
     said: Vec<Block>,
     manager: &dyn SessionManager,
 ) -> Result<EventStream> {
-    let model = model_of(&*next).await.unwrap_or_default();
+    let info = info_of(&*next).await;
+    let model = info
+        .as_ref()
+        .map(|info| info.model.clone())
+        .unwrap_or_default();
     let mut stream = next.subscribe(Some(0)).await?;
     // Taken off the app being replaced rather than loaded: a prompt typed into
     // this session and not yet written to the file is recall the person keeps,
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
-    let mut app = App::new(Arc::clone(&next), model, history);
+    let mut app = App::new(model, history);
+    if let Some(info) = &info {
+        app.opened(&info.cwd);
+    }
     app.replay(drain(&mut stream), &[]);
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
@@ -591,7 +612,7 @@ async fn switch(
     if let Err(error) = manager.close(old, reason).await {
         shared
             .app()
-            .note(format!("the previous session could not be closed: {error}"));
+            .warning(format!("the previous session could not be closed: {error}"));
     }
     Ok(stream)
 }
@@ -668,13 +689,10 @@ fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
 }
 
 /// The model a session is on, when it says.
-async fn model_of(session: &dyn SessionHandle) -> Option<String> {
-    session
-        .snapshot()
-        .await
-        .ok()?
-        .session
-        .map(|info| info.model)
+/// What the session's log says about the session itself: its model, and the
+/// workspace it runs in.
+async fn info_of(session: &dyn SessionHandle) -> Option<SessionInfo> {
+    session.snapshot().await.ok()?.session
 }
 
 /// The turn the surface exits on: the last one it saw, or the one it left running.

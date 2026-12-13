@@ -43,6 +43,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
   },
   "sandbox": { "mode": "none" },
   "prompt": { "soft_budget_tokens": 2000 },
+  "tui": { "commands": "command" },
   "bash": {
     "default_timeout_s": 120,
     "max_timeout_s": 3600,
@@ -109,6 +110,18 @@ so loading refuses the block with an error saying no plugin in this build is nam
   - anything under `telemetry`
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
+- **`tui` is the terminal surface's own preferences.** `tui.commands` is
+  `description`, `command` (the default) or `output`, and says how much of a tool
+  block the surface draws: what the agent said it was doing, the command it ran, or
+  the output too. A failure shows its output at every level. The level is read by
+  the `servo run` stream and the `tui` plugin alike, so one setting keeps the two
+  surfaces in agreement, and `servo run --commands LEVEL` overrides it for one
+  run without touching the setting; an unreadable value is an error naming the
+  three levels rather than quietly falling back. `tui.components.*` — the six
+  `title_left|title_center|title_right|status_left|status_center|status_right` keys
+  that assign what each row segment shows — is **not yet available**: the rows are
+  drawn at their defaults and the schema rejects the block until the rows are
+  built to read it.
 - Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Planned keys such as `pricing` and `telemetry` are rejected with a hint until the code that reads them ships.
 - **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
 

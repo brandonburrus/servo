@@ -1,0 +1,7 @@
+---
+source: cli/src/sink.rs
+expression: text
+---
+
+[38;2;73;192;182m$[0m Print a line
+[38;2;186;186;186m> echo hi from bash[0m

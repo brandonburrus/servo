@@ -21,6 +21,10 @@ use common::screen::Screen;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 /// How long the surface has to reach a state before the test calls it stuck.
+/// The corner of the status row that is there as soon as the surface has drawn, and
+/// stays there: what a test waits for when it means "the surface is up".
+const SETTLED: &str = "Ctrl+C stop";
+
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// A running interactive surface, and everything it has printed.
@@ -125,6 +129,31 @@ impl Surface {
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     panic!(
                         "the surface exited before showing `{wanted}`; it showed:\n{}",
+                        self.screen.text()
+                    )
+                }
+            }
+        }
+    }
+
+    /// Read until `unwanted` has disappeared, or fail saying what is still
+    /// there. The other half of `wait_for`: a surface that shows a hint while it
+    /// is busy is one a test can wait on for being finished.
+    fn wait_until_gone(&mut self, unwanted: &str) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.screen.text().contains(unwanted) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the surface never dropped `{unwanted}`; it showed:\n{}",
+                self.screen.text()
+            );
+            match self.seen.recv_timeout(left.min(Duration::from_millis(200))) {
+                Ok(chunk) => self.screen.feed(&chunk),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    panic!(
+                        "the surface exited while `{unwanted}` was still up; it showed:\n{}",
                         self.screen.text()
                     )
                 }
@@ -260,7 +289,7 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
 
     let id = only_session(&home);
     let mut surface = Surface::start_in(&typed, &home, &["session", "resume", &id], &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     surface.type_at("\u{3}");
     assert_eq!(
         surface.wait_for_exit(),
@@ -281,10 +310,10 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
         delay_ms: 0,
     }]);
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     surface.type_at("say hello\r");
     surface.wait_for("Hello from the scripted model.");
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 
     surface.type_at("\u{3}");
@@ -297,14 +326,20 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(vec![slow_reply()]);
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
 
     surface.type_at("ask something slow\r");
-    surface.wait_for("waiting for the model");
+    // The turn is drawn as a sent turn while the reply is still being written,
+    // which is what says it is in flight: the surface has no idle word for it.
+    surface.wait_for("\u{25c6} ask something slow");
+    // The queue key is the status row's word for a turn still running. Waiting on
+    // a key hint that is up either way — `Ctrl+C stop` is — returns before the
+    // turn has even started, which measures typing a key and not stopping one.
+    surface.wait_for("Ctrl+Enter");
 
     let asked = Instant::now();
     surface.type_at("\u{3}");
-    surface.wait_for("ready");
+    surface.wait_until_gone("Ctrl+Enter");
     assert!(
         asked.elapsed() < Duration::from_secs(2),
         "the turn took {:?} to stop",
@@ -322,11 +357,11 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
 
     surface.type_at("/fixture-thing two words\r");
     surface.wait_for("the fixture slash command ran: two words");
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
     assert_eq!(
         mock.received(),
         0,
@@ -344,7 +379,7 @@ fn help_lists_the_commands_this_build_has() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
     let mut surface = Surface::start(scratch.path(), &mock);
-    surface.wait_for("ready");
+    surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");
     surface.wait_for("/model");
@@ -354,6 +389,34 @@ fn help_lists_the_commands_this_build_has() {
 
     // `/exit` is the other name `/quit` answers to.
     surface.type_at("/exit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// The completion list belongs to the surface, not to the app it was built
+/// with. A switched-to session is a fresh app, and a field that offers nothing
+/// after it is a field that stopped working for the rest of the run: typing
+/// `/he` and submitting runs `/he`, not `/help`.
+#[test]
+fn a_switched_surface_still_completes() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("the first answer".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/new\r");
+    surface.wait_for(SETTLED);
+    // The first Enter finishes the name, the second runs it.
+    surface.type_at("/he\r\r");
+    surface.wait_for("it is not sent to the model");
+
+    surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
 }
 

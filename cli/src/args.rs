@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
+use servo_plugin_api::CommandLevel;
 
 use crate::style;
 
@@ -66,6 +67,12 @@ pub(crate) struct RunArgs {
     pub no_stream: bool,
     /// Suppress progress lines on stderr.
     pub quiet: bool,
+    /// What a command block says: `description`, `command`, or `output`.
+    ///
+    /// `None` is a flag that was not given, which is not the same as a flag that
+    /// asked for the default: `tui.commands` is the setting between the two, and
+    /// `--commands` is what overrides it.
+    pub commands: Option<CommandLevel>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
     /// `--resume[=<id>]`: continue a stored session, or the latest one in this
@@ -182,12 +189,30 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         json: false,
         no_stream: false,
         quiet: false,
+        commands: None,
         model: None,
         resume: None,
     };
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
+            Long("commands") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`--commands` takes a level",
+                        "the levels are `description`, `command`, and `output`",
+                    )
+                })?;
+                match CommandLevel::parse(&value) {
+                    Some(level) => args.commands = Some(level),
+                    None => {
+                        return Err(Fail::new(
+                            format!("`--commands {value}` is not a level"),
+                            "the levels are `description`, `command`, and `output`",
+                        ));
+                    }
+                }
+            }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
             Short('m') | Long("model") => {
@@ -453,8 +478,11 @@ Arguments:
 Options:
   --json                Write every event to stdout as JSON lines
   --no-stream           Ask for the whole reply at once instead of the deltas as
-                        they arrive
-  -q, --quiet           Suppress progress lines on stderr
+                        they arrive, so the answer prints when the turn ends
+                        rather than as it comes
+      --commands LEVEL  What a command block shows: description, command, or
+                        output (default: command)
+  -q, --quiet           Keep the command block, drop its output and progress
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
   -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
                         in this directory
@@ -597,6 +625,7 @@ mod tests {
                 json: true,
                 no_stream: false,
                 quiet: true,
+                commands: None,
                 model: Some("local/llama".to_owned()),
                 resume: None,
             })
@@ -625,6 +654,26 @@ mod tests {
     fn a_second_task_is_a_usage_error() {
         let error = parse_args(&["run", "one", "two"]).unwrap_err();
         assert!(error.problem.contains("one task"), "{}", error.problem);
+    }
+
+    #[test]
+    fn the_command_level_is_named_or_refused() {
+        let command = parse_args(&["run", "--commands", "output", "x"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert_eq!(args.commands, Some(CommandLevel::Output));
+
+        // A flag that was not given leaves the level unset, so `tui.commands` is
+        // what decides it rather than the flag's own default winning silently.
+        let command = parse_args(&["run", "x"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert_eq!(args.commands, None);
+
+        let error = parse_args(&["run", "--commands", "verbose", "x"]).unwrap_err();
+        assert!(error.to_string().contains("not a level"), "{error}");
     }
 
     #[test]

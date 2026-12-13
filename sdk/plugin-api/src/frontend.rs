@@ -23,6 +23,52 @@ pub struct FrontendStart {
     pub model: Option<String>,
     /// A task to send as the session's first turn.
     pub task: Option<String>,
+    /// How much of a command a surface shows without being asked.
+    pub commands: CommandLevel,
+}
+
+/// How much of a command a surface shows by default.
+///
+/// A command is evidence in two parts — what the agent said it was doing and what
+/// it actually ran — and a third a reader opts into: what came back. The level is
+/// one setting for every surface, so the terminal and the streamed log agree about
+/// how much of the transcript is the record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CommandLevel {
+    /// What the agent said it was doing, and nothing under it.
+    Description,
+    /// The description and the command that was run.
+    #[default]
+    Command,
+    /// Both, and the output beneath them.
+    Output,
+}
+
+impl CommandLevel {
+    /// Every level, from the calmest to the most complete.
+    pub const ALL: [Self; 3] = [Self::Description, Self::Command, Self::Output];
+
+    /// The level a config value or a flag names, or `None` when it names no level.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|level| level.as_str() == name)
+    }
+
+    /// The name config, the flags, and an error message spell this level with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Description => "description",
+            Self::Command => "command",
+            Self::Output => "output",
+        }
+    }
+}
+
+impl fmt::Display for CommandLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// A surface that shows a session and takes input for it.
@@ -57,6 +103,9 @@ pub struct PickItem {
     pub label: String,
     /// The second line, when there is something more to say than the label.
     pub detail: Option<String>,
+    /// A column the row is known by, drawn at the right edge and dimmed: the id
+    /// of what the label names. It gives up width before the label does.
+    pub trailing: Option<String>,
 }
 
 impl PickItem {
@@ -66,6 +115,7 @@ impl PickItem {
         Self {
             label: label.into(),
             detail: None,
+            trailing: None,
         }
     }
 
@@ -73,6 +123,13 @@ impl PickItem {
     #[must_use]
     pub fn with_detail(mut self, detail: impl Into<String>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    /// The same row with a dimmed column at its right edge.
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: impl Into<String>) -> Self {
+        self.trailing = Some(trailing.into());
         self
     }
 }
@@ -122,6 +179,9 @@ pub trait FrontendServices: Send + Sync {
     async fn ask(&self, question: &str) -> Result<String>;
 
     /// Offer a list and return the row chosen, or `None` if the owner backed out.
+    ///
+    /// The list is drawn and moved through where it is shown, so which keys move
+    /// and which select belong to the frontend rather than to the command.
     async fn pick(&self, title: &str, items: Vec<PickItem>) -> Result<Option<usize>>;
 
     /// The manager, for opening, listing, and closing sessions.
@@ -133,6 +193,15 @@ pub trait FrontendServices: Send + Sync {
     /// Every slash command the build has, as `(name, summary)`, including aliases
     /// resolved to the name they route to.
     fn slash_commands(&self) -> Vec<(String, String)>;
+
+    /// The other spellings each command answers to, by the command's own name.
+    ///
+    /// Routing wants an alias collapsed onto the command it reaches; a listing wants
+    /// the spelling, because a name nobody is told about is a name nobody types.
+    /// Empty by default: a build whose commands have no aliases has nothing here.
+    fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
+        Vec::new()
+    }
 
     /// Leave the frontend, as `/quit` does.
     fn quit(&self);

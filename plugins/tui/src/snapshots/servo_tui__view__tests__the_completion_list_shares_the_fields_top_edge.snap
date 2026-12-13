@@ -1,0 +1,20 @@
+---
+source: plugins/tui/src/view.rs
+expression: drawn
+---
+~/src/servo  ⤷ agents/tui-visual-design                        1.2k in · 340 out
+
+
+
+
+
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ /help                                                      keys and commands │
+│ /model                                              show or change the model │
+│ /new                                                   start a fresh session │
+├──────────────────────────────────────────────────────────────────────────────┤
+│ /                                                                          → │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+claude-sonnet-5                         Enter steer  Ctrl+J newline  Ctrl+C stop

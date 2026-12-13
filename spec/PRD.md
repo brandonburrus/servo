@@ -54,7 +54,10 @@ Other people using Servo is possible later (source-available license), but no v1
 Servo's central workflow is a durable terminal coding session backed by a
 minimal model interface and removable plugins. The same session contracts
 support headless runs, inspection, evaluation, and other frontends. See the
-[roadmap](ROADMAP.md) for feature placement and milestone gates.
+[roadmap](ROADMAP.md) for feature placement and milestone gates, and
+[`spec/DESIGN.md`](DESIGN.md) for the visual system both terminal surfaces are
+drawn in — a terminal system with no browser or mobile conventions, because those are
+the only surfaces that ship.
 
 Planned safeguards include macOS workspace containment with network off by
 default, and explicit escalation. Spend and length limits and automatic

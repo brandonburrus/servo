@@ -1,25 +1,24 @@
 ---
 source: plugins/tui/src/view.rs
-assertion_line: 821
 expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 ---
-›
-  run the tests
+~/src/servo  ⤷ agents/tui-visual-design        1.2k in · 340 out
 
-Running them now.
+ ◆ run the tests
 
-  cargo test --quiet
+ ∘ Running them now.
 
-✓ bash run the tests  exit 0 · 1.4s · 17b
-  all tests passed
+     cargo test --quiet
 
-
-
+ $ run the tests                                          ✓ 1.4s
+ ↳ cargo test
 
 
 
 
 
+╭──────────────────────────────────────────────────────────────╮
+│ run the tests                                              → │
+╰──────────────────────────────────────────────────────────────╯
 
-› run the tests
-claude-sonnet-5 · ready · 1.2k in · 340 out
+claude-sonnet-5         Enter steer  Ctrl+J newline  Ctrl+C stop

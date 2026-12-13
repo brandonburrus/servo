@@ -12,12 +12,18 @@ mod commands;
 mod frontend;
 mod history;
 mod input;
+mod list;
 mod markdown;
+mod menu;
+mod neonchalk;
 mod notice;
+pub mod palette;
+mod picker;
 mod plugin;
 mod surface;
 mod terminal;
 mod trace;
 mod view;
 
+pub use palette::{Palette, Role};
 pub use plugin::plugin;

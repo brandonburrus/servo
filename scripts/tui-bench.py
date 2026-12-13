@@ -123,10 +123,27 @@ class Box:
             try:
                 ready, _, _ = select.select([self.fd], [], [], 0.01)
                 if ready:
-                    if not os.read(self.fd, 65536):
+                    seen = os.read(self.fd, 65536)
+                    if not seen:
                         return
+                    self.answer(seen)
             except OSError:
                 return
+
+    def answer(self, seen):
+        """Say what terminal this is, the way a real one would.
+
+        The surface asks the primary device attributes question before it draws
+        its first frame and waits two seconds for an answer. A pty that never
+        answers is a terminal nobody has, and that wait would be counted as cold
+        start; a VT100 with advanced video is what iTerm2 and Ghostty look like
+        from here, so the box answers as one and the frame is timed alone.
+        """
+        if b"\x1b[c" in seen:
+            try:
+                os.write(self.fd, b"\x1b[?1;2c")
+            except OSError:
+                pass
 
     def type(self, keys):
         """Write `keys` once the child is willing to take them, and say when."""

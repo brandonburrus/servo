@@ -10,6 +10,14 @@ use unicode_width::UnicodeWidthChar;
 pub(crate) struct Input {
     text: String,
     cursor: usize,
+    /// How many times the text has been edited, counted from the first.
+    ///
+    /// The completion list is read from the text rather than kept beside it, and a
+    /// list closed with escape is closed only for the line it was closed on. The
+    /// count is what says the line is a different one, so no way of changing the
+    /// line — a key, a paste, a history walk, an answer taken back — has to tell
+    /// the list that it did.
+    edits: u64,
 }
 
 impl Input {
@@ -25,21 +33,30 @@ impl Input {
         self.cursor
     }
 
+    /// How many times the text has been edited, which is how the list knows the
+    /// line it answered is not the line in the field any more.
+    pub(crate) fn edits(&self) -> u64 {
+        self.edits
+    }
+
     /// Replace the prompt with `text`, cursor at the end: what the history hands back.
     pub(crate) fn replace(&mut self, text: impl Into<String>) {
         self.text = text.into();
         self.cursor = self.text.len();
+        self.edits = self.edits.wrapping_add(1);
     }
 
     /// Take the prompt out, leaving an empty one: what sending does.
     pub(crate) fn take(&mut self) -> String {
         self.cursor = 0;
+        self.edits = self.edits.wrapping_add(1);
         std::mem::take(&mut self.text)
     }
 
     pub(crate) fn clear(&mut self) {
         self.cursor = 0;
         self.text.clear();
+        self.edits = self.edits.wrapping_add(1);
     }
 
     pub(crate) fn insert(&mut self, text: &str) {
@@ -48,6 +65,7 @@ impl Input {
         }
         self.text.insert_str(self.cursor, text);
         self.cursor += text.len();
+        self.edits = self.edits.wrapping_add(1);
     }
 
     /// Delete the character before the cursor.
@@ -56,6 +74,7 @@ impl Input {
             Some(index) => {
                 self.text.replace_range(index..self.cursor, "");
                 self.cursor = index;
+                self.edits = self.edits.wrapping_add(1);
                 true
             }
             None => false,
@@ -67,6 +86,7 @@ impl Input {
         match self.after() {
             Some(index) => {
                 self.text.replace_range(self.cursor..index, "");
+                self.edits = self.edits.wrapping_add(1);
                 true
             }
             None => false,
@@ -127,6 +147,7 @@ impl Input {
         }
         self.text.replace_range(start..self.cursor, "");
         self.cursor = start;
+        self.edits = self.edits.wrapping_add(1);
         true
     }
 

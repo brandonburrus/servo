@@ -45,19 +45,52 @@ impl SlashCommand for Help {
         services: &dyn FrontendServices,
         _session: Arc<dyn SessionHandle>,
     ) -> Result<()> {
-        services.print(&listing(services.slash_commands()));
+        services.print(&listing(
+            services.slash_commands(),
+            services.slash_aliases(),
+        ));
         Ok(())
     }
 }
 
+/// The widest a listed line is allowed to be before the alias gives way.
+///
+/// The surface's narrowest width is 60 columns and a listed line is drawn two
+/// cells in from it, so a line that fits here is one row there.
+const LISTED: usize = 58;
+
 /// What `/help` says, from the commands the build registered.
 ///
 /// It is written from the same list the loop routes against, so a command cannot
-/// be added without appearing here or removed without leaving.
-fn listing(commands: Vec<(String, String)>) -> String {
+/// be added without appearing here or removed without leaving. One line per
+/// command: an alias is a spelling of that command, so it is named once on the
+/// command's own line, in backticks, where a reader scanning the left column
+/// still sees a command name first. The alias is what gives way when the line
+/// would not fit — a command whose summary is long enough to need the room says
+/// its name and drops its other spelling.
+fn listing(commands: Vec<(String, String)>, aliases: Vec<(String, Vec<String>)>) -> String {
     let mut text = String::new();
     for (name, summary) in commands {
-        let _ = writeln!(text, "- `/{name}` — {summary}");
+        let plain = format!("- `/{name}` — {summary}");
+        let named = aliases
+            .iter()
+            .find(|(row, _)| *row == name)
+            .map(|(_, others)| {
+                let named: Vec<String> = others.iter().map(|alias| format!("`/{alias}`")).collect();
+                named.join(", ")
+            })
+            .filter(|named| !named.is_empty());
+        let line = match named {
+            Some(named) => {
+                let with = format!("- `/{name}` (alias: {named}) — {summary}");
+                match crate::list::cells(&with) <= LISTED {
+                    true => with,
+                    false => plain,
+                }
+            }
+            None => plain,
+        };
+        let _ = writeln!(text, "{line}");
     }
     text.push_str(
         "\nA command runs here, in the surface; it is not sent to the model and does \
@@ -155,8 +188,16 @@ async fn choose(
         .entries
         .iter()
         .map(|meta| {
-            let label = meta.title.clone().unwrap_or_else(|| meta.id.to_string());
-            PickItem::new(label).with_detail(format!("{} · {}", meta.updated_at, meta.model))
+            // The title says which session this is and the id says which one it
+            // is to `--resume`; a session that was never titled is still named by
+            // what it is rather than by the id twice.
+            let label = meta
+                .title
+                .clone()
+                .unwrap_or_else(|| "untitled session".to_owned());
+            PickItem::new(label)
+                .with_detail(format!("{} · {}", when(&meta.updated_at), meta.model))
+                .with_trailing(meta.id.to_string())
         })
         .collect();
     let Some(at) = services.pick("Resume which session?", items).await? else {
@@ -166,6 +207,92 @@ async fn choose(
         .entries
         .get(at)
         .map(|meta| ResumeTarget::Id(meta.id.to_string())))
+}
+
+/// The months a row can say, in the order a calendar has them.
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// How a session's last change reads beside its name.
+///
+/// A row is a choice between sessions, and two sessions of the same afternoon are
+/// told apart by the time and not by the date; two from different weeks are told
+/// apart by the date. So a session touched today shows the time it was touched,
+/// one from this year shows its day, and one older than that carries its year too.
+/// The stamp is the store's, and the store keeps UTC.
+fn when(stamp: &str) -> String {
+    when_at(stamp, today())
+}
+
+/// [`when`] against a clock the caller supplies, in days since the epoch.
+fn when_at(stamp: &str, today: i64) -> String {
+    let Some((day, clock)) = stamp.split_once('T') else {
+        return stamp.to_owned();
+    };
+    let mut parts = day.split('-');
+    let (Some(year), Some(month), Some(date)) = (parts.next(), parts.next(), parts.next()) else {
+        return stamp.to_owned();
+    };
+    let (Ok(year), Ok(month), Ok(date)) = (
+        year.parse::<i64>(),
+        month.parse::<usize>(),
+        date.parse::<i64>(),
+    ) else {
+        return stamp.to_owned();
+    };
+    if !(1..=12).contains(&month) {
+        return stamp.to_owned();
+    }
+    let ago = today - days(year, month as i64, date);
+    if ago == 0 {
+        return clock.get(..5).unwrap_or(clock).to_owned();
+    }
+    let month = MONTHS[month - 1];
+    // The calendar year, not the last twelve months: a session from January says
+    // its day in December and its year in January, which is the year the reader is
+    // counting in, not a window counting back from today.
+    match year == year_of(today) {
+        true => format!("{month} {date}"),
+        false => format!("{month} {date} {year}"),
+    }
+}
+
+/// The day a clock says it is, in days since the epoch, which is the unit [`when`]
+/// compares in. A stamp the clock cannot be read for is treated as today, so a
+/// machine with no clock at all still lists its sessions.
+fn today() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| (since.as_secs() / 86_400) as i64)
+}
+
+/// The calendar year a day count falls in.
+fn year_of(today: i64) -> i64 {
+    let mut year = 1970 + today.div_euclid(365);
+    while days(year + 1, 1, 1) <= today {
+        year += 1;
+    }
+    while days(year, 1, 1) > today {
+        year -= 1;
+    }
+    year
+}
+
+/// Days from the civil calendar, counted from the epoch.
+///
+/// The store stamps a session with a wall-clock date, and the list compares one
+/// date to another; this is that comparison in a day count, which is the one form
+/// a date can be subtracted in. It is a dozen lines rather than a dependency for a
+/// row that says `14:02`.
+fn days(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let shifted = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * shifted + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// `/model`: which model this session asks.
@@ -461,20 +588,35 @@ mod tests {
             Vec::new()
         }
 
+        fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
+            Vec::new()
+        }
+
         fn quit(&self) {}
     }
 
-    /// Every name and alias this surface contributes is listed by the spelling it
-    /// is reached by, so `/help` and the routing are one list read twice.
+    /// Every spelling this surface contributes is listed, so `/help` and the
+    /// routing are one list read twice.
     #[test]
     fn what_help_lists_is_what_can_be_asked_for() {
         let commands = builtins();
-        let said = listing(crate::surface::listed(&commands));
+        let aliases = commands
+            .iter()
+            .map(|command| {
+                let aliases = command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect();
+                (command.name().to_owned(), aliases)
+            })
+            .collect();
+        let said = listing(crate::surface::listed(&commands), aliases);
         for name in commands.iter().flat_map(|command| {
             std::iter::once(command.name()).chain(command.aliases().iter().copied())
         }) {
             assert!(
-                said.contains(&format!("- `/{name}`")),
+                said.contains(&format!("`/{name}`")),
                 "`/{name}` is not listed: {said}"
             );
         }
@@ -482,6 +624,54 @@ mod tests {
             said.contains("not sent to the model"),
             "the list says what a command does not do: {said}"
         );
+    }
+
+    /// An alias is a spelling of its command, not a command of its own: it is named
+    /// once, on that command's line, and never counted as a row.
+    #[test]
+    fn an_alias_is_named_on_its_commands_line() {
+        let commands = builtins();
+        let aliases = commands
+            .iter()
+            .map(|command| {
+                let aliases = command
+                    .aliases()
+                    .iter()
+                    .map(|alias| (*alias).to_owned())
+                    .collect();
+                (command.name().to_owned(), aliases)
+            })
+            .collect();
+        let said = listing(crate::surface::listed(&commands), aliases);
+        let quit = said
+            .lines()
+            .find(|line| line.contains("`/quit`"))
+            .expect("the surface can be left");
+        assert!(quit.contains("alias: `/exit`"), "{quit}");
+        assert_eq!(
+            said.lines().filter(|line| line.contains("`/exit`")).count(),
+            1,
+            "one line names `/exit`: {said}"
+        );
+        assert_eq!(
+            said.lines().filter(|line| line.contains(" — ")).count(),
+            commands.len(),
+            "one line per command: {said}"
+        );
+    }
+
+    /// A line that would not fit the surface's narrowest width says the command and
+    /// drops the alias, rather than wrapping the summary onto a second row.
+    #[test]
+    fn a_line_too_wide_for_the_floor_drops_the_alias() {
+        let long = "a summary that is long but still a single row";
+        let commands = vec![("quit".to_owned(), long.to_owned())];
+        let aliases = vec![("quit".to_owned(), vec!["exit".to_owned()])];
+        let said = listing(commands, aliases);
+        let line = said.lines().next().expect("a listed command");
+        assert!(!line.contains("alias"), "{line}");
+        assert!(line.contains(&format!("— {long}")), "{line}");
+        assert!(crate::list::cells(line) <= LISTED, "{line}");
     }
 
     /// An alias is a second way to reach the same command, not a second command:
@@ -493,6 +683,24 @@ mod tests {
         let exit = named(&commands, "exit").expect("`/exit` is the same command");
         assert_eq!(quit.name(), exit.name());
         assert!(named(&commands, "nothing").is_none());
+    }
+
+    /// A session's last change reads as a time on the day it happened, a day within
+    /// the year, and a dated day once the year is the thing that tells it apart.
+    #[test]
+    fn a_session_is_dated_by_how_long_ago_it_moved() {
+        let today = days(2026, 3, 4);
+        assert_eq!(days(1970, 1, 1), 0, "the day count is from the epoch");
+        assert_eq!(when_at("2026-03-04T14:02:33.123Z", today), "14:02");
+        assert_eq!(when_at("2026-02-26T09:00:00.000Z", today), "Feb 26");
+        assert_eq!(when_at("2024-02-26T09:00:00.000Z", today), "Feb 26 2024");
+        assert_eq!(when_at("not a stamp", today), "not a stamp");
+        // Last year is last year however few days ago it was, and the same month a
+        // year ago is still this year's day.
+        assert_eq!(when_at("2025-12-31T23:00:00.000Z", today), "Dec 31 2025");
+        let later = days(2026, 1, 2);
+        assert_eq!(when_at("2025-12-31T23:00:00.000Z", later), "Dec 31 2025");
+        assert_eq!(when_at("2026-01-01T08:00:00.000Z", later), "Jan 1");
     }
 
     /// Switching the model is asked of the session, and asked of it only when it

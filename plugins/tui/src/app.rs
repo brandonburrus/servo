@@ -5,21 +5,29 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use std::sync::Arc;
-
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
-use servo_plugin_api::{SessionHandle, StreamItem, TurnOutcome};
+use servo_plugin_api::{CommandLevel, StreamItem, TurnOutcome};
 use servo_protocol::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
 };
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::history::History;
 use crate::input::Input;
+use crate::menu::{Candidate, Menu};
+use crate::palette::Palette;
 
 /// How much of a running command's output is kept to draw.
 ///
 /// A command can print megabytes and the terminal shows a screenful; what is kept
 /// is the tail, and the file the rest went to is what expansion reads.
+/// How many ticks of the surface one turn of the spinner takes.
+///
+/// Two: the surface redraws every 60ms, and a mark that turned faster than
+/// 120ms would be motion without a shape.
+const SPIN_EVERY: u64 = 2;
+
 const TAIL: usize = 4096;
 
 /// How much of the saved output expanding a block reads back.
@@ -29,15 +37,46 @@ const TAIL: usize = 4096;
 /// to make use of it. The path the summary carries is the rest.
 const EXPAND: u64 = 64 * 1024;
 
-/// How many queued turns the status line counts before it stops counting.
-const QUEUE_LIMIT: usize = 9;
+/// What kind of thing a note is, which is what its mark says.
+///
+/// The mark names the kind and the tone says how much it matters, so neither has
+/// to be inferred from the words: `~` is the machine talking about itself, `?` is
+/// the surface waiting on the person, and `!` is a problem — amber while the
+/// surface carried on, red when it did not.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum NoteKind {
+    /// The machine saying what it did to itself: a session started, a leftover
+    /// command stopped. True, and not news.
+    Remark,
+    /// The surface is asking, and will not go on without an answer.
+    Question,
+    /// Something to look twice at, where the surface carried on regardless.
+    Warning,
+}
 
 /// One piece of the transcript.
 pub(crate) enum Block {
-    /// What the person asked for.
-    User(String),
-    /// What the model said, and whether it is still being said.
-    Reply { text: String, running: bool },
+    /// What the person asked for, and what became of it.
+    User {
+        text: String,
+        /// Whether the line actually ran. A line the surface could not run takes
+        /// the alert tone on its `◆`, so the mark cannot promise success over the
+        /// failure printed under it.
+        ran: bool,
+    },
+    /// What the model said, whether it is still being said, and how long it took
+    /// to start saying it.
+    ///
+    /// The wait is what the surface can measure on its own — from the turn being
+    /// accepted to the first word of the reply — and it is all the reply knows
+    /// about the time before the first word. There is no reasoning stream to put
+    /// under it, so the number is reported and the body it would sit above is a
+    /// slot waiting for one.
+    Reply {
+        text: String,
+        running: bool,
+        thought: Option<Duration>,
+    },
     /// A command, its tail, and how it ended.
     Tool(Tool),
     /// Markdown a slash command printed.
@@ -46,7 +85,15 @@ pub(crate) enum Block {
     /// command talks to the person, so nothing it says is logged or sent.
     Output(String),
     /// Something the session could not do, or wants read.
-    Note(String),
+    Note { kind: NoteKind, text: String },
+    /// A line that did not run, and what to do about it when there is a next step.
+    ///
+    /// Drawn with the command line's own two words, `error:` and `hint:`, so a
+    /// reader learns one vocabulary in both surfaces rather than two.
+    Failure {
+        problem: String,
+        hint: Option<String>,
+    },
 }
 
 pub(crate) struct Tool {
@@ -67,6 +114,12 @@ pub(crate) struct Tool {
     pub(crate) output_whole: bool,
     pub(crate) binary: bool,
     pub(crate) expanded: bool,
+    /// Which frame of the spinner a running command shows.
+    ///
+    /// The surface's, not the session's: nothing about the turn depends on it, so
+    /// it lives beside `expanded` as the only other thing the view reads that the
+    /// log does not have.
+    pub(crate) phase: u8,
 }
 
 /// How a command ended.
@@ -106,7 +159,7 @@ impl Status {
 }
 
 /// What a keypress asked the surface to do next.
-#[derive(PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Action {
     /// Nothing beyond a redraw.
     None,
@@ -122,12 +175,21 @@ pub(crate) enum Action {
 
 /// A surface's state for one session.
 pub(crate) struct App {
-    pub(crate) session: Arc<dyn SessionHandle>,
     pub(crate) blocks: Vec<Block>,
     pub(crate) input: Input,
     pub(crate) history: History,
     pub(crate) model: String,
-    /// What the last reply said it cost, which the status line shows.
+    /// The workspace of the session being shown, as the title row shows it.
+    ///
+    /// It is the session's own directory rather than the one `servo` was typed
+    /// in: a resumed session runs where it was started, and a title naming the
+    /// directory it was resumed from would name someone else's project.
+    pub(crate) cwd: String,
+    /// The branch the working tree at [`App::cwd`] is on, when it is a checkout.
+    pub(crate) branch: Option<String>,
+    /// The tones every mark is drawn from.
+    pub(crate) palette: Palette,
+    /// What the last reply said it cost, which the title row shows.
     pub(crate) usage: Option<Usage>,
     pub(crate) status: Status,
     /// The first row of the transcript the view shows, once it is scrolled up.
@@ -137,8 +199,31 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
-    /// Turns sent that have not started yet.
-    pub(crate) queued: usize,
+    /// Turns sent that have not started yet, newest last.
+    pub(crate) queued: Vec<String>,
+    /// How much of each command the transcript shows before it is expanded.
+    pub(crate) commands: CommandLevel,
+    /// The commands a line can name, as the completion list offers them.
+    pub(crate) candidates: Vec<Candidate>,
+    /// The row the completion list is on, the first row it shows, and the edit of
+    /// the line the two were made on.
+    ///
+    /// The rows themselves are read from the line every time the list is asked
+    /// for, so what the field says and what the list offers cannot disagree. Where
+    /// the pick is does belong to the field, because keys moved it; an edit is a
+    /// different line, and a different line opens at its own top.
+    walk: Option<(u64, usize, usize)>,
+    /// The edit of the line that escape closed the list on, while that line is
+    /// still the one in the field.
+    ///
+    /// Closing the list is how a reader keeps the rows for the transcript while
+    /// the command they want is spelled out, and it is closed for that spelling
+    /// only: the next edit is another line, and the list opens on it again. Being
+    /// an edit rather than a flag is what makes that true of a paste, a history
+    /// walk and a deletion alike, without any of them knowing about the list.
+    closed: Option<u64>,
+    /// The list a command is asking the person to choose from, while it waits.
+    pub(crate) picker: Option<crate::picker::Picker>,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     pub(crate) quit: bool,
@@ -153,30 +238,81 @@ pub(crate) struct App {
     pub(crate) dirty: usize,
     /// The transcript as the view last drew it.
     pub(crate) rendered: std::cell::RefCell<crate::view::Rendered>,
+    /// How many idle ticks the surface has seen, for the spinner's own cadence.
+    pub(crate) ticks: u64,
     reply: Option<usize>,
+    /// When the current wait for the model's first word began, which is what the
+    /// reply's `Thought for` is measured from. Taken by the first delta that
+    /// follows it, and nothing measures it if no word ever comes.
+    wait: Option<Instant>,
 }
 
 impl App {
-    /// A surface over `session`, with whatever the session already said.
-    pub(crate) fn new(session: Arc<dyn SessionHandle>, model: String, history: History) -> Self {
+    /// A surface for a session on `model`, with whatever the session already said.
+    pub(crate) fn new(model: String, history: History) -> Self {
         Self {
-            session,
             blocks: Vec::new(),
             input: Input::default(),
             history,
             model,
+            cwd: cwd(),
+            branch: branch(),
+            palette: Palette::detect(),
             usage: None,
             status: Status::Idle,
             scroll: 0,
             follow: true,
-            queued: 0,
+            queued: Vec::new(),
+            commands: CommandLevel::default(),
+            candidates: Vec::new(),
+            walk: None,
+            closed: None,
+            picker: None,
             turn: None,
             quit: false,
             last: None,
             dirty: 0,
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
+            ticks: 0,
             reply: None,
+            wait: None,
         }
+    }
+
+    /// Point the title row at the workspace the session actually runs in.
+    ///
+    /// A frontend reads this from the session once it is open, so the title is
+    /// the session's directory even when that is not the one `servo` was run
+    /// from — which is every resume of another project's session.
+    pub(crate) fn opened(&mut self, cwd: &str) {
+        let path = Path::new(cwd);
+        self.cwd = shorten(path);
+        self.branch = branch_at(path);
+    }
+
+    /// Step the running command's mark on, if this is a frame the wedge moves on.
+    ///
+    /// The surface is redrawn on every tick, and the transcript is reused rather
+    /// than rebuilt, so the spinner costs one block every other tick: a 60ms tick
+    /// and a mark that turns every 120ms. Nothing else about a running command
+    /// changes between two ticks, and a settled one has no mark to turn.
+    pub(crate) fn spin(&mut self) {
+        if !self.status.busy() {
+            return;
+        }
+        self.ticks = self.ticks.wrapping_add(1);
+        if !self.ticks.is_multiple_of(SPIN_EVERY) {
+            return;
+        }
+        let Some(at) = self.blocks.iter().rposition(
+            |block| matches!(block, Block::Tool(tool) if tool.state == ToolState::Running),
+        ) else {
+            return;
+        };
+        if let Some(Block::Tool(tool)) = self.blocks.get_mut(at) {
+            tool.phase = tool.phase.wrapping_add(1);
+        }
+        self.mark(at);
     }
 
     /// Say that the transcript changed from `from` on.
@@ -212,7 +348,10 @@ impl App {
             self.apply(item);
         }
         for warning in warnings {
-            self.push_block(Block::Note(warning.clone()));
+            self.push_block(Block::Note {
+                kind: NoteKind::Warning,
+                text: warning.clone(),
+            });
         }
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
@@ -230,9 +369,13 @@ impl App {
     fn fold(&mut self, item: StreamItem) -> bool {
         match item {
             StreamItem::Lagged { dropped } => {
-                self.push_block(Block::Note(format!(
-                    "{dropped} events were dropped: this surface could not keep up"
-                )));
+                // The transcript a reader is looking at is missing events, and
+                // nothing else on the surface says so: the surface carried on, but
+                // not with everything it was given.
+                self.push_block(Block::Note {
+                    kind: NoteKind::Warning,
+                    text: format!("{dropped} events were dropped: this surface could not keep up"),
+                });
                 true
             }
             StreamItem::Event { event, .. } => self.event(*event),
@@ -269,7 +412,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(" ");
                 if !text.trim().is_empty() {
-                    self.push_block(Block::User(text));
+                    self.push_block(Block::User { text, ran: true });
                 }
                 self.reply = None;
                 true
@@ -277,7 +420,13 @@ impl App {
             EventPayload::TurnStarted { turn_id } => {
                 self.status = Status::Thinking;
                 self.turn = Some(turn_id);
-                self.queued = self.queued.saturating_sub(1);
+                self.wait = Some(Instant::now());
+                // The turn that just started is the oldest one waiting, and the
+                // dock above the field drops it rather than keeping a copy of
+                // what the transcript now shows as a turn.
+                if !self.queued.is_empty() {
+                    self.queued.remove(0);
+                }
                 true
             }
             EventPayload::ModelRetry { attempt, .. } => {
@@ -313,7 +462,10 @@ impl App {
                 true
             }
             EventPayload::ModelError { message, .. } => {
-                self.push_block(Block::Note(format!("the model failed: {message}")));
+                self.push_block(Block::Failure {
+                    problem: format!("the model failed: {message}"),
+                    hint: None,
+                });
                 true
             }
             EventPayload::ToolStarted {
@@ -336,6 +488,7 @@ impl App {
                     output_whole: true,
                     binary: false,
                     expanded: false,
+                    phase: 0,
                 }));
                 self.finish_reply();
                 true
@@ -379,7 +532,10 @@ impl App {
                 if self.tool(&call_id).is_none() {
                     let said = output_inline.trim();
                     if !said.is_empty() {
-                        self.push_block(Block::Note(said.to_owned()));
+                        self.push_block(Block::Failure {
+                            problem: said.to_owned(),
+                            hint: None,
+                        });
                     }
                     self.status = Status::Thinking;
                     return true;
@@ -439,8 +595,10 @@ impl App {
                     ToolState::Ok
                 };
                 // The command is done, so the session is waiting on the model again
-                // even if the next response is slow to arrive.
+                // even if the next response is slow to arrive. That wait is the
+                // next reply's own, and it is measured from here.
                 self.status = Status::Thinking;
+                self.wait = Some(Instant::now());
                 true
             }
             // A session that was closed mid-turn leaves a process group behind,
@@ -452,18 +610,21 @@ impl App {
                 outcome,
                 reason,
             } => {
-                let text = match outcome {
-                    ReapOutcome::Stopped => format!(
+                // Stopping the leftover is the machine tidying up after itself,
+                // and it worked; failing to confirm it is a thing to look twice
+                // at, because nothing else on the surface says the workspace may
+                // still be changing under it.
+                match outcome {
+                    ReapOutcome::Stopped => self.remark(format!(
                         "stopped the command the last session left running (process group {pid})"
-                    ),
+                    )),
                     ReapOutcome::Unverified => {
                         let reason = reason.as_deref().unwrap_or("it could not be confirmed");
-                        format!(
+                        self.warning(format!(
                             "could not confirm the command the last session left was stopped ({reason}): process group {pid} may still be running"
-                        )
+                        ));
                     }
-                };
-                self.push_block(Block::Note(text));
+                }
                 true
             }
             EventPayload::ToolVetoed {
@@ -471,19 +632,28 @@ impl App {
                 plugin,
                 reason,
             } => {
-                self.push_block(Block::Note(format!("{plugin} refused a command: {reason}")));
+                self.push_block(Block::Failure {
+                    problem: format!("{plugin} refused a command: {reason}"),
+                    hint: None,
+                });
                 let _ = call_id;
                 self.finish_reply();
                 true
             }
+            // A hook that faults is turned off and the point goes on, so the turn
+            // it was watching can still succeed. A failure block here would draw a
+            // fatal-looking red over a turn that finished, and take the turn's own
+            // green with it: the fault is a thing to look twice at, no more.
             EventPayload::PluginError {
                 plugin, message, ..
             } => {
-                self.push_block(Block::Note(format!("{plugin} failed: {message}")));
+                self.warning(format!(
+                    "{plugin} was turned off for this session: {message}"
+                ));
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
-                self.push_block(Block::Note(format!("started session {child_id}")));
+                self.remark(format!("started session {child_id}"));
                 true
             }
             EventPayload::TurnFinished {
@@ -501,19 +671,25 @@ impl App {
                     self.finish_reply();
                     // A turn accepted behind this one is still owed, so the
                     // surface stays busy until that one starts.
-                    self.status = if self.queued > 0 {
+                    self.status = if !self.queued.is_empty() {
                         Status::Thinking
                     } else {
                         Status::Idle
                     };
                 }
                 if let Some(stopped) = stopped_by {
-                    self.push_block(Block::Note(format!("the turn was stopped by {stopped:?}")));
+                    // Asked for and not done: the turn ends here, whatever was
+                    // being written is finished, so the turn's own failure shape
+                    // is what it takes.
+                    self.push_block(Block::Failure {
+                        problem: format!("{} stopped the turn: {}", stopped.plugin, stopped.reason),
+                        hint: None,
+                    });
                 }
                 true
             }
             EventPayload::Warning { message, .. } => {
-                self.push_block(Block::Note(message));
+                self.warning(message);
                 true
             }
             _ => false,
@@ -524,9 +700,19 @@ impl App {
     fn reply_text(&mut self) -> &mut String {
         let at = self.reply_slot();
         self.mark(at);
+        // The window closes on the first word, and it closes once: a later delta
+        // belongs to a reply already being written.
+        let waited = self.wait.take().map(|since| since.elapsed());
         match &mut self.blocks[at] {
-            Block::Reply { text, running } => {
+            Block::Reply {
+                text,
+                running,
+                thought,
+            } => {
                 *running = true;
+                if thought.is_none() {
+                    *thought = waited;
+                }
                 text
             }
             _ => unreachable!("the slot is a reply"),
@@ -535,6 +721,7 @@ impl App {
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
+        self.wait = None;
         if let Some(at) = self.reply {
             self.mark(at);
             if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
@@ -556,7 +743,7 @@ impl App {
         if at + 1 == self.blocks.len() {
             self.mark(at);
             self.blocks.remove(at);
-        } else if let Some(Block::Reply { text, running }) = self.blocks.get_mut(at) {
+        } else if let Some(Block::Reply { text, running, .. }) = self.blocks.get_mut(at) {
             // A command block was appended after the reply started, so the block
             // keeps its place and loses its text.
             text.clear();
@@ -575,6 +762,7 @@ impl App {
         self.blocks.push(Block::Reply {
             text: String::new(),
             running: true,
+            thought: None,
         });
         self.reply = Some(self.blocks.len() - 1);
         self.blocks.len() - 1
@@ -596,6 +784,20 @@ impl App {
         Some(at)
     }
 
+    /// Turn what is in the field into the next action, leaving the field empty.
+    fn submit(&mut self) -> Action {
+        if self.input.is_empty() {
+            return Action::None;
+        }
+        let line = self.input.take();
+        // A line that opens with a slash is the surface's, not the model's:
+        // it runs here, and the session never hears about it.
+        if line.starts_with('/') {
+            return Action::Slash(line);
+        }
+        Action::Send(line)
+    }
+
     /// Send what is in the line, if anything is.
     ///
     /// A line typed while a reply is still arriving joins the queue: the reply it
@@ -603,12 +805,15 @@ impl App {
     /// state of the next one.
     pub(crate) fn sent(&mut self, line: String) {
         self.history.push(&line).ok();
-        self.queued += 1;
+        self.queued.push(line);
         // The session owes a turn from the moment it is accepted. Nothing else
         // says so until its `TurnStarted` arrives, and until then ctrl-c would
         // quit the surface instead of stopping the turn.
         if !self.status.busy() {
             self.status = Status::Thinking;
+            // A turn that starts now is already waiting on the model, and the
+            // person sees it in the reply's own row when the first word lands.
+            self.wait = Some(Instant::now());
         }
         self.follow = true;
     }
@@ -619,10 +824,56 @@ impl App {
         self.follow = true;
     }
 
-    /// A line the surface says on its own: a question, an error, what a command
-    /// declined to do.
-    pub(crate) fn note(&mut self, text: impl Into<String>) {
-        self.push_block(Block::Note(text.into()));
+    /// The machine saying what it did to itself — a session started, a leftover
+    /// command stopped — rather than anything the person has to act on.
+    pub(crate) fn remark(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Remark, text);
+    }
+
+    /// The surface is waiting on the person, and says so in its own mark.
+    pub(crate) fn question(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Question, text);
+    }
+
+    /// Something to look twice at that did not stop what was asked. A problem
+    /// that did is [`App::failed`].
+    pub(crate) fn warning(&mut self, text: impl Into<String>) {
+        self.note(NoteKind::Warning, text);
+    }
+
+    fn note(&mut self, kind: NoteKind, text: impl Into<String>) {
+        self.push_block(Block::Note {
+            kind,
+            text: text.into(),
+        });
+        self.follow = true;
+    }
+
+    /// A line the surface could not run.
+    ///
+    /// Both halves are decided in one place: the failure is printed, and the turn
+    /// that asked for it loses its green mark in the same call, so a failure and
+    /// the turn it belongs to cannot contradict each other. The step under the
+    /// problem is optional, because not every failure has one that is the surface's
+    /// to give.
+    pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: Option<String>) {
+        if let Some(at) = self
+            .blocks
+            .iter()
+            .rposition(|block| matches!(block, Block::User { .. }))
+        {
+            if let Some(Block::User { ran, .. }) = self.blocks.get_mut(at) {
+                *ran = false;
+            }
+            // The band is drawn, so the mark it was drawn with is stale: the
+            // cache has to be told which block changed, or the row keeps the
+            // green diamond the failure just took away.
+            self.mark(at);
+        }
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint,
+        });
         self.follow = true;
     }
 
@@ -650,7 +901,10 @@ impl App {
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
         self.history.push(line).ok();
-        self.push_block(Block::User(line.to_owned()));
+        self.push_block(Block::User {
+            text: line.to_owned(),
+            ran: true,
+        });
         self.follow = true;
     }
 
@@ -709,9 +963,10 @@ impl App {
             }
         }
         self.mark(from);
-        // A turn nothing is going to start is not owed any more, and counting it
-        // would keep the status line saying a queue is waiting on the next frame.
-        self.queued = 0;
+        // A turn nothing is going to start is not owed any more, and keeping it
+        // would leave the dock above the field promising turns the session has
+        // given up on.
+        self.queued.clear();
     }
 
     /// What a keypress does.
@@ -727,7 +982,88 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        self.route(key, ctrl, alt)
+    }
+
+    /// The list the field's line opens, read from the line rather than kept beside
+    /// it.
+    ///
+    /// Nothing to rebuild and nothing to rebuild it from: the field can be written
+    /// by a key, a paste, a picker, a history walk or an answer taken back, and a
+    /// list held in a field would have to be told about every one of them. Reading
+    /// it here means the rows on the screen are the rows for the text on the
+    /// screen, whichever path put the text there.
+    pub(crate) fn list(&self) -> Option<Menu> {
+        if self.closed == Some(self.input.edits()) {
+            return None;
+        }
+        let (picked, first) = match self.walk {
+            Some((at, picked, first)) if at == self.input.edits() => (picked, first),
+            _ => (0, 0),
+        };
+        Menu::of(&self.candidates, self.input.text()).map(|menu| menu.at(picked, first))
+    }
+
+    /// Move the list's pick one row, keeping the window around it.
+    fn step(&mut self, down: bool) {
+        let Some(menu) = self.list() else {
+            return;
+        };
+        let mut window = crate::list::Window {
+            picked: menu.picked,
+            first: menu.first,
+        };
+        window.step(menu.rows.len(), menu.height(), down);
+        self.walk = Some((self.input.edits(), window.picked, window.first));
+    }
+
+    /// Take the row the list has picked, which is the name and the space its
+    /// arguments start after.
+    fn complete(&mut self) {
+        if let Some(line) = self.list().as_ref().and_then(Menu::completed) {
+            self.input.replace(line);
+        }
+    }
+
+    fn route(&mut self, key: KeyEvent, ctrl: bool, alt: bool) -> Action {
+        // Whether the list answers this key is decided once, from the line: the
+        // guards below cannot ask for the list themselves, and a list with
+        // nothing to move through is not one that takes the keys of one.
+        let open = self.list().is_some();
+        let rows = self.list().is_some_and(|menu| !menu.rows.is_empty());
         match key.code {
+            // The list is in front of the field, so it takes the keys that move
+            // through it and the keys that take a row first. Escape comes before
+            // the interrupt it would otherwise be: closing a list is not how a
+            // turn is stopped.
+            KeyCode::Up if rows => {
+                self.step(false);
+                Action::None
+            }
+            KeyCode::Down if rows => {
+                self.step(true);
+                Action::None
+            }
+            KeyCode::Tab => {
+                self.complete();
+                Action::None
+            }
+            KeyCode::Esc if open => {
+                self.closed = Some(self.input.edits());
+                Action::None
+            }
+            // Only an unmodified `Enter` takes a row. `Alt+Enter`, `Shift+Enter`
+            // and `Ctrl+Enter` mean what they mean everywhere else on this field —
+            // a newline, or a send — and a list standing open is not a reason for
+            // the keyboard to change under them.
+            KeyCode::Enter if rows && key.modifiers.is_empty() => {
+                // An open list only ever stands over a name that is not whole —
+                // a whole one closes it — so `Enter` here finishes the picked row.
+                // A line that already names its command has no list to take the
+                // key, and runs.
+                self.complete();
+                Action::None
+            }
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('o') if ctrl => {
                 self.expand();
@@ -762,18 +1098,12 @@ impl App {
                 self.input.insert("\n");
                 Action::None
             }
-            KeyCode::Enter => {
-                if self.input.is_empty() {
-                    return Action::None;
-                }
-                let line = self.input.take();
-                // A line that opens with a slash is the surface's, not the model's:
-                // it runs here, and the session never hears about it.
-                if line.starts_with('/') {
-                    return Action::Slash(line);
-                }
-                Action::Send(line)
-            }
+            // The alternate submit. The session contract has one way in — a line
+            // sent while a turn runs waits in the dock — so this is the queue
+            // side of the pair rather than a second path, and `ctrl` is only
+            // distinguishable on a terminal that reports the modifier.
+            KeyCode::Enter if ctrl => self.submit(),
+            KeyCode::Enter => self.submit(),
             KeyCode::Backspace => {
                 self.input.backspace();
                 Action::None
@@ -894,15 +1224,63 @@ impl App {
             }
         }
     }
+}
 
-    /// The queue count as the status line says it.
-    pub(crate) fn queue_text(&self) -> Option<String> {
-        match self.queued {
-            0 => None,
-            queued if queued > QUEUE_LIMIT => Some(format!("{QUEUE_LIMIT}+ queued")),
-            queued => Some(format!("{queued} queued")),
-        }
+/// Where the surface was started, with the home directory folded to `~`.
+///
+/// The title row is the only place the surface says which checkout it is looking
+/// at, and a home path spends a third of a narrow terminal saying nothing.
+fn cwd() -> String {
+    match std::env::current_dir() {
+        Ok(path) => shorten(&path),
+        Err(_) => ".".to_owned(),
     }
+}
+
+/// A path as the title row shows it, with the home directory as `~`.
+fn shorten(path: &Path) -> String {
+    let Some(home) = std::env::var_os("HOME") else {
+        return path.display().to_string();
+    };
+    match path.strip_prefix(Path::new(&home)) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The branch the working tree the surface was started in is on.
+///
+/// Read out of the git directory rather than by running git: the first frame is
+/// drawn before anything else can be waited on, and `HEAD` already says it. A
+/// worktree's `.git` is a file naming the directory the branch is recorded in,
+/// and a checkout without a branch — a detached head — has none to show.
+fn branch() -> Option<String> {
+    branch_at(&std::env::current_dir().ok()?)
+}
+
+/// The branch the working tree at `dir` is on, when it is a checkout.
+fn branch_at(dir: &Path) -> Option<String> {
+    for at in dir.ancestors() {
+        let dot = at.join(".git");
+        let head = if dot.is_dir() {
+            dot.join("HEAD")
+        } else if dot.is_file() {
+            let pointer = std::fs::read_to_string(&dot).ok()?;
+            let named = pointer.strip_prefix("gitdir:")?.trim();
+            at.join(named).join("HEAD")
+        } else {
+            continue;
+        };
+        let Ok(head) = std::fs::read_to_string(head) else {
+            continue;
+        };
+        return head
+            .trim()
+            .strip_prefix("ref: refs/heads/")
+            .map(str::to_owned);
+    }
+    None
 }
 
 /// Whether `text` is core's omission note and nothing else.
@@ -1009,65 +1387,28 @@ fn boundary(text: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Result as ApiResult, Spawned};
     use servo_protocol::{
-        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, SessionSnapshot,
-        Sha256Hex, TurnId,
+        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, Sha256Hex, StoppedBy, TurnId,
     };
-
-    /// A handle nothing is asked of: the surface shapes events, and the frontend
-    /// is what talks to the session.
-    struct NoSession;
-
-    fn unasked() -> servo_plugin_api::Error {
-        servo_plugin_api::Error::Other("the surface does not talk to the session".to_owned())
-    }
-
-    #[async_trait::async_trait]
-    impl SessionHandle for NoSession {
-        fn id(&self) -> SessionId {
-            "11111111-1111-1111-1111-111111111111".into()
-        }
-
-        fn depth(&self) -> u8 {
-            0
-        }
-
-        async fn spawn(&self, _spec: ChildSpec) -> ApiResult<Spawned> {
-            Err(unasked())
-        }
-
-        async fn ask(&self, _task: &str) -> ApiResult<String> {
-            Err(unasked())
-        }
-
-        async fn send(&self, _input: &str) -> ApiResult<servo_protocol::TurnId> {
-            Err(unasked())
-        }
-
-        async fn subscribe(&self, _since: Option<u64>) -> ApiResult<EventStream> {
-            Err(unasked())
-        }
-
-        async fn snapshot(&self) -> ApiResult<SessionSnapshot> {
-            Err(unasked())
-        }
-
-        async fn interrupt(&self) -> ApiResult<()> {
-            Err(unasked())
-        }
-
-        async fn wait_idle(&self) -> ApiResult<TurnOutcome> {
-            Err(unasked())
-        }
-
-        async fn set_model(&self, _spec: &str) -> ApiResult<ModelInfo> {
-            Err(unasked())
-        }
-    }
-
     fn app() -> App {
-        App::new(Arc::new(NoSession), "a/model".to_owned(), History::at(None))
+        App::new("a/model".to_owned(), History::at(None))
+    }
+
+    /// The title row names the workspace the session runs in, not the directory
+    /// `servo` was typed in: a session resumed from another project would
+    /// otherwise be titled with the project it was resumed from.
+    #[test]
+    fn the_title_follows_the_sessions_own_workspace() {
+        let dir = std::env::temp_dir().join(format!("servo-tui-title-{}", std::process::id()));
+        let git = dir.join(".git");
+        std::fs::create_dir_all(&git).expect("mkdir");
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/another/project\n").expect("write");
+
+        let mut app = app();
+        app.opened(&dir.display().to_string());
+        assert_eq!(app.cwd, shorten(&dir));
+        assert_eq!(app.branch.as_deref(), Some("another/project"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn event(payload: EventPayload) -> StreamItem {
@@ -1101,7 +1442,7 @@ mod tests {
         app.blocks
             .iter()
             .filter_map(|block| match block {
-                Block::Note(text) => Some(text.as_str()),
+                Block::Note { text, .. } => Some(text.as_str()),
                 _ => None,
             })
             .collect()
@@ -1220,7 +1561,10 @@ mod tests {
             matches!(app.status, Status::Idle),
             "the surface leaves explaining a turn it could not report"
         );
-        assert_eq!(app.queued, 0, "a turn nothing will start is not owed");
+        assert!(
+            app.queued.is_empty(),
+            "a turn nothing will start is not owed"
+        );
         let tool = &tools(&app)[0];
         assert!(
             matches!(tool.state, ToolState::Stopped),
@@ -1329,6 +1673,36 @@ mod tests {
         assert_eq!(output, vec!["first", "second"]);
     }
 
+    /// A hook that faults is turned off and the point goes on, so the turn it was
+    /// watching can finish: drawing that as a failure would paint a red block and
+    /// take the turn's own mark over a turn that succeeded.
+    #[test]
+    fn a_plugin_that_faulted_is_a_warning_and_the_turn_still_succeeds() {
+        let mut app = app();
+        app.apply(event(EventPayload::PluginError {
+            plugin: "guard".to_owned(),
+            point: servo_protocol::HookPoint::TurnStart,
+            message: "the hook panicked: it was not expecting that".to_owned(),
+        }));
+        assert!(
+            !app.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Failure { .. })),
+            "a recoverable fault is drawn as a failure"
+        );
+        assert!(
+            app.blocks.iter().any(|block| matches!(
+                block,
+                Block::Note {
+                    kind: NoteKind::Warning,
+                    text
+                } if text.contains("guard") && text.contains("turned off")
+            )),
+            "the fault is not on screen as a warning: {:?}",
+            notes(&app)
+        );
+    }
+
     #[test]
     fn a_command_finalizes_the_reply_that_named_it() {
         let mut app = app();
@@ -1349,9 +1723,66 @@ mod tests {
         assert!(
             app.blocks.iter().any(|block| matches!(
                 block,
-                Block::Note(note) if note.contains("not valid JSON")
+                Block::Failure { problem, .. } if problem.contains("not valid JSON")
             )),
             "the executor's complaint is on screen"
+        );
+    }
+
+    /// A failure belongs to the line that caused it, and that line says so itself:
+    /// the call that prints the failure also marks the turn it followed as one that
+    /// did not run, so a band cannot promise success over a failure underneath it.
+    /// Nothing is read from the neighbours, and an earlier turn keeps its outcome.
+    /// The turn that lost its mark is drawn again. The band's lines are cached,
+    /// so a mark taken away without telling the cache leaves the old diamond on
+    /// screen — the failure printed under a band still promising it ran.
+    #[test]
+    fn a_failure_marks_the_turn_it_followed_as_stale() {
+        let mut app = app();
+        app.slashed("/model");
+        app.slashed("/clear");
+        let band = app.blocks.len() - 1;
+        // Everything drawn, as it is after a frame at rest.
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+        });
+        assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
+
+        app.failed("there is no `/clear`", None);
+        assert!(
+            app.dirty <= band,
+            "the band at {band} keeps stale lines: the cache starts at {}",
+            app.dirty
+        );
+    }
+
+    #[test]
+    fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
+        let mut app = app();
+        app.slashed("/model");
+        app.slashed("/clear");
+        app.failed(
+            "there is no `/clear`",
+            Some("/help lists what this build has".to_owned()),
+        );
+        let turns: Vec<bool> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { ran, .. } => Some(*ran),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(turns, [true, false], "only the line that failed is marked");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Failure { problem, hint: Some(hint) })
+                    if problem == "there is no `/clear`"
+                        && hint == "/help lists what this build has"
+            ),
+            "the problem and the next step are one block"
         );
     }
 
@@ -1369,7 +1800,7 @@ mod tests {
         assert!(
             app.blocks.iter().any(|block| matches!(
                 block,
-                Block::Note(note) if note.contains("not valid JSON")
+                Block::Failure { problem, .. } if problem.contains("not valid JSON")
             )),
             "the executor's complaint is on screen"
         );
@@ -1411,7 +1842,7 @@ mod tests {
         );
         owed(
             &mut app,
-            |app| app.note("no `/nope` here"),
+            |app| app.remark("no `/nope` here"),
             "a line the surface says on its own",
         );
         owed(
@@ -1445,15 +1876,15 @@ mod tests {
         app.apply(event(EventPayload::TurnStarted {
             turn_id: TurnId::from("t1".to_owned()),
         }));
-        assert_eq!(app.queue_text().as_deref(), Some("1 queued"));
+        assert_eq!(app.queued, ["third"]);
         app.apply(event(EventPayload::TurnFinished {
             turn_id: TurnId::from("t1".to_owned()),
             reason: TurnReason::Completed,
             stopped_by: None,
         }));
         assert_eq!(
-            app.queue_text().as_deref(),
-            Some("1 queued"),
+            app.queued,
+            ["third"],
             "the turn that has not started is still queued"
         );
     }
@@ -1489,6 +1920,25 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
         assert!(action == Action::None, "the line is not sent");
         assert_eq!(app.input.text(), "first\n");
+    }
+
+    #[test]
+    fn ctrl_enter_takes_the_alternate_submit_and_clears_the_field() {
+        let mut app = app();
+        app.input.insert("and then the budget");
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL));
+        assert!(
+            action == Action::Send("and then the budget".to_owned()),
+            "the queue submit is still a send"
+        );
+        assert_eq!(app.input.text(), "");
+    }
+
+    #[test]
+    fn enter_on_an_empty_field_asks_for_nothing() {
+        let mut app = app();
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(action == Action::None);
     }
 
     fn reply_payload(text: &str) -> EventPayload {
@@ -1852,95 +2302,308 @@ last line\n",
         assert!(app.status.busy(), "the newer turn is still running");
     }
 
-    /// ctrl-c throws the line away, and the walk that filled it with a prompt
-    /// went with it: left armed, it hands back the draft it was started from —
-    /// text that was just discarded — and Up recalls from a prompt that is no
-    /// longer in the line.
+    /// A plugin stopping a turn is the turn not happening, so it takes the
+    /// failure shape and says which plugin and why, rather than printing the
+    /// stop's debug rendering at a reader.
     #[test]
-    fn a_ctrl_c_forgets_the_walk_that_filled_the_line() {
+    fn a_turn_a_plugin_stopped_is_a_failure_naming_it() {
         let mut app = app();
-        app.history.push("one").unwrap();
-        app.history.push("two").unwrap();
-        app.input.insert("half");
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(app.input.text(), "two");
-        let action = app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
-        assert!(
-            matches!(action, Action::None),
-            "a line with text is thrown away"
+        let turn = TurnId::from("t1".to_owned());
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        }));
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: TurnReason::Error,
+            stopped_by: Some(StoppedBy {
+                plugin: "guard".to_owned(),
+                reason: "it asked for a secret".to_owned(),
+            }),
+        }));
+        let failures: Vec<&str> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Failure { problem, .. } => Some(problem.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            failures,
+            ["guard stopped the turn: it asked for a secret"],
+            "the stop is said in prose, as a failure"
         );
-        assert!(app.input.is_empty());
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
+    }
+
+    /// The list is in front of the field, so it takes the keys that move through
+    /// it and the keys that take a row; a key that changes the line is what shows
+    /// it again after escape closed it.
+    #[test]
+    fn the_completion_list_takes_the_keys_that_move_in_it() {
+        let mut app = app();
+        app.candidates = ["help", "model", "new"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            })
+            .collect();
+        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        let menu = app.list().expect("a slash opens the list");
+        assert_eq!(menu.rows.len(), 3, "every command answers a bare slash");
+
+        // Down and up move the pick rather than walking the history, and `enter`
+        // finishes the name the pick is on.
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.list().map(|menu| menu.picked), Some(1));
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert_eq!(
             app.input.text(),
-            "two",
-            "the newest prompt is recalled again"
+            "/model ",
+            "the row, and its arguments' space"
         );
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         assert!(
-            app.input.is_empty(),
-            "the discarded line does not come back"
+            app.list().is_none(),
+            "a finished name has nothing left to offer"
+        );
+
+        // Escape closes it without throwing the line away, and typing opens it
+        // again on the narrower name.
+        app.input.clear();
+        for ch in ['/', 'm'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.list().is_none(), "escape closes the list");
+        assert_eq!(app.input.text(), "/m", "the line is not thrown away");
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(
+            app.list().map(|menu| menu.rows.len()),
+            Some(3),
+            "a key that changes the line opens the list again"
         );
     }
 
-    /// An ask is not a prompt: what it leaves behind must not come back at the
-    /// prompt the next turn is typed at.
+    /// `Enter` on a command named by another spelling runs it.
+    ///
+    /// A line spelling any of a command's names is a whole command already, so
+    /// there is nothing to offer and nothing to finish: finishing it would leave
+    /// `/quit ` in the field for a second `Enter` that nobody was asked for.
     #[test]
-    fn an_answer_taken_out_of_an_ask_takes_the_walk_with_it() {
+    fn enter_on_an_alias_runs_the_command_it_names() {
         let mut app = app();
-        app.history.push("one").unwrap();
-        app.history.push("two").unwrap();
-        app.input.insert("half");
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(app.input.text(), "two");
-        assert_eq!(app.take_answer(), "two");
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        app.candidates = vec![
+            Candidate {
+                name: "quit".to_owned(),
+                summary: String::new(),
+                aliases: vec!["exit".to_owned()],
+            },
+            Candidate {
+                name: "model".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            },
+            // A longer name that the first row also matches: the row order must
+            // not decide what `Enter` does with `/model`.
+            Candidate {
+                name: "model-set".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            },
+        ];
+        for ch in ['/', 'e', 'x', 'i', 't'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
         assert!(
-            app.input.is_empty(),
-            "the answer is not put back into the prompt"
+            app.list().is_none(),
+            "`/exit` names the command already, so there is nothing to offer"
         );
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        assert_eq!(app.input.text(), "two", "the newest prompt is recalled");
-    }
-
-    /// The same for an ask nobody answered: the walk it was typed during is the
-    /// one that would recall the abandoned line.
-    #[test]
-    fn an_abandoned_ask_forgets_the_walk_that_filled_it() {
-        let mut app = app();
-        app.history.push("one").unwrap();
-        app.history.push("two").unwrap();
-        app.input.insert("half");
-        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE));
-        app.drop_answer();
-        assert!(app.input.is_empty());
-        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
-        assert!(
-            app.input.is_empty(),
-            "the discarded line does not come back"
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::Slash("/exit".to_owned())
         );
     }
 
+    /// A list standing open does not take a modified `Enter`. `Shift+Enter` is a
+    /// newline and `Ctrl+Enter` is a send whether or not the field happens to be
+    /// offering a row, so the keyboard does not change under the person typing.
     #[test]
-    fn a_keypress_leaves_the_transcript_alone() {
+    fn a_modified_enter_is_not_the_lists_to_take() {
         let mut app = app();
-        let before = app.dirty;
-        app.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
-        assert_eq!(app.dirty, before, "typing changes no block");
+        app.candidates = vec![Candidate {
+            name: "help".to_owned(),
+            summary: String::new(),
+            aliases: Vec::new(),
+        }];
+        for ch in ['/', 'h', 'e'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert!(app.list().is_some(), "the line offers rows");
+
+        let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
+        assert_eq!(action, Action::None, "the line is not sent");
+        assert_eq!(
+            app.input.text(),
+            "/he\n",
+            "the row was not finished into the line either"
+        );
+
+        app.input.clear();
+        for ch in ['/', 'h', 'e'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL)),
+            Action::Slash("/he".to_owned()),
+            "a modified enter still reaches the field's own meaning: this one sends"
+        );
     }
 
+    fn key(app: &mut App, code: KeyCode) {
+        app.key(KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    fn chars(app: &mut App, text: &str) {
+        for ch in text.chars() {
+            key(app, KeyCode::Char(ch));
+        }
+    }
+
+    /// The names the list is offering, or `None` when it is not open.
+    fn named(app: &App) -> Option<Vec<String>> {
+        app.list()
+            .map(|menu| menu.rows.iter().map(|row| row.name.clone()).collect())
+    }
+
+    fn commands() -> App {
+        let mut app = app();
+        app.candidates = ["help", "model", "new", "quit"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            })
+            .collect();
+        app
+    }
+
+    /// The list is the line's, not a copy of the line taken when a key last
+    /// changed it.
+    ///
+    /// Nothing that writes the field goes through a key handler — a paste is
+    /// written straight into it, a picker clears it before it is put up, an answer
+    /// is taken back out of it — and each of those left the list standing over a
+    /// line that was no longer there, or missing from a line that was.
     #[test]
-    fn expanding_keeps_the_whole_file_that_was_read() {
-        let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
-        let body = "x".repeat((EXPAND as usize) * 2);
-        std::fs::write(&path, format!("{body}\n")).expect("the output file is written");
-        let (more, whole) = read_tail(path.to_str().unwrap(), EXPAND).expect("the file is read");
-        std::fs::remove_file(&path).ok();
-        assert!(!whole, "the file is longer than the read");
-        assert_eq!(more.len(), EXPAND as usize, "nothing past the read is kept");
-        assert!(
-            more.len() > TAIL,
-            "the read is shown in full, not cut back to a preview"
+    fn the_list_is_the_one_the_line_in_the_field_opens() {
+        let mut app = commands();
+        // A paste is written into the field without a key, and opens the list.
+        app.input.clear();
+        app.input.insert("/he");
+        assert_eq!(named(&app).as_deref(), Some(&["help".to_owned()][..]));
+
+        // A picker takes the field for itself and gives it back empty, and the
+        // list is not left offering the rows of the line it was opened on.
+        app.picker = Some(crate::picker::Picker::new("t", Vec::new(), 3));
+        app.input.clear();
+        assert_eq!(named(&app), None);
+        app.picker = None;
+        chars(&mut app, "/q");
+        assert_eq!(named(&app).as_deref(), Some(&["quit".to_owned()][..]));
+    }
+
+    /// A line that names nothing keeps its hint, and does not take the keys a
+    /// list of rows takes.
+    ///
+    /// `Up` is the history's while there is nothing to move through, and `Enter`
+    /// is the field's: a box sitting with "no command matches" in it used to hold
+    /// both, which reads as the list having stopped working.
+    #[test]
+    fn a_line_that_names_nothing_offers_no_rows_to_move_through() {
+        let mut app = commands();
+        app.history.push("/help").ok();
+        chars(&mut app, "/zzz");
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&[][..0]),
+            "the hint row is drawn, and it is not a row to choose"
+        );
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "/help", "the history takes the key");
+    }
+
+    /// A line that already names a command has nothing left to choose.
+    ///
+    /// The list is for finishing a name, so a whole one closes it: `Up` is the
+    /// history's again, and `Enter` runs what the line says. Two names sharing a
+    /// prefix are the case that made "settle on the picked row" wrong — the first
+    /// row to match a prefix is not necessarily the one the line spells.
+    #[test]
+    fn a_whole_command_closes_the_list() {
+        let mut app = commands();
+        app.history.push("/new").ok();
+        chars(&mut app, "/model");
+        assert_eq!(app.list(), None, "a whole name still offers rows");
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "/new", "the history takes the key");
+        app.input.clear();
+        chars(&mut app, "/model");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::Slash("/model".to_owned()),
+            "`Enter` finished the name instead of running it"
+        );
+    }
+
+    /// Where the pick was belongs to the line it was moved on.
+    ///
+    /// A pick left standing would open the next line on the fourth row, or on a
+    /// row that line does not have.
+    #[test]
+    fn a_narrower_line_opens_the_list_at_its_top_again() {
+        let mut app = commands();
+        chars(&mut app, "/");
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Down);
+        assert_eq!(app.list().map(|menu| menu.picked), Some(2));
+        key(&mut app, KeyCode::Char('n'));
+        assert_eq!(
+            (named(&app), app.list().map(|menu| menu.picked)),
+            (Some(vec!["new".to_owned()]), Some(0)),
+            "the pick is the top of the list the new line opens"
+        );
+    }
+
+    /// A closed list is closed for the spelling it was closed on.
+    ///
+    /// The reader who escapes to read the transcript has not answered the line for
+    /// good: one more key and the list is back, even when the spelling returns to
+    /// what it was.
+    #[test]
+    fn a_closed_list_opens_again_on_the_next_edit() {
+        let mut app = commands();
+        chars(&mut app, "/h");
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(named(&app), None, "escape closes the list");
+        key(&mut app, KeyCode::Backspace);
+        assert_eq!(
+            named(&app),
+            Some(vec![
+                "help".to_owned(),
+                "model".to_owned(),
+                "new".to_owned(),
+                "quit".to_owned()
+            ])
+        );
+        assert_eq!(app.input.text(), "/");
+        key(&mut app, KeyCode::Esc);
+        key(&mut app, KeyCode::Char('h'));
+        assert_eq!(
+            named(&app).as_deref(),
+            Some(&["help".to_owned()][..]),
+            "the same spelling typed again is a new line"
         );
     }
 }

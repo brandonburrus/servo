@@ -51,6 +51,10 @@ static ROOT: Node = Node::Object(&[
         Node::Object(&[("soft_budget_tokens", Node::Integer)]),
     ),
     ("sandbox", Node::Object(&[("mode", Node::String)])),
+    // The one surface key core owns: it has to reach both terminal surfaces from
+    // one place. `tui.components.*` extends this table once the title and status
+    // rows are configurable.
+    ("tui", Node::Object(&[("commands", Node::String)])),
     (
         "bash",
         Node::Object(&[

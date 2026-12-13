@@ -1,0 +1,24 @@
+# A reply drawn as it arrives. The first round says a line and then asks for a
+# command; only a run that draws the deltas can put that line on stdout, because
+# the turn's answer is the second round's text and nothing else. What the log
+# keeps is the record, and that is unchanged.
+reply:
+  - assert:
+      messages: 2
+    text: "the first round says this"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "true"
+          description: "Do nothing"
+  - assert:
+      messages: 4
+    text: "the second round says this"
+actions:
+  - run: ["run", "two rounds"]
+expect:
+  requests: 2
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "the first round says this\nthe second round says this\n"

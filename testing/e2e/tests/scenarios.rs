@@ -17,6 +17,16 @@ fn the_default_reply_is_streamed_and_reassembled() {
 }
 
 #[test]
+fn a_reply_is_drawn_while_the_turn_is_still_running() {
+    common::run("stream-reply");
+}
+
+#[test]
+fn no_stream_gives_the_answer_once_and_nothing_else() {
+    common::run("stream-off");
+}
+
+#[test]
 fn a_tool_call_runs_a_real_command_and_reports_back() {
     common::run("tool-call");
 }
@@ -37,8 +47,13 @@ fn a_status_failure_names_the_url_and_the_config_key() {
 }
 
 #[test]
-fn a_tool_call_reads_as_a_description_a_command_and_its_output() {
+fn a_tool_call_reads_as_a_description_and_the_command_it_ran() {
     common::run("tool-progress");
+}
+
+#[test]
+fn the_output_level_puts_what_came_back_under_the_command() {
+    common::run("tool-output");
 }
 
 #[test]

@@ -215,6 +215,10 @@ pub struct ProcessExpect {
     /// Text the process's stderr must contain.
     #[serde(default)]
     pub stderr_contains: Vec<String>,
+    /// Text the process's stdout must not contain. Absence is what tells a
+    /// streamed reply from one the run held back to the end.
+    #[serde(default)]
+    pub stdout_absent: Vec<String>,
 }
 
 /// One event the log must carry.
