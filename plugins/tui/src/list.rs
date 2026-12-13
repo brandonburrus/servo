@@ -10,6 +10,7 @@
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthChar;
 
 use crate::palette::{Palette, Role};
 
@@ -79,6 +80,10 @@ pub(crate) fn row(
 }
 
 /// A row's content cut to fit, with the mark that says it was cut.
+///
+/// `room` is in display cells, so the cut is too: a label with a wide character
+/// in it reaches the room the box has rather than a character count that happens
+/// to look like it.
 pub(crate) fn fit(text: &str, room: usize) -> String {
     if room == 0 {
         return String::new();
@@ -86,7 +91,7 @@ pub(crate) fn fit(text: &str, room: usize) -> String {
     if cells(text) <= room {
         return text.to_owned();
     }
-    let kept: String = text.chars().take(room - 1).collect();
+    let kept = head(text, room - 1);
     format!("{kept}…")
 }
 
@@ -107,20 +112,57 @@ pub(crate) fn mid(text: &str, room: usize) -> String {
         return fit(text, room);
     }
     let kept = room - 1;
-    let head = kept - kept / 2;
-    let tail = kept / 2;
-    let chars: Vec<char> = text.chars().collect();
-    let start: String = chars.iter().take(head).collect();
-    let end: String = chars
-        .iter()
-        .skip(chars.len().saturating_sub(tail))
-        .collect();
+    let front = kept - kept / 2;
+    let back = kept / 2;
+    let start = head(text, front);
+    // Counted from the front so a combining mark stays with the character it
+    // decorates, and measured in cells for the same reason `fit` is.
+    let taken = start.chars().count();
+    let end = tail(text, back, taken);
     format!("{start}…{end}")
 }
 
 /// The cells a string takes, which is what a row's arithmetic is in.
 pub(crate) fn cells(text: &str) -> usize {
     Line::from(text).width()
+}
+
+/// The cells one character takes.
+fn cell(ch: char) -> usize {
+    UnicodeWidthChar::width(ch).unwrap_or(0)
+}
+
+/// The longest front of `text` that fits in `room` cells.
+fn head(text: &str, room: usize) -> String {
+    let mut kept = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let wide = cell(ch);
+        if used + wide > room {
+            break;
+        }
+        used += wide;
+        kept.push(ch);
+    }
+    kept
+}
+
+/// The longest tail of `text` that fits in `room` cells, taken from after the
+/// first `skip` characters so the two ends of a `mid` never meet.
+fn tail(text: &str, room: usize, skip: usize) -> String {
+    let mut kept: Vec<char> = Vec::new();
+    let mut used = 0;
+    let chars: Vec<char> = text.chars().collect();
+    for ch in chars.into_iter().skip(skip).rev() {
+        let wide = cell(ch);
+        if used + wide > room {
+            break;
+        }
+        used += wide;
+        kept.push(ch);
+    }
+    kept.reverse();
+    kept.into_iter().collect()
 }
 
 /// Which row a list is on, and which row its box starts at.
@@ -171,5 +213,50 @@ impl Window {
             }
             self.first += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cells, fit, mid};
+
+    /// The room a row has is in cells, and a wide label spends two of them per
+    /// character: a cut counted in characters pushed the row's right edge off the
+    /// box by one cell for every wide character it kept.
+    #[test]
+    fn a_cut_row_fits_the_room_it_was_given() {
+        let label = "日本語のラベルはとても長い";
+        for room in 1..=cells(label) {
+            let cut = fit(label, room);
+            assert!(
+                cells(&cut) <= room,
+                "fit({room}) kept {} cells: {cut:?}",
+                cells(&cut)
+            );
+        }
+    }
+
+    /// The same arithmetic in the middle: both ends are measured in cells, not in
+    /// characters, and the two never meet at a wide character's expense.
+    #[test]
+    fn a_middled_row_fits_the_room_it_was_given() {
+        let id = "日本01M9R629G4SAM434V6H5BPR7PB日本";
+        for room in 1..=cells(id) {
+            let cut = mid(id, room);
+            assert!(
+                cells(&cut) <= room,
+                "mid({room}) kept {} cells: {cut:?}",
+                cells(&cut)
+            );
+        }
+    }
+
+    /// Nothing to cut is nothing to change, and a narrow label behaves as it
+    /// always did.
+    #[test]
+    fn a_narrow_row_is_cut_where_it_used_to_be() {
+        assert_eq!(fit("reference", 20), "reference");
+        assert_eq!(fit("reference", 5), "refe…");
+        assert_eq!(mid("01M9R629G4SAM434V6H5BPR7PB", 9), "01M9…R7PB");
     }
 }

@@ -166,6 +166,12 @@ impl Palette {
         self.plain
     }
 
+    /// Whether the page is paper, which anything drawing its own hues rather than
+    /// a role has to ask.
+    pub fn paper(&self) -> bool {
+        self.paper
+    }
+
     /// The same palette with colour turned off, for a stream that is not a
     /// terminal.
     ///

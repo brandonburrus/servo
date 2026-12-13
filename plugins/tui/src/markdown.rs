@@ -40,6 +40,9 @@ pub(crate) struct Chrome {
     /// Whether the frame has no colour at all, so a snippet keeps its shapes and
     /// drops its hues.
     pub plain: bool,
+    /// Whether the frame is drawn on paper, which a snippet's hues have to
+    /// answer to: the scheme is an editor's and an editor is dark.
+    pub paper: bool,
 }
 
 impl Chrome {
@@ -52,6 +55,7 @@ impl Chrome {
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             plain: palette.plain(),
+            paper: palette.paper(),
         }
     }
 }
@@ -312,7 +316,7 @@ fn highlight(code: &str, language: &str, chrome: Chrome) -> Vec<Vec<Span<'static
             .collect::<Vec<_>>()
     };
     let syntaxes = syntaxes();
-    let theme = crate::neonchalk::theme();
+    let theme = crate::neonchalk::theme(chrome.paper);
     let syntax = if language.is_empty() {
         syntaxes.find_syntax_plain_text()
     } else {
@@ -806,6 +810,38 @@ mod tests {
             .expect("the keyword is on the line");
         assert_eq!(keyword.style.fg, None, "no hue is asked for");
         assert!(keyword.style.add_modifier.contains(Modifier::ITALIC));
+    }
+
+    /// A fence on paper is drawn in the scheme's hues brought down to read
+    /// against the page. Its unlabelled case is the one that has no language to
+    /// hand it a colour, so it takes the prose tone — which on the dark scheme is
+    /// a near-white and on paper has to be ink.
+    #[test]
+    fn a_block_on_paper_is_drawn_in_ink() {
+        let paper = Chrome::new(&crate::palette::Palette::new(true, true, false));
+        let lines = highlight("echo plain", "", paper);
+        let span = lines[0].first().expect("the line has text");
+        let fg = span.style.fg.expect("a coloured frame asks for a hue");
+        let luminance = match fg {
+            ratatui::style::Color::Rgb(r, g, b) => {
+                let channel = |v: u8| {
+                    let v = f64::from(v) / 255.0;
+                    if v <= 0.039_28 {
+                        v / 12.92
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4)
+                    }
+                };
+                0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+            }
+            other => panic!("a snippet is drawn in 24-bit colour, not {other:?}"),
+        };
+        // `#201d26` is the dark page's ink, so a tone that reads on paper is far
+        // above it: the defect was a near-white landing here instead.
+        assert!(
+            luminance > 0.05,
+            "the prose tone holds {luminance:.3} of luminance, which is white-on-white"
+        );
     }
 
     /// Ending an inner emphasis puts back the one it was nested in, so the rest
