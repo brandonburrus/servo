@@ -125,13 +125,11 @@ impl Picker {
 
     /// Which rows are on screen, when the list is longer than the box. It sits on
     /// the box's bottom edge, so the box says where it is without spending a row.
-    fn range(&self) -> Option<String> {
-        if self.rows.len() <= self.room {
+    fn range(&self, first: usize, last: usize) -> Option<String> {
+        if first == 0 && last + 1 >= self.rows.len() {
             return None;
         }
-        let first = self.window.first + 1;
-        let last = (self.window.first + self.room).min(self.rows.len());
-        Some(format!("{first}–{last} of {}", self.rows.len()))
+        Some(format!("{}–{} of {}", first + 1, last + 1, self.rows.len()))
     }
 }
 
@@ -196,15 +194,52 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, picker: &Picker, palette: 
     // The box draws exactly the rows it was given room for, between its edges, so
     // the bottom edge is on the last row of the box rather than below it.
     let capacity = area.height.saturating_sub(2) as usize;
+    // One window, read once: the rows, the footer that counts them and the edges
+    // that bound them all come from this answer, so the box cannot disagree with
+    // itself about which rows it is showing.
+    let shown = picker.shown(capacity);
+    let first = shown.first().map_or(0, |(index, _)| *index);
+    let last = shown.last().map_or(0, |(index, _)| *index);
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(area.height as usize);
     // The question belongs on the edge, so no row of the box is spent saying what
     // is being asked or which keys answer it.
     drawn.push(top(width, picker, palette));
-    for (index, row) in picker.shown(capacity) {
+    for (index, row) in shown {
         drawn.push(line(width, row, index == picker.window.picked, palette));
     }
-    drawn.push(bottom(width, picker, palette));
+    drawn.push(bottom(width, picker.range(first, last), palette));
     frame.render_widget(Paragraph::new(drawn), area);
+}
+
+/// One edge of the box, exactly `width` cells wide.
+///
+/// Every edge is built here and nowhere else, and the rule is what is left after the
+/// corners and whatever the edge carries: a corner cannot land inside the rows' own
+/// edge because nothing but this function decides where the edge ends. `ahead` sits
+/// against the left corner, `behind` against the right one, and the rule fills
+/// between them.
+fn seam(
+    corner: char,
+    close: char,
+    ahead: Vec<Span<'static>>,
+    behind: Vec<Span<'static>>,
+    width: usize,
+    palette: &Palette,
+) -> Line<'static> {
+    let dim = palette.style(Role::Dim);
+    let carried: usize = ahead
+        .iter()
+        .chain(behind.iter())
+        .map(Span::width)
+        .sum::<usize>()
+        + 2;
+    let rule = width.saturating_sub(carried);
+    let mut spans = vec![Span::styled(corner.to_string(), dim)];
+    spans.extend(ahead);
+    spans.push(Span::styled("─".repeat(rule), dim));
+    spans.extend(behind);
+    spans.push(Span::styled(close.to_string(), dim));
+    Line::from(spans)
 }
 
 /// The box's top edge: what is being chosen, the keys that choose it, and a rule
@@ -218,46 +253,33 @@ fn top(width: usize, picker: &Picker, palette: &Palette) -> Line<'static> {
         true => picker.title.clone(),
         false => list::fit(&picker.title, width.saturating_sub(5)),
     };
-    let keys = with_keys.then_some(KEYS);
-    let used = 3 + list::cells(&question) + keys.map_or(1, |keys| 3 + list::cells(keys));
-    let rule = width.saturating_sub(used + 1);
-    let mut spans = vec![
-        Span::styled("╭ ".to_owned(), dim),
+    let mut ahead = vec![
+        Span::raw(" "),
         Span::styled(question, palette.style(Role::Prose)),
     ];
-    match keys {
-        Some(keys) => {
-            spans.push(Span::raw("  "));
-            spans.push(Span::styled(keys.to_owned(), dim));
-            spans.push(Span::raw(" "));
+    match with_keys {
+        true => {
+            ahead.push(Span::raw("  "));
+            ahead.push(Span::styled(KEYS.to_owned(), dim));
+            ahead.push(Span::raw(" "));
         }
-        None => spans.push(Span::raw(" ")),
+        false => ahead.push(Span::raw(" ")),
     }
-    spans.push(Span::styled("─".repeat(rule), dim));
-    spans.push(Span::styled("╮", dim));
-    Line::from(spans)
+    seam('╭', '╮', ahead, Vec::new(), width, palette)
 }
 
 /// The box's bottom edge, with the rows on screen against its end when the list is
 /// longer than the box.
-fn bottom(width: usize, picker: &Picker, palette: &Palette) -> Line<'static> {
-    let dim = palette.style(Role::Dim);
-    let marker = picker
-        .range()
-        .map(|range| list::fit(&range, width.saturating_sub(6)));
-    let used = marker.as_ref().map_or(0, |marker| 3 + list::cells(marker));
-    let rule = width.saturating_sub(2 + used);
-    let mut spans = vec![
-        Span::styled("╰".to_owned(), dim),
-        Span::styled("─".repeat(rule), dim),
-    ];
-    if let Some(marker) = marker {
-        spans.push(Span::raw(" "));
-        spans.push(Span::styled(marker, palette.style(Role::Faint)));
-        spans.push(Span::raw(" "));
-    }
-    spans.push(Span::styled("╯", dim));
-    Line::from(spans)
+fn bottom(width: usize, range: Option<String>, palette: &Palette) -> Line<'static> {
+    let behind = match range.map(|range| list::fit(&range, width.saturating_sub(6))) {
+        Some(marker) => vec![
+            Span::raw(" "),
+            Span::styled(marker, palette.style(Role::Faint)),
+            Span::raw(" "),
+        ],
+        None => Vec::new(),
+    };
+    seam('╰', '╯', Vec::new(), behind, width, palette)
 }
 
 /// One row of the list: the label, what the row is known by beside it, and the
@@ -271,7 +293,10 @@ fn line(width: usize, row: &PickItem, selected: bool, palette: &Palette) -> Line
     let room = inner
         .saturating_sub(LABEL + list::GAP + 2)
         .min(inner / 3)
-        .max(8);
+        .max(8)
+        // The floor is a floor on a usable box, not a licence to draw past the edge
+        // of one: a trailing column never takes the cells a row needs to have edges.
+        .min(inner.saturating_sub(2 + list::GAP));
     let trailing = row
         .trailing
         .as_deref()
@@ -303,4 +328,86 @@ fn line(width: usize, row: &PickItem, selected: bool, palette: &Palette) -> Line
         false => vec![Span::styled(trailing, palette.style(Role::Dim))],
     };
     list::row(width, left, right, selected, palette)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn palette() -> &'static Palette {
+        static ONCE: std::sync::OnceLock<Palette> = std::sync::OnceLock::new();
+        ONCE.get_or_init(|| Palette::new(true, false, false))
+    }
+
+    /// A list the shape `/resume` hands the box: a label, what the row is known by,
+    /// and a session id in the trailing column.
+    fn sessions(count: usize) -> Vec<PickItem> {
+        (0..count)
+            .map(|at| {
+                PickItem::new(format!("session {at} with a label long enough to be cut"))
+                    .with_detail("Mar 2 · claude-sonnet-5".to_owned())
+                    .with_trailing(format!("01JQ7ZK4X2M9V1T3B6C8D{at:04}"))
+            })
+            .collect()
+    }
+
+    /// The box is one width. Every edge and every row is exactly the box's, so a
+    /// corner cannot land inside the rows' own edge and read as a second border.
+    #[test]
+    fn every_edge_and_every_row_is_the_boxes_own_width() {
+        let open = Picker::new("Resume which session?", sessions(41), 10);
+        for width in 8..=200 {
+            assert_eq!(top(width, &open, palette()).width(), width, "top at {width}");
+            assert_eq!(
+                bottom(width, open.range(0, 9), palette()).width(),
+                width,
+                "bottom at {width}"
+            );
+            assert_eq!(
+                bottom(width, None, palette()).width(),
+                width,
+                "short bottom at {width}"
+            );
+            for (at, row) in open.rows.iter().enumerate() {
+                assert_eq!(
+                    line(width, row, at == 0, palette()).width(),
+                    width,
+                    "row at {width}"
+                );
+            }
+        }
+    }
+
+    /// A frame shorter than the room the terminal last reported draws a pulled-up
+    /// window rather than a cut one, so the row the cursor is on is never the row
+    /// that falls off — the case a resize leaves behind for one frame.
+    #[test]
+    fn a_short_frame_pulls_the_window_up_rather_than_cutting_the_cursor() {
+        let mut open = Picker::new("Resume which session?", sessions(41), 10);
+        // The list wraps, so the last row is one short of a full lap.
+        for _ in 0..40 {
+            open.step(true);
+        }
+        let shown = open.shown(3);
+        let rows: Vec<usize> = shown.iter().map(|(index, _)| *index).collect();
+        assert_eq!(rows, vec![38, 39, 40]);
+        assert_eq!(open.range(38, 40).as_deref(), Some("39–41 of 41"));
+    }
+
+    /// A row's trailing column gives up its cells before the label does, and both
+    /// ends of an id survive the cut.
+    #[test]
+    fn the_trailing_column_gives_way_before_the_label() {
+        let row = PickItem::new("fix the flaky retry budget".to_owned())
+            .with_trailing("01JQ7ZK4X2M9V1T3B6C8D0F4GH".to_owned());
+        let drawn: String = line(40, &row, false, palette())
+            .spans
+            .iter()
+            .map(|span| span.content.clone())
+            .collect();
+        // The label is cut from its end and the id from its middle: what an id is
+        // known by is both of its ends.
+        assert!(drawn.contains("fix the flaky retry b…"), "{drawn}");
+        assert!(drawn.contains("01JQ7Z…0F4GH"), "{drawn}");
+    }
 }
