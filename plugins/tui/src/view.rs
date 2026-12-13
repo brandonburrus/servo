@@ -15,6 +15,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Block, Status, Tool, ToolState};
+use crate::menu::Menu;
 use crate::palette::{Palette, Role};
 use servo_plugin_api::CommandLevel;
 use servo_protocol::Usage;
@@ -46,6 +47,8 @@ pub(crate) struct View<'a> {
     pub(crate) queued: &'a [String],
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// The list the field has open, while it is naming a command.
+    pub(crate) menu: Option<&'a Menu>,
     /// The tones every mark on the surface is drawn from.
     pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
@@ -69,6 +72,7 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             queued: &app.queued,
             commands: app.commands,
+            menu: app.menu.as_ref(),
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
@@ -95,12 +99,16 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let rows = prompt_rows(view.prompt, area.width as usize);
     // The title and status rows are always there, so the transcript gives way
     // first: a surface without its chrome would not say where it is or what the
-    // keys do, and an idle screen has nothing to show but its own last rows.
+    // keys do, and an idle screen has nothing to show but its own last rows. The
+    // completion list does the same: it takes rows from the transcript, never
+    // from the field, so the field the reader is typing into does not move.
+    let menu = view.menu.map_or(0, |menu| menu.height() + 1);
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
         Constraint::Length(dock_rows(view.queued)),
+        Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -110,8 +118,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     draw_title(frame, layout[0], view);
     let settled = draw_transcript(frame, layout[1], view);
     draw_dock(frame, layout[3], view);
-    draw_prompt(frame, layout[4], view, rows);
-    draw_status(frame, layout[6], view);
+    if let Some(open) = view.menu {
+        crate::menu::draw(frame, layout[4], open, view.palette);
+    }
+    draw_prompt(frame, layout[5], view, rows);
+    draw_status(frame, layout[7], view);
     settled
 }
 
@@ -512,7 +523,12 @@ fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) 
 
     let arrow = send(view);
     let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
-    drawn.push(field_edge('╭', '╮', width, border));
+    // The open list sits on the field's top edge: the rounded corners become the
+    // seam the two boxes meet on, so they read as one object rather than two.
+    drawn.push(match view.menu {
+        Some(_) => crate::menu::seam(width, view.palette),
+        None => field_edge('╭', '╮', width, border),
+    });
     for index in 0..rows {
         let last = index + 1 == rows;
         let mut tail: Vec<Span<'static>> = Vec::with_capacity(3);
@@ -1121,6 +1137,7 @@ mod tests {
             follow: true,
             queued,
             commands: CommandLevel::Command,
+            menu: None,
             palette: palette(),
             cache: None,
             dirty: 0,
@@ -1332,6 +1349,46 @@ mod tests {
         let view = queued_view(&blocks, &status, &queued);
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
         assert_eq!(dock_rows(&queued), 4, "a heading, two turns and the count");
+    }
+
+    /// The list the field opens on a slash is part of the field: its own top edge
+    /// is the only rounded one left, and the field's is replaced by the seam they
+    /// meet on, so the two rows read as one box that grew upwards.
+    #[test]
+    fn the_completion_list_shares_the_fields_top_edge() {
+        let candidates: Vec<crate::menu::Candidate> = [
+            ("help", "keys and commands"),
+            ("model", "show or change the model"),
+            ("new", "start a fresh session"),
+        ]
+        .iter()
+        .map(|(name, summary)| crate::menu::Candidate {
+            name: (*name).to_owned(),
+            summary: (*summary).to_owned(),
+        })
+        .collect();
+        let mut open = view(&[], &Status::Idle);
+        open.prompt = "/";
+        open.cursor = 1;
+        let menu = Menu::of(&candidates, open.prompt).expect("a command is being named");
+        open.menu = Some(&menu);
+        let drawn = drawn_at(&open, 80, 16);
+        insta::assert_snapshot!(drawn);
+        let lines: Vec<&str> = drawn.lines().collect();
+        let top = lines
+            .iter()
+            .position(|line| line.starts_with("╭"))
+            .expect("the list's top edge");
+        assert!(lines[top + 1].starts_with('│'), "the first row");
+        assert!(
+            lines[top + 1 + menu.height()].starts_with("├"),
+            "the field's top edge is the seam, not a second rounded corner"
+        );
+        assert!(
+            lines[top + 1 + menu.height()]
+                == lines[top].replacen('╭', "├", 1).replacen('╮', "┤", 1),
+            "the seam is the same edge, drawn as the boundary it became"
+        );
     }
 
     /// A preview longer than the output it previews still cost the collapsed

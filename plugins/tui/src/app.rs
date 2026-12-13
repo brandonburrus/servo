@@ -14,6 +14,7 @@ use std::path::Path;
 
 use crate::history::History;
 use crate::input::Input;
+use crate::menu::{Candidate, Menu};
 use crate::palette::Palette;
 
 /// How much of a running command's output is kept to draw.
@@ -155,6 +156,15 @@ pub(crate) struct App {
     pub(crate) queued: Vec<String>,
     /// How much of each command the transcript shows before it is expanded.
     pub(crate) commands: CommandLevel,
+    /// The commands a line can name, as the completion list offers them.
+    pub(crate) candidates: Vec<Candidate>,
+    /// The list the field has open, while it is naming a command.
+    pub(crate) menu: Option<Menu>,
+    /// Whether escape closed the list on a line that is still naming one.
+    ///
+    /// Only a key that changes the line opens it again: closing it is how a reader
+    /// keeps the rows for the transcript while the command they want is spelled out.
+    dismissed: bool,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     pub(crate) quit: bool,
@@ -191,6 +201,9 @@ impl App {
             follow: true,
             queued: Vec::new(),
             commands: CommandLevel::default(),
+            candidates: Vec::new(),
+            menu: None,
+            dismissed: false,
             turn: None,
             quit: false,
             last: None,
@@ -795,7 +808,73 @@ impl App {
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
+        // Every way of changing the line runs through here, and a changed line is
+        // a new list: rebuilding from the text rather than from each handler is
+        // what keeps a paste and a deletion from each having to remember it.
+        let before = self.input.text().to_owned();
+        let action = self.route(key, ctrl, alt);
+        if self.input.text() != before {
+            self.dismissed = false;
+            self.refresh();
+        }
+        action
+    }
+
+    /// The list the line opens, if it opens one.
+    fn refresh(&mut self) {
+        self.menu = match self.dismissed {
+            true => None,
+            false => Menu::of(&self.candidates, self.input.text()),
+        };
+    }
+
+    /// Take the row the list has picked, which is the name and the space its
+    /// arguments start after.
+    fn complete(&mut self) {
+        if let Some(line) = self.menu.as_ref().and_then(Menu::completed) {
+            self.input.replace(line);
+        }
+    }
+
+    fn route(&mut self, key: KeyEvent, ctrl: bool, alt: bool) -> Action {
         match key.code {
+            // The list is in front of the field, so it takes the keys that move
+            // through it and the keys that take a row first. Escape comes before
+            // the interrupt it would otherwise be: closing a list is not how a
+            // turn is stopped.
+            KeyCode::Up if self.menu.is_some() => {
+                if let Some(menu) = &mut self.menu {
+                    menu.step(false);
+                }
+                Action::None
+            }
+            KeyCode::Down if self.menu.is_some() => {
+                if let Some(menu) = &mut self.menu {
+                    menu.step(true);
+                }
+                Action::None
+            }
+            KeyCode::Tab => {
+                self.complete();
+                Action::None
+            }
+            KeyCode::Esc if self.menu.is_some() => {
+                self.dismissed = true;
+                self.menu = None;
+                Action::None
+            }
+            KeyCode::Enter if self.menu.as_ref().is_some_and(|menu| !menu.rows.is_empty()) => {
+                // A row that is not the whole name yet is what `Enter` finishes;
+                // a name that is already whole is what the same key runs, which is
+                // also what a line with nothing to offer does.
+                match self.menu.as_ref().is_some_and(Menu::is_exact) {
+                    true => self.submit(),
+                    false => {
+                        self.complete();
+                        Action::None
+                    }
+                }
+            }
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('o') if ctrl => {
                 self.expand();
@@ -1919,6 +1998,55 @@ last line\n",
         }));
         assert_eq!(replies(&app), ["the newer reply"]);
         assert!(app.status.busy(), "the newer turn is still running");
+    }
+
+    /// The list is in front of the field, so it takes the keys that move through
+    /// it and the keys that take a row; a key that changes the line is what shows
+    /// it again after escape closed it.
+    #[test]
+    fn the_completion_list_takes_the_keys_that_move_in_it() {
+        let mut app = app();
+        app.candidates = ["help", "model", "new"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+            })
+            .collect();
+        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        let menu = app.menu.as_ref().expect("a slash opens the list");
+        assert_eq!(menu.rows.len(), 3, "every command answers a bare slash");
+
+        // Down and up move the pick rather than walking the history, and `enter`
+        // finishes the name the pick is on.
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(app.menu.as_ref().map(|menu| menu.picked), Some(1));
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.input.text(),
+            "/model ",
+            "the row, and its arguments' space"
+        );
+        assert!(
+            app.menu.is_none(),
+            "a finished name has nothing left to offer"
+        );
+
+        // Escape closes it without throwing the line away, and typing opens it
+        // again on the narrower name.
+        app.input.clear();
+        for ch in ['/', 'm'] {
+            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
+        }
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.menu.is_none(), "escape closes the list");
+        assert_eq!(app.input.text(), "/m", "the line is not thrown away");
+        app.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+        assert_eq!(
+            app.menu.as_ref().map(|menu| menu.rows.len()),
+            Some(3),
+            "a key that changes the line opens the list again"
+        );
     }
 
     /// ctrl-c throws the line away, and the walk that filled it with a prompt

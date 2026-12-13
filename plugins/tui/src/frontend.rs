@@ -212,6 +212,13 @@ impl Interactive {
         let terminal =
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
         let commands = self.commands.get().cloned().unwrap_or_default();
+        app.candidates = commands
+            .iter()
+            .map(|command| crate::menu::Candidate {
+                name: command.name().to_owned(),
+                summary: command.summary().to_owned(),
+            })
+            .collect();
         let shared = Shared::new(app, screen, terminal, commands, Arc::clone(&manager));
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
