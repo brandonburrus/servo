@@ -429,6 +429,12 @@ inferred from the words, and the two never trade places.
 - **A box over the transcript**: the field's rounded, dim border language at a
   smaller size, the question on its top edge (`╭ Resume which session? ─────╮`),
   cleared underneath so nothing shows through.
+- **It is centred in the band it covers**, horizontally and vertically. A box is
+  the surface stopping to ask something, not the first block of the conversation:
+  pinned to the top of the transcript it reads as output that arrived, and a
+  reader who had scrolled away would find the question above where they were
+  looking. Every box the surface floats — `/resume`, `/model`, and whatever a
+  plugin asks with — is centred by the same measurement.
 - **The question carries the keys**, on the top edge: `╭ Resume which session?
   ↑↓ choose · Enter select · Esc cancel ──╮`. At 60 columns the key group is what
   gives way, not the question.
