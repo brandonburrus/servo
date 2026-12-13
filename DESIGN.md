@@ -111,9 +111,10 @@ components:
 
 Servo draws one conversation in a full-screen terminal, read from its newest row
 upwards. Model prose is the document. Your own words are a turn: a green `◆`, the
-words, and a band that takes the blank rows around them so the turn reads as
-one block. A command is a `$` and what it was for, the command under a
-`>`, and a mark on its right edge that says how it ended. The only rounded thing
+words, and one row of band above them and one below so the turn reads as one
+block without becoming a panel. A command is a `$` and what it was for, the
+command under a `>`, and a mark on its right edge that says how it ended. Every
+block is separated from the next by a blank row at the page's own background. The only rounded thing
 on screen is the field you type into, which is the one thing you look at while
 you wait.
 
@@ -226,8 +227,9 @@ status row         1       the model on the left, the keys on the right
 ## Elevation & Depth
 
 There is no elevation: the terminal has one plane. Depth is two fills — the turn
-band, which spans every row of a turn including the blank rows around it, and the selected row in the completion list — and it is used for exactly
-those two jobs. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
+band, which is the turn's own text plus one row of pad above and below, and the
+selected row in the completion list — and it is used for exactly those two jobs.
+The blank rows between blocks are page and never band. Rank elsewhere comes from `DIM` (recede) and `BOLD` (advance) and
 from indent, which caps at twelve cells.
 
 ## Shapes
@@ -261,8 +263,10 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 
 - **Shape:** the full width — one cell of band, then `◆` and the words. The mark
   never touches the edge of the screen.
-- **The band takes the blank rows**: two above a turn and one below it, so a turn
-  is one block and a scroll reads as turns rather than as loose text.
+- **The band is the turn's own**, one row of pad above the words and one below:
+  three rows for a one-line turn, growing only when the words wrap. The blank
+  rows that separate it from the blocks around it are drawn outside the band, so
+  the band never reads as a panel and the page keeps its rhythm.
 - **Queued:** a turn typed while another runs docks above the field under an
   orange `Queued Messages` heading — the two that run next behind an orange `◆`,
   on the same band, then `+ N more`. The count is real.
@@ -291,6 +295,15 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
 - **The selection is asymmetric on purpose**: the picked row takes the selected
   fill and a bright left edge, and its right edge stays plain like every other
   row. The left edge marks the row; the right edge stays quiet.
+- **It is a reading of the line, not a copy of it.** Whether the list is up is
+  decided by the text in the field whenever it is drawn or read, so a line that
+  arrives without a keystroke — pasted, cleared by a picker, rewritten by a
+  completion — cannot leave a list standing over a different line or absent
+  from one that should have it. What is kept is where the pick sits, against the
+  edit it was made on, so a new line opens at its own top.
+- **A box with nothing in it takes no keys.** A line that names nothing draws
+  one dim row saying so, and Up/Down go on walking the history while it is
+  there.
 
 ### The reply's state mark and its thought
 
@@ -298,14 +311,19 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the field; the dock sits against the field again.
 - **One column, down the whole exchange.** The reply opens with a four-frame
   wedge (`◜◝◞◟`) in `ACCENT`, on the column the turn's `◆` occupies, and the
-  reply's body is indented into that same column. A turn reads as one object down
-  one edge of the screen, and nothing moves when it ends, because the mark
-  settles in place to a `●` in `DIM`.
+  reply's first line of body follows it after one cell — `● 1 2 3` — so the mark
+  and the words are one line, not a mark with a gap under it. The body's wrap
+  width keeps the same inset, so the column never costs the prose a cell it
+  would have had.
+- **It settles in place.** When the turn ends the wedge becomes a `●` in
+  `FAINT` — the quietest ink a mark can take and still be seen. It punctuates a
+  finished turn; it does not report a status.
 - **The thought sits above the body**, as one `DIM` italic line with no indent of
   its own: `Thought for 1.5s`, naming the measured window between submit and the
   first thing the turn produced. It is a duration and only a duration — no
   reasoning text reaches the surface, so the line never implies thought content.
-  Under a hundred milliseconds it is not drawn at all.
+  Under a hundred milliseconds it is not drawn at all, and one blank row
+  separates the thought from the body so the two never read as one paragraph.
 - **It is the turn's state, not a command's.** A command block keeps its own
   narrow `◜` and its own wording (`running`).
 
@@ -328,6 +346,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   third of the row and middle-truncated keeping both ends, because a cut id still
   reads as an id. A column wider than that is a column of ids with nothing beside
   it.
+- **One width, computed once.** The top seam, both side bars, the bottom seam,
+  the footer and every row's fill come from the same measurement, so the band
+  spans exactly the inner width and there is never a bar at the box's edge with
+  the rows stopping short of it. The box is re-measured on every frame, so a
+  resize while it is open repaints at the new width.
 - **The selection is the completion list's**, from the same code: `#332d3f` fill
   and a bright left edge, plain right edge — one row, not two.
 - **It never takes the screen.** At most ten rows, and a longer list puts its
@@ -340,6 +363,17 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   saying the session has no first message yet, not a label the surface invents.
 - `/resume` and `/model` are both this box; a command hands over rows and waits,
   the surface draws and moves it.
+
+### `/help` listing
+
+- **One line per command.** A name, then its summary, and an alias is named on
+  the command's own line — ``- `/quit` (alias: `/exit`) — Leave the surface`` —
+  dimmed like any other metadata and backticked so it still reads as something
+  to type. An alias is never a row of its own, so the left column stays a list
+  of commands.
+- **The alias gives way first.** At a width where the line will not fit, the
+  parenthetical is dropped before the summary is clipped. The listing fits at
+  every surface width down to 58 cells with the alias in place.
 
 ### Command block
 
@@ -426,8 +460,8 @@ keyword survives as a terminal attribute. `storage.type` is not split from
   `Color` is a bug even when the color is right.
 - **Do** carry meaning in a glyph as well as a hue, so 16 colours and no colour
   both read correctly.
-- **Do** let the band span the two blank rows above a turn and the one below; a
-  band that hugs the text reads as a stray highlight.
+- **Do** keep the blank rows between blocks outside every fill: page above, page
+  below. A band that swallows them turns the transcript into a stack of panels.
 - **Do** keep the model's prose and your own words at `PROSE`; the mark and the
   band are what make a turn a turn.
 - **Do** leave one blank row above and below every block, from the one helper
