@@ -842,13 +842,22 @@ fn spaced(
     ink: Ink,
     commands: CommandLevel,
 ) {
+    // The block is drawn where it is going to be kept, so the gap can be decided
+    // from what it actually drew. A block with no rows of its own is not a block:
+    // a gap above nothing would be a second blank row where its neighbours only
+    // asked for one.
+    let mut lines = Vec::new();
+    block_lines(&mut lines, block, width, ink, commands);
+    if lines.is_empty() {
+        return;
+    }
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
     // block against the title row.
     for _ in 0..BLOCK_GAP {
         out.push(Line::default());
     }
-    block_lines(out, block, width, ink, commands);
+    out.extend(lines);
 }
 
 /// One block's lines, appended to `out`.
@@ -886,11 +895,25 @@ fn block_lines(
             // the only thing on the surface that says it has not stopped; when it
             // ends the mark settles into a dot and the wait it spent is the one
             // thing the row has to report.
+            //
+            // A reply with no words draws no row at all. The mark exists to precede
+            // something, and a lone ring on a blank row reads as a reply that failed
+            // to draw rather than as a reply that has none. A turn that only ran
+            // commands keeps its command blocks; its gutter stays empty until the
+            // model says something there.
+            let speaks = !text.trim().is_empty();
             if let Some(wait) = thought.filter(|wait| *wait >= THOUGHT) {
                 out.push(waited(wait, ink));
                 // One blank row, so the aside about the turn does not run into the
-                // first thing the turn said.
-                out.push(Line::default());
+                // first thing the turn said. The aside and the reply under it are
+                // one block, so there is nothing to separate it from when the reply
+                // said nothing.
+                if speaks {
+                    out.push(Line::default());
+                }
+            }
+            if !speaks {
+                return;
             }
             let mark = match running {
                 // The placeholder the transcript patches as the turn turns.
@@ -905,8 +928,8 @@ fn block_lines(
                 markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome).into_iter();
             match body.next() {
                 Some(line) => out.push(marked_row(mark, style, line)),
-                // A turn that has said nothing yet is still a turn: the mark is on
-                // the row the first word will land on.
+                // Words that rendered to nothing still came from the model, so the
+                // mark is on the row they landed on.
                 None => out.push(marked_row(mark, style, Line::default())),
             }
             for line in body {
@@ -2207,6 +2230,80 @@ mod tests {
         );
         // A finished turn is punctuation, not a status: the faintest ink there is.
         assert_eq!(frame.hue(settled, line), hue(Role::Faint));
+    }
+
+    /// A turn that said nothing draws nothing: no lone ring floating on a blank row
+    /// and no second blank row where its neighbours asked for one. A turn that only
+    /// ran commands keeps the commands.
+    #[test]
+    fn a_reply_with_no_words_draws_no_mark() {
+        let status = Status::Idle;
+        // A tool-only turn: the reply block is there and empty, so the command is
+        // the next thing the reader sees and the gap between them is one row.
+        let blocks = vec![
+            Block::User("run the tests".to_owned()),
+            Block::Reply {
+                text: String::new(),
+                running: false,
+                thought: None,
+            },
+            Block::Tool(finished("ok\n")),
+        ];
+        let frame = probe_at(&view(&blocks, &status), 80, 16);
+        assert_eq!(
+            (0..16).filter(|y| frame.row(*y).contains(FINISHED)).count(),
+            0,
+            "a reply with no words has no mark"
+        );
+        let band = (0..16)
+            .find(|y| frame.row(*y).contains('◆'))
+            .expect("the turn is drawn");
+        let command = (0..16)
+            .find(|y| frame.row(*y).contains('$'))
+            .expect("the command is drawn");
+        assert_eq!(
+            command,
+            band + 2,
+            "one blank row separates the turn from the command: {}",
+            drawn_at(&view(&blocks, &status), 80, 16)
+        );
+
+        // A turn with words keeps its mark, and an empty reply after it adds
+        // neither a mark nor a row.
+        let mixed = vec![
+            Block::Reply {
+                text: "the retry budget was never reset".to_owned(),
+                running: false,
+                thought: None,
+            },
+            Block::Reply {
+                text: "  \n".to_owned(),
+                running: false,
+                thought: None,
+            },
+        ];
+        let frame = probe_at(&view(&mixed, &status), 80, 16);
+        let marked: Vec<usize> = (0..16)
+            .filter(|y| frame.row(*y).contains(FINISHED))
+            .collect();
+        assert_eq!(
+            marked.len(),
+            1,
+            "only the reply with words is marked: {}",
+            drawn_at(&view(&mixed, &status), 80, 16)
+        );
+        assert!(frame.row(marked[0]).contains("retry budget"));
+
+        // The wait is still worth saying: the aside is the turn's own report, and it
+        // is drawn whether or not any words followed it.
+        let waited = vec![Block::Reply {
+            text: String::new(),
+            running: false,
+            thought: Some(Duration::from_millis(1_500)),
+        }];
+        let drawn = drawn_at(&view(&waited, &status), 80, 16);
+        assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
+        assert!(!drawn.contains(FINISHED), "{drawn}");
     }
 
     /// The reply says how long it waited, in one dim italic line above it, and says

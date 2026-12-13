@@ -316,6 +316,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the words are one line, not a mark with a gap under it. The body's wrap
   width keeps the same inset, so the column never costs the prose a cell it
   would have had.
+- **No words, no mark.** A reply that said nothing draws no mark and no row of
+  its own: the mark exists to precede something, so a lone ring on a blank row
+  would read as a reply that failed to draw. A turn that only ran commands keeps
+  its command blocks and the gutter beside them stays empty. The check is on the
+  reply's text, not on whether a turn happened, and the block takes no blank row
+  either — the rule that a block owns one row above itself only applies to a
+  block that drew something.
 - **It settles in place.** When the turn ends the wedge becomes a `∘` (RING
   OPERATOR, U+2218) in `FAINT` — the quietest ink a mark can take and still be
   seen. It punctuates a finished turn; it does not report a status. The wedge is
