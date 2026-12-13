@@ -801,7 +801,7 @@ The model-facing budgets (base prompt ≤400 tokens, soft total 2000) are checke
   - `evals/benchmark` is a Harbor installed-agent adapter modeled on FreeHand's. It copies the Linux musl `servo` binary into the task container and runs `servo run --no-stream --events jsonl -`. It parses `usage` from events and prices tokens from a fixed table in the adapter config.
   - Results go to JSON per run: pass/fail/errored per task, tokens, cost, and wall time.
   - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with a fixed seed and stratified by difficulty. It is committed to `evals/benchmark/tasks.txt` before the first baseline and never changed after that. A new subset means a new file and a new baseline.
-- **Verification gate:** `task verify` runs `fmt:check`, `clippy -D warnings`, `nextest` plus doctests, `cargo deny`, and `task deps:rule`. It is the pre-commit gate; there is no CI yet, so the gate is run locally on every commit and `task build:musl` is run before tagging.
+- **Verification gate:** `task verify` runs `fmt:check`, `clippy -D warnings`, `nextest` plus doctests (the doctest step searches for a fenced block in a doc comment first and only builds the rustdoc harnesses when one exists), `cargo deny`, and `task deps:rule`. The gates that do not drive the compiler (`fmt:check`, `cargo deny`, `deps:rule`) run concurrently; `clippy` and the test run share one target directory, so they stay sequential. It is the pre-commit gate; there is no CI yet, so the gate is run locally on every commit and `task build:musl` is run before tagging.
 
 ## Rollout and Observability
 
