@@ -5,7 +5,8 @@ Servo is a personal AI coding agent harness: a minimal model-facing core (one
 Code-level features shipped as removable plugins.
 
 Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
-specs, and decision records.
+specs, and decision records. Product truth is `spec/PRD.md`; the visual system
+of the terminal surfaces is `DESIGN.md`.
 
 ## Invariants
 

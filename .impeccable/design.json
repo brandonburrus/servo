@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2025-08-05T00:00:00.000Z",
+  "title": "Design System: Servo",
+  "extensions": {
+    "colorMeta": {
+      "accent-cyan": {
+        "role": "primary",
+        "displayName": "Terminal Cyan",
+        "canonical": "#00cdcd",
+        "tonalRamp": ["#002727", "#005757", "#00a2a2", "#00cdcd", "#5effff"],
+        "purpose": "Prompt marker, operator text, headings and bullets, running command mark, streaming caret.",
+        "runtime": "Color::Cyan (ANSI 6), never a fixed RGB",
+        "contrast": { "onNearBlack": 8.43, "onWhite": 1.98 }
+      },
+      "success-green": {
+        "role": "semantic",
+        "displayName": "Exit Zero",
+        "canonical": "#00cd00",
+        "tonalRamp": ["#002b00", "#006100", "#00a500", "#00cd00", "#5cff5c"],
+        "purpose": "A command that exited 0. Never decoration.",
+        "runtime": "Color::Green (ANSI 2)",
+        "contrast": { "onNearBlack": 7.73, "onWhite": 2.16 }
+      },
+      "failure-red": {
+        "role": "semantic",
+        "displayName": "Non-Zero Exit",
+        "canonical": "#cd0000",
+        "tonalRamp": ["#2b0000", "#610000", "#a50000", "#cd0000", "#ff5c5c"],
+        "purpose": "A command that failed, was signalled, or timed out.",
+        "runtime": "Color::Red (ANSI 1)",
+        "contrast": { "onNearBlack": 2.85, "onWhite": 5.84 }
+      },
+      "warning-yellow": {
+        "role": "semantic",
+        "displayName": "Note",
+        "canonical": "#cdcd00",
+        "tonalRamp": ["#2b2b00", "#616100", "#a5a500", "#cdcd00", "#ffff5c"],
+        "purpose": "Session notes, a stopped command, and inline code.",
+        "runtime": "Color::Yellow (ANSI 3)",
+        "contrast": { "onNearBlack": 9.79, "onWhite": 1.70 }
+      },
+      "meta-dim": {
+        "role": "neutral",
+        "displayName": "Dim",
+        "canonical": "#7f7f7f",
+        "tonalRamp": ["#3b3b3b", "#565656", "#6b6b6b", "#7f7f7f", "#9a9a9a"],
+        "purpose": "Summaries, counts, durations, paths, session id, separators.",
+        "runtime": "Modifier::DIM over the inherited foreground; no color is set",
+        "contrast": { "onNearBlack": 4.16, "onWhite": 4.00 }
+      },
+      "terminal-foreground": {
+        "role": "neutral",
+        "displayName": "Inherited Foreground",
+        "canonical": "terminal default",
+        "tonalRamp": [],
+        "purpose": "All body text: reply prose, user text, command descriptions, prompt input.",
+        "runtime": "no foreground is set"
+      }
+    },
+    "typographyMeta": {
+      "transcript": { "displayName": "Transcript", "purpose": "Reply prose, notes, tool output at the inherited weight." },
+      "transcript-strong": { "displayName": "Transcript Strong", "purpose": "Operator text, command descriptions, markdown headings." },
+      "transcript-meta": { "displayName": "Metadata", "purpose": "Summaries, counts, elision notices: same face, DIM modifier." },
+      "status": { "displayName": "Status", "purpose": "The one status row; DIM overall with the model in the accent." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "tick", "value": "60ms", "purpose": "The surface redraws on a tick; MissedTickBehavior::Skip keeps a slow frame from queueing more." },
+      { "name": "settle", "value": "2000ms", "purpose": "Longest a reply waits after its last token before the turn is considered quiet." },
+      { "name": "quiet", "value": "250ms", "purpose": "Gap that ends a stream of tokens." },
+      { "name": "none", "value": "no spinner, no easing, no transition", "purpose": "The only moving parts are arriving text and the terminal's own cursor." }
+    ],
+    "breakpoints": [
+      { "name": "narrow", "value": "64 cols", "purpose": "The width the snapshots are drawn at; the status line is already losing counts here." },
+      { "name": "standard", "value": "80 cols x 24 rows", "purpose": "The floor the surface must stay legible at." },
+      { "name": "wide", "value": "120 cols x 30 rows", "purpose": "Prose is not re-measured for reading length; the transcript simply gets wider." }
+    ],
+    "terminal": {
+      "surface": "full-screen alternate screen; cursor hidden except in the prompt",
+      "grid": "one cell per character, one row per line, no sub-cell metrics, no font choice",
+      "hierarchyTools": ["Modifier::BOLD", "Modifier::DIM", "Modifier::ITALIC", "Modifier::UNDERLINED", "Modifier::CROSSED_OUT", "indent in cells", "one blank row"],
+      "glyphs": {
+        "prompt": "›",
+        "running": "›",
+        "ok": "✓",
+        "failed": "✗",
+        "stopped": "■",
+        "bullet": "•",
+        "caret": "▌",
+        "note": "·",
+        "elision": "…",
+        "rule": "─",
+        "tableBoundary": "│",
+        "commandLine": "$ ",
+        "runOpener": "- ",
+        "runOutput": "> ",
+        "runFailure": "! "
+      },
+      "components": [
+        {
+          "name": "Prompt",
+          "rows": "1-4",
+          "gutterCells": 2,
+          "marker": "› ",
+          "cursor": "the real terminal cursor, positioned by display cell",
+          "notes": "Grows with wrapped lines, then scrolls."
+        },
+        {
+          "name": "Reply",
+          "rows": "unbounded",
+          "gutterCells": 2,
+          "states": ["streaming (ends with a caret)", "complete"],
+          "notes": "Markdown rendered in place; no frame; one blank row after."
+        },
+        {
+          "name": "Tool",
+          "rows": "1 header + 0-6 preview + optional elision",
+          "gutterCells": 2,
+          "states": ["running", "ok", "failed", "stopped", "collapsed", "expanded"],
+          "notes": "Header is mark, then the tool name, then the description; summary and elision are DIM."
+        },
+        {
+          "name": "Note",
+          "rows": "wrapped",
+          "gutterCells": 2,
+          "marker": "· ",
+          "notes": "Yellow, wrapped rather than clipped."
+        },
+        {
+          "name": "Status",
+          "rows": "1",
+          "fields": ["model", "state", "tokens in", "tokens out", "queue", "session id"],
+          "notes": "Serves the session id and state first; counts and queue drop first."
+        }
+      ],
+      "runStream": {
+        "opener": "- <description>",
+        "commandLine": "$: <line>",
+        "outputLine": "> <line>",
+        "failure": "! exit N | ! signal N | ! timed out | ! interrupted",
+        "progress": "retry N after <kind> in <ms>ms | warning: <message> | interrupted",
+        "error": "error: <message>",
+        "hint": "  hint: <fix>",
+        "quiet": "drops every progress line; answer, error and hint remain",
+        "color": "none today; no tty detection, so no ANSI is emitted at all"
+      }
+    }
+  },
+  "components": [],
+  "narrative": {
+    "northStar": "The Quiet Transcript",
+    "overview": "Servo draws one conversation in a full-screen terminal. The transcript takes every row the prompt and one status line do not need, and it is read from its newest line upwards, so a long reply shows its end rather than its start. Nothing is boxed, alternating, or floating: there is no background, no border, and no rule between blocks. Separation is an empty row and a two-cell gutter.",
+    "keyCharacteristics": [
+      "Terminal-native: inherits the user's foreground, background, and font.",
+      "One accent hue; state colors reserved for command outcome.",
+      "Hierarchy comes from weight, dim, indent, and glyphs, never from size.",
+      "Zero chrome: no borders, no panels, no fills, no shadows.",
+      "Density is high and quiet; whitespace is the only separator.",
+      "Motion is limited to one 60 ms redraw tick and a caret that is always present."
+    ],
+    "rules": [
+      { "name": "The One Accent Rule", "body": "Cyan is the only hue that carries identity: prompt, operator text, headings, and running state. Green, red, and yellow are outcome colors and never decorate.", "section": "colors" },
+      { "name": "The No Fill Rule", "body": "No block, row, or word ever gets a background color. The terminal's background is the only surface.", "section": "colors" },
+      { "name": "Glyph Plus Color", "body": "Every state carries a glyph as well as a color, so a monochrome or light terminal still reads correctly.", "section": "colors" },
+      { "name": "No Size Scale", "body": "Every row is exactly one cell tall; loudness is weight and color, never height.", "section": "typography" },
+      { "name": "One Plane", "body": "Depth is DIM to recede and BOLD to advance, plus indent in cells. There is no shadow, tint, or layer.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do inherit the terminal's background and body foreground.",
+      "Do keep one blank row between blocks and a two-cell gutter.",
+      "Do carry state in a glyph as well as a color.",
+      "Do measure widths in display cells and wrap what a person must finish reading.",
+      "Do clip only metadata, and end it with an ellipsis.",
+      "Do treat spec/PRD.md as the source for product language."
+    ],
+    "donts": [
+      "Don't set a background color on any widget, row, or span.",
+      "Don't add a border, box, panel, or alternating row fill.",
+      "Don't use green, red, or yellow as decoration.",
+      "Don't introduce a second accent hue or a size-based type scale.",
+      "Don't print ANSI from servo run while it is not drawing to a terminal.",
+      "Don't hand-edit a .snap file; snapshot changes land through cargo insta.",
+      "Don't trust an ANSI hue to survive a light terminal: the accent is 8.43:1 on near-black and 1.98:1 on white."
+    ]
+  }
+}
