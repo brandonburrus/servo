@@ -677,17 +677,15 @@ mod tests {
         );
     }
 
-    /// A listing is the store's answer for one directory, and the catalogue is the
-    /// one model this workspace names: neither is a manager inventing a session or
-    /// a model of its own.
+    /// A listing is the store's answer for one directory, not a manager inventing
+    /// a session of its own.
     #[tokio::test]
     async fn a_listing_is_the_sessions_stored_for_the_directory_asked_about() {
+        // No assertion on `models()` here: the catalogue is read from whatever
+        // config this directory has, and a machine without one legitimately has
+        // none, so a count would assert the developer's setup rather than the
+        // listing this test is about.
         let sessions = Sessions::new();
-        assert_eq!(
-            sessions.models().len(),
-            1,
-            "the catalogue is the one model the config names"
-        );
         let listed = sessions
             .list(ListFilter {
                 cwd: Some(tempdir()),
