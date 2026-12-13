@@ -8,6 +8,14 @@ Read `spec/index.md` first. It is the map: PRD, architecture, roadmap, topic
 specs, and decision records. Product truth is `spec/PRD.md`; the visual system
 of the terminal surfaces is `spec/DESIGN.md`.
 
+Both records sit in the bundle rather than at the root, which the Impeccable
+skill does not search: its `context.mjs` reads `DESIGN.md` from the project or
+repository root only (`context.mjs:43`). Run `/impeccable` with
+`IMPECCABLE_CONTEXT_DIR=spec` and it resolves `spec/DESIGN.md`. Its
+`productPath` stays null by design — this project substitutes `spec/PRD.md` for
+`PRODUCT.md`, and the script looks only for `PRODUCT.md` — so `NO_PRODUCT_MD`
+is the expected answer here, not a gap to fill with a second file.
+
 ## Invariants
 
 These are the load-bearing constraints. Breaking one is a design change, not a
