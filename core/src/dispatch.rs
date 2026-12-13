@@ -1630,7 +1630,7 @@ mod tests {
         (home, dispatcher)
     }
 
-    /// `servo run --cmd` serves the socket without installing shims, so a session
+    /// A dispatcher can serve the socket without installing shims, so a session
     /// with no scripts on `PATH` still takes the call.
     #[tokio::test]
     async fn a_dispatcher_without_a_bin_dir_still_serves_the_socket() {
@@ -2382,8 +2382,7 @@ mod tests {
     async fn a_command_whose_shim_is_gone_is_failed_instead_of_waiting() {
         let (ours, theirs) = UnixStream::pair().expect("a socket pair");
         let (_read, write) = ours.into_split();
-        // The shim exits before it reads anything, which is what a killed `servo
-        // run --cmd` looks like from here.
+        // The shim exits before it reads anything.
         drop(theirs);
         let (frames, queued) = mpsc::unbounded_channel();
         let output = Arc::new(Output::new());

@@ -13,11 +13,11 @@ reply:
       body: "scenario-two"
     text: "carried on"
 actions:
-  - run: ["run", "--events", "jsonl", "-m", "mock/scenario-one", "start"]
-  - run: ["run", "--resume", "--events", "jsonl", "-m", "mock/scenario-two", "switch"]
+  - run: ["run", "--json", "-m", "mock/scenario-one", "start"]
+  - run: ["run", "--resume", "--json", "-m", "mock/scenario-two", "switch"]
   # The index write that switch should have made, dropped: exactly the window a
   # kill -9 between the commit and the rename leaves.
-  - run: ["run", "--resume", "--events", "jsonl", "carry on"]
+  - run: ["run", "--resume", "--json", "carry on"]
     replace:
       .servo/sessions/{session}/meta.json:
         from: scenario-two

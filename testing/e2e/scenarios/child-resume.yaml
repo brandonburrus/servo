@@ -28,8 +28,8 @@ reply:
       body_not: "- hello: "
     text: "still narrowed"
 actions:
-  - run: ["run", "--events", "jsonl", "delegate the work"]
-  - run: ["run", "--resume={child}", "--events", "jsonl", "carry on"]
+  - run: ["run", "--json", "delegate the work"]
+  - run: ["run", "--resume={child}", "--json", "carry on"]
 expect:
   requests: 4
   processes:

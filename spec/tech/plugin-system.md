@@ -110,7 +110,7 @@ pub struct Invocation {
     pub cwd: PathBuf,               // caller's cwd
     pub env: BTreeMap<String,String>, // caller's SERVO_* plus vars listed in spec allowlist
     pub stdin: Option<Bytes>,       // present when caller's stdin was not /dev/null (≤8 MiB)
-    pub session: Option<Arc<dyn SessionHandle>>, // the session it runs inside; None for `run --cmd`
+    pub session: Option<Arc<dyn SessionHandle>>, // the session it runs inside, when there is one
 }
 
 pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the socket */ }

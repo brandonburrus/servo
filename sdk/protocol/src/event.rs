@@ -404,7 +404,7 @@ pub enum EventPayload {
     },
     /// A plugin command a `servo` shim asked the session to run. It nests inside
     /// the `tool.started`/`tool.finished` pair of the bash call that ran it, and
-    /// `call_id` is absent when nothing hosted the invocation (`run --cmd`).
+    /// `call_id` is absent when no bash call hosted the invocation.
     #[serde(rename = "command.invoked")]
     CommandInvoked {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -621,7 +621,7 @@ mod tests {
     }
 
     /// A hosted invocation nests in the tool call's log: `call_id` when a bash
-    /// call ran the shim, absent for `run --cmd`, which nothing hosted.
+    /// call ran the shim, absent when no bash call hosted the invocation.
     #[test]
     fn a_command_invocation_records_where_it_came_from() {
         let hosted = EventPayload::CommandInvoked {

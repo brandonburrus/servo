@@ -24,7 +24,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
 | `servo --version` | Planned: print the version, commit, and build target without resolving config or credentials |
 | `servo update [--check]` | Planned: compare the running version with the available release and install only on an explicit request |
-| `servo run [--events jsonl] [--no-stream] [-q\|--quiet] [-m\|--model M] [--resume[=ID]] <task\|->` | Headless run (see Frontends) |
+| `servo run [--json] [--no-stream] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]] <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session fork <id> [--at <turn>]` | Planned: start an independent, resumable session from a completed turn without changing the source log |
@@ -32,27 +32,30 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo session inspect request <session> <seq>` | Planned: reconstruct a request body and verify its hash. The current command parses but exits 2. |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and the commands, hook points, and prompt blocks it contributes; `ls` is the default sub-command |
-| `servo run --cmd <name> [args…]` | Run one installed command as the model would, with no model in the loop (debugging); needs no endpoint configured, and a name nothing hosts exits 127 |
-| `servo run --resume[=ID] <task\|->` | Continue a stored session headlessly, with `--resume` alone meaning the latest one in this directory |
+| `servo run [-r\|--resume[=ID]] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
-`session`, and a debugging run of one command is a mode of `run`, not a sibling of it. A
-sub-command is only ever named in its parent's page, so the index stays three lines long.
+`session`. A sub-command is only ever named in its parent's page, so the index stays three
+lines long.
 Each surface is its own command — `servo`, `servo app`, `servo web` — rather than a flag or
 config key selecting a frontend, so a surface that does not exist is a parse error instead of
 a runtime refusal, and a missing one is never swapped for another.
 
 Resuming splits by surface, so a frontend and a script never contend for one command:
 `session resume` opens the transcript in the frontend, and `run --resume` continues it without
-one. The id rides on the flag (`--resume=01ABC`) rather than the next word, because the next
-word is the task; a bare `--resume` takes the latest session in the current directory.
+one. The id rides on the flag (`--resume=01ABC`, `-r=01ABC`) rather than the next word,
+because the next word is the task; a bare `-r` or `--resume` takes the latest session in the
+current directory.
 
 Arguments are parsed with `lexopt`, a single-dependency iterator with no derive macro; the
 help text and the error messages are written out here rather than generated, because both are
 product surface: every line is reviewed, and the two-line shape stays. `--json` output is stable.
-Usage and configuration errors go to stderr as `error: <what>\n  hint: <fix>` and exit 2.
+Usage and configuration errors go to stderr as `error: <what>\nhint: <fix>` and exit 2. Both
+lines start at the margin in the same column, and on a terminal that takes color the `error:`
+line is red and the `hint:` line is dim; a pipe, `NO_COLOR`, or `TERM=dumb` gets the plain
+text, so a script reads the same bytes it always did.
 
-A model failure is the one error that is not a usage error: it exits 1, and the `error:` line is the `model.error` message. When the failure points at a key the person can change, one `hint:` line follows it naming that key — the auth variable for a 401 or 403, `base_url` for a 404 or 405 and for a connect failure, the model for a rejected body. A failure that says nothing about the configuration gets no hint rather than a wrong one. `--events jsonl` still writes the log to stdout, and the `error:` and `hint:` lines still go to stderr.
+A model failure is the one error that is not a usage error: it exits 1, and the `error:` line is the `model.error` message. When the failure points at a key the person can change, one `hint:` line follows it naming that key — the auth variable for a 401 or 403, `base_url` for a 404 or 405 and for a connect failure, the model for a rejected body. A failure that says nothing about the configuration gets no hint rather than a wrong one. `--json` still writes the log to stdout, and the `error:` and `hint:` lines still go to stderr.
 
 Help discloses progressively, because it is context a model reads and pays for. `servo --help`
 (and `servo help`, and `-h`) is the index only: a usage line, the command list, and the pointer to
@@ -83,7 +86,7 @@ and eval exit codes.
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
   - A tool call is one block on stderr, set off by a blank line: `- <description>`, then `$: <command>` per command line, then `> <output>` per output line. A failed call adds one `!` line saying how it failed (exit code, signal, timeout, interruption); a call that succeeded says nothing beyond its output. Nothing else stands in front of the block.
-  - `--events jsonl` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
+  - `--json` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).
   - The task can be read from stdin with `-`.

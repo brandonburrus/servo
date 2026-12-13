@@ -2,12 +2,14 @@
 //!
 //! `lexopt` only tells us which token came next; the grammar below is the
 //! product surface, so it is written out rather than generated. Every failure
-//! here is a usage error: two lines, `error:` and `hint:`, exit 2.
+//! here is a usage error: two lines, `error:` in red over a dim `hint:`, exit 2.
 
 use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
+
+use crate::style;
 
 /// What the user asked for, fully resolved.
 #[derive(Debug, PartialEq, Eq)]
@@ -17,8 +19,6 @@ pub(crate) enum Command {
     Run(RunArgs),
     Session(SessionArgs),
     Plugin(PluginArgs),
-    /// `run --cmd`: one installed command, the way the model would.
-    Cmd(Vec<String>),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
 }
@@ -61,7 +61,7 @@ pub(crate) enum HelpTopic {
 pub(crate) struct RunArgs {
     pub task: Task,
     /// Write every event as a JSON line to stdout instead of a summary.
-    pub events_jsonl: bool,
+    pub json: bool,
     /// Accepted and remembered; the built-in provider does not stream yet.
     pub no_stream: bool,
     /// Suppress progress lines on stderr.
@@ -121,8 +121,8 @@ impl Fail {
     }
 
     pub(crate) fn print(&self) {
-        eprintln!("error: {}", self.problem);
-        eprintln!("  hint: {}", self.hint);
+        eprintln!("{}", style::error(&self.problem));
+        eprintln!("{}", style::hint(&self.hint));
     }
 }
 
@@ -179,45 +179,17 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
 fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let mut args = RunArgs {
         task: Task::Missing,
-        events_jsonl: false,
+        json: false,
         no_stream: false,
         quiet: false,
         model: None,
         resume: None,
     };
-    let mut cmd: Option<String> = None;
-    let mut cmd_args: Vec<String> = Vec::new();
     while let Some(arg) = parser.next()? {
         match arg {
-            Long("cmd") => {
-                if args.task != Task::Missing {
-                    return Err(Fail::new(
-                        "`--cmd` replaces the task",
-                        "give the command name instead of a task",
-                    ));
-                }
-                let name = parser.value()?.into_string().map_err(|_| {
-                    Fail::new(
-                        "`--cmd` takes a command name",
-                        "it is the name of an installed command",
-                    )
-                })?;
-                cmd = Some(name);
-            }
             Short('q') | Long("quiet") => args.quiet = true,
             Long("no-stream") => args.no_stream = true,
-            Long("events") => {
-                let value = parser.value()?.into_string().map_err(|_| {
-                    Fail::new("`--events` takes text", "the only format is `jsonl`")
-                })?;
-                if value != "jsonl" {
-                    return Err(Fail::new(
-                        format!("`--events {value}` is not a format"),
-                        "the only format is `jsonl`",
-                    ));
-                }
-                args.events_jsonl = true;
-            }
+            Long("json") => args.json = true,
             Short('m') | Long("model") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
@@ -228,10 +200,10 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 args.model = Some(value);
             }
             Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Run)),
-            Long("resume") => {
-                // The session id rides on the flag (`--resume=<id>`) because a
-                // bare `--resume` means "the latest one here", and a free value
-                // would be mistaken for the task.
+            Short('r') | Long("resume") => {
+                // The session id rides on the flag (`--resume=<id>`, `-r=<id>`)
+                // because a bare `--resume` means "the latest one here", and a
+                // free value would be mistaken for the task.
                 args.resume = Some(match parser.optional_value() {
                     Some(value) => Resume::Id(value.into_string().map_err(|_| {
                         Fail::new(
@@ -243,15 +215,6 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                 });
             }
             Value(value) => {
-                if cmd.is_some() {
-                    cmd_args.push(value.into_string().map_err(|_| {
-                        Fail::new(
-                            "command arguments have to be text",
-                            "see `servo run --help`",
-                        )
-                    })?);
-                    continue;
-                }
                 if args.task != Task::Missing {
                     return Err(Fail::new(
                         "`run` takes one task",
@@ -269,17 +232,6 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             }
             other => return Err(other.unexpected().into()),
         }
-    }
-    if let Some(name) = cmd {
-        if args.events_jsonl || args.no_stream || args.model.is_some() || args.resume.is_some() {
-            return Err(Fail::new(
-                "`--cmd` runs a command, not a task",
-                "`--events`, `--no-stream`, `--model`, and `--resume` only apply to a task",
-            ));
-        }
-        let mut command = vec![name];
-        command.extend(cmd_args);
-        return Ok(Command::Cmd(command));
     }
     Ok(Command::Run(args))
 }
@@ -499,18 +451,13 @@ Arguments:
   <task>    What to do. `-` reads the task from stdin.
 
 Options:
-  --cmd <name> [args…]  Run an installed command the way the model would, with
-                        no model in the loop
-  --events jsonl        Write every event to stdout as JSON lines
+  --json                Write every event to stdout as JSON lines
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive
   -q, --quiet           Suppress progress lines on stderr
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
-  --resume[=<id>]       Continue a session: the id after `=`, or the latest one
+  -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
                         in this directory
-
-`--cmd` takes the command's name, then its arguments. Put `--` first when an
-argument starts with a dash: `servo run --cmd hello -- --loud`.
 
 The answer goes on stdout and progress on stderr. Exits 0 when the turn
 completed, 1 on a model or tool failure, 2 on a usage or config problem, and 3
@@ -642,21 +589,12 @@ mod tests {
 
     #[test]
     fn run_takes_a_task_and_its_flags_in_any_order() {
-        let command = parse_args(&[
-            "run",
-            "--events",
-            "jsonl",
-            "-m",
-            "local/llama",
-            "-q",
-            "do it",
-        ])
-        .unwrap();
+        let command = parse_args(&["run", "--json", "-m", "local/llama", "-q", "do it"]).unwrap();
         assert_eq!(
             command,
             Command::Run(RunArgs {
                 task: Task::Text("do it".to_owned()),
-                events_jsonl: true,
+                json: true,
                 no_stream: false,
                 quiet: true,
                 model: Some("local/llama".to_owned()),
@@ -690,10 +628,13 @@ mod tests {
     }
 
     #[test]
-    fn only_jsonl_is_an_events_format() {
-        let error = parse_args(&["run", "--events", "xml", "x"]).unwrap_err();
-        assert!(error.problem.contains("not a format"), "{}", error.problem);
-        assert_eq!(error.hint, "the only format is `jsonl`");
+    fn json_takes_no_value_and_events_is_gone() {
+        let command = parse_args(&["run", "--json", "x"]).unwrap();
+        let Command::Run(args) = command else {
+            panic!("expected run")
+        };
+        assert!(args.json);
+        assert!(parse_args(&["run", "--events", "jsonl", "x"]).is_err());
     }
 
     #[test]
@@ -825,12 +766,10 @@ mod tests {
             resume(&["run", "--resume=01ABC", "do it"]),
             Some(Resume::Id("01ABC".to_owned()))
         );
-        let error =
-            parse_args(&["run", "--events", "jsonl", "--resume", "--cmd", "hello"]).unwrap_err();
-        assert!(
-            error.problem.contains("runs a command"),
-            "{}",
-            error.problem
+        assert_eq!(resume(&["run", "-r", "do it"]), Some(Resume::Latest));
+        assert_eq!(
+            resume(&["run", "-r=01ABC", "do it"]),
+            Some(Resume::Id("01ABC".to_owned()))
         );
     }
 
@@ -849,28 +788,10 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_a_run_mode_that_takes_its_own_arguments() {
-        assert_eq!(
-            parse_args(&["run", "--cmd", "hello"]).unwrap(),
-            Command::Cmd(vec!["hello".to_owned()])
-        );
-        assert_eq!(
-            parse_args(&["run", "--cmd", "hello", "world", "--", "--loud"]).unwrap(),
-            Command::Cmd(vec![
-                "hello".to_owned(),
-                "world".to_owned(),
-                "--loud".to_owned()
-            ])
-        );
-        let error = parse_args(&["run", "--events", "jsonl", "--cmd", "hello"]).unwrap_err();
+    fn a_command_is_not_a_run_mode() {
+        let error = parse_args(&["run", "--cmd", "hello"]).unwrap_err();
         assert!(
-            error.problem.contains("runs a command"),
-            "{}",
-            error.problem
-        );
-        let error = parse_args(&["run", "do it", "--cmd", "hello"]).unwrap_err();
-        assert!(
-            error.problem.contains("replaces the task"),
+            error.problem.contains("invalid option"),
             "{}",
             error.problem
         );
@@ -950,7 +871,7 @@ mod tests {
     fn the_index_carries_no_command_options() {
         let index = help(HelpTopic::Root);
         assert!(index.contains("Commands:"));
-        for flag in ["--events", "--no-stream", "--quiet", "--model", "--json"] {
+        for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
             assert!(!index.contains(flag), "root help mentions {flag}");
         }
         assert!(!index.contains("a small coding agent with one tool"));
@@ -960,12 +881,11 @@ mod tests {
     fn a_command_help_lists_its_own_options_and_nothing_else() {
         let run = help(HelpTopic::Run);
         assert!(run.starts_with("Usage: servo run"));
-        for flag in ["--events", "--no-stream", "--quiet", "--model"] {
+        for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
             assert!(run.contains(flag), "run help is missing {flag}");
         }
         assert!(!run.contains("--all"), "run help borrowed a sessions flag");
-
-        assert!(run.contains("--cmd"), "run help is missing --cmd");
+        assert!(!run.contains("--cmd"), "run help still offers --cmd");
 
         let session = help(HelpTopic::Session);
         assert!(session.starts_with("Usage: servo session"));
@@ -980,7 +900,7 @@ mod tests {
         let ls = help(HelpTopic::SessionLs);
         assert!(ls.starts_with("Usage: servo session ls"));
         assert!(ls.contains("--all"));
-        assert!(!ls.contains("--events"));
+        assert!(!ls.contains("--no-stream"));
 
         for topic in [
             HelpTopic::Root,
