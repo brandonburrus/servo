@@ -514,15 +514,16 @@ async fn slash(
 ) -> Option<(Arc<dyn SessionHandle>, Vec<Block>)> {
     let (name, args) = route(line);
     let Some(command) = shared.find(&name).cloned() else {
-        shared.app().note(format!(
-            "there is no `/{name}`: /help lists what this build has"
-        ));
+        shared.app().failed(
+            format!("there is no `/{name}`"),
+            Some("/help lists what this build has".to_owned()),
+        );
         let _ = shared.draw();
         return None;
     };
     let before = shared.app().blocks.len();
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
-        shared.app().note(said);
+        shared.app().failed(said, None);
     }
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with

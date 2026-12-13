@@ -65,6 +65,14 @@ components:
     textColor: "{colors.prose}"
     backgroundColor: "{colors.turn-band}"
     marker: "◆ in {colors.queued-orange}"
+  failed-turn:
+    textColor: "{colors.prose}"
+    backgroundColor: "{colors.turn-band}"
+    marker: "◆ in {colors.alert-red}"
+  failure:
+    marker: "! in {colors.alert-red}"
+    problem: "error: … in {colors.alert-red}"
+    hint: "hint: … in {colors.dim}"
   field:
     textColor: "{colors.prose}"
     borderColor: "{colors.dim}"
@@ -238,7 +246,9 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 
 | Glyph | Meaning |
 |---|---|
-| `◆` | your turn — green sent, orange queued |
+| `◆` | your turn — green sent, orange queued, red when it did not run |
+| `!` | a failure, in the cell the marks take |
+| `·` | a note: something the surface says on its own |
 | `$` | a command block's description line |
 | `↳` | the command that was run |
 | `◜◝◞◟` | a command is running |
@@ -268,6 +278,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   the band, so the band never reads as a panel and the page keeps its rhythm.
   Exactly one blank row sits between any two blocks, and the band contributes
   none of it.
+- **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
+  on the band when the line it carried failed — a `/clear` this build does not
+  have, a command that panicked. The turn's own block carries the outcome, set in
+  the same call that prints the failure; nothing reads a neighbour to decide it,
+  so a note that arrives for another reason cannot recolour a turn.
 - **Queued:** a turn typed while another runs docks above the field under an
   orange `Queued Messages` heading — the two that run next behind an orange `◆`,
   on the same band, then `+ N more`. The count is real.
@@ -337,6 +352,21 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   separates the thought from the body so the two never read as one paragraph.
 - **It is the turn's state, not a command's.** A command block keeps its own
   narrow `◜` and its own wording (`running`).
+
+### A failure
+
+- **The run's vocabulary, in the transcript.** A failure is two lines: `!` in
+  `ALERT` in the mark column, `error:` and what went wrong beside it in the same
+  tone, then `hint:` and the next step under the problem in `DIM`, starting in the
+  body's column. One reading of `error:` and `hint:` across both surfaces, so a
+  person learns the shape once.
+- **The problem outranks the fix.** The hint steps back in `DIM` rather than
+  matching the error: what failed is the news, what to do about it is the aside.
+- **`!` is ASCII** (U+0021), so a failure is never the block that reflows on a
+  terminal that widens ambiguous characters.
+- **A note is not a failure.** `·` in `WARN` still says what is not a problem —
+  a child process started, a command reaped, a question the surface is asking. A
+  note that is really a failure is a failure block, not an amber line.
 
 ### Picker
 
@@ -461,7 +491,8 @@ keyword survives as a terminal attribute. `storage.type` is not split from
   the progress lines.
 - **Colour:** the same roles, per stream. `$` is `ACCENT`, the command, the output
   and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
-  and a retry is `DIM`.
+  and a retry is `DIM`. The transcript's failure block is these two lines with a
+  `!` in the mark column, so the shape is the same in both surfaces.
 - **Per stream, not per process:** stdout and stderr are each painted only when
   that stream is a terminal and `NO_COLOR` is unset, so a redirected log gets no
   escape sequences at all.

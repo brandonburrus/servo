@@ -39,8 +39,14 @@ const EXPAND: u64 = 64 * 1024;
 
 /// One piece of the transcript.
 pub(crate) enum Block {
-    /// What the person asked for.
-    User(String),
+    /// What the person asked for, and what became of it.
+    User {
+        text: String,
+        /// Whether the line actually ran. A line the surface could not run takes
+        /// the alert tone on its `◆`, so the mark cannot promise success over the
+        /// failure printed under it.
+        ran: bool,
+    },
     /// What the model said, whether it is still being said, and how long it took
     /// to start saying it.
     ///
@@ -63,6 +69,14 @@ pub(crate) enum Block {
     Output(String),
     /// Something the session could not do, or wants read.
     Note(String),
+    /// A line that did not run, and what to do about it when there is a next step.
+    ///
+    /// Drawn with the command line's own two words, `error:` and `hint:`, so a
+    /// reader learns one vocabulary in both surfaces rather than two.
+    Failure {
+        problem: String,
+        hint: Option<String>,
+    },
 }
 
 pub(crate) struct Tool {
@@ -359,7 +373,7 @@ impl App {
                     .collect::<Vec<_>>()
                     .join(" ");
                 if !text.trim().is_empty() {
-                    self.push_block(Block::User(text));
+                    self.push_block(Block::User { text, ran: true });
                 }
                 self.reply = None;
                 true
@@ -409,7 +423,10 @@ impl App {
                 true
             }
             EventPayload::ModelError { message, .. } => {
-                self.push_block(Block::Note(format!("the model failed: {message}")));
+                self.push_block(Block::Failure {
+                    problem: format!("the model failed: {message}"),
+                    hint: None,
+                });
                 true
             }
             EventPayload::ToolStarted {
@@ -476,7 +493,10 @@ impl App {
                 if self.tool(&call_id).is_none() {
                     let said = output_inline.trim();
                     if !said.is_empty() {
-                        self.push_block(Block::Note(said.to_owned()));
+                        self.push_block(Block::Failure {
+                            problem: said.to_owned(),
+                            hint: None,
+                        });
                     }
                     self.status = Status::Thinking;
                     return true;
@@ -570,7 +590,10 @@ impl App {
                 plugin,
                 reason,
             } => {
-                self.push_block(Block::Note(format!("{plugin} refused a command: {reason}")));
+                self.push_block(Block::Failure {
+                    problem: format!("{plugin} refused a command: {reason}"),
+                    hint: None,
+                });
                 let _ = call_id;
                 self.finish_reply();
                 true
@@ -578,7 +601,10 @@ impl App {
             EventPayload::PluginError {
                 plugin, message, ..
             } => {
-                self.push_block(Block::Note(format!("{plugin} failed: {message}")));
+                self.push_block(Block::Failure {
+                    problem: format!("{plugin} failed: {message}"),
+                    hint: None,
+                });
                 true
             }
             EventPayload::ChildSpawned { child_id, .. } => {
@@ -754,6 +780,29 @@ impl App {
         self.follow = true;
     }
 
+    /// A line the surface could not run.
+    ///
+    /// Both halves are decided in one place: the failure is printed, and the turn
+    /// that asked for it loses its green mark in the same call, so a failure and
+    /// the turn it belongs to cannot contradict each other. The step under the
+    /// problem is optional, because not every failure has one that is the surface's
+    /// to give.
+    pub(crate) fn failed(&mut self, problem: impl Into<String>, hint: Option<String>) {
+        if let Some(Block::User { ran, .. }) = self
+            .blocks
+            .iter_mut()
+            .rev()
+            .find(|block| matches!(block, Block::User { .. }))
+        {
+            *ran = false;
+        }
+        self.push_block(Block::Failure {
+            problem: problem.into(),
+            hint,
+        });
+        self.follow = true;
+    }
+
     /// The answer an ask was given, and the walk that recalled it.
     ///
     /// An ask leaves the prompt as a prompt. A walk still armed on the answer
@@ -778,7 +827,10 @@ impl App {
     /// turn, so the queue the status line counts never sees it.
     pub(crate) fn slashed(&mut self, line: &str) {
         self.history.push(line).ok();
-        self.push_block(Block::User(line.to_owned()));
+        self.push_block(Block::User {
+            text: line.to_owned(),
+            ran: true,
+        });
         self.follow = true;
     }
 
@@ -1541,9 +1593,42 @@ mod tests {
         assert!(
             app.blocks.iter().any(|block| matches!(
                 block,
-                Block::Note(note) if note.contains("not valid JSON")
+                Block::Failure { problem, .. } if problem.contains("not valid JSON")
             )),
             "the executor's complaint is on screen"
+        );
+    }
+
+    /// A failure belongs to the line that caused it, and that line says so itself:
+    /// the call that prints the failure also marks the turn it followed as one that
+    /// did not run, so a band cannot promise success over a failure underneath it.
+    /// Nothing is read from the neighbours, and an earlier turn keeps its outcome.
+    #[test]
+    fn a_failure_marks_the_turn_it_followed_as_one_that_did_not_run() {
+        let mut app = app();
+        app.slashed("/model");
+        app.slashed("/clear");
+        app.failed(
+            "there is no `/clear`",
+            Some("/help lists what this build has".to_owned()),
+        );
+        let turns: Vec<bool> = app
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::User { ran, .. } => Some(*ran),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(turns, [true, false], "only the line that failed is marked");
+        assert!(
+            matches!(
+                app.blocks.last(),
+                Some(Block::Failure { problem, hint: Some(hint) })
+                    if problem == "there is no `/clear`"
+                        && hint == "/help lists what this build has"
+            ),
+            "the problem and the next step are one block"
         );
     }
 
@@ -1561,7 +1646,7 @@ mod tests {
         assert!(
             app.blocks.iter().any(|block| matches!(
                 block,
-                Block::Note(note) if note.contains("not valid JSON")
+                Block::Failure { problem, .. } if problem.contains("not valid JSON")
             )),
             "the executor's complaint is on screen"
         );

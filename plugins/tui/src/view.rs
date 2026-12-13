@@ -274,6 +274,12 @@ const COMMAND: char = '↳';
 /// characters.
 const NOTE: char = '·';
 
+/// The mark a failure takes: `!` (EXCLAMATION MARK, U+0021), the command line's
+/// own glyph for a problem, in the same cell every other mark takes. It is ASCII,
+/// so it is one cell everywhere, in every character-width mode — a failure may not
+/// be the block that reflows on a terminal that widens ambiguous characters.
+const FAULT: char = '!';
+
 /// The cell every mark on the surface sits in, and the cells a block's words start
 /// after.
 ///
@@ -602,10 +608,8 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             Some("◆"),
             &clip(text, width.saturating_sub(2)),
             width,
-            Ink {
-                mark: palette.style(Role::Queued),
-                ..Ink::new(palette)
-            },
+            Ink::new(palette),
+            palette.style(Role::Queued),
         ));
     }
     if let Some(more) = view.queued.len().checked_sub(DOCK_SHOWN)
@@ -793,14 +797,20 @@ fn clip(text: &str, room: usize) -> String {
 
 /// One row of a turn: the mark when `mark` carries one, then the text, filled to
 /// the edge so the band is a block rather than a highlighted paragraph.
-fn turned(mark: Option<&str>, text: &str, width: usize, ink: Ink) -> Line<'static> {
+fn turned(
+    mark: Option<&str>,
+    text: &str,
+    width: usize,
+    ink: Ink,
+    mark_style: Style,
+) -> Line<'static> {
     // One cell before the mark, so a turn does not sit against the terminal's own
     // edge. Every row of a turn keeps that cell, whether or not it carries a mark,
     // so a wrapped line stays in the column its first row started in.
     let mut spans = Vec::with_capacity(5);
     spans.push(Span::raw(" ".repeat(MARK - 2)));
     match mark {
-        Some(mark) => spans.push(Span::styled(mark.to_owned(), ink.mark)),
+        Some(mark) => spans.push(Span::styled(mark.to_owned(), mark_style)),
         None => spans.push(Span::raw(" ")),
     }
     spans.push(Span::raw(" "));
@@ -901,7 +911,7 @@ fn block_lines(
     commands: CommandLevel,
 ) {
     match block {
-        Block::User(text) => {
+        Block::User { text, ran } => {
             // The band is the line's own base style, so every span that does not
             // name a background — the text, the padding, the mark — sits on it.
             // Bold on top of the fill would be two signals for one thing.
@@ -909,11 +919,18 @@ fn block_lines(
             // they take. The single blank row `spaced` puts above and below it is the
             // whole of the air around a turn, the same row every other block gets, so
             // a band never claims rows it did not say anything in.
+            // A line that did not run takes the alert tone rather than your own
+            // green: the failure under it is the turn's, so the mark it sits under
+            // must not read as a turn that went through.
+            let mark = match ran {
+                true => ink.mark,
+                false => ink.alert,
+            };
             let mut rows = prompt_lines(text, width.saturating_sub(MARK).max(1));
             let first = rows.remove(0);
-            out.push(turned(Some("◆"), &first, width, ink));
+            out.push(turned(Some("◆"), &first, width, ink, mark));
             for row in rows {
-                out.push(turned(None, &row, width, ink));
+                out.push(turned(None, &row, width, ink, mark));
             }
         }
         Block::Reply {
@@ -982,6 +999,33 @@ fn block_lines(
                 let mut spans = lead(NOTE, ink.warn);
                 spans.push(Span::styled(line, ink.warn));
                 out.push(Line::from(spans));
+            }
+        }
+        Block::Failure { problem, hint } => {
+            // The command line's failure shape, in the transcript: `error:` and the
+            // problem at the mark, then `hint:` and the next step beneath it, dimmer
+            // so the fix steps back behind what went wrong. Both lines start in the
+            // body's column, because the block is one object hanging off one mark.
+            let body = width.saturating_sub(MARK).max(1);
+            let mut rows = prompt_lines(&format!("error: {problem}"), body).into_iter();
+            let first = rows.next().unwrap_or_default();
+            let mut spans = lead(FAULT, ink.alert);
+            spans.push(Span::styled(first, ink.alert));
+            out.push(Line::from(spans));
+            for row in rows {
+                out.push(Line::from(vec![
+                    Span::raw(" ".repeat(MARK)),
+                    Span::styled(row, ink.alert),
+                ]));
+            }
+            let Some(hint) = hint else {
+                return;
+            };
+            for row in prompt_lines(&format!("hint: {hint}"), body) {
+                out.push(Line::from(vec![
+                    Span::raw(" ".repeat(MARK)),
+                    Span::styled(row, ink.dim),
+                ]));
             }
         }
         Block::Tool(tool) => tool_lines(out, tool, width, ink, commands),
@@ -1306,6 +1350,15 @@ mod tests {
         Ink::new(palette())
     }
 
+    /// A turn the surface ran: every turn a view test draws unless the test is
+    /// about a line that did not run.
+    fn turn(text: &str) -> Block {
+        Block::User {
+            text: text.to_owned(),
+            ran: true,
+        }
+    }
+
     /// The foreground a role is drawn in.
     fn hue(role: Role) -> Color {
         palette().style(role).fg.unwrap_or(Color::Reset)
@@ -1479,17 +1532,10 @@ mod tests {
     #[test]
     fn the_transcript_is_built_again_from_the_block_that_changed() {
         let mut rendered = Rendered::default();
-        let two = vec![
-            Block::User("first".to_owned()),
-            Block::User("second".to_owned()),
-        ];
+        let two = vec![turn("first"), turn("second")];
         assert_eq!(rendered.lines(&two, 40, 0, ink(), level()).len(), 2);
         let kept = rendered.blocks[0].clone();
-        let longer = vec![
-            Block::User("first".to_owned()),
-            Block::User("second".to_owned()),
-            Block::User("third".to_owned()),
-        ];
+        let longer = vec![turn("first"), turn("second"), turn("third")];
         assert_eq!(rendered.lines(&longer, 40, 2, ink(), level()).len(), 3);
         assert_eq!(
             rendered.blocks[0], kept,
@@ -1497,7 +1543,7 @@ mod tests {
         );
         // A transcript that lost a block cannot be kept: every row after the one
         // that went moved.
-        let shorter = vec![Block::User("first".to_owned())];
+        let shorter = vec![turn("first")];
         assert_eq!(rendered.lines(&shorter, 40, 0, ink(), level()).len(), 1);
         // A new width is every row over again.
         assert_eq!(rendered.lines(&two, 30, 0, ink(), level()).len(), 2);
@@ -1579,7 +1625,7 @@ mod tests {
     #[test]
     fn a_reply_streams_as_markdown_beside_the_command_it_ran() {
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: "Running them now.\n\n```sh\ncargo test --quiet\n```\n".to_owned(),
                 running: false,
@@ -1595,7 +1641,7 @@ mod tests {
     #[test]
     fn the_turns_still_queued_wait_above_the_field() {
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: "Two of them fail.".to_owned(),
                 running: false,
@@ -1612,7 +1658,7 @@ mod tests {
     #[test]
     fn a_long_queue_shows_two_turns_and_counts_the_rest() {
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Tool({
                 let mut tool = finished("compiling servo-core\n");
                 tool.state = ToolState::Running;
@@ -1902,7 +1948,7 @@ mod tests {
                 running: false,
                 thought: None,
             },
-            Block::User("and check the retry budget".to_owned()),
+            turn("and check the retry budget"),
         ];
         let band = palette().style(Role::Band);
         let mut rendered = Rendered::default();
@@ -1942,7 +1988,7 @@ mod tests {
                 "a one-line turn",
                 vec![
                     reply("first", None),
-                    Block::User("a turn of one line".to_owned()),
+                    turn("a turn of one line"),
                     reply("second", None),
                 ],
                 1,
@@ -1951,10 +1997,7 @@ mod tests {
                 "a turn that wraps",
                 vec![
                     reply("first", None),
-                    Block::User(
-                        "a turn whose words are long enough to wrap onto another row of the band"
-                            .to_owned(),
-                    ),
+                    turn("a turn whose words are long enough to wrap onto another row of the band"),
                     reply("second", None),
                 ],
                 2,
@@ -1963,7 +2006,7 @@ mod tests {
                 "a turn followed by a thought",
                 vec![
                     reply("first", None),
-                    Block::User("a turn".to_owned()),
+                    turn("a turn"),
                     reply("an answer", Some(Duration::from_millis(1_500))),
                 ],
                 1,
@@ -1972,7 +2015,7 @@ mod tests {
                 "a turn followed by a tool call",
                 vec![
                     reply("first", None),
-                    Block::User("a turn".to_owned()),
+                    turn("a turn"),
                     Block::Tool(finished("all tests passed\n")),
                 ],
                 1,
@@ -2017,7 +2060,7 @@ mod tests {
     fn a_prompt_longer_than_the_width_is_wrapped_rather_than_clipped() {
         let prompt = "word ".repeat(40);
         let mut lines = Vec::new();
-        block_lines(&mut lines, &Block::User(prompt.clone()), 20, ink(), level());
+        block_lines(&mut lines, &turn(&prompt), 20, ink(), level());
         let drawn: Vec<String> = lines.iter().map(ToString::to_string).collect();
         // The mark shares the first row with the text, and every row of the turn is
         // banded, so a wrapped turn is a wrapped band.
@@ -2060,9 +2103,7 @@ mod tests {
 
     #[test]
     fn a_long_transcript_keeps_the_newest_lines_and_the_prompt() {
-        let blocks: Vec<Block> = (1..=40)
-            .map(|n| Block::User(format!("question {n}")))
-            .collect();
+        let blocks: Vec<Block> = (1..=40).map(|n| turn(&format!("question {n}"))).collect();
         let mut view = view(&blocks, &Status::Idle);
         view.prompt = "";
         view.cursor = 0;
@@ -2095,7 +2136,7 @@ mod tests {
     #[test]
     fn the_title_and_status_rows_at_80_columns() {
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: "Two of them fail.\n\nLooking at the second one now.\n".to_owned(),
                 running: false,
@@ -2152,7 +2193,7 @@ mod tests {
     fn the_picker_names_each_row_and_holds_its_id_on_the_right() {
         let rows = sessions();
         let open = Picker::new("Resume which session?", rows, 12);
-        let blocks = vec![Block::User("/resume".to_owned())];
+        let blocks = vec![turn("/resume")];
         let status = Status::Idle;
         let view = picking(&blocks, &status, &open);
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
@@ -2165,7 +2206,7 @@ mod tests {
         let rows = sessions();
         let mut open = Picker::new("Resume which session?", rows, 12);
         open.step(true);
-        let blocks = vec![Block::User("/resume".to_owned())];
+        let blocks = vec![turn("/resume")];
         let status = Status::Idle;
         let view = picking(&blocks, &status, &open);
         let frame = probe_at(&view, 80, 24);
@@ -2205,7 +2246,7 @@ mod tests {
         }
         assert_eq!(open.picked(), Some(9));
         assert!(open.window.first > 0, "the box moved down the list");
-        let blocks = vec![Block::User("/resume".to_owned())];
+        let blocks = vec![turn("/resume")];
         let status = Status::Idle;
         let view = picking(&blocks, &status, &open);
         let drawn = drawn_at(&view, 80, 12);
@@ -2219,7 +2260,7 @@ mod tests {
     fn the_picker_reads_at_sixty_columns() {
         let rows = sessions();
         let open = Picker::new("Resume which session?", rows, 12);
-        let blocks = vec![Block::User("/resume".to_owned())];
+        let blocks = vec![turn("/resume")];
         let status = Status::Idle;
         let view = picking(&blocks, &status, &open);
         insta::assert_snapshot!(drawn_at(&view, 60, 24));
@@ -2231,7 +2272,7 @@ mod tests {
     #[test]
     fn a_reply_is_marked_in_the_column_the_turn_is_marked_in() {
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: "looking".to_owned(),
                 running: true,
@@ -2245,12 +2286,12 @@ mod tests {
                 .find_map(|y| frame.row(y).find(mark).map(|x| (x, y)))
                 .unwrap_or_else(|| panic!("{mark:?} is drawn"))
         };
-        let (turn, _) = column('◆');
+        let (band, _) = column('◆');
         let (wedge, _) = column('◜');
-        assert_eq!(wedge, turn, "the reply starts where the turn's mark is");
+        assert_eq!(wedge, band, "the reply starts where the turn's mark is");
 
         let done = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: "looking".to_owned(),
                 running: false,
@@ -2264,7 +2305,7 @@ mod tests {
         let (settled, line) = (0..16)
             .find_map(|y| frame.row(y).find('∘').map(|x| (x, y)))
             .expect("a finished reply closes with a dot");
-        assert_eq!(settled, turn, "the dot takes the same column");
+        assert_eq!(settled, band, "the dot takes the same column");
         assert!(
             frame.row(line).contains("looking"),
             "the mark shares the reply's first line: {}",
@@ -2272,6 +2313,78 @@ mod tests {
         );
         // A finished turn is punctuation, not a status: the faintest ink there is.
         assert_eq!(frame.hue(settled, line), hue(Role::Faint));
+    }
+
+    /// A failure is the command line's shape, not a second vocabulary: the `!`
+    /// and `error:` say what went wrong in the alert tone, and `hint:` says what
+    /// to do about it in the dim one, so the fix steps back behind the problem.
+    #[test]
+    fn a_failure_reads_as_an_error_and_a_hint() {
+        // ASCII, so the mark column measures the same in any char-width mode.
+        assert_eq!(Line::from("!").width(), 1);
+        let blocks = vec![
+            turn("/clear"),
+            Block::Failure {
+                problem: "there is no `/clear`".to_owned(),
+                hint: Some("/help lists what this build has".to_owned()),
+            },
+        ];
+        let frame = probe_at(&view(&blocks, &Status::Idle), 80, 16);
+        let fault = (0..16)
+            .find(|y| frame.row(*y).contains('!'))
+            .expect("the failure is marked");
+        let error = (0..16)
+            .find(|y| frame.row(*y).contains("error:"))
+            .expect("the problem is said");
+        let hint = (0..16)
+            .find(|y| frame.row(*y).contains("hint:"))
+            .expect("the next step is offered");
+        assert_eq!(fault, error, "the mark is on the problem's line");
+        assert_eq!(
+            frame.row(error).trim_end(),
+            " ! error: there is no `/clear`",
+            "the words are the command line's: {}",
+            frame.row(error)
+        );
+        assert_eq!(
+            frame.row(hint).trim_end(),
+            "   hint: /help lists what this build has",
+            "the hint hangs under the problem, in the body's column: {}",
+            frame.row(hint)
+        );
+        assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `!`");
+        assert_eq!(frame.hue(0, error), Color::Reset, "the margin is bare");
+        let body = frame.row(error).find("error:").expect("the word is there");
+        assert_eq!(frame.hue(body, error), hue(Role::Alert));
+        assert_eq!(frame.hue(body, hint), hue(Role::Dim));
+    }
+
+    /// A row cannot be recoloured after it is written, so the failure is decided
+    /// on the turn's own state: the band the line was submitted from turns red in
+    /// the same call that prints the failure, and a turn that ran keeps its green.
+    #[test]
+    fn a_line_that_did_not_run_takes_the_alert_tone_on_its_mark() {
+        let frame = probe_at(&view(&[turn("run the tests")], &Status::Idle), 80, 16);
+        let (x, y) = (0..16)
+            .find_map(|y| frame.row(y).find('◆').map(|x| (x, y)))
+            .expect("the turn is drawn");
+        assert_eq!(frame.hue(x, y), hue(Role::User), "a turn that ran");
+
+        let failed = vec![Block::User {
+            text: "run the tests".to_owned(),
+            ran: false,
+        }];
+        let frame = probe_at(&view(&failed, &Status::Idle), 80, 16);
+        let (x, y) = (0..16)
+            .find_map(|y| frame.row(y).find('◆').map(|x| (x, y)))
+            .expect("the turn is drawn");
+        assert_eq!(frame.hue(x, y), hue(Role::Alert), "a line that did not run");
+        assert_eq!(
+            frame.row(y).trim_end(),
+            " ◆ run the tests",
+            "the band itself is where it was: {}",
+            frame.row(y)
+        );
     }
 
     /// A turn that said nothing draws nothing: no lone ring floating on a blank row
@@ -2283,7 +2396,7 @@ mod tests {
         // A tool-only turn: the reply block is there and empty, so the command is
         // the next thing the reader sees and the gap between them is one row.
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: String::new(),
                 running: false,
@@ -2354,7 +2467,7 @@ mod tests {
     #[test]
     fn every_mark_shares_one_column() {
         let blocks = vec![
-            Block::User("run the tests".to_owned()),
+            turn("run the tests"),
             Block::Reply {
                 text: "the retry budget was never reset".to_owned(),
                 running: false,
@@ -2448,7 +2561,7 @@ mod tests {
 
     #[test]
     fn the_composer_draws_a_dim_rounded_field_with_a_steer_arrow() {
-        let blocks = vec![Block::User("run the tests".to_owned())];
+        let blocks = vec![turn("run the tests")];
         let status = Status::Idle;
         let view = view(&blocks, &status);
         let frame = probe_at(&view, 64, 12);
@@ -2468,7 +2581,7 @@ mod tests {
 
     #[test]
     fn an_empty_field_offers_a_dim_send_control() {
-        let blocks = vec![Block::User("run the tests".to_owned())];
+        let blocks = vec![turn("run the tests")];
         let status = Status::Idle;
         let mut view = view(&blocks, &status);
         view.prompt = "";
@@ -2480,7 +2593,7 @@ mod tests {
 
     #[test]
     fn a_turn_in_flight_offers_a_queue_arrow() {
-        let blocks = vec![Block::User("run the tests".to_owned())];
+        let blocks = vec![turn("run the tests")];
         let status = Status::Running("cargo test".to_owned());
         let view = view(&blocks, &status);
         let frame = probe_at(&view, 64, 12);
@@ -2495,7 +2608,7 @@ mod tests {
 
     #[test]
     fn the_idle_status_row_leaves_the_queue_key_out() {
-        let blocks = vec![Block::User("run the tests".to_owned())];
+        let blocks = vec![turn("run the tests")];
         let status = Status::Idle;
         let frame = probe_at(&view(&blocks, &status), 64, 12);
         let row = frame.row(11);
