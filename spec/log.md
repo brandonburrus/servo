@@ -10,7 +10,10 @@
   installed by tests, so its lines are the fakes its own tests have to declare
   and its real behaviour belongs to the end-to-end suite. The report goes to the
   run summary and an artifact rather than to a third-party service, and
-  `task coverage` reproduces it locally.
+  `task coverage` reproduces it locally. The measurement replaced the plain test
+  job instead of joining it: it runs the suite the `Test` job already ran, so a
+  separate uninstrumented job would build the workspace twice to run the same
+  assertions.
 
 - Answered the PR review on the delivery checklist: `/theme` is described as a
   slash convenience over `/config set theme <value>`, `M10` requires `F11` and

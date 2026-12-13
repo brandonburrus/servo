@@ -13,7 +13,7 @@ vars:
   # cargo-deny 0.22+ requires rustc 1.95, which is ahead of the pinned
   # toolchain. Drop the pin once rust-toolchain.toml moves.
   CARGO_DENY: cargo-deny@^0.21
-  # Keep this in step with the pin in the Coverage job of
+  # Keep this in step with the pin in the Test and coverage job of
   # .github/workflows/ci.yml.
   CARGO_LLVM_COV: cargo-llvm-cov@0.9.4
 
@@ -150,7 +150,7 @@ tasks:
       - cargo llvm-cov report --html --output-dir target/coverage/html
 
   coverage:
-    desc: Enforce the per-crate coverage floors (what the CI Coverage job runs)
+    desc: Enforce the per-crate coverage floors (what the CI test job runs)
     cmds:
       - task: coverage:collect
       - python3 scripts/check-coverage.py target/coverage/lcov.info
