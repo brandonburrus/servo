@@ -1057,16 +1057,12 @@ impl App {
             // a newline, or a send — and a list standing open is not a reason for
             // the keyboard to change under them.
             KeyCode::Enter if rows && key.modifiers.is_empty() => {
-                // A row that is not the whole name yet is what `Enter` finishes;
-                // a name that is already whole is what the same key runs, which is
-                // also what a line with nothing to offer does.
-                match self.list().is_some_and(|menu| menu.is_exact()) {
-                    true => self.submit(),
-                    false => {
-                        self.complete();
-                        Action::None
-                    }
-                }
+                // An open list only ever stands over a name that is not whole —
+                // a whole one closes it — so `Enter` here finishes the picked row.
+                // A line that already names its command has no list to take the
+                // key, and runs.
+                self.complete();
+                Action::None
             }
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('o') if ctrl => {
@@ -2391,9 +2387,9 @@ last line\n",
 
     /// `Enter` on a command named by another spelling runs it.
     ///
-    /// The list finds a row by any of its names, so a line spelling one of them
-    /// is a whole command already: finishing it would leave `/quit ` in the
-    /// field for a second `Enter` that nobody was asked for.
+    /// A line spelling any of a command's names is a whole command already, so
+    /// there is nothing to offer and nothing to finish: finishing it would leave
+    /// `/quit ` in the field for a second `Enter` that nobody was asked for.
     #[test]
     fn enter_on_an_alias_runs_the_command_it_names() {
         let mut app = app();
@@ -2408,14 +2404,20 @@ last line\n",
                 summary: String::new(),
                 aliases: Vec::new(),
             },
+            // A longer name that the first row also matches: the row order must
+            // not decide what `Enter` does with `/model`.
+            Candidate {
+                name: "model-set".to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            },
         ];
         for ch in ['/', 'e', 'x', 'i', 't'] {
             app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
         }
-        assert_eq!(
-            app.list().map(|menu| menu.rows.len()),
-            Some(1),
-            "`/exit` offers the command it stands for"
+        assert!(
+            app.list().is_none(),
+            "`/exit` names the command already, so there is nothing to offer"
         );
         assert_eq!(
             app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
@@ -2530,6 +2532,29 @@ last line\n",
         );
         key(&mut app, KeyCode::Up);
         assert_eq!(app.input.text(), "/help", "the history takes the key");
+    }
+
+    /// A line that already names a command has nothing left to choose.
+    ///
+    /// The list is for finishing a name, so a whole one closes it: `Up` is the
+    /// history's again, and `Enter` runs what the line says. Two names sharing a
+    /// prefix are the case that made "settle on the picked row" wrong — the first
+    /// row to match a prefix is not necessarily the one the line spells.
+    #[test]
+    fn a_whole_command_closes_the_list() {
+        let mut app = commands();
+        app.history.push("/new").ok();
+        chars(&mut app, "/model");
+        assert_eq!(app.list(), None, "a whole name still offers rows");
+        key(&mut app, KeyCode::Up);
+        assert_eq!(app.input.text(), "/new", "the history takes the key");
+        app.input.clear();
+        chars(&mut app, "/model");
+        assert_eq!(
+            app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::Slash("/model".to_owned()),
+            "`Enter` finished the name instead of running it"
+        );
     }
 
     /// Where the pick was belongs to the line it was moved on.

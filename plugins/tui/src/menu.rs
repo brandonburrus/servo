@@ -57,6 +57,20 @@ impl Menu {
             return None;
         }
         let needle = typed.to_ascii_lowercase();
+        // A line that already names a command has nothing left to choose: the
+        // list is for finishing a name, and every row it would offer is that same
+        // command. Left open, it would keep the arrow keys off the history and
+        // let `Enter` settle on a row instead of running what was typed — and with
+        // two commands sharing a prefix, on a different command than the one the
+        // line spells.
+        let whole = candidates.iter().any(|candidate| {
+            std::iter::once(&candidate.name)
+                .chain(candidate.aliases.iter())
+                .any(|name| name.to_ascii_lowercase() == needle)
+        });
+        if whole {
+            return None;
+        }
         let rows: Vec<Candidate> = candidates
             .iter()
             .filter(|candidate| {
@@ -79,19 +93,6 @@ impl Menu {
     /// The row `Enter` would take, when there is one.
     pub(crate) fn picked(&self) -> Option<&Candidate> {
         self.rows.get(self.picked)
-    }
-
-    /// Whether `Enter` would run the line rather than take a row: a row that is
-    /// already the whole name has nothing left to complete.
-    pub(crate) fn is_exact(&self) -> bool {
-        // A row named by one of its other spellings is as whole as its own name:
-        // `Enter` on `/exit` runs `/quit` rather than finishing a name the line
-        // already says.
-        self.picked().is_some_and(|row| {
-            std::iter::once(&row.name)
-                .chain(row.aliases.iter())
-                .any(|name| name.to_ascii_lowercase() == self.typed)
-        })
     }
 
     /// The line the picked row makes: its name, and the space its arguments
