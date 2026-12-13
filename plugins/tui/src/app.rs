@@ -151,19 +151,21 @@ pub(crate) enum Status {
 }
 
 impl Status {
-    /// What the status row says the surface is doing.
+    /// What the surface says it is doing, over the transcript.
     ///
-    /// One word wherever one will do: the row carries a spinner beside it, and the
+    /// One word wherever one will do: the line carries a spinner beside it, and the
     /// spinner is what makes it read as a surface at work rather than a label that
-    /// happens to be there.
-    pub(crate) fn text(&self) -> String {
+    /// happens to be there. Idle has no word at all — a surface with nothing in
+    /// flight has nothing to report, and a name for that state would be a label
+    /// that is on the screen whether or not it is true.
+    pub(crate) fn activity(&self) -> Option<String> {
         match self {
-            Status::Idle => "ready".to_owned(),
-            Status::Thinking => "thinking".to_owned(),
-            Status::Writing => "writing".to_owned(),
-            Status::Running => "running".to_owned(),
-            Status::Retrying(attempt) => format!("retrying, attempt {attempt}"),
-            Status::Stopping => "stopping".to_owned(),
+            Status::Idle => None,
+            Status::Thinking => Some("thinking".to_owned()),
+            Status::Writing => Some("writing".to_owned()),
+            Status::Running => Some("running".to_owned()),
+            Status::Retrying(attempt) => Some(format!("retrying, attempt {attempt}")),
+            Status::Stopping => Some("stopping".to_owned()),
         }
     }
 
@@ -1014,7 +1016,7 @@ impl App {
     /// log write that failed is latched, and the finish events of the turn it
     /// failed in never arrive. What they would have closed is still drawn as open
     /// — a reply with a cursor still on it, a command still counted as running —
-    /// so the status line would read ready over a transcript that says otherwise.
+    /// so the surface would have no word to say over a transcript that does.
     /// Nothing here claims a command succeeded: a block whose end was never
     /// reported shows as stopped, which is the one thing that is known.
     fn abandoned(&mut self) {
@@ -1639,7 +1641,7 @@ mod tests {
     }
 
     /// A log write that failed is latched, so the turn's finish events never
-    /// arrive. The status line reads ready on the session's word, and the
+    /// arrive. The surface takes the session's word for it, and the
     /// transcript has to agree: a reply with a cursor still on it or a command
     /// still marked running would contradict it, and nothing may read as a
     /// success the surface was never told about.
@@ -1960,7 +1962,7 @@ mod tests {
         let mut app = app();
         app.apply(started("c1"));
         app.apply(finished("c1", Some(0), ""));
-        assert_eq!(app.status.text(), "thinking");
+        assert_eq!(app.status.activity().as_deref(), Some("thinking"));
     }
 
     #[test]

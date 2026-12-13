@@ -6,7 +6,7 @@ expression: "drawn_at(&view, 80, 24)"
 
  ◆ run the tests
 
- ∘ Two of them fail.
+ ● Two of them fail.
 
    Looking at the second one now.
 
@@ -19,10 +19,10 @@ expression: "drawn_at(&view, 80, 24)"
 
 
 
-
+ ◜ running
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ and check the retry budget                                           queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-◜ running              Enter steer  Ctrl+Enter queue  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5             Shift+Enter newline  Ctrl+O output  Ctrl+Enter queue

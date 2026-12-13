@@ -6,7 +6,7 @@ expression: drawn
 
  ◆ run the tests
 
- ∘ Two of them fail.
+ ● Two of them fail.
 
 
 
@@ -25,4 +25,4 @@ Queued Messages
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-ready  claude-sonnet-5                   Enter steer  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5                               Shift+Enter newline  Ctrl+O output

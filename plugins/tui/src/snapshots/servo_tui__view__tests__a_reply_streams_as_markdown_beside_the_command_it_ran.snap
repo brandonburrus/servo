@@ -6,7 +6,7 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 
  ◆ run the tests
 
- ∘ Running them now.
+ ● Running them now.
 
      cargo test --quiet
 
@@ -21,4 +21,4 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 │ run the tests                                              → │
 ╰──────────────────────────────────────────────────────────────╯
 
-ready  claude-sonnet-5   Enter steer  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5               Shift+Enter newline  Ctrl+O output

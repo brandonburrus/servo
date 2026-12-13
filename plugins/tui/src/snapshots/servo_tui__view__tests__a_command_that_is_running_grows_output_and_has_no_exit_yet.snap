@@ -7,10 +7,10 @@ expression: "drawn(&view(&blocks, &Status::Running), 12)"
  $ run the tests                                       ◜ running
  ↳ cargo test
 
-
+ ◜ running
 
 ╭──────────────────────────────────────────────────────────────╮
 │ run the tests                                        queue → │
 ╰──────────────────────────────────────────────────────────────╯
 
-◜ running           Ctrl+Enter queue  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5                  Ctrl+O output  Ctrl+Enter queue

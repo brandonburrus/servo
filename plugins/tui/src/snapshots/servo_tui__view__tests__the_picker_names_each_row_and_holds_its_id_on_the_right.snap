@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 80, 24)"
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-ready  claude-sonnet-5                   Enter steer  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5                                j+k move  Enter choose  Esc close

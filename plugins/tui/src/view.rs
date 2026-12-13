@@ -5,7 +5,8 @@
 //! into with a blank row on either side of it, and a status row carrying the model
 //! and the keys. The transcript takes what is left, and is read from its newest
 //! line upwards so a reply that outgrows the screen shows its end rather than its
-//! start.
+//! start. What the session is doing is the transcript's own last row, under the
+//! block it is doing it to.
 //!
 //! Between the transcript and the gestures on it there is one rule worth naming
 //! once: every block gets a blank row above and below it, and a turn gets two. A
@@ -193,26 +194,16 @@ fn pieces_width(pieces: &[Piece], gap: usize) -> usize {
     }
 }
 
-/// Which side of a chrome row is the one that has to survive being narrowed.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Bias {
-    /// The left side is what the row is for; the right side is detail.
-    Left,
-    /// The right side is what the row is for; the left side is detail.
-    Right,
-}
-
 /// A chrome row: `left` against the left edge, `right` against the right one.
 ///
-/// A title row has to say where you are, so it keeps its left and sheds its right
-/// from the front. A status row has to say how to stop, so it keeps its right and
-/// drops the name of what is answering instead. Whichever side is left over is
-/// clipped by the terminal rather than taken away whole: a row that named nothing
-/// would read as a surface that knows nothing.
+/// The left side is the row: a title has to say where you are and a status row has
+/// to say what answers, so both keep their left and shed their right from the
+/// front, giving up the key that matters least before the one that stops a turn.
+/// What is left over is clipped rather than taken away whole: a row that named
+/// nothing would read as a surface that knows nothing.
 fn draw_row(
     frame: &mut Frame<'_>,
     area: Rect,
-    bias: Bias,
     gap: usize,
     mut left: Vec<Piece>,
     mut right: Vec<Piece>,
@@ -234,23 +225,15 @@ fn draw_row(
         if fits(&left, &right) {
             break;
         }
-        let shrink = match bias {
-            Bias::Left if !right.is_empty() => 0,
-            // The biased side is the row's reason for existing, so it is the
-            // other side that goes, whole pieces at a time and widest-purpose
-            // piece last. A status row at 60 columns has room for the four keys
-            // it exists to teach and none for the name of the model; weighing
-            // the two sides against each other kept the name and dropped the
-            // keys, which is the wrong thing to be left holding.
-            Bias::Right if !left.is_empty() => 1,
-            Bias::Left if left.len() > 1 => 1,
-            Bias::Right if right.len() > 1 => 0,
-            _ => break,
-        };
-        if shrink == 0 {
+        // Whole pieces at a time, and the widest-purpose piece last: the keys go
+        // from their front, then the detail trailing the left side, and only then
+        // is what the row exists to say cut short.
+        if !right.is_empty() {
             right.remove(0);
-        } else {
+        } else if left.len() > 1 {
             left.pop();
+        } else {
+            break;
         }
     }
     if !fits(&left, &right) {
@@ -330,7 +313,7 @@ const FAULT: char = '!';
 /// The cell every mark on the surface sits in, and the cells a block's words start
 /// after.
 ///
-/// The turn's `◆`, the reply's wedge and ring, a command's `$` and `↳`, and a
+/// The turn's `◆`, the reply's wedge and disc, a command's `$` and `↳`, and a
 /// note's `~`, `?` or `!` all take the same column, so the transcript has one ragged
 /// edge instead of one per block type. A body starts in the cell after the mark,
 /// which is what makes a wrapped row and its first row line up.
@@ -364,44 +347,28 @@ fn draw_title(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     if let Some(usage) = view.usage {
         right.push(vec![Span::styled(tokens(usage), palette.style(Role::Dim))]);
     }
-    draw_row(frame, area, Bias::Left, GAP_TIGHT, left, right);
+    draw_row(frame, area, GAP_TIGHT, left, right);
 }
 
-/// The status row: what the session is doing, what it is saying, what answers it,
-/// and the keys that steer it.
+/// The status row: what answers, what it just said, and the keys that steer it.
 ///
-/// This is the row that has to be honest about a surface at work. A spinner in the
-/// transcript only moves when the tool it names is running, and a model that is
-/// thinking, or streaming a reply the reader has scrolled away from, is doing
-/// something the transcript does not show: the first piece of the row is the mark
-/// and the word for it, and the piece after it is the last line the model sent.
-/// The name of the model is last because it is the thing that changes least, and
-/// the keys are what the row keeps when it runs out of cells.
+/// The name of the model leads the row, because it is the one thing on the surface
+/// that says whose words these are and it is the piece the reader is least able to
+/// infer. What the session is *doing* is not here: that belongs over the transcript
+/// beside the mark, where the eye already is and where it moves, and a row that
+/// carried both would spend the model's cells saying `ready` at a session with
+/// nothing in flight.
+///
+/// The left side is the row, so a narrow terminal keeps the name and sheds the keys
+/// from their front: the last hint left is the one that gets a person out of
+/// whatever has the keyboard, and the name is clipped only when the row cannot hold
+/// it either.
 fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let palette = view.palette;
-    let mut left: Vec<Piece> = Vec::new();
-    // The wedge is the transcript's own mark, one row lower: the same turning
-    // square a running command wears, so a surface waiting on the model and a
-    // surface running a command read as the same kind of busy.
-    let mark = match view.status.busy() {
-        true => Some(Span::styled(
-            spinner((view.ticks / WEDGE) as u8).to_string(),
-            palette.style(Role::Accent),
-        )),
-        false => None,
-    };
-    let tone = match view.status {
-        Status::Retrying(_) => palette.style(Role::Warn),
-        Status::Stopping => palette.style(Role::Dim),
-        _ => palette.style(Role::Dim),
-    };
-    let mut state: Piece = Vec::new();
-    if let Some(mark) = mark {
-        state.push(mark);
-        state.push(Span::raw(" "));
-    }
-    state.push(Span::styled(view.status.text(), tone));
-    left.push(state);
+    let mut left = vec![vec![Span::styled(
+        view.model.to_owned(),
+        palette.style(Role::Prose),
+    )]];
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
@@ -411,61 +378,116 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]);
     }
-    left.push(vec![Span::styled(
-        view.model.to_owned(),
-        palette.style(Role::Prose),
-    )]);
-    // A surface at work is what this row is for, so while there is a mark the keys
-    // are weighed against it before the row is drawn: the model and the preview go
-    // first, then the hint that matters least, and the spinner stays. A narrow row
-    // teaches one key fewer rather than showing a surface that looks idle while it
-    // is not. Idle, the word is not news and gives way like the rest.
-    let mut right = hints(view);
-    if view.status.busy() {
-        let state = pieces_width(&left[..1], GAP);
-        while !right.is_empty() && state + GAP + pieces_width(&right, GAP) > area.width as usize {
-            right.remove(0);
-        }
-    }
-    draw_row(frame, area, Bias::Right, GAP, left, right);
+    let keys: Vec<Piece> = control_hints(view)
+        .iter()
+        .map(|hint| hint_piece(palette, hint))
+        .collect();
+    draw_row(frame, area, GAP, left, keys);
 }
 
-/// The keys the surface answers to, each a bright cap and a dim verb.
-fn hints(view: &View<'_>) -> Vec<Piece> {
-    let palette = view.palette;
-    let hint = |keys: &[&str], verb: &str| -> Piece {
-        let mut piece: Piece = Vec::new();
-        for (index, key) in keys.iter().enumerate() {
-            if index > 0 {
-                piece.push(Span::styled("+", palette.style(Role::Dim)));
-            }
-            piece.push(Span::styled((*key).to_owned(), palette.style(Role::Prose)));
+/// A hint as the row draws it: each cap bright, the chord joined with a dim `+`, and
+/// the verb behind it dimmer still, so a row of keys reads as keys and not as words.
+fn hint_piece(palette: &Palette, hint: &Hint) -> Piece {
+    let mut piece: Piece = Vec::new();
+    for (index, key) in hint.keys.iter().enumerate() {
+        if index > 0 {
+            piece.push(Span::styled("+", palette.style(Role::Dim)));
         }
-        piece.push(Span::raw(" "));
-        piece.push(Span::styled(verb.to_owned(), palette.style(Role::Dim)));
-        piece
-    };
-    // Four keys at most, and `Ctrl+O` in place of the newline key it replaced: a
-    // surface that answers to a key teaches it here or nowhere, and a second way
-    // to write a line break is already Shift+Enter.
-    let mut pieces = vec![
-        hint(&["Enter"], "steer"),
-        hint(&["Ctrl", "O"], "output"),
-        hint(&["Ctrl", "C"], "stop"),
-    ];
-    // The queue key only earns a place on the row while a turn is running,
-    // which is the one time it changes what the next line does.
-    if view.status.busy() {
-        pieces.insert(1, hint(&["Ctrl", "Enter"], "queue"));
+        piece.push(Span::styled((*key).to_owned(), palette.style(Role::Prose)));
     }
-    pieces
+    piece.push(Span::raw(" "));
+    piece.push(Span::styled(hint.verb.to_owned(), palette.style(Role::Dim)));
+    piece
+}
+
+/// One control the status row teaches: the keys that do it, and what it does.
+struct Hint {
+    /// Each cap of the chord, joined with `+` when it is drawn.
+    keys: &'static [&'static str],
+    /// What it does, one word, in the dim tone behind the caps.
+    verb: &'static str,
+}
+
+/// The keys worth teaching right now, at most three, chosen by what has the
+/// keyboard.
+///
+/// The row teaches what the next keypress can do, so it answers to the focus: a
+/// list standing open over the field is moved through with the arrows and taken
+/// with `Tab`, a picker holds the whole surface and is moved through with `j`/`k`
+/// and closed with `Esc`, and the field — the focus nearly all of the time — takes
+/// `Shift+Enter` for a new line and `Ctrl+O` for a command's output. `Ctrl+Enter`
+/// joins them only while a turn is running, because that is the one time it changes
+/// what the next line does.
+///
+/// Order is read left to right and shed from the front, so each list ends on the
+/// key that leaves: `Esc` out of a list, and the field's own last word.
+fn control_hints(view: &View<'_>) -> Vec<Hint> {
+    if view.picker.is_some() {
+        return vec![
+            Hint {
+                keys: &["j", "k"],
+                verb: "move",
+            },
+            Hint {
+                keys: &["Enter"],
+                verb: "choose",
+            },
+            Hint {
+                keys: &["Esc"],
+                verb: "close",
+            },
+        ];
+    }
+    if view.menu.is_some() {
+        return vec![
+            Hint {
+                keys: &["↑/↓"],
+                verb: "move",
+            },
+            Hint {
+                keys: &["Tab"],
+                verb: "complete",
+            },
+            Hint {
+                keys: &["Esc"],
+                verb: "close",
+            },
+        ];
+    }
+    let mut hints = vec![
+        Hint {
+            keys: &["Shift", "Enter"],
+            verb: "newline",
+        },
+        Hint {
+            keys: &["Ctrl", "O"],
+            verb: "output",
+        },
+    ];
+    if view.status.busy() {
+        hints.push(Hint {
+            keys: &["Ctrl", "Enter"],
+            verb: "queue",
+        });
+    }
+    hints
 }
 
 fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settled {
     // The full row, because a turn's band has to reach both edges to read as a
     // block; the two-cell hang a prompt is drawn under lives inside its own rows.
     let width = area.width.max(1) as usize;
-    let height = area.height as usize;
+    // What the surface is doing keeps the last row of this area, and keeps it
+    // whichever end of the transcript the reader is at: a line that scrolled away
+    // with the blocks would say nothing at the moment it is wanted. It is the
+    // transcript giving up a row, not the field, so the field's growth is
+    // unchanged and a one-row transcript is the one case there is no room for it.
+    let busy = view.status.busy() && area.height > 1;
+    let height = if busy {
+        area.height as usize - 1
+    } else {
+        area.height as usize
+    };
     // Built again from the first block that changed: an idle screen redraws on
     // every tick, and parsing and highlighting every reply in the log to show
     // rows that are already known is what a long session cannot afford.
@@ -561,12 +583,60 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
     }
     drop(rendered);
-    frame.render_widget(Paragraph::new(visible), area);
+    let (body, activity) = match busy {
+        true => (
+            Rect {
+                height: area.height - 1,
+                ..area
+            },
+            Some(Rect {
+                y: area.y + area.height - 1,
+                height: 1,
+                ..area
+            }),
+        ),
+        false => (area, None),
+    };
+    frame.render_widget(Paragraph::new(visible), body);
+    if let Some(area) = activity {
+        draw_activity(frame, area, view);
+    }
     Settled {
         top,
         follow,
         height,
     }
+}
+
+/// What the surface is doing, in a row of its own under the transcript.
+///
+/// A mark that only turned on a running command left a model that was thinking, or
+/// streaming an answer the reader had scrolled away from, doing it invisibly. This
+/// is that work said out loud, and it wears the mark a running command wears so the
+/// whole surface turns one object rather than two. `retrying` is the one word that
+/// changes tone: an attempt that failed is a warning, not a status.
+fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    let Some(word) = view.status.activity() else {
+        return;
+    };
+    let palette = view.palette;
+    let tone = match view.status {
+        Status::Retrying(_) => Role::Warn,
+        Status::Stopping => Role::Dim,
+        _ => Role::Dim,
+    };
+    // One cell in, the column the block marks hang in, so the row reads as part of
+    // the transcript rather than as a second status line under it.
+    let row = Line::from(vec![
+        Span::raw(" "),
+        Span::styled(
+            spinner((view.ticks / WEDGE) as u8).to_string(),
+            palette.style(Role::Accent),
+        ),
+        Span::raw(" "),
+        Span::styled(word, palette.style(tone)),
+    ]);
+    frame.render_widget(Paragraph::new(vec![row]), area);
 }
 
 /// The transcript as it was last drawn, block by block.
@@ -682,10 +752,12 @@ const PREVIEW: usize = 40;
 /// The mark a reply settles into when its turn ends.
 ///
 /// A finished turn is the spinner's own resting state: the wedge is a quarter arc,
-/// and the ring is that arc closed, so the mark never becomes a second symbol. `∘`
-/// (RING OPERATOR, U+2218) is Narrow, as the wedge is, so the cell measures the same
-/// whether the turn is running or over.
-const FINISHED: char = '∘';
+/// and the filled disc is that arc closed and filled, so the mark never becomes a
+/// second symbol. `●` (BLACK CIRCLE, U+25CF) is drawn from the same geometric block
+/// as the turn's `◆` and at the same size, so the two marks a transcript alternates
+/// between weigh the same in the gutter and neither reads as a bullet that wandered
+/// in from prose.
+const FINISHED: char = '●';
 
 /// The shortest wait worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
@@ -1068,8 +1140,8 @@ fn block_lines(
             // user's `◆` sits in, on the turn's first row, and the reply's body
             // hangs under it. While the turn runs the mark turns, and the motion is
             // the only thing on the surface that says it has not stopped; when it
-            // ends the mark settles into a dot and the wait it spent is the one
-            // thing the row has to report.
+            // ends the mark settles into a filled disc and the wait it spent is the
+            // one thing the row has to report.
             //
             // A reply with no words draws no row at all. The mark exists to precede
             // something, and a lone ring on a blank row reads as a reply that failed
@@ -1095,8 +1167,8 @@ fn block_lines(
                 true => spinner(0),
                 false => FINISHED,
             };
-            // The wedge and the ring are one mark in two states, so they are one
-            // colour: the arc the spinner turns through, then the ring it rests
+            // The wedge and the disc are one mark in two states, so they are one
+            // colour: the arc the spinner turns through, then the disc it rests
             // as. It is the accent `$` and the branch glyph take, so the three are
             // the surface's own chrome and cannot drift apart.
             let style = ink.accent;
@@ -1115,7 +1187,16 @@ fn block_lines(
             }
         }
         Block::Output(text) => {
-            out.extend(markdown::render(text, width, ink.chrome));
+            // What a command said hangs off the same column every marked block's
+            // words start in, so the output sits under the `↳` that asked for it
+            // instead of running back to the edge and reading as a block of its own.
+            // It carries no mark of its own: it is not a turn, and the one thing the
+            // row would say is that nothing said it.
+            for line in markdown::render(text, width.saturating_sub(MARK).max(1), ink.chrome) {
+                let mut spans = vec![Span::raw(" ".repeat(MARK))];
+                spans.extend(line.spans);
+                out.push(Line::from(spans).style(line.style));
+            }
         }
         Block::Note { kind, text } => {
             // The mark names the kind and the tone says how much it matters: `~`
@@ -1139,12 +1220,12 @@ fn block_lines(
             }
         }
         Block::Failure { problem, hint } => {
-            // The command line's failure shape, in the transcript: `error:` and the
-            // problem at the mark, then `hint:` and the next step beneath it, dimmer
+            // The command line's failure shape, in the transcript: `Error:` and the
+            // problem at the mark, then `Hint:` and the next step beneath it, dimmer
             // so the fix steps back behind what went wrong. Both lines start in the
             // body's column, because the block is one object hanging off one mark.
             let body = width.saturating_sub(MARK).max(1);
-            let mut rows = prompt_lines(&format!("error: {problem}"), body).into_iter();
+            let mut rows = prompt_lines(&format!("Error: {problem}"), body).into_iter();
             let first = rows.next().unwrap_or_default();
             let mut spans = lead(FAULT, ink.alert);
             spans.push(Span::styled(first, ink.alert));
@@ -1158,7 +1239,7 @@ fn block_lines(
             let Some(hint) = hint else {
                 return;
             };
-            for row in prompt_lines(&format!("hint: {hint}"), body) {
+            for row in prompt_lines(&format!("Hint: {hint}"), body) {
                 out.push(Line::from(vec![
                     Span::raw(" ".repeat(MARK)),
                     Span::styled(row, ink.dim),
@@ -1930,22 +2011,20 @@ mod tests {
     }
 
     /// A narrow terminal loses the hints from their front, because the last one
-    /// is the way out of a turn that will not stop on its own.
+    /// is the way out of a turn that will not stop on its own. The name of the
+    /// model stays: it is what the row is for, and it is short.
     #[test]
     fn a_narrow_row_keeps_the_hints_from_their_end() {
         let view = view(&[], &Status::Idle);
         let drawn = drawn_at(&view, 40, 10);
         let row = drawn.lines().last().unwrap_or_default();
         assert!(row.chars().count() <= 40, "{row:?} is past the row");
-        // The keys are what the row is for, so the name of what is answering is
-        // the group that gives way, and it gives way whole.
         assert!(
-            !row.contains("claude-sonnet-5"),
-            "the model is what goes: {row:?}"
+            row.contains("claude-sonnet-5"),
+            "the model survives: {row:?}"
         );
-        assert!(row.contains("stop"), "the last hint survives: {row:?}");
-        assert!(row.contains("steer"), "the first hint survives: {row:?}");
-        assert!(row.contains("output"), "the middle hint survives: {row:?}");
+        assert!(row.contains("output"), "the last hint survives: {row:?}");
+        assert!(!row.contains("newline"), "the first hint goes: {row:?}");
     }
 
     /// The title row is drawn whatever else is on it, and the branch leaves
@@ -2169,16 +2248,21 @@ mod tests {
             for ticks in [0, WEDGE, WEDGE * 3] {
                 view.ticks = ticks;
                 let probe = probe_at(&view, 60, height);
-                // The status row wears the same mark, so the transcript is what the
-                // rows between the title and the field have to say.
+                // Two marks turn: the running reply's own, and the one on the
+                // readout under it. Both are the transcript's, so the rows between
+                // the title and the field are what this test reads, and neither
+                // may sit at a frame the others are not at.
                 let drawn: Vec<char> = (1..height as usize - 1)
                     .filter_map(|y| probe.row(y).chars().find(|ch| SPINNER.contains(ch)))
                     .collect();
-                assert_eq!(
-                    drawn,
-                    [spinner((ticks / WEDGE) as u8)],
-                    "the mark at {height} rows, tick {ticks}"
-                );
+                assert!(!drawn.is_empty(), "no mark at {height} rows, tick {ticks}");
+                for mark in drawn {
+                    assert_eq!(
+                        mark,
+                        spinner((ticks / WEDGE) as u8),
+                        "the mark at {height} rows, tick {ticks}"
+                    );
+                }
             }
         }
     }
@@ -2452,6 +2536,14 @@ mod tests {
             assert!(mark.is_ascii(), "{mark:?} is ASCII");
             assert_eq!(Line::from(mark.to_string()).width(), 1, "{mark:?}");
         }
+        // The reply's mark is cut from the same block as the turn's `\u{25c6}` and at
+        // the same size, so the gutter weighs the same whether the turn is running or
+        // over, on a terminal that widens ambiguous characters or one that does not.
+        assert_eq!(
+            Line::from("\u{25c6}").width(),
+            Line::from(FINISHED.to_string()).width(),
+            "the disc and the diamond weigh the same"
+        );
         for width in [80, 60] {
             let probe = probe_at(&view(&[], &Status::Idle), width, 24);
             let row = probe.row(0);
@@ -2627,12 +2719,16 @@ mod tests {
                 thought: None,
             },
         ];
-        // Narrow, as the wedge is, so the cell measures the same whether the turn
-        // is turning or over.
-        assert_eq!(Line::from("∘").width(), 1);
+        // Cut from the same block as the turn's `◆` and at the same size, so the
+        // gutter weighs the same whether the turn is turning or over.
+        assert_eq!(
+            Line::from("◆").width(),
+            Line::from(FINISHED.to_string()).width(),
+            "the disc and the diamond measure the same"
+        );
         let frame = probe_at(&view(&done, &Status::Idle), 80, 16);
         let (settled, line) = (0..16)
-            .find_map(|y| frame.row(y).find('∘').map(|x| (x, y)))
+            .find_map(|y| frame.row(y).find(FINISHED).map(|x| (x, y)))
             .expect("a finished reply closes with a dot");
         assert_eq!(settled, band, "the dot takes the same column");
         assert!(
@@ -2640,13 +2736,13 @@ mod tests {
             "the mark shares the reply's first line: {}",
             frame.row(line)
         );
-        // The ring is the spinner's resting state, so it is the spinner's own
+        // The disc is the spinner's resting state, so it is the spinner's own
         // ink: the accent the wedge turns in, and the one `$` is drawn with.
         assert_eq!(frame.hue(settled, line), hue(Role::Accent));
     }
 
     /// A failure is the command line's shape, not a second vocabulary: the `!`
-    /// and `error:` say what went wrong in the alert tone, and `hint:` says what
+    /// and `Error:` say what went wrong in the alert tone, and `Hint:` says what
     /// to do about it in the dim one, so the fix steps back behind the problem.
     #[test]
     fn a_failure_reads_as_an_error_and_a_hint() {
@@ -2664,27 +2760,27 @@ mod tests {
             .find(|y| frame.row(*y).contains('!'))
             .expect("the failure is marked");
         let error = (0..16)
-            .find(|y| frame.row(*y).contains("error:"))
+            .find(|y| frame.row(*y).contains("Error:"))
             .expect("the problem is said");
         let hint = (0..16)
-            .find(|y| frame.row(*y).contains("hint:"))
+            .find(|y| frame.row(*y).contains("Hint:"))
             .expect("the next step is offered");
         assert_eq!(fault, error, "the mark is on the problem's line");
         assert_eq!(
             frame.row(error).trim_end(),
-            " ! error: there is no `/clear`",
+            " ! Error: there is no `/clear`",
             "the words are the command line's: {}",
             frame.row(error)
         );
         assert_eq!(
             frame.row(hint).trim_end(),
-            "   hint: /help lists what this build has",
+            "   Hint: /help lists what this build has",
             "the hint hangs under the problem, in the body's column: {}",
             frame.row(hint)
         );
         assert_eq!(frame.hue(MARK - 2, error), hue(Role::Alert), "the `!`");
         assert_eq!(frame.hue(0, error), Color::Reset, "the margin is bare");
-        let body = frame.row(error).find("error:").expect("the word is there");
+        let body = frame.row(error).find("Error:").expect("the word is there");
         assert_eq!(frame.hue(body, error), hue(Role::Alert));
         assert_eq!(frame.hue(body, hint), hue(Role::Dim));
     }
@@ -2926,6 +3022,28 @@ mod tests {
         assert_eq!(MARK, turn + 2, "the body's column");
     }
 
+    /// What a command said hangs off the column a body starts in, under the `\u{21b3}`
+    /// that asked for it, rather than running back to the edge as a block of its own.
+    #[test]
+    fn a_command_output_starts_where_a_body_starts() {
+        let blocks = vec![
+            turn("/model"),
+            Block::Output("Model is currently set to `anthropic/claude-sonnet-5`".to_owned()),
+        ];
+        let status = Status::Idle;
+        let held = view(&blocks, &status);
+        let frame = probe_at(&held, 80, 12);
+        let y = (0..12)
+            .find(|y| frame.row(*y).contains("Model is"))
+            .expect("the output is drawn");
+        assert_eq!(
+            frame.row(y).find("Model is"),
+            Some(MARK),
+            "the output's column: {}",
+            frame.row(y)
+        );
+    }
+
     /// The reply says how long it waited, in one dim italic line above it, and says
     /// nothing when the wait was too short to be worth a sentence.
     #[test]
@@ -3029,29 +3147,50 @@ mod tests {
         assert!(frame.row(11).contains("Ctrl+Enter queue"));
     }
 
-    /// A narrow status row keeps the mark and the keys and sheds the model name
-    /// and then the least useful key: a row that is there to say a surface is at
-    /// work does not go quiet about it to teach every gesture at 60 columns.
+    /// A surface at work says so under the transcript, beside the mark, and the
+    /// status row at 60 columns is free to spend itself on the model and the keys.
     #[test]
-    fn a_narrow_status_row_keeps_the_mark_and_the_last_keys() {
+    fn a_running_surface_says_so_below_the_transcript() {
         let blocks = vec![turn("run the tests")];
         let status = Status::Running;
         let frame = probe_at(&view(&blocks, &status), 60, 12);
         let row = frame.row(11);
-        assert!(row.contains('◜'), "the spinner survives: {row}");
-        assert!(row.contains("running"), "and so does its word: {row}");
-        for key in ["Ctrl+Enter queue", "Ctrl+O output", "Ctrl+C stop"] {
+        assert!(row.contains("claude-sonnet-5"), "the model leads: {row}");
+        for key in ["Ctrl+O output", "Ctrl+Enter queue"] {
+            assert!(row.contains(key), "{key:?} is off the row: {row}");
+        }
+        // What a row that names the model cannot pay for is a key, not the name.
+        assert!(
+            !row.contains("Shift+Enter newline"),
+            "the first hint to go stays on the row: {row}"
+        );
+        assert!(!row.contains("ready"), "no word for idle: {row}");
+        // The mark and its word belong over the transcript, under the turn.
+        let readout = (1..11)
+            .map(|y| frame.row(y))
+            .find(|line| line.contains("running"))
+            .unwrap_or_default();
+        assert!(readout.contains('◜'), "the word is the mark's: {readout:?}");
+    }
+
+    /// The row teaches the keys of whatever has the keyboard, so a picker holding
+    /// the whole surface says how to move through it and how to leave it.
+    #[test]
+    fn a_picker_teaches_the_keys_it_answers_to() {
+        let status = Status::Idle;
+        let mut view = view(&[], &status);
+        let open =
+            crate::picker::Picker::new("Resume which session?", vec![PickItem::new("one")], 3);
+        view.picker = Some(&open);
+        let drawn = drawn_at(&view, 80, 10);
+        let row = drawn.lines().last().unwrap_or_default();
+        for key in ["j+k move", "Enter choose", "Esc close"] {
             assert!(row.contains(key), "{key:?} is off the row: {row}");
         }
         assert!(
-            !row.contains("Enter steer"),
-            "the first key is what the mark is paid for: {row}"
+            !row.contains("newline"),
+            "the field's keys step back: {row}"
         );
-        assert!(
-            !row.contains("claude-sonnet-5"),
-            "the model is what gives way: {row}"
-        );
-        assert_eq!(row.chars().count(), 60, "{row:?}");
     }
 
     #[test]
@@ -3061,7 +3200,8 @@ mod tests {
         let frame = probe_at(&view(&blocks, &status), 64, 12);
         let row = frame.row(11);
         assert!(!row.contains("Ctrl+Enter"), "{row}");
-        assert!(row.contains("Enter steer"), "{row}");
+        assert!(row.contains("Shift+Enter newline"), "{row}");
+        assert!(row.contains("Ctrl+O output"), "{row}");
     }
 
     #[test]

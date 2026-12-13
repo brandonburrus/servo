@@ -17,4 +17,4 @@ expression: drawn
 │ /                                                                          → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-ready  claude-sonnet-5                   Enter steer  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5                                ↑/↓ move  Tab complete  Esc close

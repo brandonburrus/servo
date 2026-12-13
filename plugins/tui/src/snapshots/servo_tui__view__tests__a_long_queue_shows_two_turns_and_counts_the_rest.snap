@@ -15,7 +15,7 @@ expression: "drawn_at(&view, 80, 24)"
 
 
 
-
+ ◜ running
 
 Queued Messages
  ◆ first
@@ -25,4 +25,4 @@ Queued Messages
 │ run the tests                                                        queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-◜ running              Enter steer  Ctrl+Enter queue  Ctrl+O output  Ctrl+C stop
+claude-sonnet-5             Shift+Enter newline  Ctrl+O output  Ctrl+Enter queue
