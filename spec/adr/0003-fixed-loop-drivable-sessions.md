@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-servo must gain subagents, `/btw`, caps, context management, auto-compaction, and dynamic workflows as plugins, with zero changes to the loop after M0 (a PRD success metric). Plugins therefore need enough power over execution to build these features, while the loop must stay small enough to reason about, test, and keep crash-safe.
+Servo must gain subagents, `/btw`, caps, context management, auto-compaction, and dynamic workflows as plugins, with zero changes to the loop after M0 (a PRD success metric). Plugins therefore need enough power over execution to build these features, while the loop must stay small enough to reason about, test, and keep crash-safe.
 
 ## Decision
 

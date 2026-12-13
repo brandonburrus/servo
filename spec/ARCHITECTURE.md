@@ -1,7 +1,7 @@
 ---
 type: Architecture Document
 title: Servo architecture
-description: "How servo is built: constraints, system context, crate map, plugin summary, and the decision and risk registers."
+description: "How Servo is built: constraints, system context, crate map, plugin summary, and the decision and risk registers."
 tags: [spec, architecture]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
@@ -16,7 +16,7 @@ Start here. This document orients a reader in the system as a whole; the deep di
 
 ## Summary
 
-servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, and records every event to an append-only per-session log.
+Servo is a single Rust binary built from a small core and compile-time plugins. The core runs a fixed agent loop. That loop gives the model one `bash` tool, talks to any OpenAI-compatible Chat Completions endpoint, and records every event to an append-only per-session log.
 
 All other capabilities enter through a plugin registry. Model-facing capabilities are **commands**: executables on the bash `PATH`, listed as one line each in the system prompt and documented through `--help`. Human-facing capabilities are hooks, slash commands, and frontends, and the terminal UI is itself a plugin. Plugins can also drive sessions through the same session API the UI uses, which is what lets subagents, `/btw`, and workflows ship as plugins and not as loop features.
 

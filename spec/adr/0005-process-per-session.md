@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-servo has several surfaces: a CLI/TUI now, a desktop app in M2, and possibly ACP and a web UI later. They all need to run sessions, and the CLI and desktop should share sessions. One option is a long-running daemon owning all sessions. The other is to make each session its own process with state on disk.
+Servo has several surfaces: a CLI/TUI now, a desktop app in M2, and possibly ACP and a web UI later. They all need to run sessions, and the CLI and desktop should share sessions. One option is a long-running daemon owning all sessions. The other is to make each session its own process with state on disk.
 
 ## Decision
 

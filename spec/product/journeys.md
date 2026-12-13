@@ -1,7 +1,7 @@
 ---
 type: User Journeys
 title: User journeys
-description: The lifecycle of a session and the seven end-to-end journeys servo must support, each named for its actor.
+description: The lifecycle of a session and the seven end-to-end journeys Servo must support, each named for its actor.
 tags: [spec, product, journeys]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
@@ -16,17 +16,17 @@ A journey is the unit of acceptance: it names who is doing the work, what they s
 
 ## Lifecycle Journey
 
-servo is a personal tool, so awareness and consideration are replaced by building and first setup.
+Servo is a personal tool, so awareness and consideration are replaced by building and first setup.
 
 | Stage | Goal | Touchpoints | Emotional state | Friction / drop-off |
 |---|---|---|---|---|
 | Install and first setup | Get a working binary pointed at a model | `cargo install`, release binary, config file, API key environment variable | Eager, impatient | Unclear config errors; a missing key that fails only on the first request |
 | First value (activation) | Finish one real repository change in the terminal UI without switching tools | Terminal UI, bash tool output, session log | Testing whether minimal really works | The model flails without a capability it needed; output floods the screen |
-| Habitual use | Reach for servo first for every coding task | Resume, command index, plugins | Confident or frustrated depending on feature gaps | A missing parity feature (sandbox, AGENTS.md, subagents) sends the owner back to Claude Code |
+| Habitual use | Reach for Servo first for every coding task | Resume, command index, plugins | Confident or frustrated depending on feature gaps | A missing parity feature (sandbox, AGENTS.md, subagents) sends the owner back to Claude Code |
 | Extension | Add a capability in an afternoon | Plugin interface, `servo session inspect --system-prompt`, tests | Ownership | The plugin interface lacks a needed extension point and forces a core change |
-| Churn | Quietly stop using servo | Returning to Claude Code / the Copilot app | Resigned | Parity gaps not closed fast enough; eval results worse than FreeHand |
+| Churn | Quietly stop using Servo | Returning to Claude Code / the Copilot app | Resigned | Parity gaps not closed fast enough; eval results worse than FreeHand |
 
-- **Activation moment**: the first real repository change completed end to end inside servo's terminal UI.
+- **Activation moment**: the first real repository change completed end to end inside Servo's terminal UI.
 - **Highest-risk stages**: habitual use (closing the gaps that most often force switching) and extension (the zero-loop-change metric and extensibility acceptance tests).
 
 ## User Journeys
@@ -56,13 +56,13 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Exit: the session is saved and can be resumed interactively.
 
 ### Resume after crash or close (daily driver)
-- Trigger: the terminal was closed, the machine slept, or servo crashed.
+- Trigger: the terminal was closed, the machine slept, or Servo crashed.
 - Goal: "Pick up exactly where I left off."
 - Steps:
   1. Run `servo session resume` (latest session in this directory) or `servo session resume <id>`; `servo session ls` lists recent sessions.
   2. The full conversation reappears; any turn interrupted by the crash is marked as interrupted.
   3. The owner continues typing.
-- Error states: the session is open in another servo process → the owner is told which process holds it and how to continue there, since only one process may write a session; a damaged final record → the damaged tail is dropped and the owner is told how many events were recovered.
+- Error states: the session is open in another Servo process → the owner is told which process holds it and how to continue there, since only one process may write a session; a damaged final record → the damaged tail is dropped and the owner is told how many events were recovered.
 - Completion signal: the conversation history is visible and the next message works.
 - Exit: as in the interactive session.
 
@@ -74,7 +74,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
   2. Enable it in the build and configuration.
   3. Run `servo session inspect --system-prompt` to see the command in the index and the prompt size.
   4. Start a session; the model runs `<command> --help`, then uses it.
-- Error states: the name collides with another plugin's command → servo refuses to start and names both plugins; the prompt exceeds the soft budget → a warning shows the size and the largest contributors.
+- Error states: the name collides with another plugin's command → Servo refuses to start and names both plugins; the prompt exceeds the soft budget → a warning shows the size and the largest contributors.
 - Completion signal: the model successfully uses the command in a session.
 - Exit: the plugin stays enabled until disabled in configuration.
 
@@ -82,7 +82,7 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 - Trigger: the owner dislikes a built-in behavior.
 - Goal: "Turn it off without forking."
 - Steps: disable the plugin in configuration; restart; `servo plugin ls` shows it disabled and `servo session inspect --system-prompt` shows its commands gone.
-- Error states: disabling something the session cannot run without (the only executor, the only model provider, or the only interface in interactive mode) → servo names the missing capability and which plugins could provide it.
+- Error states: disabling something the session cannot run without (the only executor, the only model provider, or the only interface in interactive mode) → Servo names the missing capability and which plugins could provide it.
 - Completion signal: the behavior is gone.
 - Exit: none.
 
@@ -96,8 +96,8 @@ servo is a personal tool, so awareness and consideration are replaced by buildin
 
 ### Run the benchmark subset (evaluator)
 - Trigger: a change to the loop, prompt, or a plugin that affects the model.
-- Goal: "Did this make servo better or worse, and at what cost?"
-- Steps: run the benchmark runner with a model and the fixed 10-task subset; each task runs servo headless in its own container; results report pass/fail, tokens, cost at a fixed price, and time per task, plus totals.
+- Goal: "Did this make Servo better or worse, and at what cost?"
+- Steps: run the benchmark runner with a model and the fixed 10-task subset; each task runs Servo headless in its own container; results report pass/fail, tokens, cost at a fixed price, and time per task, plus totals.
 - Error states: a task's container fails to start → that task is marked errored, not failed, and excluded from the pass rate with a note.
 - Completion signal: a results file with per-task and total figures.
 - Exit: results are compared against the previous run.

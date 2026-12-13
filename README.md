@@ -1,4 +1,4 @@
-# servo
+# Servo
 
 A personal AI coding agent harness. One model-facing tool (`bash`), commands
 instead of tool definitions, and features that ship as plugins you can delete.
@@ -17,7 +17,7 @@ yourself.
 | Doc | What it answers |
 |---|---|
 | [`spec/index.md`](spec/index.md) | Reading order and spec index |
-| [`spec/PRD.md`](spec/PRD.md) | What servo is for, who it is for, and what it must do |
+| [`spec/PRD.md`](spec/PRD.md) | What Servo is for, who it is for, and what it must do |
 | [`spec/ARCHITECTURE.md`](spec/ARCHITECTURE.md) | Constraints, system context, crate map, and the decision register |
 | [`spec/ROADMAP.md`](spec/ROADMAP.md) | Component deliverables, implementation status, and milestone gates |
 | [`spec/product/`](spec/product/index.md) | Journeys, acceptance requirements, open questions |

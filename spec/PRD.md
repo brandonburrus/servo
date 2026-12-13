@@ -1,7 +1,7 @@
 ---
 type: Product Requirements Document
 title: Servo PRD
-description: Vision, problem, users, success metrics, and scope for servo, the personal AI coding agent harness.
+description: Vision, problem, users, success metrics, and scope for Servo, the personal AI coding agent harness.
 tags: [spec, product]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
@@ -12,11 +12,11 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](ARCHITECTURE.md) · **Delivery**: [Roadmap](ROADMAP.md)
 
-This is the why. It states what servo is for, who it serves, what counts as working, and what is deliberately out of scope. Feature-level requirements are in [product/requirements.md](product/requirements.md); delivery status is in the [roadmap](ROADMAP.md).
+This is the why. It states what Servo is for, who it serves, what counts as working, and what is deliberately out of scope. Feature-level requirements are in [product/requirements.md](product/requirements.md); delivery status is in the [roadmap](ROADMAP.md).
 
 ## Vision
 
-servo is a personal AI coding agent harness that its owner controls end to end. The model gets almost nothing: a short descriptive prompt, a single bash tool, and an index of commands it can discover on demand. The human gets everything a mature harness offers: a polished terminal UI, sessions that survive crashes, full visibility into what the model sees, and later a desktop app with canvases and extensions. Every feature beyond the core loop is a plugin, including the built-in ones, so any of them can be removed and anything can be added without touching the core.
+Servo is a personal AI coding agent harness that its owner controls end to end. The model gets almost nothing: a short descriptive prompt, a single bash tool, and an index of commands it can discover on demand. The human gets everything a mature harness offers: a polished terminal UI, sessions that survive crashes, full visibility into what the model sees, and later a desktop app with canvases and extensions. Every feature beyond the core loop is a plugin, including the built-in ones, so any of them can be removed and anything can be added without touching the core.
 
 ## Problem Statement
 
@@ -31,23 +31,23 @@ Today the owner copes by switching between harnesses per task and living with be
 | Persona | Role and context | Key characteristic |
 |---|---|---|
 | Daily driver (the owner) | Solo developer using an agent harness for most coding work in the terminal now, in a desktop app later | Uses frontier models only; wants to see and change everything the harness does |
-| Plugin author (the owner) | Extends servo with new commands, providers, executors, and UI | Writes Rust first, Python second, TypeScript third |
-| Evaluator (the owner) | Measures servo against FreeHand and first-party harnesses after changes | Needs repeatable, comparable runs with score, cost, and time |
+| Plugin author (the owner) | Extends Servo with new commands, providers, executors, and UI | Writes Rust first, Python second, TypeScript third |
+| Evaluator (the owner) | Measures Servo against FreeHand and first-party harnesses after changes | Needs repeatable, comparable runs with score, cost, and time |
 
-Other people using servo is possible later (source-available license), but no v1 decision is made for them.
+Other people using Servo is possible later (source-available license), but no v1 decision is made for them.
 
 ## Success Metrics
 
 | Metric | Target | How measured |
 |---|---|---|
-| Terminal dogfood | The owner completes at least one real multi-file change to the servo repository entirely inside servo's terminal UI | Session log for that change exists; the change is merged |
+| Terminal dogfood | The owner completes at least one real multi-file change to the Servo repository entirely inside Servo's terminal UI | Session log for that change exists; the change is merged |
 | Core stability under extension | After Terminal MVP, no feature requires changes to the agent loop itself (additions to the plugin interface are allowed) | Review of each feature's change set |
 | Model-facing surface | The base prompt the model sees, excluding the command index, stays at or under 400 tokens | `servo session inspect --system-prompt` output, measured per release |
 | Crash safety | 100% of sessions killed mid-turn resume with full conversation history | Automated kill-and-resume test in the suite |
 | Eval baseline | Score, total tokens, cost, and wall time are recorded for a fixed 10-task benchmark subset with one frontier model | Eval run output stored per run |
-| Eval parity | On the same 10-task subset and model, servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
+| Eval parity | On the same 10-task subset and model, Servo's pass rate is at or above FreeHand's, at no more than 10% higher cost per task | Side-by-side eval runs |
 | Warm-prefix reuse | On a provider that caches, a turn whose prefix is unchanged bills fewer full-price input tokens than the same turn without caching | Recorded usage per turn, compared per provider |
-| Habitual use | servo is used for at least 5 sessions per week for 4 consecutive weeks | Session store counts |
+| Habitual use | Servo is used for at least 5 sessions per week for 4 consecutive weeks | Session store counts |
 
 ## Scope
 
@@ -64,7 +64,7 @@ default. Neither is required for local operation.
 ### Out of scope
 
 - A swappable agent loop: the loop is fixed and small; plugins observe, modify, and drive it but never replace it. Reopen if two or more planned features cannot be built on the extension points.
-- Tuning for weaker models: servo targets frontier models, matching FreeHand's finding that minimal harnesses underperform with weaker ones. Reopen if the owner needs a cheaper model as a daily driver.
+- Tuning for weaker models: Servo targets frontier models, matching FreeHand's finding that minimal harnesses underperform with weaker ones. Reopen if the owner needs a cheaper model as a daily driver.
 - Interactive programs inside bash (editors, password prompts, pagers): commands run without a terminal attached. Reopen if a common workflow cannot avoid them.
 - Always-on background service: each session runs in its own process. Reopen if the desktop app needs sessions that outlive every client.
 - A sandbox as a Terminal MVP requirement: local commands run with the owner's permissions, as in FreeHand. Containment is a separate delivery goal.

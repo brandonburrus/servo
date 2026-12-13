@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-Mainstream harnesses (Claude Code, the Copilot app) expose dozens of native tools and long tool-use instructions. Each new capability then costs prompt tokens on every request and needs a new tool definition. FreeHand's benchmarks show that with frontier models, a single bash tool and a ~200-word prompt matched or beat first-party harnesses on score and cost. servo has to grow to Claude Code-level features (MCP, skills, subagents) through plugins without growing the model-facing surface.
+Mainstream harnesses (Claude Code, the Copilot app) expose dozens of native tools and long tool-use instructions. Each new capability then costs prompt tokens on every request and needs a new tool definition. FreeHand's benchmarks show that with frontier models, a single bash tool and a ~200-word prompt matched or beat first-party harnesses on score and cost. Servo has to grow to Claude Code-level features (MCP, skills, subagents) through plugins without growing the model-facing surface.
 
 ## Decision
 

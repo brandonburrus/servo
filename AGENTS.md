@@ -1,6 +1,6 @@
 # AGENTS.md
 
-servo is a personal AI coding agent harness: a minimal model-facing core (one
+Servo is a personal AI coding agent harness: a minimal model-facing core (one
 `bash` tool, progressive command disclosure, model-managed context) with Claude
 Code-level features shipped as removable plugins.
 
@@ -16,7 +16,7 @@ refactor, and needs an ADR in `spec/adr/`.
   reachable through it, never a second tool definition.
 - **The loop is fixed.** Plugins contribute commands, hooks, providers, executors,
   and frontends. They do not run their own loop or mutate conversation directly.
-- **Providers are thin encoders.** The canonical transcript is servo's own; a
+- **Providers are thin encoders.** The canonical transcript is Servo's own; a
   provider only encodes it for the wire (`encode` must be deterministic).
 - **Frontends are plugins.** `servo-core` must compile and pass its tests with no
   frontend linked; the desktop surface will never link `servo-tui`.

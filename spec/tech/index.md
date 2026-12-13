@@ -1,6 +1,6 @@
 # Technical specs
 
-How servo is built, split by topic. Begin with the
+How Servo is built, split by topic. Begin with the
 [architecture](../ARCHITECTURE.md) for constraints and the crate map, then read
 the topic that owns the contract you are changing.
 

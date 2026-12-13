@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-servo is a plugin-based harness where even the TUI is a plugin. In M0 the only plugin author is the owner, writing Rust. Later plugins must be writable in Rust, Python, and TypeScript, in that order of preference. Rust has no stable ABI, so loading plugins at runtime means picking between ABI workarounds, a WASM runtime, or process isolation.
+Servo is a plugin-based harness where even the TUI is a plugin. In M0 the only plugin author is the owner, writing Rust. Later plugins must be writable in Rust, Python, and TypeScript, in that order of preference. Rust has no stable ABI, so loading plugins at runtime means picking between ABI workarounds, a WASM runtime, or process isolation.
 
 ## Decision
 
@@ -30,7 +30,7 @@ In M0, plugins are Rust crates implementing `servo-plugin-api`. They are compile
 
 ### WASM components now (wasmtime + WIT)
 - **Pros**: Sandboxed, language-agnostic, a stable interface definition.
-- **Cons**: A large runtime dependency. Async and streaming support in the component model is still maturing. Python and TypeScript toolchains for components are heavy. Plugins lose direct access to the host filesystem, network, and processes, which most servo plugins need.
+- **Cons**: A large runtime dependency. Async and streaming support in the component model is still maturing. Python and TypeScript toolchains for components are heavy. Plugins lose direct access to the host filesystem, network, and processes, which most Servo plugins need.
 - **Why rejected**: Cost now for benefits (isolation, portability) that M0 does not need. Deferred, not excluded.
 
 ### Compile-time crates, then JSON-RPC subprocesses (chosen)

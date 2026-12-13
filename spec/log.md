@@ -13,3 +13,9 @@
   `spec/adr/index.md`.
 - Every concept is `status: draft` and unverified. Nothing was added to
   `verified`: the split was a move, not a review.
+
+## 2026-12-12
+
+- Capitalized the product name to **Servo** in prose across the bundle, the
+  root README, and `AGENTS.md`. Command names, paths, crate names, and code
+  spans stay lowercase, because those are the binary and filesystem identifiers.

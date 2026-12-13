@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0008: Reconcile a command that outlives a killed servo"
+title: "ADR-0008: Reconcile a command that outlives a killed Servo"
 description: Reconcile a command that outlives a killed servo.
 tags: [spec, adr]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 ---
 
-# ADR-0008: Reconcile a command that outlives a killed servo
+# ADR-0008: Reconcile a command that outlives a killed Servo
 
 **Status**: Proposed
 **Date**: 2026-12-09
@@ -27,7 +27,7 @@ The executor owns a **process-group record**. Right after a spawn, before any ou
 <executor id>\t<pgid>\t<process start, ms since the epoch>
 ```
 
-The call deletes its own record when it ends. The name is reserved by creating the file exclusively (`create_new`, mode `0600`) and skipped for the next ordinal if it is taken, before the executor is handed the path: a killed servo leaves its records behind and this process can be given the same pid, so an ordinal starting at zero would otherwise land on a path an older group is recorded in, and the write would truncate the only account of it. A reservation the executor then fails to fill is removed, since an empty file names no group. The record is created owner-only (`0600`), the same promise the session store makes for its own files: it names a process group a later resume will signal, so another user must not be able to write one. On resume, before the log is scanned, the session hands every file in `run/` to `Executor::reap`, which:
+The call deletes its own record when it ends. The name is reserved by creating the file exclusively (`create_new`, mode `0600`) and skipped for the next ordinal if it is taken, before the executor is handed the path: a killed Servo leaves its records behind and this process can be given the same pid, so an ordinal starting at zero would otherwise land on a path an older group is recorded in, and the write would truncate the only account of it. A reservation the executor then fails to fill is removed, since an empty file names no group. The record is created owner-only (`0600`), the same promise the session store makes for its own files: it names a process group a later resume will signal, so another user must not be able to write one. On resume, before the log is scanned, the session hands every file in `run/` to `Executor::reap`, which:
 
 - reads and parses the record, then lists the members of the recorded process group with `ps -A -o pid=,pgid=,stat=,etime=`. A group with no live member is `Gone`, and so is a group whose recorded number is only a zombie, because a zombie runs nothing. If `ps` cannot run or its output cannot be parsed, the outcome is `Unverified` and the record is kept: an unreadable process table is not proof that nothing is running;
 - returns `Unverified` when the group still has live members but the recorded leader is not among them. Descendants can outlive their leader, and the leader is the only process whose start time the record can be compared against, so the group cannot be identified and nothing is signalled;

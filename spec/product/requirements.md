@@ -39,7 +39,7 @@ These criteria describe intended behavior, not implementation status. Use the
 
 ## Plugin system and command index
 - Serves: add a command with a plugin, strip a built-in.
-- Independent test: build servo with `--features fixtures`, which installs the test-only `servo-fixture-plugin` and its `hello` and `delegate` commands; `servo session inspect --system-prompt` lists them; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output; and `delegate read the tests` starts a child session, whose turn the scripted endpoint answers, and the parent's command prints the child's answer and logs the child it spawned. No core changes are needed to add any of it.
+- Independent test: build Servo with `--features fixtures`, which installs the test-only `servo-fixture-plugin` and its `hello` and `delegate` commands; `servo session inspect --system-prompt` lists them; in a scripted session the model runs `hello --help` and then `hello world` and receives the plugin's output; and `delegate read the tests` starts a child session, whose turn the scripted endpoint answers, and the parent's command prints the child's answer and logs the child it spawned. No core changes are needed to add any of it.
 - Description: plugins contribute commands the model can run from bash, reactions to session events (before and after model calls and commands, with the power to modify or block), user slash commands, model providers, command executors, and user interfaces. Plugins can also start and drive sessions of their own. Each command appears in the prompt as one index line (name and when to use it); details load only when the model runs its help.
 - Acceptance criteria:
   - A plugin adds a command without any change to the core.
@@ -52,8 +52,8 @@ These criteria describe intended behavior, not implementation status. Use the
   - A plugin can start a child session and read its result.
   - A plugin listing shows each plugin, whether it is enabled, and what it contributes. A disabled plugin is still listed, with no contributions.
 - Inputs: plugin build and configuration. Outputs: commands, behaviors, and UI available in sessions.
-- Business rules: built-in plugins compile into the servo binary; external plugins in other languages use the subprocess contract.
-- Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → servo names the plugin and refuses to start.
+- Business rules: built-in plugins compile into the Servo binary; external plugins in other languages use the subprocess contract.
+- Edge cases: a plugin command shares a name with a program already installed → the plugin command wins inside sessions and a warning names the shadowed program; a plugin fails while starting → Servo names the plugin and refuses to start.
 - Dependencies: the agent loop.
 
 ## Interactive terminal UI
@@ -86,7 +86,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - A killed session resumes with all completed messages; an in-flight command or model reply is marked interrupted.
   - `servo session ls` lists sessions with their title and last activity, adds the directory under `--all`, and emits the whole record — start time included — under `--json`.
   - `servo run --resume` with no id resumes the most recent session started in the current directory.
-  - A session open in one servo process cannot be written by another at the same time.
+  - A session open in one Servo process cannot be written by another at the same time.
 - Inputs: none beyond normal use. Outputs: stored sessions.
 - Business rules: sessions are kept until the owner deletes them.
 - Edge cases: the final saved record is partially written → dropped on load with a notice; disk full → the frontend shows an error and refuses to send until the session log can be appended to again.
@@ -123,7 +123,7 @@ These criteria describe intended behavior, not implementation status. Use the
 ## Evaluation and test harness
 - Serves: run the benchmark subset; protects every other journey.
 - Independent test: the benchmark runner executes the 10-task subset with one frontier model and writes per-task and total score, tokens, cost, and time.
-- Description: an offline suite drives servo against a scripted fake model; a benchmark runner runs servo headless inside standard benchmark task containers.
+- Description: an offline suite drives Servo against a scripted fake model; a benchmark runner runs Servo headless inside standard benchmark task containers.
 - Acceptance criteria:
   - The offline suite never calls a real model and runs on every change.
   - The offline suite covers acceptance criteria that do not need a human as their features land.

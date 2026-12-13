@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-servo is a personal project with source on GitHub. The owner wants the code visible and usable by others for non-competing purposes, without letting someone repackage the harness as a competing commercial product right away. Plugin authors, including the owner's own future external plugins, need a license with no friction for SDK and protocol code.
+Servo is a personal project with source on GitHub. The owner wants the code visible and usable by others for non-competing purposes, without letting someone repackage the harness as a competing commercial product right away. Plugin authors, including the owner's own future external plugins, need a license with no friction for SDK and protocol code.
 
 ## Decision
 
@@ -25,7 +25,7 @@ servo is a personal project with source on GitHub. The owner wants the code visi
 
 ### PolyForm Noncommercial
 - **Pros**: Simple, and blocks all commercial use.
-- **Cons**: It also blocks commercial *users* (anyone using servo at work), and it never converts to open source.
+- **Cons**: It also blocks commercial *users* (anyone using Servo at work), and it never converts to open source.
 - **Why rejected**: Too restrictive for the intended "use it freely, don't compete" stance.
 
 ### Business Source License (BSL 1.1)
@@ -56,7 +56,7 @@ servo is a personal project with source on GitHub. The owner wants the code visi
 ## Revisit When
 
 - Outside contributors appear and cite the license as a blocker.
-- servo is offered as part of a commercial product by the owner, which changes the competing-use calculus.
+- Servo is offered as part of a commercial product by the owner, which changes the competing-use calculus.
 
 ## Related
 

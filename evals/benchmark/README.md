@@ -1,6 +1,6 @@
 # servo-bench
 
-The eval harness that answers one question: **does a change to servo make it
+The eval harness that answers one question: **does a change to Servo make it
 better or worse on real work?**
 
 It runs the `servo` binary against a fixed subset of Harbor tasks and records
@@ -24,7 +24,7 @@ measures the subset, not the harness. Changing it means starting a new baseline
 series and recording why in the commit message.
 
 The subset is deliberately small and weighted toward multi-turn shell work,
-since that is the only thing servo's design changes.
+since that is the only thing Servo's design changes.
 
 ## Running
 

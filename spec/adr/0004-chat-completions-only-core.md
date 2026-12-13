@@ -15,7 +15,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 ## Context
 
-servo must work with frontier models from several vendors, but the core must stay minimal. Most vendors and gateways (OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, GitHub Models) expose an OpenAI-compatible `/v1/chat/completions` endpoint with tool calling. Anthropic's Messages API and OpenAI's Responses API offer features Chat Completions lacks, such as explicit cache control, encrypted reasoning items, and server state.
+Servo must work with frontier models from several vendors, but the core must stay minimal. Most vendors and gateways (OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, GitHub Models) expose an OpenAI-compatible `/v1/chat/completions` endpoint with tool calling. Anthropic's Messages API and OpenAI's Responses API offer features Chat Completions lacks, such as explicit cache control, encrypted reasoning items, and server state.
 
 ## Decision
 
