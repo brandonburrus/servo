@@ -5,7 +5,7 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_plugin_api::{CommandLevel, StreamItem, TurnOutcome};
 use servo_protocol::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
@@ -36,6 +36,12 @@ const TAIL: usize = 4096;
 /// the part a failure is in, and the read stops where a terminal stops being able
 /// to make use of it. The path the summary carries is the rest.
 const EXPAND: u64 = 64 * 1024;
+
+/// How many rows one notch of the wheel moves the transcript.
+///
+/// Three, because that is what a terminal's own scrollback moves and a reader's
+/// hand is already calibrated to it.
+const WHEEL: usize = 3;
 
 /// What kind of thing a note is, which is what its mark says.
 ///
@@ -136,18 +142,26 @@ pub(crate) enum Status {
     Idle,
     Thinking,
     Writing,
-    Running(String),
+    /// A command the model asked for is running. Which one is the transcript's
+    /// business: the block that started it is on the screen, and a row that named
+    /// it too would spend the cells the keys need on the same word twice.
+    Running,
     Retrying(u32),
     Stopping,
 }
 
 impl Status {
+    /// What the status row says the surface is doing.
+    ///
+    /// One word wherever one will do: the row carries a spinner beside it, and the
+    /// spinner is what makes it read as a surface at work rather than a label that
+    /// happens to be there.
     pub(crate) fn text(&self) -> String {
         match self {
             Status::Idle => "ready".to_owned(),
-            Status::Thinking => "waiting for the model".to_owned(),
+            Status::Thinking => "thinking".to_owned(),
             Status::Writing => "writing".to_owned(),
-            Status::Running(what) => format!("running {what}"),
+            Status::Running => "running".to_owned(),
             Status::Retrying(attempt) => format!("retrying, attempt {attempt}"),
             Status::Stopping => "stopping".to_owned(),
         }
@@ -199,6 +213,11 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
+    /// How many rows of transcript the last draw showed.
+    ///
+    /// A page key moves by a page, and the draw is the only thing that knows how
+    /// tall one is. Zero until the first frame lands.
+    pub(crate) viewport: usize,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
     /// How much of each command the transcript shows before it is expanded.
@@ -262,6 +281,7 @@ impl App {
             status: Status::Idle,
             scroll: 0,
             follow: true,
+            viewport: 0,
             queued: Vec::new(),
             commands: CommandLevel::default(),
             candidates: Vec::new(),
@@ -330,7 +350,58 @@ impl App {
     pub(crate) fn settle(&mut self, settled: crate::view::Settled) {
         self.scroll = settled.top;
         self.follow = settled.follow;
+        self.viewport = settled.height;
         self.dirty = self.blocks.len();
+    }
+
+    /// Move the transcript by `rows`, up when `up` is set.
+    ///
+    /// Down is clamped by the draw, which is the only thing that knows the
+    /// transcript's height: asking for a row past the end lands on the end, and
+    /// landing there is what starts the view following again.
+    fn scroll_by(&mut self, up: bool, rows: usize) {
+        if rows == 0 {
+            return;
+        }
+        if up {
+            self.follow = false;
+            self.scroll = self.scroll.saturating_sub(rows);
+        } else {
+            self.scroll = self.scroll.saturating_add(rows);
+        }
+    }
+
+    /// Half the rows the transcript last showed, and never none.
+    fn half(&self) -> usize {
+        (self.viewport / 2).max(1)
+    }
+
+    /// What the wheel does: three rows a notch, the same way the arrows' page keys
+    /// count from the row the reader is on.
+    pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        match event.kind {
+            MouseEventKind::ScrollUp => self.scroll_by(true, WHEEL),
+            MouseEventKind::ScrollDown => self.scroll_by(false, WHEEL),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The end of the reply being written, for the status row.
+    ///
+    /// A transcript scrolled away from the reply looks like a surface doing
+    /// nothing at all, so the row keeps the newest line the model sent whatever
+    /// row the reader is on. A reply that has streamed nothing yet has nothing to
+    /// show, and the status word alone says what is happening.
+    pub(crate) fn preview(&self) -> Option<&str> {
+        let at = self
+            .blocks
+            .iter()
+            .rposition(|block| matches!(block, Block::Reply { running: true, .. }))?;
+        let Block::Reply { text, .. } = &self.blocks[at] else {
+            return None;
+        };
+        text.lines().rev().find(|line| !line.trim().is_empty())
     }
 
     /// The warnings a resumed session brings with it, and the settled state the
@@ -474,7 +545,7 @@ impl App {
                 command,
                 ..
             } => {
-                self.status = Status::Running(description.clone());
+                self.status = Status::Running;
                 self.push_block(Block::Tool(Tool {
                     call_id,
                     description,
@@ -1066,7 +1137,7 @@ impl App {
             }
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('o') if ctrl => {
-                self.expand();
+                self.toggle_output();
                 Action::None
             }
             KeyCode::Char('j') if ctrl => {
@@ -1120,6 +1191,16 @@ impl App {
                 self.input.right();
                 Action::None
             }
+            // Scrolling, in the three steps a reader reaches for: a page for the
+            // whole screen, half of one for the arrow with a shift, and a single
+            // row for the same gesture with a control. Keys reach the transcript
+            // before the field's own arrows do, because a shift says the reader is
+            // moving the view rather than the caret.
+            KeyCode::Up | KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                let up = key.code == KeyCode::Up;
+                self.scroll_by(up, if ctrl { 1 } else { self.half() });
+                Action::None
+            }
             KeyCode::Home if ctrl => {
                 self.follow = false;
                 self.scroll = 0;
@@ -1161,12 +1242,11 @@ impl App {
                 // The draw leaves the row it settled on in `scroll`, so paging up
                 // counts from the row the reader is on: rows appended below do not
                 // move what they were reading.
-                self.follow = false;
-                self.scroll = self.scroll.saturating_sub(10);
+                self.scroll_by(true, self.viewport.max(1));
                 Action::None
             }
             KeyCode::PageDown => {
-                self.scroll = self.scroll.saturating_add(10);
+                self.scroll_by(false, self.viewport.max(1));
                 Action::None
             }
             KeyCode::Esc if self.status.busy() => self.interrupt(),
@@ -1199,23 +1279,36 @@ impl App {
         Action::None
     }
 
-    /// Open every command block.
-    fn expand(&mut self) {
-        self.mark(0);
-        for block in &mut self.blocks {
-            let Block::Tool(tool) = block else { continue };
-            tool.expanded = true;
-            if !tool.output_whole
-                && let Some(path) = &tool.output_path
-                && let Some((more, read_whole)) = read_tail(path, EXPAND)
-            {
-                tool.output = more;
-                tool.output_whole = read_whole;
-            }
+    /// Open or close the newest command's output.
+    ///
+    /// One block, not every block: what ctrl-o is asked for is the command just
+    /// run, and opening the whole session's output at once scrolled away the turn
+    /// the reader was looking at. The block that opens reads the end of its
+    /// capture, which is the part a failure is in.
+    fn toggle_output(&mut self) {
+        let Some(at) = self
+            .blocks
+            .iter()
+            .rposition(|block| matches!(block, Block::Tool(_)))
+        else {
+            return;
+        };
+        self.mark(at);
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return;
+        };
+        tool.expanded = !tool.expanded;
+        if tool.expanded
+            && !tool.output_whole
+            && let Some(path) = &tool.output_path
+            && let Some((more, read_whole)) = read_tail(path, EXPAND)
+        {
+            tool.output = more;
+            tool.output_whole = read_whole;
         }
     }
 
-    /// Close every command block.
+    /// Close every command block, which is what escape does.
     fn collapse(&mut self) {
         self.mark(0);
         for block in &mut self.blocks {
@@ -1746,6 +1839,7 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 0,
             follow: true,
+            height: 0,
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -1829,6 +1923,7 @@ mod tests {
             app.settle(crate::view::Settled {
                 top: 0,
                 follow: true,
+                height: 0,
             });
             let built = app.blocks.len();
             add(app);
@@ -1865,7 +1960,7 @@ mod tests {
         let mut app = app();
         app.apply(started("c1"));
         app.apply(finished("c1", Some(0), ""));
-        assert_eq!(app.status.text(), "waiting for the model");
+        assert_eq!(app.status.text(), "thinking");
     }
 
     #[test]
@@ -1977,6 +2072,7 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 30,
             follow: false,
+            height: 0,
         });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -1987,6 +2083,7 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 0,
             follow: true,
+            height: 0,
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
@@ -2017,6 +2114,7 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 0,
             follow: true,
+            height: 0,
         });
         app.apply(delta("the new reply"));
         assert_eq!(
@@ -2071,7 +2169,7 @@ mod tests {
         std::fs::write(&path, &body).expect("the capture is written");
         let mut app = app();
         app.apply(started("c1"));
-        app.expand();
+        app.toggle_output();
         app.apply(event(EventPayload::ToolFinished {
             call_id: call("c1"),
             exit_code: Some(0),
@@ -2122,7 +2220,7 @@ mod tests {
             output_lines: 1,
             binary: false,
         }));
-        app.expand();
+        app.toggle_output();
         let tool = &tools(&app)[0];
         std::fs::remove_file(&path).ok();
         assert!(tool.expanded);

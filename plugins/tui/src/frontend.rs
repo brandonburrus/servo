@@ -335,6 +335,12 @@ impl Interactive {
                             shared.app().input.insert(&text);
                             dirty = true;
                         }
+                        // The wheel moves the transcript, and only that: a click
+                        // is not a thing this surface has a target for.
+                        Some(Input::Mouse(mouse)) => {
+                            shared.app().wheel(&mouse);
+                            dirty = true;
+                        }
                         // A different size is a different transcript: the terminal
                         // keeps nothing and the next draw lays it out again.
                         Some(Input::Resize(_, _)) => dirty = true,

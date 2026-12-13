@@ -1,8 +1,8 @@
 ---
 source: plugins/tui/src/view.rs
-expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
+expression: "drawn(&view(&blocks, &Status::Running), 12)"
 ---
-~/src/servo  ⤷ agents/tui-visual-design        1.2k in · 340 out
+~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
 
  $ run the tests                                       ◜ running
  ↳ cargo test
@@ -13,4 +13,4 @@ expression: "drawn(&view(&blocks, &Status::Running(\"cargo\".to_owned())), 12)"
 │ run the tests                                        queue → │
 ╰──────────────────────────────────────────────────────────────╯
 
-      Enter steer  Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop
+◜ running           Ctrl+Enter queue  Ctrl+O output  Ctrl+C stop

@@ -2,7 +2,7 @@
 source: plugins/tui/src/view.rs
 expression: "drawn_at(&view, 80, 24)"
 ---
-~/src/servo  ⤷ agents/tui-visual-design                        1.2k in · 340 out
+~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
 
  ◆ run the tests
 
@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 80, 24)"
 │ and check the retry budget                                           queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5       Enter steer  Ctrl+Enter queue  Ctrl+J newline  Ctrl+C stop
+◜ running              Enter steer  Ctrl+Enter queue  Ctrl+O output  Ctrl+C stop

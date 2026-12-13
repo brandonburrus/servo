@@ -12,8 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossterm::cursor::{Hide, Show};
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::{
@@ -111,7 +111,17 @@ impl Screen {
         // still changed the terminal, and `?` here would leave the guard thinking
         // nothing past raw mode needs giving back.
         self.taken = Taken::Screen;
-        execute!(stdout(), EnterAlternateScreen, EnableBracketedPaste, Hide)?;
+        // The wheel is the one pointer report the surface wants: the terminal's own
+        // scrollback is hidden behind the alternate screen, so without capturing
+        // mouse reports a transcript longer than the screen could not be moved at
+        // all. Clicks and drags are captured with it and dropped on arrival.
+        execute!(
+            stdout(),
+            EnterAlternateScreen,
+            EnableBracketedPaste,
+            EnableMouseCapture,
+            Hide
+        )?;
         // Shift-Enter is the line break a prompt is written with, and without
         // these flags a terminal sends it as a plain Enter: the prompt is sent
         // instead of the line being continued. A terminal that does not offer
@@ -153,7 +163,13 @@ impl Screen {
         pop_keyboard_flags();
         let _ = disable_raw_mode();
         if taken == Taken::Screen {
-            let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+            let _ = execute!(
+                stdout(),
+                DisableMouseCapture,
+                DisableBracketedPaste,
+                LeaveAlternateScreen,
+                Show
+            );
         }
     }
 }
@@ -170,7 +186,13 @@ fn install_hook() {
     std::panic::set_hook(Box::new(move |info| {
         pop_keyboard_flags();
         let _ = disable_raw_mode();
-        let _ = execute!(stdout(), DisableBracketedPaste, LeaveAlternateScreen, Show);
+        let _ = execute!(
+            stdout(),
+            DisableMouseCapture,
+            DisableBracketedPaste,
+            LeaveAlternateScreen,
+            Show
+        );
         // Counted once the terminal is the shell's again, not before: the count is
         // what a surface compares to decide whether it has to take the terminal
         // back, and one published at the start of a restore would let a surface
