@@ -41,7 +41,8 @@ pub(crate) struct View<'a> {
     pub(crate) scroll: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
-    pub(crate) queue: Option<String>,
+    /// The turns sent that have not started, oldest first.
+    pub(crate) queued: &'a [String],
     /// The tones every mark on the surface is drawn from.
     pub(crate) palette: &'a Palette,
     /// What the transcript drew last, when the surface keeps one.
@@ -63,7 +64,7 @@ impl<'a> From<&'a App> for View<'a> {
             status: &app.status,
             scroll: app.scroll,
             follow: app.follow,
-            queue: app.queue_text(),
+            queued: &app.queued,
             palette: &app.palette,
             cache: Some(&app.rendered),
             dirty: app.dirty,
@@ -95,6 +96,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
+        Constraint::Length(dock_rows(view.queued)),
         Constraint::Length((rows + 2) as u16),
         Constraint::Length(1),
         Constraint::Length(1),
@@ -103,8 +105,9 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
 
     draw_title(frame, layout[0], view);
     let settled = draw_transcript(frame, layout[1], view);
-    draw_prompt(frame, layout[3], view, rows);
-    draw_status(frame, layout[5], view);
+    draw_dock(frame, layout[3], view);
+    draw_prompt(frame, layout[4], view, rows);
+    draw_status(frame, layout[6], view);
     settled
 }
 
@@ -228,13 +231,6 @@ fn draw_title(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
             palette.style(Role::Dim),
         )]),
         _ => {}
-    }
-    // The queued count lives here until the dock above the field takes it over.
-    if let Some(queue) = &view.queue {
-        right.push(vec![Span::styled(
-            queue.clone(),
-            palette.style(Role::Queued),
-        )]);
     }
     if let Some(usage) = view.usage {
         right.push(vec![Span::styled(tokens(usage), palette.style(Role::Dim))]);
@@ -413,6 +409,62 @@ impl Rendered {
         }
         &self.blocks
     }
+}
+
+/// How many queued turns the dock shows before it counts the rest.
+const DOCK_SHOWN: usize = 2;
+
+/// The rows the dock takes: nothing when no turn is waiting.
+fn dock_rows(queued: &[String]) -> u16 {
+    if queued.is_empty() {
+        return 0;
+    }
+    let shown = queued.len().min(DOCK_SHOWN);
+    let more = usize::from(queued.len() > DOCK_SHOWN);
+    (1 + shown + more) as u16
+}
+
+/// The turns that are waiting, pinned to the field they were typed into.
+///
+/// A queued turn is the same object as a sent one — the mark, the band, the words
+/// — moved to the other edge of the surface, because it is waiting rather than
+/// answered. The heading is what says so in words, which is why the mark takes the
+/// queued tone as well: a green turn docked here would read as already sent.
+fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
+    if view.queued.is_empty() {
+        return;
+    }
+    let palette = view.palette;
+    let width = area.width as usize;
+    let mut drawn = Vec::with_capacity(dock_rows(view.queued) as usize);
+    drawn.push(Line::from(Span::styled(
+        "Queued Messages".to_owned(),
+        palette.style(Role::Queued),
+    )));
+    // The two shown are the two that run next, in the order they were sent, so
+    // the dock reads top to bottom the way the transcript does; what the count
+    // under them stands for is what is further away in time.
+    let shown = view.queued.len().min(DOCK_SHOWN);
+    for text in &view.queued[..shown] {
+        drawn.push(turned(
+            Some("◆"),
+            &clip(text, width.saturating_sub(2)),
+            width,
+            Ink {
+                band: palette.style(Role::Band),
+                mark: palette.style(Role::Queued),
+            },
+        ));
+    }
+    if let Some(more) = view.queued.len().checked_sub(DOCK_SHOWN)
+        && more > 0
+    {
+        drawn.push(Line::from(Span::styled(
+            format!("+ {more} more"),
+            palette.style(Role::Dim),
+        )));
+    }
+    frame.render_widget(Paragraph::new(drawn), area);
 }
 
 /// How much the field's frame takes from each side: a border cell and a space.
@@ -861,6 +913,10 @@ mod tests {
     }
 
     fn view<'a>(blocks: &'a [Block], status: &'a Status) -> View<'a> {
+        queued_view(blocks, status, &[])
+    }
+
+    fn queued_view<'a>(blocks: &'a [Block], status: &'a Status, queued: &'a [String]) -> View<'a> {
         View {
             blocks,
             prompt: "run the tests",
@@ -876,7 +932,7 @@ mod tests {
             status,
             scroll: 0,
             follow: true,
-            queue: None,
+            queued,
             palette: palette(),
             cache: None,
             dirty: 0,
@@ -1044,6 +1100,44 @@ mod tests {
             Block::Tool(finished("all tests passed\n")),
         ];
         insta::assert_snapshot!(drawn(&view(&blocks, &Status::Idle), 20));
+    }
+
+    /// A turn that is waiting is drawn where it is waiting: above the field it
+    /// will be sent from, under the heading that says so.
+    #[test]
+    fn the_turns_still_queued_wait_above_the_field() {
+        let blocks = vec![
+            Block::User("run the tests".to_owned()),
+            Block::Reply {
+                text: "Two of them fail.".to_owned(),
+                running: false,
+            },
+        ];
+        let queued = ["fix both, then run them again".to_owned()];
+        let drawn = drawn_at(&queued_view(&blocks, &Status::Idle, &queued), 80, 24);
+        insta::assert_snapshot!(drawn);
+    }
+
+    /// The dock stops at two turns and counts the rest, so a queue of ten does
+    /// not eat the transcript it is waiting to join.
+    #[test]
+    fn a_long_queue_shows_two_turns_and_counts_the_rest() {
+        let blocks = vec![
+            Block::User("run the tests".to_owned()),
+            Block::Tool({
+                let mut tool = finished("compiling servo-core\n");
+                tool.state = ToolState::Running;
+                tool
+            }),
+        ];
+        let queued: Vec<String> = ["first", "second", "third", "fourth"]
+            .iter()
+            .map(|text| (*text).to_owned())
+            .collect();
+        let status = Status::Running("cargo test".to_owned());
+        let view = queued_view(&blocks, &status, &queued);
+        insta::assert_snapshot!(drawn_at(&view, 80, 24));
+        assert_eq!(dock_rows(&queued), 4, "a heading, two turns and the count");
     }
 
     /// A preview longer than the output it previews still cost the collapsed

@@ -29,9 +29,6 @@ const TAIL: usize = 4096;
 /// to make use of it. The path the summary carries is the rest.
 const EXPAND: u64 = 64 * 1024;
 
-/// How many queued turns the status line counts before it stops counting.
-const QUEUE_LIMIT: usize = 9;
-
 /// One piece of the transcript.
 pub(crate) enum Block {
     /// What the person asked for.
@@ -142,8 +139,8 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
-    /// Turns sent that have not started yet.
-    pub(crate) queued: usize,
+    /// Turns sent that have not started yet, newest last.
+    pub(crate) queued: Vec<String>,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     pub(crate) quit: bool,
@@ -176,7 +173,7 @@ impl App {
             status: Status::Idle,
             scroll: 0,
             follow: true,
-            queued: 0,
+            queued: Vec::new(),
             turn: None,
             quit: false,
             last: None,
@@ -284,7 +281,12 @@ impl App {
             EventPayload::TurnStarted { turn_id } => {
                 self.status = Status::Thinking;
                 self.turn = Some(turn_id);
-                self.queued = self.queued.saturating_sub(1);
+                // The turn that just started is the oldest one waiting, and the
+                // dock above the field drops it rather than keeping a copy of
+                // what the transcript now shows as a turn.
+                if !self.queued.is_empty() {
+                    self.queued.remove(0);
+                }
                 true
             }
             EventPayload::ModelRetry { attempt, .. } => {
@@ -508,7 +510,7 @@ impl App {
                     self.finish_reply();
                     // A turn accepted behind this one is still owed, so the
                     // surface stays busy until that one starts.
-                    self.status = if self.queued > 0 {
+                    self.status = if !self.queued.is_empty() {
                         Status::Thinking
                     } else {
                         Status::Idle
@@ -610,7 +612,7 @@ impl App {
     /// state of the next one.
     pub(crate) fn sent(&mut self, line: String) {
         self.history.push(&line).ok();
-        self.queued += 1;
+        self.queued.push(line);
         // The session owes a turn from the moment it is accepted. Nothing else
         // says so until its `TurnStarted` arrives, and until then ctrl-c would
         // quit the surface instead of stopping the turn.
@@ -716,9 +718,10 @@ impl App {
             }
         }
         self.mark(from);
-        // A turn nothing is going to start is not owed any more, and counting it
-        // would keep the status line saying a queue is waiting on the next frame.
-        self.queued = 0;
+        // A turn nothing is going to start is not owed any more, and keeping it
+        // would leave the dock above the field promising turns the session has
+        // given up on.
+        self.queued.clear();
     }
 
     /// What a keypress does.
@@ -899,15 +902,6 @@ impl App {
             if let Block::Tool(tool) = block {
                 tool.expanded = false;
             }
-        }
-    }
-
-    /// The queue count as the status line says it.
-    pub(crate) fn queue_text(&self) -> Option<String> {
-        match self.queued {
-            0 => None,
-            queued if queued > QUEUE_LIMIT => Some(format!("{QUEUE_LIMIT}+ queued")),
-            queued => Some(format!("{queued} queued")),
         }
     }
 }
@@ -1221,7 +1215,10 @@ mod tests {
             matches!(app.status, Status::Idle),
             "the surface leaves explaining a turn it could not report"
         );
-        assert_eq!(app.queued, 0, "a turn nothing will start is not owed");
+        assert!(
+            app.queued.is_empty(),
+            "a turn nothing will start is not owed"
+        );
         let tool = &tools(&app)[0];
         assert!(
             matches!(tool.state, ToolState::Stopped),
@@ -1446,15 +1443,15 @@ mod tests {
         app.apply(event(EventPayload::TurnStarted {
             turn_id: TurnId::from("t1".to_owned()),
         }));
-        assert_eq!(app.queue_text().as_deref(), Some("1 queued"));
+        assert_eq!(app.queued, ["third"]);
         app.apply(event(EventPayload::TurnFinished {
             turn_id: TurnId::from("t1".to_owned()),
             reason: TurnReason::Completed,
             stopped_by: None,
         }));
         assert_eq!(
-            app.queue_text().as_deref(),
-            Some("1 queued"),
+            app.queued,
+            ["third"],
             "the turn that has not started is still queued"
         );
     }

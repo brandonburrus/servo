@@ -1,0 +1,28 @@
+---
+source: plugins/tui/src/view.rs
+expression: "drawn_at(&view, 80, 24)"
+---
+~/src/servo  agents/tui-visual-design                          1.2k in · 340 out
+◆ run the tests
+
+› bash run the tests  exit 0 · 1.4s · 21b
+  compiling servo-core
+
+
+
+
+
+
+
+
+
+
+Queued Messages
+◆ first
+◆ second
++ 2 more
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ run the tests                                                                │
+╰──────────────────────────────────────────────────────────────────────────────╯
+
+claude-sonnet-5                         Enter steer  Ctrl+J newline  Ctrl+C stop
