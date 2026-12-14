@@ -2,6 +2,16 @@
 
 ## 2026-12-13
 
+- Decoded the deprecated Chat Completions `function_call` reply (`S422`). An
+  older vLLM, Ollama, or LM Studio that answers with `message.function_call` or
+  `delta.function_call` and ends with `finish_reason: "function_call"` now
+  yields the same tool-call delta as `tool_calls`, under the stable id
+  `call_legacy_0`, so the loop executes the call instead of ending the turn with
+  an unexecuted one. Modern `tool_calls` wins when one reply carries both; a
+  mixed stream follows the shape that carried the first call. The deprecated
+  ending is recorded as `tool_calls`, while other unknown reasons stay verbatim.
+  The encoder and its version are unchanged. This completes `M1`'s last exit
+  gate, so the milestone is checked in the roadmap.
 - Added line coverage to the gate (`F107`). `cargo llvm-cov nextest` runs the
   same selector as `task test:unit` and [`check-coverage.py`](../scripts/check-coverage.py)
   gates each crate against its own floor — 95% for `servo-core`, 85% for the
