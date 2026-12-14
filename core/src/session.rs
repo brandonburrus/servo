@@ -36,8 +36,8 @@ use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Where a `model.response`'s raw bytes are written before the event that cites
-/// them is committed, so a `raw_blob` in the log always resolves.
+/// Where a `model.response`'s parsed reply bytes are written before the event
+/// that cites them is committed, so its blob reference in the log always resolves.
 ///
 /// `Debug` keeps [`SessionSettings`] debuggable without hiding the store.
 pub trait BlobStore: Send + Sync + fmt::Debug {
@@ -1330,7 +1330,7 @@ impl Session {
         }
     }
 
-    /// Record what the model said, writing the raw bytes first.
+    /// Record what the model said, writing the parsed reply first.
     ///
     /// An event that cites a blob is only worth committing once the blob exists:
     /// a reference the log cannot resolve is worse than no response at all, so a
@@ -1342,14 +1342,14 @@ impl Session {
         turn_id: &TurnId,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let raw_blob = match self.raw_blob_for(&reply) {
+        let finish = finish_of(&reply);
+        let blob = match self.parsed_reply_blob_for(&reply, &finish) {
             Ok(blob) => blob,
             Err(error) => {
                 self.turn_finished(turn_id, TurnReason::Error, None);
                 return Err(error);
             }
         };
-        let finish = finish_of(&reply);
         let calls = reply.calls();
         if self.hooks.has(HookPoint::ModelResponse) {
             // Read-only: the reply is what the model said, so a hook may watch it
@@ -1382,7 +1382,7 @@ impl Session {
             usage: reply.usage,
             latency_ms: reply.latency_ms,
             thought_ms: reply.thought_ms,
-            raw_blob,
+            raw_blob: blob,
             interrupted,
         });
         self.transcript.push((
@@ -1439,10 +1439,17 @@ impl Session {
         Ok((messages, tools))
     }
 
-    /// Resolve the reply's raw bytes into the reference the log stores: written
+    /// Resolve the parsed reply into the reference the log stores: written
     /// through the configured store when there is one, hashed in place otherwise.
-    fn raw_blob_for(&self, reply: &Reply) -> Result<BlobRef> {
-        let bytes = reply_bytes(reply);
+    fn parsed_reply_blob_for(&self, reply: &Reply, finish: &FinishReason) -> Result<BlobRef> {
+        let parsed = crate::response::ParsedReply {
+            text: reply.text.clone(),
+            reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
+            tool_calls: reply.calls(),
+            finish_reason: Some(finish.clone()),
+            usage: reply.usage,
+        };
+        let bytes = parsed.to_bytes();
         match &self.settings.blobs {
             Some(store) => store.write(&bytes).map_err(|error| {
                 Error::Other(format!("the model reply could not be stored: {error}"))
@@ -1935,18 +1942,6 @@ fn finish_of(reply: &Reply) -> FinishReason {
         .finish
         .clone()
         .unwrap_or_else(|| FinishReason::new(FinishReason::STOP))
-}
-
-/// The reply as the provider sent it, serialized: one blob per reply, so a
-/// transcript can be rebuilt without storing the text twice.
-fn reply_bytes(reply: &Reply) -> Vec<u8> {
-    let raw = serde_json::json!({
-        "text": reply.text,
-        "tool_calls": reply.calls(),
-        "finish_reason": reply.finish.as_ref().map(FinishReason::as_str),
-        "usage": reply.usage,
-    });
-    serde_json::to_vec(&raw).unwrap_or_default()
 }
 
 /// The broadcast view of one delta, or `None` for a delta that carries no content
@@ -3054,7 +3049,10 @@ mod tests {
         session.settings.blobs = Some(Arc::new(FailingBlobs));
 
         let error = session
-            .raw_blob_for(&super::Reply::default())
+            .parsed_reply_blob_for(
+                &super::Reply::default(),
+                &FinishReason::new(FinishReason::STOP),
+            )
             .expect_err("the store failed");
         assert!(
             error

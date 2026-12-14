@@ -341,6 +341,11 @@ pub enum EventPayload {
         finish_reason: FinishReason,
         usage: Usage,
         latency_ms: u64,
+        /// Legacy wire key for the blob holding Servo's parsed reply.
+        ///
+        /// The blob is Servo's decoded reply shape, not provider wire bytes;
+        /// the key stays `raw_blob` for compatibility with existing logs and
+        /// readers.
         raw_blob: BlobRef,
         interrupted: bool,
     },

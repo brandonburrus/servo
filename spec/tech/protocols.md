@@ -83,6 +83,8 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `model.delta` | no | `req_id`, `reasoning?`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
+
+`raw_blob` on `model.response` is the legacy wire key for Servo's parsed-reply blob (`text`, `reasoning` when present, `tool_calls`, effective `finish_reason`, and `usage`), not provider wire bytes; the parsed-reply shape and verification rules are in [sessions](sessions.md).
 | `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | no | `call_id`, `data` (text chunk) |

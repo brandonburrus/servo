@@ -1,5 +1,5 @@
-//! `servo session inspect`: the prompt as the model reads it, and a stored
-//! request as the model received it.
+//! `servo session inspect`: the prompt as the model reads it, a stored request
+//! as the model received it, and a stored response as it was recorded.
 //!
 //! Sizes are reported per contribution and for the tool schema separately,
 //! because the schema is not in the prompt's budget: it travels beside the
@@ -8,8 +8,8 @@
 use std::fmt::Write as _;
 
 use servo_agent_core::{
-    BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, Replay, ReplayError, SessionStore, estimate_tokens,
-    replay,
+    BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, Replay, ReplayError, ResponseError, SessionStore,
+    StoredReply, estimate_tokens, replay, response as read_response,
 };
 use servo_agent_sdk::{SessionId, ToolDefinition};
 
@@ -205,11 +205,158 @@ pub(crate) fn human_request(replayed: &Replay) -> String {
     out
 }
 
+/// Read the stored response at `seq` and print what was recorded and verified.
+///
+/// The stored bytes are the parsed reply, not provider wire bytes. Nothing is
+/// printed until the blob's hash and every field checked against the event pass.
+pub(crate) fn response(session: &str, seq: u64, json: bool) -> Result<u8, Fail> {
+    let (store, _cwd) = sessions::store()?;
+    let id = store.resolve(session).map_err(sessions::fail)?;
+    let reply = read_response(&store, &id, seq).map_err(response_fail)?;
+    if json {
+        let report = response_report(id.as_str(), &reply);
+        match serde_json::to_string_pretty(&report) {
+            Ok(text) => println!("{text}"),
+            Err(error) => {
+                return Err(Fail::new(
+                    format!("the response report could not be serialized: {error}"),
+                    "this is a bug in servo",
+                ));
+            }
+        }
+    } else {
+        print!("{}", human_response(&reply));
+    }
+    Ok(0)
+}
+
+fn response_fail(error: ResponseError) -> Fail {
+    let hint = match &error {
+        ResponseError::Store(cause) => sessions::hint(cause),
+        _ => error.hint(),
+    };
+    Fail::new(error.to_string(), hint)
+}
+
+/// The stable `--json` report for a verified response.
+pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json::Value {
+    let tool_calls: Vec<serde_json::Value> = reply
+        .tool_calls
+        .iter()
+        .map(|call| {
+            serde_json::json!({
+                "call_id": call.call_id.as_str(),
+                "name": call.name,
+                "arguments_raw": call.arguments_raw,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "session": session,
+        "seq": reply.seq,
+        "req_id": reply.req_id.as_str(),
+        "msg_id": reply.msg_id.as_str(),
+        "fidelity": "parsed_reply",
+        "raw_wire_bytes": false,
+        "blob": {
+            "ref": reply.blob.as_str(),
+            "bytes": reply.blob_len,
+            "verified": true,
+        },
+        "response": {
+            "text": reply.text,
+            "reasoning": reply.reasoning,
+            "thought_ms": reply.thought_ms,
+            "tool_calls": tool_calls,
+            "finish_reason": reply.finish_reason.as_str(),
+            "usage": {
+                "input_tokens": reply.usage.input_tokens,
+                "output_tokens": reply.usage.output_tokens,
+                "cached_tokens": reply.usage.cached_tokens,
+            },
+            "latency_ms": reply.latency_ms,
+            "interrupted": reply.interrupted,
+        },
+    })
+}
+
+/// The response for a person: what it said, then the accounting that verified it.
+pub(crate) fn human_response(reply: &StoredReply) -> String {
+    let mut out = String::new();
+    out.push_str(&reply.text);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if let Some(reasoning) = &reply.reasoning {
+        out.push_str("\nreasoning:\n");
+        out.push_str(reasoning);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    if !reply.tool_calls.is_empty() {
+        out.push_str("\ntool calls:\n");
+        for call in &reply.tool_calls {
+            let _ = writeln!(
+                out,
+                "  {}  {}  {}",
+                call.call_id, call.name, call.arguments_raw
+            );
+        }
+    }
+    out.push('\n');
+    let _ = writeln!(
+        out,
+        "response:  seq {} (req {}, msg {})",
+        reply.seq, reply.req_id, reply.msg_id
+    );
+    let _ = writeln!(
+        out,
+        "fidelity:  parsed reply (provider wire bytes are not stored)"
+    );
+    let _ = writeln!(
+        out,
+        "blob:      {}  {} B  verified",
+        reply.blob, reply.blob_len
+    );
+    let _ = writeln!(
+        out,
+        "finish:    {} ({})",
+        reply.finish_reason.as_str(),
+        if reply.interrupted {
+            "interrupted"
+        } else {
+            "not interrupted"
+        }
+    );
+    let thought = reply
+        .thought_ms
+        .map_or_else(|| "-".to_owned(), |ms| format!("{ms} ms"));
+    let _ = writeln!(
+        out,
+        "timing:    latency {} ms  thought {thought}",
+        reply.latency_ms
+    );
+    let cached = reply
+        .usage
+        .cached_tokens
+        .map_or_else(|| "-".to_owned(), |tokens| tokens.to_string());
+    let _ = writeln!(
+        out,
+        "usage:     input {}  output {}  cached {cached}",
+        reply.usage.input_tokens, reply.usage.output_tokens
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use servo_agent_core::{PluginSet, PluginSettings, render};
-    use servo_agent_sdk::{PromptEnv, ReqId, SessionId, Sha256Hex, TurnId, bash_tool_schema};
+    use servo_agent_sdk::{
+        BlobRef, CallId, FinishReason, MsgId, PromptEnv, ReqId, SessionId, Sha256Hex, ToolCall,
+        TurnId, Usage, bash_tool_schema,
+    };
 
     use crate::plugins;
 
@@ -472,5 +619,101 @@ mod tests {
         assert_eq!(ids.last(), Some(&"core.index"), "{ids:?}");
         assert_eq!(report["commands"][0]["name"], "job");
         assert_eq!(report["commands"][0]["summary"], "Background jobs");
+    }
+
+    fn stored_reply() -> StoredReply {
+        StoredReply {
+            seq: 12,
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_1"),
+            text: "all done".to_owned(),
+            reasoning: Some("check first".to_owned()),
+            thought_ms: Some(40),
+            tool_calls: vec![ToolCall {
+                call_id: CallId::from("call_1"),
+                name: "bash".to_owned(),
+                arguments_raw: "{\"command\":\"ls\"}".to_owned(),
+            }],
+            finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+            usage: Usage {
+                input_tokens: 20,
+                output_tokens: 5,
+                cached_tokens: Some(4),
+            },
+            latency_ms: 90,
+            interrupted: false,
+            blob: BlobRef::new("sha256:abc"),
+            blob_len: 123,
+        }
+    }
+
+    #[test]
+    fn the_response_json_report_states_fidelity_and_verified_blob() {
+        let report = response_report("01ABC", &stored_reply());
+        assert_eq!(report["session"], "01ABC");
+        assert_eq!(report["seq"], 12);
+        assert_eq!(report["req_id"], "req_1");
+        assert_eq!(report["msg_id"], "msg_1");
+        assert_eq!(report["fidelity"], "parsed_reply");
+        assert_eq!(report["raw_wire_bytes"], false);
+        assert_eq!(report["blob"]["ref"], "sha256:abc");
+        assert_eq!(report["blob"]["bytes"], 123);
+        assert_eq!(report["blob"]["verified"], true);
+        assert_eq!(report["response"]["text"], "all done");
+        assert_eq!(report["response"]["reasoning"], "check first");
+        assert_eq!(report["response"]["thought_ms"], 40);
+        assert_eq!(report["response"]["tool_calls"][0]["call_id"], "call_1");
+        assert_eq!(report["response"]["tool_calls"][0]["name"], "bash");
+        assert_eq!(
+            report["response"]["tool_calls"][0]["arguments_raw"],
+            "{\"command\":\"ls\"}"
+        );
+        assert_eq!(report["response"]["finish_reason"], "tool_calls");
+        assert_eq!(report["response"]["usage"]["input_tokens"], 20);
+        assert_eq!(report["response"]["usage"]["output_tokens"], 5);
+        assert_eq!(report["response"]["usage"]["cached_tokens"], 4);
+        assert_eq!(report["response"]["latency_ms"], 90);
+        assert_eq!(report["response"]["interrupted"], false);
+    }
+
+    #[test]
+    fn the_human_response_prints_content_then_accounting() {
+        let text = human_response(&stored_reply());
+        assert!(text.starts_with("all done\n"), "{text}");
+        assert!(text.contains("reasoning:\ncheck first\n"), "{text}");
+        assert!(
+            text.contains("call_1  bash  {\"command\":\"ls\"}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("fidelity:  parsed reply (provider wire bytes are not stored)"),
+            "{text}"
+        );
+        assert!(text.contains("sha256:abc  123 B  verified"), "{text}");
+        assert!(
+            text.contains("finish:    tool_calls (not interrupted)"),
+            "{text}"
+        );
+        assert!(text.contains("latency 90 ms  thought 40 ms"), "{text}");
+        assert!(text.contains("input 20  output 5  cached 4"), "{text}");
+    }
+
+    #[test]
+    fn the_human_response_marks_absent_optional_fields() {
+        let mut reply = stored_reply();
+        reply.reasoning = None;
+        reply.thought_ms = None;
+        reply.tool_calls.clear();
+        reply.usage.cached_tokens = None;
+        reply.interrupted = true;
+        let text = human_response(&reply);
+        assert!(!text.contains("reasoning:"), "{text}");
+        assert!(!text.contains("tool calls:"), "{text}");
+        assert!(
+            text.contains("finish:    tool_calls (interrupted)"),
+            "{text}"
+        );
+        assert!(text.contains("thought -"), "{text}");
+        assert!(text.contains("cached -"), "{text}");
     }
 }
