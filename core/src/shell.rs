@@ -1090,11 +1090,16 @@ impl View {
 /// Output that is more than 1% NULs or invalid bytes is classed as binary and
 /// reported by size, so a binary file cannot eat the context window.
 fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
-    let text = String::from_utf8_lossy(raw);
-    let junk = text
+    // The model reads the text a command wrote, not the terminal's instructions
+    // about how to draw it. Every coloured line in a test run's output carries
+    // `\u{1b}[32;1m` and `\u{1b}[0m` around it, which is bytes of context and a
+    // decision the model cannot see it made.
+    let lossy = String::from_utf8_lossy(raw);
+    let junk = lossy
         .chars()
         .filter(|character| *character == '\0' || *character == char::REPLACEMENT_CHARACTER)
         .count();
+    let text = servo_protocol::without_escapes(&lossy);
     let lines = text.split_inclusive('\n').count() as u64;
     if junk * 100 > text.chars().count() {
         return View {
@@ -1253,6 +1258,37 @@ mod tests {
             kept.contains("omitted; full output: $SESSION/outputs/bash-1.txt]"),
             "{kept}"
         );
+    }
+
+    /// A test run colours its failures for a terminal, and the model has no
+    /// terminal: the word `fail` is the output and `\u{1b}[1;31m` in front of it is
+    /// not.
+    #[test]
+    fn a_coloured_line_reaches_the_model_as_plain_text() {
+        let raw = "\u{1b}[32;1mok\u{1b}[0m one\n\u{1b}[1;31mFAILED\u{1b}[0m two\n";
+        let view = view(raw.as_bytes(), 16384, 400);
+        assert_eq!(view.text(None, None), "ok one\nFAILED two\n");
+        assert!(
+            !view.left_something_out(),
+            "nothing the model can use is gone"
+        );
+    }
+
+    /// The count of what was left out is in bytes of what was kept, so stripping a
+    /// colour out of the head of a cut output cannot move the marker's numbers.
+    #[test]
+    fn a_cut_output_counts_the_bytes_it_kept_after_the_colour_is_gone() {
+        let mut text = String::new();
+        for line in 0..1000 {
+            text.push_str(&format!("\u{1b}[32;1mline {line}\u{1b}[0m\n"));
+        }
+        let view = view(text.as_bytes(), 16384, 400);
+        assert!(!view.text(None, None).contains('\u{1b}'));
+        let shown = view.head.lines().count() + view.tail.lines().count();
+        let dropped = view
+            .truncation
+            .expect("1000 lines are over the 400 line limit");
+        assert_eq!(shown + dropped.omitted_lines, 1000);
     }
 
     #[test]

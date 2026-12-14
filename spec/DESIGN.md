@@ -600,7 +600,14 @@ inferred from the words, and the two never trade places.
 - **Output:** starts in the body's column — the column every mark's words start
   in, `$` and `↳` included — so what a command printed and what a command is
   read as one block with one left edge. `DIM`, last four rows with `… N more lines`,
-  and shown in full when expanded. **The capture is never named on the surface.**
+  and shown in full when expanded. **A command's own colours are drawn as
+  colours.** Output is written for a terminal and arrives with the sequences that
+  colour it, and the surface is the terminal they were written for: `\x1b[32;1m`
+  is the green bold it asks for, spent on the words it wraps rather than drawn as
+  the six glyphs of its own spelling. What the command left uncoloured keeps
+  `DIM`, so the colour is the command's emphasis inside the surface's quiet, and
+  a program that colours nothing is drawn exactly as it was before. The model is
+  shown the words and none of the sequences. **The capture is never named on the surface.**
   The block keeps the path so an expanded one can read the file back, and draws
   the output rather than a row saying where it went: a path in the middle of a
   row is chrome that spends the summary's cells, and it names the file rather

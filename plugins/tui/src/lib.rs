@@ -7,6 +7,7 @@
 //! keyboard is crossterm's, the drawing is ratatui's, and the session is whatever
 //! `servo-plugin-api` says a session is — nothing here reaches past the handle.
 
+mod ansi;
 mod app;
 mod commands;
 mod compose;

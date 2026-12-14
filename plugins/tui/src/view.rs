@@ -24,6 +24,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use crate::ansi;
 use crate::app::{App, Block, NoteKind, Status, Tool, ToolState};
 use crate::menu::Menu;
 use crate::palette::{Palette, Role};
@@ -1566,17 +1567,25 @@ fn tool_lines(
     } else {
         lines.len().saturating_sub(4)
     };
-    for line in lines.iter().skip(skipped) {
+    // A command colours its output for a terminal, and this is one: what it set is
+    // drawn in the colour it asked for, and the text it left uncoloured stays the
+    // surface's own quiet `DIM`. The painter runs over every line rather than the
+    // rows on screen, because a colour outlives the line that set it.
+    let mut painter = ansi::Painter::new(ink.dim);
+    for (at, line) in lines.iter().enumerate() {
+        let cells = painter.paint(line);
+        if at < skipped {
+            continue;
+        }
         let rows = if tool.expanded {
-            wrap(line, room)
+            wrap_styled(&cells, room)
         } else {
-            vec![clamp(line, room)]
+            vec![clamp_styled(&cells, room)]
         };
         for row in rows {
-            out.push(Line::from(vec![
-                Span::raw(" ".repeat(indent)),
-                Span::styled(row, ink.dim),
-            ]));
+            let mut spans = vec![Span::raw(" ".repeat(indent))];
+            spans.extend(runs(&row));
+            out.push(Line::from(spans));
         }
     }
     if skipped > 0 {
@@ -1660,6 +1669,64 @@ fn wrap(line: &str, width: usize) -> Vec<String> {
     }
     rows.push(current);
     rows
+}
+
+/// `cells` as rows of at most `width` cells each, keeping what each character is
+/// drawn in.
+fn wrap_styled(cells: &[(char, Style)], width: usize) -> Vec<Vec<(char, Style)>> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    let mut current: Vec<(char, Style)> = Vec::new();
+    let mut used = 0usize;
+    for &(ch, style) in cells {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width && used > 0 {
+            rows.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        current.push((ch, style));
+        used += wide;
+    }
+    rows.push(current);
+    rows
+}
+
+/// `cells` as one row of at most `width` cells, cut with `…` in the style of the
+/// text it stands in for.
+fn clamp_styled(cells: &[(char, Style)], width: usize) -> Vec<(char, Style)> {
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for &(ch, style) in cells {
+        let wide = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + wide > width {
+            out.push(('…', style));
+            break;
+        }
+        out.push((ch, style));
+        used += wide;
+    }
+    out
+}
+
+/// One span per run of characters drawn alike, so a row's colour costs one span
+/// rather than one per character.
+fn runs(cells: &[(char, Style)]) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut text = String::new();
+    let mut style: Option<Style> = None;
+    for &(ch, at) in cells {
+        if let Some(style) = style
+            && style != at
+        {
+            spans.push(Span::styled(std::mem::take(&mut text), style));
+        }
+        style = Some(at);
+        text.push(ch);
+    }
+    if let Some(style) = style {
+        spans.push(Span::styled(text, style));
+    }
+    spans
 }
 
 /// Which row and column the cursor is drawn at, in screen cells.
@@ -1968,6 +2035,43 @@ mod tests {
             60,
             "every character of the line is on the screen"
         );
+    }
+
+    /// A command that colours its output for a terminal is drawn in that colour
+    /// rather than in the six glyphs of the sequence that asked for it: the row
+    /// said `ok` and reads `ok`.
+    #[test]
+    fn a_coloured_output_is_drawn_in_its_colour() {
+        let mut tool = finished("\u{1b}[32;1mok\u{1b}[0m plain\n");
+        tool.expanded = true;
+        let blocks = vec![Block::Tool(tool)];
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).expect("a buffer");
+        terminal
+            .draw(|frame| {
+                draw(frame, &view(&blocks, &Status::Idle));
+            })
+            .expect("the frame renders");
+        let buffer = terminal.backend().buffer();
+        let mut at = None;
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                if buffer[(x, y)].symbol() == "o" && buffer[(x + 1, y)].symbol() == "k" {
+                    at.get_or_insert((x, y));
+                }
+            }
+        }
+        let (x, y) = at.expect("the line the command printed is on the screen");
+        assert_eq!(
+            buffer[(x, y)].fg,
+            Color::Indexed(2),
+            "the green it asked for"
+        );
+        let rows: String = (0..buffer.area.height)
+            .flat_map(|y| (0..buffer.area.width).map(move |x| (x, y)))
+            .map(|(x, y)| buffer[(x, y)].symbol().to_owned())
+            .collect();
+        assert!(!rows.contains("[32"), "{rows:?}");
+        assert!(rows.contains("plain"));
     }
 
     /// A note cannot be expanded and the transcript does not scroll sideways, so
