@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Plugin system
-description: "The servo-plugin-api contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it."
+description: "The servo-agent-sdk plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it."
 tags: [spec, tech, plugins]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
@@ -12,13 +12,13 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:59:23Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0002](../adr/0002-compile-time-plugins-then-jsonrpc.md), [ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)
 
-This document defines `servo-plugin-api`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
+This document defines the plugin half of `servo-agent-sdk`: the traits a plugin implements, what it can contribute, the order things run in, and how the built-in plugins use the API. Signatures are normative in shape. Exact generics and error types are settled in code.
 
 ## Lifecycle
 
 ```mermaid
 sequenceDiagram
-  participant CLI as servo-cli (composition root)
+  participant CLI as servo-agent (composition root)
   participant R as Registry
   participant P as Plugin
   participant S as Session
@@ -41,11 +41,11 @@ sequenceDiagram
 
 ### What the host enforces at startup
 
-`servo-core` loads the composition root's static list (`PluginSet::load`); it does not know which plugins a surface links. In order, and stopping at the first failure with an `error:` plus `hint:` pair:
+`servo-agent-core` loads the composition root's static list (`PluginSet::load`); it does not know which plugins a surface links. In order, and stopping at the first failure with an `error:` plus `hint:` pair:
 
 1. **Manifests, before anything registers.** The id matches the rule above, no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
 2. **`plugin.<id>` names an installed plugin.** A block for an id this build does not have is an error, not a no-op: silently ignoring it would make `plugin.jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in.
-3. **The enabled set.** `plugin.<id>.disabled: true` (user config only) drops the plugin before it is asked to register. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-core` cannot start a session, and the headless surface is what `servo run` is.
+3. **The enabled set.** `plugin.<id>.disabled: true` (user config only) drops the plugin before it is asked to register. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
 The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()`, the command index, hook chains — and never reorders the list.
@@ -56,7 +56,7 @@ The enabled ids and versions, in load order, are recorded in `session.created` s
 pub struct Manifest {
     pub id: &'static str,              // ^[a-z][a-z0-9]*(-[a-z0-9]+)*$, 2-32 chars, unique
     pub version: &'static str,         // semver of the plugin
-    pub api_version: u32,              // servo-plugin-api major it targets
+    pub api_version: u32,              // servo-agent-sdk major it targets
     pub description: &'static str,
     pub priority: i32,                 // default 0; lower runs first
 }
@@ -357,10 +357,10 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
 | Plugin id | Crate | Contributes |
 |---|---|---|
-| `core` (not disableable) | servo-core | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
-| `headless` (not disableable) | servo-cli | `headless` frontend |
-| `tui` | servo-tui | `tui` frontend, TUI slash commands |
-| `jobs` | servo-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
+| `core` (not disableable) | servo-agent-core | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
+| `headless` (not disableable) | servo-agent | `headless` frontend |
+| `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
+| `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `seatbelt` | servo-plugin-seatbelt | `seatbelt` executor, escalation `ToolAfter` hook |
 | `agents-md` | servo-plugin-agents-md | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
@@ -390,7 +390,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 ### `hello` command (fixture)
 
-Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`, which `servo-cli` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
+Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which `servo-agent` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
 
 ## Adapters
 
@@ -407,5 +407,5 @@ Proves the extensibility acceptance criteria. It lives in `servo-fixture-plugin`
 
 ## Compatibility rules
 
-- `servo-plugin-api` follows semver. `api_version` in the manifest must equal the host's major version, or startup fails naming the plugin.
+- `servo-agent-sdk` follows semver. `api_version` in the manifest must equal the host's major version, or startup fails naming the plugin.
 - Within a published major version, changes are additive only: new hook points, new optional trait methods with defaults, and new `HookEvent` variants. `HookEvent` is `#[non_exhaustive]`.

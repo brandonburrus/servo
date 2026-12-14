@@ -12,7 +12,7 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md) · **Decisions**: [ADR-0005](../adr/0005-process-per-session.md)
 
-All wire types live in `servo-protocol` (MIT). JSON field names are `snake_case`. Ids are ULID strings unless noted. Timestamps are RFC 3339 UTC with millisecond precision.
+All wire types live in `servo-agent-sdk` (MIT), under the `servo_agent_sdk::protocol` module and re-exported at the crate root. JSON field names are `snake_case`. Ids are ULID strings unless noted. Timestamps are RFC 3339 UTC with millisecond precision.
 
 ## Dispatcher protocol
 

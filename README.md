@@ -29,15 +29,16 @@ typed yourself.
 | [`spec/tech/`](spec/tech/index.md) | Loop, providers, executors, sessions, config, surfaces, quality |
 | [`spec/adr/`](spec/adr/index.md) | Decisions and why they were made |
 | [`AGENTS.md`](AGENTS.md) | Invariants, layout, build commands, and commit conventions for contributors |
-| [`LICENSE.md`](LICENSE.md) | FSL-1.1-MIT; the two SDK crates are [MIT](LICENSE-MIT), and the vendored `scripts/okf/` scripts are [Apache-2.0](scripts/okf/LICENSE) |
+| [`LICENSE.md`](LICENSE.md) | FSL-1.1-MIT; the SDK crate is [MIT](LICENSE-MIT), and the vendored `scripts/okf/` scripts are [Apache-2.0](scripts/okf/LICENSE) |
 
 ## License
 
-`servo-protocol` and `servo-plugin-api` are [MIT](LICENSE-MIT) so plugins and
-external tools can depend on them freely. Everything else is
+`servo-agent-sdk` is [MIT](LICENSE-MIT) so plugins and external tools can depend
+on it freely. Everything else is
 [FSL-1.1-MIT](LICENSE.md): usable for any purpose that is not a competing
 product or service, converting to MIT two years after each release. The exception
 is the vendored OKF validator and scan scripts under [`scripts/okf/`](scripts/okf/),
 which are unchanged third-party files from the Open Knowledge Format project and
 stay [Apache-2.0](scripts/okf/LICENSE). The reasoning is in
-[`spec/adr/0006-licensing.md`](spec/adr/0006-licensing.md).
+[`spec/adr/0006-licensing.md`](spec/adr/0006-licensing.md) and
+[`spec/adr/0010-publishable-crates.md`](spec/adr/0010-publishable-crates.md).

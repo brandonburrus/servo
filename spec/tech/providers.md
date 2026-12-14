@@ -30,7 +30,7 @@ pub trait Provider: Send + Sync {
 }
 ```
 
-Every async trait method in `servo-plugin-api` is written as `async fn` under `#[async_trait]`. A plugin author writes the obvious signature and the macro does the boxing; a hand-rolled `BoxFuture` return made each implementation pin its own future and read as a lifetime puzzle in the spec.
+Every async trait method in `servo-agent-sdk` is written as `async fn` under `#[async_trait]`. A plugin author writes the obvious signature and the macro does the boxing; a hand-rolled `BoxFuture` return made each implementation pin its own future and read as a lifetime puzzle in the spec.
 
 - `encode` must be deterministic. Structs serialize in field order and `HashMap` is forbidden in wire types, so the stored hash can be checked by re-encoding.
 - **A failure names what it was talking to.** A non-2xx answer records the URL it earned alongside the excerpt of the body, because a status alone does not say whether the host, the path, or the model was wrong — and a 404 is almost always the path. A transport failure keeps the client's own message, which already carries the URL.
