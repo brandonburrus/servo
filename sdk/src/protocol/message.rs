@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{CallId, ToolDefinition};
+use crate::protocol::{CallId, ToolDefinition};
 
 /// A piece of user content.
 ///
@@ -140,7 +140,7 @@ pub struct ModelRequest {
 /// A reply the model gave, in servo's own shape: what `model.response` records,
 /// minus the ids and the blob.
 ///
-/// It is what a [`HookPoint::ModelResponse`](crate::HookPoint::ModelResponse) hook
+/// It is what a [`HookPoint::ModelResponse`](crate::protocol::HookPoint::ModelResponse) hook
 /// is shown, and it is read-only there: the transcript holds what the model said.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelReply {

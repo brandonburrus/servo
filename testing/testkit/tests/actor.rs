@@ -10,12 +10,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::stream::StreamExt as _;
+use servo_agent_sdk::{EndReason, Error, SessionHandle};
+use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
 use servo_core::{
     BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
     RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
 };
-use servo_plugin_api::{EndReason, Error, SessionHandle};
-use servo_protocol::{EventPayload, PromptEnv, TurnReason};
 use servo_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
 fn settings(cwd: &Path) -> SessionSettings {
@@ -43,7 +43,7 @@ fn settings(cwd: &Path) -> SessionSettings {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
-        &servo_plugin_api::Contributions::default(),
+        &servo_agent_sdk::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )
@@ -323,7 +323,7 @@ async fn wait_for(sink: &RecordingSink, wanted: impl Fn(&EventPayload) -> bool) 
 struct NoRoom;
 
 impl BlobStore for NoRoom {
-    fn write(&self, _bytes: &[u8]) -> servo_plugin_api::Result<servo_protocol::BlobRef> {
+    fn write(&self, _bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
         Err(Error::Other("no room on the disk".to_owned()))
     }
 }

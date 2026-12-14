@@ -17,9 +17,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::protocol::{Event, SessionId, SessionSnapshot, TurnId, TurnReason};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_protocol::{Event, SessionId, SessionSnapshot, TurnId, TurnReason};
 
 use crate::Result;
 

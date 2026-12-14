@@ -11,12 +11,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
-use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
-use servo_plugin_api::{
+use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Reaped, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
-use servo_protocol::SessionId;
+use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -396,8 +396,8 @@ mod tests {
     /// decided on is the allocation, so the rest of the trait is not reached.
     struct Named(SessionId);
 
-    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Spawned, TurnOutcome};
-    use servo_protocol::{SessionSnapshot, TurnId};
+    use servo_agent_sdk::{ChildSpec, EventStream, ModelInfo, Spawned, TurnOutcome};
+    use servo_agent_sdk::{SessionSnapshot, TurnId};
 
     #[async_trait]
     impl SessionHandle for Named {
@@ -510,8 +510,8 @@ mod tests {
         );
     }
 
-    fn meta(id: &str, updated_at: &str) -> servo_protocol::SessionMeta {
-        servo_protocol::SessionMeta {
+    fn meta(id: &str, updated_at: &str) -> servo_agent_sdk::SessionMeta {
+        servo_agent_sdk::SessionMeta {
             id: SessionId::from(id.to_owned()),
             cwd: "/work".to_owned(),
             title: None,
@@ -522,7 +522,7 @@ mod tests {
             api: "chat-completions".to_owned(),
             parent_id: None,
             depth: 0,
-            status: servo_protocol::SessionStatus::Idle,
+            status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
     }

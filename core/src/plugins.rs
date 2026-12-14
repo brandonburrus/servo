@@ -15,11 +15,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use servo_plugin_api::{
+use servo_agent_sdk::PluginRef;
+use servo_agent_sdk::{
     API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, RegisteredCommand,
     RegisteredHook, Registry, Result,
 };
-use servo_protocol::PluginRef;
 
 use crate::prompt::{IndexEntry, base};
 
@@ -655,11 +655,11 @@ impl Plugin for CorePlugin {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use servo_plugin_api::{
+    use servo_agent_sdk::PromptEnv;
+    use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
         Invocation, PromptContribution, SessionHandle, SessionManager, SlashCommand,
     };
-    use servo_protocol::PromptEnv;
 
     use super::*;
 
@@ -888,7 +888,7 @@ mod tests {
             .contributions()
             .prompts()
             .iter()
-            .map(servo_plugin_api::RegisteredPrompt::plugin)
+            .map(servo_agent_sdk::RegisteredPrompt::plugin)
             .collect();
         assert_eq!(ids, ["core", "jobs"]);
     }

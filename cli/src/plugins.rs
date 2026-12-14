@@ -11,11 +11,11 @@
 use std::sync::Arc;
 
 use serde_json::Map;
-use servo_core::{CorePlugin, PluginSet};
-use servo_plugin_api::{
+use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, RegisteredSlashCommand, Registry, Result,
     SlashCommand,
 };
+use servo_core::{CorePlugin, PluginSet};
 
 use crate::args::Fail;
 #[cfg(test)]
@@ -301,7 +301,7 @@ impl Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_plugin_api::Hook;
+    use servo_agent_sdk::Hook;
 
     fn ids() -> Vec<&'static str> {
         builtins()
@@ -511,8 +511,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Hook for First {
-        fn point(&self) -> servo_protocol::HookPoint {
-            servo_protocol::HookPoint::ToolBefore
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::ToolBefore
         }
 
         fn priority(&self) -> i32 {
@@ -521,10 +521,10 @@ mod tests {
 
         async fn call(
             &self,
-            _event: &mut servo_plugin_api::HookEvent<'_>,
-            _ctx: &servo_plugin_api::SessionCtx,
-        ) -> Result<servo_plugin_api::HookOutcome> {
-            Ok(servo_plugin_api::HookOutcome::Continue)
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> Result<servo_agent_sdk::HookOutcome> {
+            Ok(servo_agent_sdk::HookOutcome::Continue)
         }
     }
 

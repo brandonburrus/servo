@@ -5,7 +5,7 @@
 //! live here rather than in the core because a hook receives them across the
 //! plugin boundary, and plugins may depend only on this crate.
 
-use crate::{
+use crate::protocol::{
     CallId, Event, EventPayload, Message, MsgId, ReapOutcome, SessionId, Sha256Hex, TurnId,
     TurnReason,
 };

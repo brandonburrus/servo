@@ -25,10 +25,11 @@ use ratatui::widgets::Paragraph;
 
 use crate::app::{App, Block, NoteKind, Status, Tool, ToolState};
 use crate::menu::Menu;
-use crate::palette::{Palette, Role};
+use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
-use servo_plugin_api::CommandLevel;
-use servo_protocol::Usage;
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::Usage;
+use servo_agent_sdk::palette::{Palette, Role};
 
 use crate::markdown;
 
@@ -1647,10 +1648,10 @@ impl Tool {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use servo_protocol::{CallId, Usage};
+    use servo_agent_sdk::{CallId, Usage};
 
     use ratatui::style::Color;
-    use servo_plugin_api::PickItem;
+    use servo_agent_sdk::PickItem;
 
     use super::*;
 

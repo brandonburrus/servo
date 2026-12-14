@@ -17,7 +17,7 @@ use crossterm::event::{
 use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use servo_plugin_api::{
+use servo_agent_sdk::{
     CommandDoc, CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle,
     SessionManager, SlashCommand, StreamItem,
 };

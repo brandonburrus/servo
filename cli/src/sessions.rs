@@ -7,8 +7,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use servo_agent_sdk::{SessionMeta, SessionStatus};
 use servo_core::{SessionStore, Skipped, Sources, StoreError};
-use servo_protocol::{SessionMeta, SessionStatus};
 
 use crate::args::Fail;
 
@@ -187,7 +187,7 @@ fn status_text(status: SessionStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_protocol::SessionId;
+    use servo_agent_sdk::SessionId;
 
     fn meta(id: &str, title: Option<&str>, updated_at: &str) -> SessionMeta {
         SessionMeta {

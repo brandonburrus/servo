@@ -15,7 +15,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use servo_plugin_api::{Error, Result};
+use servo_agent_sdk::{Error, Result};
 
 /// How many prompts are kept. A session's worth of recall, not a diary.
 const LIMIT: usize = 1000;

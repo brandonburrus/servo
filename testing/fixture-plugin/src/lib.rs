@@ -13,11 +13,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_plugin_api::{
+use servo_agent_sdk::PromptEnv;
+use servo_agent_sdk::{
     ChildSpec, Command, CommandIo, CommandSpec, FrontendServices, Invocation, Manifest, Plugin,
     PluginConfig, PromptContribution, Registry, Result, SessionHandle, SlashCommand,
 };
-use servo_protocol::PromptEnv;
 use tokio::io::AsyncWriteExt;
 
 /// The index line, which the end-to-end suite looks for in `inspect` output.
@@ -165,7 +165,7 @@ impl Command for Delegate {
         // Narrowed on purpose: the child keeps `delegate` and nothing else, so the
         // resume scenario has a filter to come back to and a command it must not
         // have afterwards.
-        let spec = ChildSpec::new(task).with_commands(servo_plugin_api::CommandFilter::Only(vec![
+        let spec = ChildSpec::new(task).with_commands(servo_agent_sdk::CommandFilter::Only(vec![
             "delegate".to_owned(),
         ]));
         let spawned = session.spawn(spec).await?;
@@ -179,7 +179,7 @@ impl Command for Delegate {
 async fn write(sink: &mut (dyn tokio::io::AsyncWrite + Send + Unpin), bytes: &[u8]) -> Result<()> {
     sink.write_all(bytes)
         .await
-        .map_err(|error| servo_plugin_api::Error::Other(format!("write to the host: {error}")))
+        .map_err(|error| servo_agent_sdk::Error::Other(format!("write to the host: {error}")))
 }
 
 /// The prompt block that tells the model the command is there.
@@ -210,7 +210,7 @@ mod tests {
     use std::sync::{Arc as Shared, Mutex};
     use std::task::{Context, Poll};
 
-    use servo_plugin_api::{
+    use servo_agent_sdk::{
         API_VERSION, CommandDoc, Contributions, CreateOpts, EndReason, Error, EventStream,
         ListFilter, ModelInfo, PickItem, ResumeOpts, SessionManager, Spawned, TurnOutcome,
     };
@@ -346,7 +346,7 @@ mod tests {
 
     #[async_trait]
     impl SessionHandle for Stub {
-        fn id(&self) -> servo_protocol::SessionId {
+        fn id(&self) -> servo_agent_sdk::SessionId {
             "sess_stub".into()
         }
 
@@ -371,7 +371,7 @@ mod tests {
 
         // This stub is only ever asked for children, so the surface half refuses
         // the way a session no frontend is driving does.
-        async fn send(&self, _input: &str) -> Result<servo_protocol::TurnId> {
+        async fn send(&self, _input: &str) -> Result<servo_agent_sdk::TurnId> {
             Err(self.not_a_surface())
         }
 
@@ -379,7 +379,7 @@ mod tests {
             Err(self.not_a_surface())
         }
 
-        async fn snapshot(&self) -> Result<servo_protocol::SessionSnapshot> {
+        async fn snapshot(&self) -> Result<servo_agent_sdk::SessionSnapshot> {
             Err(self.not_a_surface())
         }
 
@@ -444,16 +444,16 @@ mod tests {
 
     #[async_trait]
     impl SessionManager for NoManager {
-        async fn create(&self, _opts: CreateOpts) -> Result<servo_plugin_api::Opened> {
+        async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
             Err(Error::Other("this manager opens nothing".to_owned()))
         }
 
-        async fn resume(&self, _opts: ResumeOpts) -> Result<servo_plugin_api::Opened> {
+        async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
             Err(Error::Other("this manager resumes nothing".to_owned()))
         }
 
-        async fn list(&self, _filter: ListFilter) -> Result<servo_plugin_api::Listing> {
-            Ok(servo_plugin_api::Listing::default())
+        async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
         }
 
         fn models(&self) -> Vec<String> {

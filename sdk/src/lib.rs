@@ -1,12 +1,16 @@
-//! The interface a servo plugin is written against: the `Plugin` contract, the
-//! registry a plugin registers into, and the contribution traits for commands,
-//! hooks, providers, executors, and frontends.
+//! Everything servo shares with a plugin: the `Plugin` contract, the wire types
+//! every boundary speaks, and the colours the terminal surfaces draw with.
 //!
-//! Like `servo-protocol`, this crate is MIT so third-party plugins can depend on
-//! it freely (see `spec/adr/0006-license-split.md`). The contract is specified in
-//! `spec/tech/plugin-system.md`.
+//! This crate is MIT so third-party plugins can depend on it freely (see
+//! `spec/adr/0010-publishable-crates.md`). The contract is specified in
+//! `spec/tech/plugin-system.md` and the wire schemas in `spec/tech/protocols.md`.
 //!
-//! This crate only declares the seams. A plugin states who it is in a [`Manifest`],
+//! The modules at this root are the seams; [`protocol`] holds the serializable
+//! types those seams carry, and [`palette`] the visual tokens both terminal
+//! surfaces read. The root re-exports all three, so a plugin author writes
+//! `servo_agent_sdk::Event` rather than picking a submodule.
+//!
+//! The crate only declares the seams. A plugin states who it is in a [`Manifest`],
 //! registers through [`Plugin::register`] into a [`Registry`], and the host freezes
 //! what came back. The contributions here are the ones a session can run on today:
 //! the loop cannot make a model call without a [`Provider`], cannot run `bash`
@@ -29,6 +33,9 @@ mod prompt;
 mod provider;
 mod session;
 
+pub mod palette;
+pub mod protocol;
+
 pub use command::{Command, CommandIo, CommandSpec, Invocation};
 pub use error::{Error, Result};
 pub use executor::{
@@ -45,11 +52,13 @@ pub use manager::{
     CreateOpts, ListFilter, Listing, Opened, ResumeOpts, ResumeTarget, SessionManager,
 };
 pub use manifest::{API_VERSION, Manifest};
+pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
     Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredFrontend, RegisteredPrompt,
     RegisteredSlashCommand, Registry,
 };
 pub use prompt::PromptContribution;
+pub use protocol::*;
 pub use provider::Provider;
 pub use session::{
     ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, SessionHandle, Spawned,

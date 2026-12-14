@@ -4,12 +4,12 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::Reaped;
+use servo_agent_sdk::{EndReason, Error};
+use servo_agent_sdk::{Message, TurnReason};
 use servo_core::TuiConfig;
 use servo_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
-use servo_plugin_api::CommandLevel;
-use servo_plugin_api::Reaped;
-use servo_plugin_api::{EndReason, Error};
-use servo_protocol::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
@@ -577,8 +577,8 @@ mod tests {
     use std::fs;
     use std::io;
 
+    use servo_agent_sdk::{CommandLevel, Error, Reaped};
     use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
-    use servo_plugin_api::{CommandLevel, Error, Reaped};
 
     use crate::args::Task;
     use crate::assemble::store_prompt;
@@ -588,7 +588,7 @@ mod tests {
         pending_outcomes, read_task, reconcile, report_teardown_failure, same_pid,
         torn_log_warning, turn_answer,
     };
-    use servo_protocol::{CallId, Message, TurnReason};
+    use servo_agent_sdk::{CallId, Message, TurnReason};
 
     /// A run with no `--commands` shows what `tui.commands` asked for, and a run
     /// that was given the flag shows that instead. The flag's default is not an
@@ -811,18 +811,18 @@ mod tests {
 
     /// A created session that has logged one event, which is also what writes the
     /// index a resume reads before its log.
-    fn indexed_session(store: &SessionStore) -> (servo_protocol::SessionId, std::path::PathBuf) {
+    fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::path::PathBuf) {
         let open = std::sync::Arc::new(store.create(new_session("/work")).expect("a session"));
         let id = open.meta().id.clone();
         let session_dir = open.dir().to_path_buf();
         let events = open.sink(std::sync::Arc::new(servo_core::DiscardEvents));
         events
-            .write(servo_protocol::Event::committed(
+            .write(servo_agent_sdk::Event::committed(
                 1,
                 "2026-12-09T10:00:00.000Z",
-                servo_protocol::EventPayload::UserMessage {
-                    msg_id: servo_protocol::MsgId::from("msg_1"),
-                    content: vec![servo_protocol::ContentPart::Text {
+                servo_agent_sdk::EventPayload::UserMessage {
+                    msg_id: servo_agent_sdk::MsgId::from("msg_1"),
+                    content: vec![servo_agent_sdk::ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
                 },

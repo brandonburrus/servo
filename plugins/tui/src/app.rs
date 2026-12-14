@@ -6,17 +6,17 @@
 //! everything here can be tested without either.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
-use servo_plugin_api::{CommandLevel, StreamItem, TurnOutcome};
-use servo_protocol::{
+use servo_agent_sdk::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
 };
+use servo_agent_sdk::{CommandLevel, StreamItem, TurnOutcome};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::history::History;
 use crate::input::Input;
 use crate::menu::{Candidate, Menu};
-use crate::palette::Palette;
+use servo_agent_sdk::palette::Palette;
 
 /// How much of a running command's output is kept to draw.
 ///
@@ -1530,7 +1530,7 @@ fn boundary(text: &str, at: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_protocol::{
+    use servo_agent_sdk::{
         BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, Sha256Hex, StoppedBy,
         TurnId,
     };
@@ -1825,7 +1825,7 @@ mod tests {
         let mut app = app();
         app.apply(event(EventPayload::PluginError {
             plugin: "guard".to_owned(),
-            point: servo_protocol::HookPoint::TurnStart,
+            point: servo_agent_sdk::HookPoint::TurnStart,
             message: "the hook panicked: it was not expecting that".to_owned(),
         }));
         assert!(

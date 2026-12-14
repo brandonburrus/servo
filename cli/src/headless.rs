@@ -10,11 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_plugin_api::{
+use servo_agent_sdk::TurnReason;
+use servo_agent_sdk::{
     CreateOpts, EndReason, Error, Frontend, FrontendStart, Opened, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
-use servo_protocol::TurnReason;
 use tokio::task::JoinHandle;
 
 use crate::manager;

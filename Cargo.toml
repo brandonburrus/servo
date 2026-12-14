@@ -5,8 +5,7 @@ members = [
   "core",
   "plugins/jobs",
   "plugins/tui",
-  "sdk/plugin-api",
-  "sdk/protocol",
+  "sdk",
   "testing/e2e",
   "testing/fixture-plugin",
   "testing/testkit",
@@ -22,8 +21,7 @@ publish = false
 
 [workspace.dependencies]
 servo-core = { path = "core" }
-servo-plugin-api = { path = "sdk/plugin-api" }
-servo-protocol = { path = "sdk/protocol" }
+servo-agent-sdk = { path = "sdk" }
 servo-testkit = { path = "testing/testkit" }
 servo-tui = { path = "plugins/tui" }
 servo-fixture-plugin = { path = "testing/fixture-plugin" }

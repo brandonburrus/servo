@@ -10,8 +10,8 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::protocol::SessionMeta;
 use async_trait::async_trait;
-use servo_protocol::SessionMeta;
 
 use crate::session::SessionHandle;
 use crate::{EndReason, Result};

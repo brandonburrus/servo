@@ -15,7 +15,7 @@ use std::process::Stdio;
 use async_trait::async_trait;
 use nix::sys::signal::killpg;
 use nix::unistd::Pid;
-use servo_plugin_api::{
+use servo_agent_sdk::{
     Error, ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Result, Signal, SpawnSpec, Stdin,
 };
 use tokio::io::{AsyncRead, AsyncWrite};

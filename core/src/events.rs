@@ -13,8 +13,8 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream;
-use servo_plugin_api::{EventStream, StreamItem};
-use servo_protocol::{Event, EventPayload};
+use servo_agent_sdk::{Event, EventPayload};
+use servo_agent_sdk::{EventStream, StreamItem};
 use tokio::sync::{broadcast, watch};
 
 use crate::clock::utc_now;
@@ -726,7 +726,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use servo_protocol::TurnReason;
+    use servo_agent_sdk::TurnReason;
 
     use super::*;
 
@@ -1534,7 +1534,7 @@ mod tests {
         let recorder = recorder();
         let emitter = Emitter::new(recorder.clone());
         emitter.commit(EventPayload::TurnFinished {
-            turn_id: servo_protocol::TurnId::new("turn_1"),
+            turn_id: servo_agent_sdk::TurnId::new("turn_1"),
             reason: TurnReason::Completed,
             stopped_by: None,
         });

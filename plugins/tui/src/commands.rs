@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use servo_plugin_api::{
+use servo_agent_sdk::{
     CommandDoc, CreateOpts, Error, FrontendServices, ListFilter, PickItem, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SlashCommand,
 };
@@ -483,10 +483,10 @@ fn say_warnings(services: &dyn FrontendServices, warnings: &[String]) {
 mod tests {
     use std::sync::Mutex;
 
-    use servo_plugin_api::{
+    use servo_agent_sdk::{
         ChildSpec, EndReason, EventStream, ModelInfo, SessionManager, Spawned, TurnOutcome,
     };
-    use servo_protocol::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
+    use servo_agent_sdk::{SessionId, SessionMeta, SessionSnapshot, TurnId, TurnReason};
 
     use super::*;
     use crate::surface::named;
@@ -630,16 +630,16 @@ mod tests {
 
     #[async_trait]
     impl SessionManager for NoManager {
-        async fn create(&self, _opts: CreateOpts) -> Result<servo_plugin_api::Opened> {
+        async fn create(&self, _opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
             Err(Error::Other("this manager opens nothing".into()))
         }
 
-        async fn resume(&self, _opts: ResumeOpts) -> Result<servo_plugin_api::Opened> {
+        async fn resume(&self, _opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
             Err(Error::Other("this manager resumes nothing".into()))
         }
 
-        async fn list(&self, _filter: ListFilter) -> Result<servo_plugin_api::Listing> {
-            Ok(servo_plugin_api::Listing::default())
+        async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
+            Ok(servo_agent_sdk::Listing::default())
         }
 
         fn models(&self) -> Vec<String> {
@@ -656,7 +656,7 @@ mod tests {
     /// asked to come back.
     struct Manager {
         opened: Mutex<Option<Answer>>,
-        listing: Mutex<servo_plugin_api::Listing>,
+        listing: Mutex<servo_agent_sdk::Listing>,
         created: Mutex<Vec<CreateOpts>>,
         resumed: Mutex<Vec<ResumeTarget>>,
         models: Vec<String>,
@@ -693,7 +693,7 @@ mod tests {
         fn listing(entries: Vec<SessionMeta>, warnings: &[&str]) -> Self {
             Self {
                 opened: Mutex::new(Some(Answer::Opens(Fake::ready(), Vec::new()))),
-                listing: Mutex::new(servo_plugin_api::Listing {
+                listing: Mutex::new(servo_agent_sdk::Listing {
                     entries,
                     warnings: warnings.iter().map(|said| (*said).to_owned()).collect(),
                 }),
@@ -708,7 +708,7 @@ mod tests {
                 opened: Mutex::new(Some(Answer::Fails(Error::Other(
                     "this manager opens nothing".into(),
                 )))),
-                listing: Mutex::new(servo_plugin_api::Listing::default()),
+                listing: Mutex::new(servo_agent_sdk::Listing::default()),
                 created: Mutex::new(Vec::new()),
                 resumed: Mutex::new(Vec::new()),
                 models: Vec::new(),
@@ -731,7 +731,7 @@ mod tests {
 
         /// Take the answer this manager was built with, which is spent by the
         /// first call that asks for it.
-        fn answer(&self) -> Result<servo_plugin_api::Opened> {
+        fn answer(&self) -> Result<servo_agent_sdk::Opened> {
             match self
                 .opened
                 .lock()
@@ -739,7 +739,7 @@ mod tests {
                 .take()
             {
                 Some(Answer::Opens(session, warnings)) => {
-                    Ok(servo_plugin_api::Opened { session, warnings })
+                    Ok(servo_agent_sdk::Opened { session, warnings })
                 }
                 Some(Answer::Fails(error)) => Err(error),
                 None => Err(Error::Other("this manager was asked twice".into())),
@@ -749,7 +749,7 @@ mod tests {
 
     #[async_trait]
     impl SessionManager for Manager {
-        async fn create(&self, opts: CreateOpts) -> Result<servo_plugin_api::Opened> {
+        async fn create(&self, opts: CreateOpts) -> Result<servo_agent_sdk::Opened> {
             self.created
                 .lock()
                 .expect("the record is not poisoned")
@@ -757,7 +757,7 @@ mod tests {
             self.answer()
         }
 
-        async fn resume(&self, opts: ResumeOpts) -> Result<servo_plugin_api::Opened> {
+        async fn resume(&self, opts: ResumeOpts) -> Result<servo_agent_sdk::Opened> {
             self.resumed
                 .lock()
                 .expect("the record is not poisoned")
@@ -765,9 +765,9 @@ mod tests {
             self.answer()
         }
 
-        async fn list(&self, _filter: ListFilter) -> Result<servo_plugin_api::Listing> {
+        async fn list(&self, _filter: ListFilter) -> Result<servo_agent_sdk::Listing> {
             let listing = self.listing.lock().expect("the record is not poisoned");
-            Ok(servo_plugin_api::Listing {
+            Ok(servo_agent_sdk::Listing {
                 entries: listing.entries.clone(),
                 warnings: listing.warnings.clone(),
             })
@@ -795,7 +795,7 @@ mod tests {
             api: "test".to_owned(),
             parent_id: None,
             depth: 0,
-            status: servo_protocol::SessionStatus::Idle,
+            status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
     }

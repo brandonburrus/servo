@@ -10,8 +10,7 @@ publish.workspace = true
 license = "FSL-1.1-MIT"
 
 [dependencies]
-servo-plugin-api.workspace = true
-servo-protocol.workspace = true
+servo-agent-sdk.workspace = true
 async-trait.workspace = true
 crossterm.workspace = true
 futures.workspace = true

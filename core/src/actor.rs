@@ -15,11 +15,11 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use servo_plugin_api::{
+use servo_agent_sdk::{
     ChildSpec, EndReason, Error, EventStream, ModelInfo, Result, SessionHandle, Spawned,
     TurnOutcome,
 };
-use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
+use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -664,7 +664,7 @@ async fn run(
             // went wrong. The warning goes to the log and to whoever is reading.
             session
                 .emitter()
-                .commit(servo_protocol::EventPayload::Warning {
+                .commit(servo_agent_sdk::EventPayload::Warning {
                     code: "turn.failed".to_owned(),
                     message: error.to_string(),
                 });
@@ -884,10 +884,10 @@ mod tests {
 
     use async_trait::async_trait;
     use futures::StreamExt;
-    use servo_plugin_api::Error;
-    use servo_protocol::{SessionId, SessionSnapshot, TurnId, TurnReason};
+    use servo_agent_sdk::Error;
+    use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 
-    use servo_plugin_api::{
+    use servo_agent_sdk::{
         ChildSpec, EventStream, ModelInfo, Result, SessionHandle, Spawned, TurnOutcome,
     };
     use tokio::sync::{mpsc, oneshot};
@@ -1272,11 +1272,11 @@ mod tests {
         use async_trait::async_trait;
         use futures::StreamExt;
         use futures::stream::BoxStream;
-        use servo_plugin_api::{Hook, Provider, SessionHandle, StreamItem};
-        use servo_protocol::{
+        use servo_agent_sdk::{
             Event, EventPayload, FinishReason, HookPoint, ModelDelta, ModelRequest, PromptEnv,
             TurnReason, Usage, WireRequest,
         };
+        use servo_agent_sdk::{Hook, Provider, SessionHandle, StreamItem};
         use tokio::sync::Notify;
         use tokio_util::sync::CancellationToken;
 
@@ -1333,7 +1333,7 @@ mod tests {
                 "test"
             }
 
-            fn encode(&self, _req: &ModelRequest) -> servo_plugin_api::Result<WireRequest> {
+            fn encode(&self, _req: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
                 Ok(WireRequest {
                     body: b"{}".to_vec(),
                 })
@@ -1347,7 +1347,7 @@ mod tests {
                 &self,
                 _wire: WireRequest,
                 _cancel: CancellationToken,
-            ) -> servo_plugin_api::Result<BoxStream<'static, servo_plugin_api::Result<ModelDelta>>>
+            ) -> servo_agent_sdk::Result<BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>>
             {
                 self.entered.notify_one();
                 let next = self
@@ -1363,7 +1363,7 @@ mod tests {
                     }
                     // Running out of script fails the turn: a loop that asks the
                     // model one time too many is a test failure, not a hang.
-                    None => Err(servo_plugin_api::Error::Other(
+                    None => Err(servo_agent_sdk::Error::Other(
                         "the script ran out".to_owned(),
                     )),
                     Some(Reply::Answers) => Ok(Box::pin(futures::stream::iter(vec![
@@ -1378,7 +1378,7 @@ mod tests {
                     Some(Reply::Calls) => Ok(Box::pin(futures::stream::iter(vec![
                         Ok(ModelDelta::ToolCall {
                             index: 0,
-                            id: Some(servo_protocol::CallId::from("call_1")),
+                            id: Some(servo_agent_sdk::CallId::from("call_1")),
                             name: Some("bash".to_owned()),
                             arguments: Some(
                                 r#"{"command":"true","description":"check"}"#.to_owned(),
@@ -1393,9 +1393,7 @@ mod tests {
                         Ok(ModelDelta::Text {
                             text: "half an answer".to_owned(),
                         }),
-                        Err(servo_plugin_api::Error::Other(
-                            "the stream broke".to_owned(),
-                        )),
+                        Err(servo_agent_sdk::Error::Other("the stream broke".to_owned())),
                     ]))),
                 }
             }
@@ -1489,11 +1487,11 @@ mod tests {
 
             async fn call(
                 &self,
-                _event: &mut servo_plugin_api::HookEvent<'_>,
-                _ctx: &servo_plugin_api::SessionCtx,
-            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+                _event: &mut servo_agent_sdk::HookEvent<'_>,
+                _ctx: &servo_agent_sdk::SessionCtx,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
                 self.0.store(true, Ordering::SeqCst);
-                Ok(servo_plugin_api::HookOutcome::Continue)
+                Ok(servo_agent_sdk::HookOutcome::Continue)
             }
         }
 
@@ -1514,7 +1512,7 @@ mod tests {
                 blobs: None,
                 providers: None,
                 dispatcher: None,
-                hooks: vec![servo_plugin_api::RegisteredHook::new(
+                hooks: vec![servo_agent_sdk::RegisteredHook::new(
                     "test",
                     Arc::clone(ended) as Arc<dyn Hook>,
                 )],
@@ -1526,7 +1524,7 @@ mod tests {
         struct Driven {
             session: Arc<dyn SessionHandle>,
             closer: Closer,
-            stream: servo_plugin_api::EventStream,
+            stream: servo_agent_sdk::EventStream,
             keeps: Arc<Kept>,
             ended: Arc<Ended>,
         }
@@ -1559,7 +1557,7 @@ mod tests {
                 settings(&cwd, &ended),
                 crate::prompt::render(
                     &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                    &servo_plugin_api::Contributions::default(),
+                    &servo_agent_sdk::Contributions::default(),
                     &[],
                     SOFT_BUDGET_TOKENS,
                 ),
@@ -1584,8 +1582,8 @@ mod tests {
 
         #[async_trait]
         impl SessionHandle for Unused {
-            fn id(&self) -> servo_protocol::SessionId {
-                servo_protocol::SessionId::from(&*self.0)
+            fn id(&self) -> servo_agent_sdk::SessionId {
+                servo_agent_sdk::SessionId::from(&*self.0)
             }
 
             fn depth(&self) -> u8 {
@@ -1594,38 +1592,36 @@ mod tests {
 
             async fn spawn(
                 &self,
-                _spec: servo_plugin_api::ChildSpec,
-            ) -> servo_plugin_api::Result<servo_plugin_api::Spawned> {
-                Err(servo_plugin_api::Error::Other(
-                    "nothing to spawn".to_owned(),
-                ))
+                _spec: servo_agent_sdk::ChildSpec,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::Spawned> {
+                Err(servo_agent_sdk::Error::Other("nothing to spawn".to_owned()))
             }
 
-            async fn ask(&self, _task: &str) -> servo_plugin_api::Result<String> {
-                Err(servo_plugin_api::Error::Other("nothing to ask".to_owned()))
+            async fn ask(&self, _task: &str) -> servo_agent_sdk::Result<String> {
+                Err(servo_agent_sdk::Error::Other("nothing to ask".to_owned()))
             }
 
-            async fn send(&self, _input: &str) -> servo_plugin_api::Result<servo_protocol::TurnId> {
-                Err(servo_plugin_api::Error::Other("nothing to send".to_owned()))
+            async fn send(&self, _input: &str) -> servo_agent_sdk::Result<servo_agent_sdk::TurnId> {
+                Err(servo_agent_sdk::Error::Other("nothing to send".to_owned()))
             }
 
             async fn subscribe(
                 &self,
                 _since: Option<u64>,
-            ) -> servo_plugin_api::Result<servo_plugin_api::EventStream> {
-                Err(servo_plugin_api::Error::Other("nothing to read".to_owned()))
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::EventStream> {
+                Err(servo_agent_sdk::Error::Other("nothing to read".to_owned()))
             }
 
-            async fn snapshot(&self) -> servo_plugin_api::Result<servo_protocol::SessionSnapshot> {
-                Err(servo_plugin_api::Error::Other("nothing to read".to_owned()))
+            async fn snapshot(&self) -> servo_agent_sdk::Result<servo_agent_sdk::SessionSnapshot> {
+                Err(servo_agent_sdk::Error::Other("nothing to read".to_owned()))
             }
 
-            async fn interrupt(&self) -> servo_plugin_api::Result<()> {
+            async fn interrupt(&self) -> servo_agent_sdk::Result<()> {
                 Ok(())
             }
 
-            async fn wait_idle(&self) -> servo_plugin_api::Result<servo_plugin_api::TurnOutcome> {
-                Err(servo_plugin_api::Error::Other(
+            async fn wait_idle(&self) -> servo_agent_sdk::Result<servo_agent_sdk::TurnOutcome> {
+                Err(servo_agent_sdk::Error::Other(
                     "no turn to report".to_owned(),
                 ))
             }
@@ -1633,8 +1629,8 @@ mod tests {
             async fn set_model(
                 &self,
                 _spec: &str,
-            ) -> servo_plugin_api::Result<servo_plugin_api::ModelInfo> {
-                Err(servo_plugin_api::Error::Other(
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelInfo> {
+                Err(servo_agent_sdk::Error::Other(
                     "nothing to switch".to_owned(),
                 ))
             }
@@ -1886,7 +1882,7 @@ mod tests {
             // switch: both are said rather than answered with something made up.
             assert!(matches!(
                 driven.session.wait_idle().await,
-                Err(servo_plugin_api::Error::Invalid(_))
+                Err(servo_agent_sdk::Error::Invalid(_))
             ));
             assert!(driven.session.set_model("beta/other").await.is_err());
             // A cancel button pressed between turns lands on nothing.
@@ -1896,12 +1892,12 @@ mod tests {
             );
             let refused = [driven
                 .session
-                .spawn(servo_plugin_api::ChildSpec::new("do it"))
+                .spawn(servo_agent_sdk::ChildSpec::new("do it"))
                 .await];
             assert!(
                 refused
                     .iter()
-                    .all(|attempt| matches!(attempt, Err(servo_plugin_api::Error::Other(_)))),
+                    .all(|attempt| matches!(attempt, Err(servo_agent_sdk::Error::Other(_)))),
                 "the session took what it should have refused: {refused:?}"
             );
             driven
@@ -1929,14 +1925,14 @@ mod tests {
                 hosted.wait_idle().await.err(),
                 hosted.set_model("beta/other").await.err(),
                 hosted
-                    .spawn(servo_plugin_api::ChildSpec::new("do it"))
+                    .spawn(servo_agent_sdk::ChildSpec::new("do it"))
                     .await
                     .err(),
             ];
             assert!(
                 refused
                     .iter()
-                    .all(|error| matches!(error, Some(servo_plugin_api::Error::Other(_)))),
+                    .all(|error| matches!(error, Some(servo_agent_sdk::Error::Other(_)))),
                 "a hosted handle answered as {refused:?}"
             );
         }

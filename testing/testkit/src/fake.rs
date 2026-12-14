@@ -3,7 +3,7 @@
 //!
 //! A frontend test needs a session it can send to without a provider, a store, or
 //! a process. [`FakeSession`] records what it was sent and answers
-//! [`wait_idle`](servo_plugin_api::SessionHandle::wait_idle) from its script, so a
+//! [`wait_idle`](servo_agent_sdk::SessionHandle::wait_idle) from its script, so a
 //! test can drive a surface step by step without a thread or a socket. A turn
 //! the script did not plan fails the test rather than hanging it.
 
@@ -15,14 +15,14 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
-use servo_plugin_api::{
+use servo_agent_sdk::{
+    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
+    SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
+};
+use servo_agent_sdk::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
     Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem,
     TurnOutcome,
-};
-use servo_protocol::{
-    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
-    SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
 };
 use tokio::sync::{Notify, broadcast};
 

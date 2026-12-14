@@ -26,7 +26,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use servo_plugin_api::{FrontendStart, ResumeTarget, SessionManager};
+use servo_agent_sdk::{FrontendStart, ResumeTarget, SessionManager};
 
 use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 
@@ -124,7 +124,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     };
     let app::Rendered { prompt, plugins } = rendered;
     let commands = plugins.index();
-    let tools = vec![servo_protocol::bash_tool_schema()];
+    let tools = vec![servo_agent_sdk::bash_tool_schema()];
     for warning in plugins.warnings() {
         eprintln!("warning: {warning}");
     }

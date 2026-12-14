@@ -7,15 +7,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use servo_agent_sdk::{
+    BlobRef, ContentPart, EventPayload, HookPoint, Message, PromptEnv, TurnReason,
+};
+use servo_agent_sdk::{
+    EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
+};
 use servo_core::{
     BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
-};
-use servo_plugin_api::{
-    EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
-};
-use servo_protocol::{
-    BlobRef, ContentPart, EventPayload, HookPoint, Message, PromptEnv, TurnReason,
 };
 use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
@@ -187,7 +187,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
-        &servo_plugin_api::Contributions::default(),
+        &servo_agent_sdk::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )

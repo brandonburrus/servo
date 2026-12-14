@@ -5,7 +5,7 @@
 //! command shows its tail as it prints and its saved output when asked for, and the
 //! line at the bottom is a prompt that queues instead of dropping what is typed. The
 //! keyboard is crossterm's, the drawing is ratatui's, and the session is whatever
-//! `servo-plugin-api` says a session is — nothing here reaches past the handle.
+//! `servo-agent-sdk` says a session is — nothing here reaches past the handle.
 
 mod app;
 mod commands;
@@ -17,7 +17,7 @@ mod markdown;
 mod menu;
 mod neonchalk;
 mod notice;
-pub mod palette;
+mod palette_style;
 mod picker;
 mod plugin;
 mod surface;
@@ -25,5 +25,4 @@ mod terminal;
 mod trace;
 mod view;
 
-pub use palette::{Palette, Role};
 pub use plugin::plugin;

@@ -25,7 +25,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_plugin_api::CommandLevel;
+use servo_agent_sdk::CommandLevel;
 
 pub use error::ConfigError;
 pub use model::ResolvedModel;

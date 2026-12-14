@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::PromptEnv;
 use servo_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
     DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
     ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
     today,
 };
-use servo_plugin_api::CommandLevel;
-use servo_protocol::PromptEnv;
 
 use crate::args::Fail;
 use crate::plugins;
@@ -326,7 +326,7 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use servo_plugin_api::{
+    use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, Registry,
         Result as PluginResult,
     };
@@ -530,7 +530,7 @@ mod tests {
     struct Hosts;
 
     #[async_trait]
-    impl servo_plugin_api::Plugin for Hosts {
+    impl servo_agent_sdk::Plugin for Hosts {
         fn manifest(&self) -> Manifest {
             Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
         }

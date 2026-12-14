@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
-use servo_protocol::resolve_dir;
+use servo_agent_sdk::resolve_dir;
+use servo_agent_sdk::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
@@ -1704,11 +1704,11 @@ mod tests {
             Box::new(tokio::io::empty())
         }
 
-        fn signal_group(&self, _: Signal) -> servo_plugin_api::Result<()> {
+        fn signal_group(&self, _: Signal) -> servo_agent_sdk::Result<()> {
             Ok(())
         }
 
-        fn guard(&self, path: &Path) -> servo_plugin_api::Result<()> {
+        fn guard(&self, path: &Path) -> servo_agent_sdk::Result<()> {
             if self.fails {
                 return Err(Error::Process("the record cannot be written".to_owned()));
             }
@@ -1719,7 +1719,7 @@ mod tests {
             Ok(())
         }
 
-        async fn wait(&mut self) -> servo_plugin_api::Result<ExitStatus> {
+        async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
             Ok(ExitStatus {
                 code: Some(0),
                 signal: None,

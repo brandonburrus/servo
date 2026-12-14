@@ -12,7 +12,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use crate::list;
-use crate::palette::{Palette, Role};
+use crate::palette_style::PaletteStyle;
+use servo_agent_sdk::palette::{Palette, Role};
 
 /// The most rows the list shows before it stops growing. A box that filled the
 /// window would be a list to scroll through, and choosing a command is not that.

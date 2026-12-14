@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
-use servo_plugin_api::CommandLevel;
+use servo_agent_sdk::CommandLevel;
 
 use crate::style;
 
