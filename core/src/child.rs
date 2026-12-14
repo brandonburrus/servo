@@ -53,7 +53,7 @@ pub struct ChildRequest<'a> {
 /// The host does the parts a session needs and the registry cannot do: its own
 /// store directory, its prompt with the index `spec.commands` allows, its command
 /// socket, and a provider. It is a trait because those are composition-root
-/// decisions, and `servo-core` has none.
+/// decisions, and `servo-agent-core` has none.
 #[async_trait]
 pub trait ChildHost: Send + Sync {
     /// Build the session `request` describes, ready for its first turn.

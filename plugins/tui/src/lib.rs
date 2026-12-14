@@ -1,4 +1,4 @@
-//! The terminal frontend, kept removable: `servo-core` does not know it exists, and
+//! The terminal frontend, kept removable: `servo-agent-core` does not know it exists,
 //! the desktop surface will never link it.
 //!
 //! What it is: one session on the whole screen. A reply streams in as markdown, a

@@ -13,15 +13,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
-    ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
-};
-use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, RetryPolicy, Session,
     SessionSettings, SessionStore, commands_from, granted_from,
 };
+use servo_agent_sdk::{
+    ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
+};
+use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
@@ -413,12 +413,12 @@ fn is_symlink(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use servo_agent_core::{PluginSettings, SCHEMA_VERSION};
     use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
     use servo_agent_sdk::{
         Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
         Registry,
     };
-    use servo_agent_core::{PluginSettings, SCHEMA_VERSION};
 
     use super::*;
 

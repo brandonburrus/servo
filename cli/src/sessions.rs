@@ -7,8 +7,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::{SessionMeta, SessionStatus};
 use servo_agent_core::{SessionStore, Skipped, Sources, StoreError};
+use servo_agent_sdk::{SessionMeta, SessionStatus};
 
 use crate::args::Fail;
 

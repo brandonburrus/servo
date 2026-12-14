@@ -6,7 +6,7 @@
 //! command can be invoked for real, and no released binary does.
 //!
 //! It is written the way a third-party plugin would be, against
-//! `servo-plugin-api` only, so it exercises the seam an outside plugin uses: a
+//! `servo-agent-sdk` only, so it exercises the seam an outside plugin uses: a
 //! command the model reaches through its shim on `PATH`, and a prompt block that
 //! tells the model the command is there.
 

@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
+use servo_agent_core::{Emitter, EventSink};
 use servo_agent_sdk::{
     CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest,
 };
 use servo_agent_sdk::{Error, Provider, Result};
-use servo_agent_core::{Emitter, EventSink};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 

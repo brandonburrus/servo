@@ -4,12 +4,12 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+use servo_agent_core::TuiConfig;
+use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{EndReason, Error};
 use servo_agent_sdk::{Message, TurnReason};
-use servo_agent_core::TuiConfig;
-use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
@@ -577,8 +577,8 @@ mod tests {
     use std::fs;
     use std::io;
 
-    use servo_agent_sdk::{CommandLevel, Error, Reaped};
     use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
+    use servo_agent_sdk::{CommandLevel, Error, Reaped};
 
     use crate::args::Task;
     use crate::assemble::store_prompt;
@@ -1059,7 +1059,10 @@ mod tests {
 
         let locked = store.lock_only(&id).expect("the lock alone");
         assert_eq!(locked.dir(), session_dir.as_path());
-        assert_eq!(locked.run_dir(), session_dir.join(servo_agent_core::RUN_DIR));
+        assert_eq!(
+            locked.run_dir(),
+            session_dir.join(servo_agent_core::RUN_DIR)
+        );
         // The reconciliation pass runs here, and only then does the read it
         // could not have done first report what is wrong.
         assert!(

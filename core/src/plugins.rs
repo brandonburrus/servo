@@ -103,7 +103,7 @@ impl PluginSet {
     ///
     /// `plugins` is the static list, in load order, and `settings` is the
     /// `plugin.<id>` table from the configuration. `required` names the ids this
-    /// build cannot run without: `servo-core` does not know which plugins a surface
+    /// build cannot run without: `servo-agent-core` does not know which plugins a
     /// links, so the composition root passes its own set rather than core guessing.
     pub fn load(
         plugins: &[Arc<dyn Plugin>],
@@ -543,10 +543,10 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
         if manifest.api_version != API_VERSION {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin targets servo-plugin-api {}, but this servo is {}",
+                    "the `{}` plugin targets servo-agent-sdk {}, but this servo is {}",
                     manifest.id, manifest.api_version, API_VERSION
                 ),
-                "rebuild the plugin against the servo-plugin-api this servo ships",
+                "rebuild the plugin against the servo-agent-sdk this servo ships",
             ));
         }
         manifests.push(manifest);
@@ -623,7 +623,7 @@ fn is_enabled(
     Ok(false)
 }
 
-/// What `servo-core` contributes: the loop, the built-in provider and executor, and
+/// What `servo-agent-core` contributes: the loop, the built-in provider and executor,
 /// the system prompt.
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
@@ -1027,7 +1027,7 @@ mod tests {
         plugin.manifest.api_version = API_VERSION + 1;
         let error = PluginSet::load(&arced(vec![plugin]), &settings("{}"), &[]).unwrap_err();
         assert!(
-            error.problem().contains("targets servo-plugin-api"),
+            error.problem().contains("targets servo-agent-sdk"),
             "{error}"
         );
     }

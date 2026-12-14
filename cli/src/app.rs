@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::PromptEnv;
 use servo_agent_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
     DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
     ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
     today,
 };
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::PromptEnv;
 
 use crate::args::Fail;
 use crate::plugins;
@@ -294,7 +294,7 @@ pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
 
 /// The soft budget's own warning, or the one `Prompt` does not raise for the
 /// base contribution: nothing else checks it, and it is the one that grows with
-/// edits to `servo-core`.
+/// edits to `servo-agent-core`.
 pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
     prompt.budget_warning().or_else(|| {
         let over_base = prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS;
@@ -771,7 +771,7 @@ mod tests {
     }
 
     /// Nothing else checks the base block's own budget, and it is the part that
-    /// grows with edits to `servo-core`: a base past it is reported even when the
+    /// grows with edits to `servo-agent-core`: a base past it is reported even when
     /// whole prompt fits.
     #[test]
     fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {

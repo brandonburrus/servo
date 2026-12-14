@@ -11,11 +11,11 @@
 use std::sync::Arc;
 
 use serde_json::Map;
+use servo_agent_core::{CorePlugin, PluginSet};
 use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, RegisteredSlashCommand, Registry, Result,
     SlashCommand,
 };
-use servo_agent_core::{CorePlugin, PluginSet};
 
 use crate::args::Fail;
 #[cfg(test)]

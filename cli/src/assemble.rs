@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use servo_agent_sdk::SessionId;
-use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 use servo_agent_core::EventSink;
 use servo_agent_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
     Hosting, Identity, LockedDir, ModelSelector, OpenSession, Session, SessionSettings,
     SessionStore, StoreError,
 };
+use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -526,12 +526,12 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use serde_json::json;
-    use servo_agent_sdk::Error;
-    use servo_agent_sdk::SessionId;
     use servo_agent_core::StoreError;
     use servo_agent_core::{
         DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
     };
+    use servo_agent_sdk::Error;
+    use servo_agent_sdk::SessionId;
 
     use crate::app::Prepared;
     use crate::args::Resume;

@@ -11,12 +11,12 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
+use servo_agent_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Reaped, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
-use servo_agent_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -167,7 +167,8 @@ impl Sessions {
         } = built;
         warnings.extend(reported);
         warnings.extend(shadowed);
-        let Started { session, closer } = servo_agent_core::start(session, hosted, children, fanout);
+        let Started { session, closer } =
+            servo_agent_core::start(session, hosted, children, fanout);
         self.registry()?.insert(
             session.id(),
             Registered {

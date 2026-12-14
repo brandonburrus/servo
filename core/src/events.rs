@@ -1,6 +1,6 @@
 //! Where events go, and how the core numbers and times them.
 //!
-//! `servo-protocol` defines the events but deliberately owns no clock and no
+//! `servo-agent-sdk` defines the events but deliberately owns no clock and no
 //! counter, so the core stamps them here: `seq` starts at 1 and is gap-free over
 //! the committed events only, and a transient delta carries neither.
 

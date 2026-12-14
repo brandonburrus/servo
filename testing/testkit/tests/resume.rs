@@ -4,11 +4,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
 use servo_agent_core::{
     DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
     Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
+use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
 

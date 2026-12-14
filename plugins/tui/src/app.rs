@@ -1543,7 +1543,8 @@ mod tests {
     /// otherwise be titled with the project it was resumed from.
     #[test]
     fn the_title_follows_the_sessions_own_workspace() {
-        let dir = std::env::temp_dir().join(format!("servo-agent-tui-title-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("servo-agent-tui-title-{}", std::process::id()));
         let git = dir.join(".git");
         std::fs::create_dir_all(&git).expect("mkdir");
         std::fs::write(git.join("HEAD"), "ref: refs/heads/another/project\n").expect("write");
@@ -1741,7 +1742,8 @@ mod tests {
     /// starts in is partial and the whole one after it is the first that is kept.
     #[test]
     fn a_read_that_starts_mid_line_drops_the_line_it_starts_in() {
-        let path = std::env::temp_dir().join(format!("servo-agent-tui-break-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("servo-agent-tui-break-{}", std::process::id()));
         let body = format!("first\n{}\nlast\n", "x".repeat(64));
         std::fs::write(&path, &body).expect("the output file is written");
         // A window that begins inside `first` keeps nothing of it.
@@ -1757,7 +1759,8 @@ mod tests {
     /// which is what the missing check cost.
     #[test]
     fn a_read_that_starts_after_a_break_keeps_the_line_after_it() {
-        let path = std::env::temp_dir().join(format!("servo-agent-tui-whole-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("servo-agent-tui-whole-{}", std::process::id()));
         let body = format!("first\n{}\nlast\n", "x".repeat(64));
         std::fs::write(&path, &body).expect("the output file is written");
         let max = (body.len() - "first\n".len()) as u64;
@@ -2295,7 +2298,8 @@ mod tests {
 
     #[test]
     fn a_block_expanded_mid_command_reads_the_capture_it_started_before() {
-        let path = std::env::temp_dir().join(format!("servo-agent-tui-capture-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("servo-agent-tui-capture-{}", std::process::id()));
         let body = format!("{}\n", "y".repeat(TAIL * 2));
         std::fs::write(&path, &body).expect("the capture is written");
         let mut app = app();
@@ -2333,8 +2337,10 @@ mod tests {
     /// one, not because a count says it is bigger than the preview.
     #[test]
     fn a_capture_is_read_however_short_the_output_it_previews() {
-        let path =
-            std::env::temp_dir().join(format!("servo-agent-tui-short-capture-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "servo-agent-tui-short-capture-{}",
+            std::process::id()
+        ));
         let body = "abc\n";
         std::fs::write(&path, body).expect("the capture is written");
         let mut app = app();
@@ -3047,7 +3053,8 @@ last line\n",
     /// turn the reader was looking at.
     #[test]
     fn a_command_is_opened_in_full_and_closed_again() {
-        let path = std::env::temp_dir().join(format!("servo-agent-tui-expand-{}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("servo-agent-tui-expand-{}", std::process::id()));
         std::fs::write(&path, "line one\nline two\nline three\n").expect("write");
 
         let tool = |id: &str, output_whole: bool, output_path: Option<String>| Tool {
