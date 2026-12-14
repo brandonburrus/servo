@@ -8,8 +8,8 @@ use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::Reaped;
 use servo_agent_sdk::{EndReason, Error};
 use servo_agent_sdk::{Message, TurnReason};
-use servo_core::TuiConfig;
-use servo_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
+use servo_agent_core::TuiConfig;
+use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
@@ -578,7 +578,7 @@ mod tests {
     use std::io;
 
     use servo_agent_sdk::{CommandLevel, Error, Reaped};
-    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
+    use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
 
     use crate::args::Task;
     use crate::assemble::store_prompt;
@@ -741,7 +741,7 @@ mod tests {
 
     /// A session whose blob directory a regular file occupies, so no prompt can
     /// be stored in it.
-    fn open_with_a_blocked_blob_dir() -> (tempfile::TempDir, servo_core::OpenSession) {
+    fn open_with_a_blocked_blob_dir() -> (tempfile::TempDir, servo_agent_core::OpenSession) {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path());
         let open = store
@@ -815,7 +815,7 @@ mod tests {
         let open = std::sync::Arc::new(store.create(new_session("/work")).expect("a session"));
         let id = open.meta().id.clone();
         let session_dir = open.dir().to_path_buf();
-        let events = open.sink(std::sync::Arc::new(servo_core::DiscardEvents));
+        let events = open.sink(std::sync::Arc::new(servo_agent_core::DiscardEvents));
         events
             .write(servo_agent_sdk::Event::committed(
                 1,
@@ -1029,7 +1029,7 @@ mod tests {
         let store = SessionStore::new(dir.path());
         let (id, session_dir) = indexed_session(&store);
         fs::write(
-            session_dir.join(servo_core::EVENTS_FILE),
+            session_dir.join(servo_agent_core::EVENTS_FILE),
             b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
         )
         .expect("corrupt the log");
@@ -1051,15 +1051,15 @@ mod tests {
         let store = SessionStore::new(dir.path());
         let (id, session_dir) = indexed_session(&store);
         fs::write(
-            session_dir.join(servo_core::EVENTS_FILE),
+            session_dir.join(servo_agent_core::EVENTS_FILE),
             b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
         )
         .expect("corrupt the log");
-        fs::remove_file(session_dir.join(servo_core::META_FILE)).expect("drop the index");
+        fs::remove_file(session_dir.join(servo_agent_core::META_FILE)).expect("drop the index");
 
         let locked = store.lock_only(&id).expect("the lock alone");
         assert_eq!(locked.dir(), session_dir.as_path());
-        assert_eq!(locked.run_dir(), session_dir.join(servo_core::RUN_DIR));
+        assert_eq!(locked.run_dir(), session_dir.join(servo_agent_core::RUN_DIR));
         // The reconciliation pass runs here, and only then does the read it
         // could not have done first report what is wrong.
         assert!(

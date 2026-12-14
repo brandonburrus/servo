@@ -1993,6 +1993,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-core"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "criterion",
+ "futures",
+ "getrandom 0.3.4",
+ "insta",
+ "jiff",
+ "nix 0.31.4",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "servo-agent-sdk",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "servo-agent-sdk"
 version = "0.0.0"
 dependencies = [
@@ -2013,34 +2036,11 @@ dependencies = [
  "insta",
  "lexopt",
  "serde_json",
+ "servo-agent-core",
  "servo-agent-sdk",
- "servo-core",
  "servo-fixture-plugin",
  "servo-testkit",
  "servo-tui",
- "tempfile",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "servo-core"
-version = "0.0.0"
-dependencies = [
- "async-trait",
- "base64 0.22.1",
- "criterion",
- "futures",
- "getrandom 0.3.4",
- "insta",
- "jiff",
- "nix 0.31.4",
- "reqwest",
- "serde",
- "serde_json",
- "servo-agent-sdk",
- "sha2",
- "subtle",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -2086,8 +2086,8 @@ dependencies = [
  "async-trait",
  "futures",
  "serde_json",
+ "servo-agent-core",
  "servo-agent-sdk",
- "servo-core",
  "tokio",
  "tokio-util",
 ]

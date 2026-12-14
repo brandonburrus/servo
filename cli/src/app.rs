@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::PromptEnv;
-use servo_core::{
+use servo_agent_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
     DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
     ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
@@ -250,7 +250,7 @@ impl Prepared {
     pub(crate) fn shell(
         &self,
         workspace: &Path,
-        session: Option<&servo_core::OpenSession>,
+        session: Option<&servo_agent_core::OpenSession>,
         extra_env: &[(String, String)],
     ) -> Result<Shell, Fail> {
         let mode = &self.config.sandbox.mode;
@@ -261,8 +261,8 @@ impl Prepared {
             ));
         }
         let mut settings = ShellSettings::from_config(&self.config, workspace);
-        settings.outputs_dir = session.map(servo_core::OpenSession::outputs_dir);
-        settings.guard_dir = session.map(servo_core::OpenSession::run_dir);
+        settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
+        settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
         // `$SESSION` is the directory those two live in: a result names a spilled
         // file through it, so the model reads `$SESSION/outputs/bash-1.txt`.
         settings.session_dir = session.map(|open| open.dir().to_path_buf());
@@ -297,12 +297,12 @@ pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
 /// edits to `servo-core`.
 pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
     prompt.budget_warning().or_else(|| {
-        let over_base = prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS;
+        let over_base = prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS;
         over_base.then(|| {
             format!(
                 "{CORE_BASE} is {} tokens, over its {} token budget",
                 prompt.base_tokens(),
-                servo_core::BASE_PROMPT_MAX_TOKENS
+                servo_agent_core::BASE_PROMPT_MAX_TOKENS
             )
         })
     })
@@ -632,7 +632,7 @@ mod tests {
     /// so a switch sees the keys and overrides the endpoint was resolved with.
     #[test]
     fn a_model_switch_resolves_against_the_environment_startup_read() {
-        use servo_core::Providers;
+        use servo_agent_core::Providers;
 
         let (_dir, prepared) = configured(&[]);
         // The key is only ever in the environment startup read, never in the
@@ -645,7 +645,7 @@ mod tests {
             .expect("the key came from the environment startup read");
         assert_eq!(choice.model, "gpt-5-mini");
         assert_eq!(choice.provider, "openai");
-        assert_eq!(choice.api, servo_core::DEFAULT_API);
+        assert_eq!(choice.api, servo_agent_core::DEFAULT_API);
     }
 
     /// A build with no encoder for the api the endpoint names says so and lists
@@ -665,7 +665,7 @@ mod tests {
         );
         assert!(
             fail.message()
-                .contains(&servo_core::AVAILABLE_APIS.join(", ")),
+                .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),
             "{}",
             fail.message()
         );
@@ -782,13 +782,13 @@ mod tests {
         let long = "spend it on the task at hand. ".repeat(200);
         let prompt = prepared.child_prompt("/work", &[], Some(&long));
         assert!(
-            prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS,
+            prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS,
             "the base chosen for the test is not over the budget"
         );
         let warning = budget_warning(&prompt).expect("the base alone is over its budget");
         assert!(warning.starts_with(CORE_BASE), "{warning}");
         assert!(
-            warning.contains(&servo_core::BASE_PROMPT_MAX_TOKENS.to_string()),
+            warning.contains(&servo_agent_core::BASE_PROMPT_MAX_TOKENS.to_string()),
             "{warning}"
         );
     }

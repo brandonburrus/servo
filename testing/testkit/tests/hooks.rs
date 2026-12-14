@@ -13,7 +13,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{
     EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
 };
-use servo_core::{
+use servo_agent_core::{
     BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
 };
@@ -529,7 +529,7 @@ async fn a_rewritten_prompt_is_recorded_as_the_one_that_was_sent() {
         .expect("the request was recorded");
     assert_eq!(
         sent.as_str(),
-        servo_core::sha256_hex(request.system_prompt.as_bytes()).as_str()
+        servo_agent_core::sha256_hex(request.system_prompt.as_bytes()).as_str()
     );
     let session_prompt = payloads
         .iter()

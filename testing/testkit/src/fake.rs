@@ -286,7 +286,7 @@ impl FakeSession {
             seq,
             "2026-01-01T00:00:00.000Z",
             EventPayload::SessionCreated {
-                schema_version: servo_core::SCHEMA_VERSION,
+                schema_version: servo_agent_core::SCHEMA_VERSION,
                 session_id: self.id.clone(),
                 parent_id: None,
                 depth: self.depth,
@@ -743,7 +743,7 @@ impl SessionHandle for FakeSession {
         // A session nothing has happened to yet still has a log with the event
         // that says what it is.
         self.open_log(&mut events);
-        Ok(servo_core::fold(events.clone()))
+        Ok(servo_agent_core::fold(events.clone()))
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -1102,7 +1102,7 @@ mod tests {
             &events[4].payload,
             EventPayload::TurnFinished { .. }
         ));
-        let folded = servo_core::fold(events);
+        let folded = servo_agent_core::fold(events);
         assert_eq!(folded.messages.len(), 2);
     }
 

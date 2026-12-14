@@ -19,7 +19,7 @@ path = "src/main.rs"
 fixtures = ["dep:servo-fixture-plugin"]
 
 [dependencies]
-servo-core.workspace = true
+servo-agent-core.workspace = true
 servo-fixture-plugin = { workspace = true, optional = true }
 servo-agent-sdk.workspace = true
 servo-tui.workspace = true

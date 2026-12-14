@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 
 use servo_agent_sdk::ToolDefinition;
-use servo_core::{BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, estimate_tokens};
+use servo_agent_core::{BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, estimate_tokens};
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
 pub(crate) fn report(
@@ -106,7 +106,7 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
 mod tests {
     use super::*;
     use servo_agent_sdk::{PromptEnv, bash_tool_schema};
-    use servo_core::{PluginSet, PluginSettings, render};
+    use servo_agent_core::{PluginSet, PluginSettings, render};
 
     use crate::plugins;
 

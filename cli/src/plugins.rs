@@ -15,11 +15,11 @@ use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, RegisteredSlashCommand, Registry, Result,
     SlashCommand,
 };
-use servo_core::{CorePlugin, PluginSet};
+use servo_agent_core::{CorePlugin, PluginSet};
 
 use crate::args::Fail;
 #[cfg(test)]
-use servo_core::PluginSettings;
+use servo_agent_core::PluginSettings;
 
 /// The ids this build cannot start a session without.
 ///

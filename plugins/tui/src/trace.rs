@@ -129,6 +129,6 @@ mod tests {
         let frames = frames();
         assert!(frames.would_enable(TARGET, &tracing::Level::DEBUG));
         assert!(!frames.would_enable("hyper_util", &tracing::Level::DEBUG));
-        assert!(!frames.would_enable("servo_core", &tracing::Level::DEBUG));
+        assert!(!frames.would_enable("servo_agent_core", &tracing::Level::DEBUG));
     }
 }

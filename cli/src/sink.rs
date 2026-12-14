@@ -20,7 +20,7 @@ use std::time::Duration;
 use servo_agent_sdk::CommandLevel;
 use servo_agent_sdk::palette::{Palette, Role};
 use servo_agent_sdk::{Event, EventPayload, ReapOutcome, TurnReason};
-use servo_core::EventSink;
+use servo_agent_core::EventSink;
 
 use crate::hint;
 use crate::style;
@@ -642,7 +642,7 @@ mod tests {
         BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId, TurnId,
         TurnReason, Usage,
     };
-    use servo_core::EventSink;
+    use servo_agent_core::EventSink;
     use std::io::Write;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;

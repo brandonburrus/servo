@@ -12,7 +12,7 @@ number here in the same change. Files and crates are matched by the manifest tha
 owns them, so moving a module between directories cannot move its coverage out
 from under a threshold.
 
-``servo-core`` carries the strictest floor because it is the loop itself: a path
+``servo-agent-core`` carries the strictest floor because it is the loop itself: a path
 through it that no test reaches is a path nobody has watched work. Everything
 else, including the frontends, is held to the same lower floor.
 
@@ -38,7 +38,7 @@ from pathlib import Path
 
 # The floors, as whole percentages. Change one only together with the tests that
 # make the new number true; `DEFAULT` covers every crate not named here.
-THRESHOLDS = {"servo-core": 95}
+THRESHOLDS = {"servo-agent-core": 95}
 DEFAULT = 85
 
 # Measured and reported, but never a reason to fail: test-only crates, whose lines

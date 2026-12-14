@@ -12,7 +12,7 @@ use std::time::Duration;
 use futures::stream::StreamExt as _;
 use servo_agent_sdk::{EndReason, Error, SessionHandle};
 use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
-use servo_core::{
+use servo_agent_core::{
     BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
     RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
 };
@@ -52,7 +52,7 @@ fn prompt(cwd: &Path) -> Prompt {
 /// A session started through the actor, with the sink it writes through.
 struct Driven {
     session: Arc<dyn SessionHandle>,
-    closer: servo_core::Closer,
+    closer: servo_agent_core::Closer,
     sink: Arc<RecordingSink>,
     _dir: PathBuf,
 }
@@ -82,7 +82,7 @@ impl Driven {
         let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
         let fanout = Fanout::new(
             log,
-            Arc::new(servo_core::DiscardEvents),
+            Arc::new(servo_agent_core::DiscardEvents),
             FANOUT_CAPACITY,
             Vec::new(),
         );
@@ -98,7 +98,7 @@ impl Driven {
             }),
         );
         let hosted = Arc::new(FakeSession::new());
-        let started = servo_core::start(session, hosted.clone(), Children::new(), fanout);
+        let started = servo_agent_core::start(session, hosted.clone(), Children::new(), fanout);
         assert_eq!(
             started.session.id(),
             hosted.id(),

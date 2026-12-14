@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
-use servo_core::{
+use servo_agent_core::{
     DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
     Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };

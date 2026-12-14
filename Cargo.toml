@@ -20,7 +20,7 @@ repository = "https://github.com/brandonburrus/servo"
 publish = false
 
 [workspace.dependencies]
-servo-core = { path = "core" }
+servo-agent-core = { path = "core" }
 servo-agent-sdk = { path = "sdk" }
 servo-testkit = { path = "testing/testkit" }
 servo-tui = { path = "plugins/tui" }

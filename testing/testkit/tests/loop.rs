@@ -8,7 +8,7 @@ use servo_agent_sdk::{Error, Provider};
 use servo_agent_sdk::{
     EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
 };
-use servo_core::{
+use servo_agent_core::{
     BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
     SOFT_BUDGET_TOKENS, Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog,
     fold, render, sha256_hex,

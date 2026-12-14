@@ -1,5 +1,5 @@
 [package]
-name = "servo-core"
+name = "servo-agent-core"
 description = "Agent loop, sessions, command runtime, and the built-in provider and executor"
 version.workspace = true
 edition.workspace = true

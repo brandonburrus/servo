@@ -16,7 +16,7 @@ use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Reaped, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
-use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
+use servo_agent_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -86,7 +86,7 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// would continue, not the one the cache happens to sort first. A session that
 /// could not be read is named in the warnings rather than dropped, because the
 /// frontends show those and the manager writes to no terminal of its own.
-fn listing(store: &SessionStore, listed: servo_core::Listed, limit: usize) -> Listing {
+fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = store.ordered_by_activity(listed.entries);
     entries.truncate(limit);
     let warnings = listed.skipped.iter().map(sessions::skipped_line).collect();
@@ -167,7 +167,7 @@ impl Sessions {
         } = built;
         warnings.extend(reported);
         warnings.extend(shadowed);
-        let Started { session, closer } = servo_core::start(session, hosted, children, fanout);
+        let Started { session, closer } = servo_agent_core::start(session, hosted, children, fanout);
         self.registry()?.insert(
             session.id(),
             Registered {
@@ -490,11 +490,11 @@ mod tests {
     fn a_listing_names_the_session_it_could_not_read() {
         let store = SessionStore::new(tempdir());
         let id = SessionId::from("01JR000000000000000000SKIP".to_owned());
-        let listed = servo_core::Listed {
+        let listed = servo_agent_core::Listed {
             entries: Vec::new(),
-            skipped: vec![servo_core::Skipped {
+            skipped: vec![servo_agent_core::Skipped {
                 id: id.clone(),
-                error: servo_core::StoreError::NotInitialized(id.clone()),
+                error: servo_agent_core::StoreError::NotInitialized(id.clone()),
             }],
         };
         let listing = listing(&store, listed, LIST_LIMIT);
@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn a_listing_is_newest_first_and_stops_at_the_limit() {
         let store = empty_store();
-        let listed = servo_core::Listed {
+        let listed = servo_agent_core::Listed {
             entries: vec![
                 meta("01JR0000000000000000000MILD", "2026-12-09T11:00:00.000Z"),
                 meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),
@@ -564,7 +564,7 @@ mod tests {
 
         let everything = listing(
             &store,
-            servo_core::Listed {
+            servo_agent_core::Listed {
                 entries: vec![
                     meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
                     meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),

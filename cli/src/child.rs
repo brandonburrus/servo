@@ -17,7 +17,7 @@ use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
 };
 use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
-use servo_core::{
+use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, RetryPolicy, Session,
     SessionSettings, SessionStore, commands_from, granted_from,
@@ -418,7 +418,7 @@ mod tests {
         Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
         Registry,
     };
-    use servo_core::{PluginSettings, SCHEMA_VERSION};
+    use servo_agent_core::{PluginSettings, SCHEMA_VERSION};
 
     use super::*;
 
@@ -576,7 +576,7 @@ mod tests {
         tempfile::TempDir,
         SessionStore,
         SessionMeta,
-        Arc<servo_core::OpenSession>,
+        Arc<servo_agent_core::OpenSession>,
     ) {
         let root = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::at(root.path());
