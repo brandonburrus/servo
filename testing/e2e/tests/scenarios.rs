@@ -122,3 +122,10 @@ fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
 fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
     common::run("version");
 }
+
+/// An unreachable collector warns once and never turns a finished turn into a
+/// failed process.
+#[test]
+fn an_unreachable_telemetry_collector_warns_and_the_run_completes() {
+    common::run("telemetry-unreachable");
+}

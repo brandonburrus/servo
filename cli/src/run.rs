@@ -20,6 +20,7 @@ use crate::hint;
 use crate::sessions;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
+use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -157,6 +158,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         unsettled,
         params,
         forward: sink.clone(),
+        telemetry: TelemetryCell::new(),
     })?;
     for warning in &built.warnings {
         eprintln!("warning: {warning}");

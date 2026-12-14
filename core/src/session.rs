@@ -800,6 +800,11 @@ impl Session {
             // Nothing began, so there is nothing to stop: a command is invoked by a
             // turn, and no turn has run.
             //
+            // The trace stays open too. This close is not final -- the session is
+            // still usable -- so finishing its span now would take away the parent
+            // later turns need, and a waiting export failure must not write its
+            // warning before this log's `session.created`.
+            //
             // The dispatcher is left running rather than stopped, because it is this
             // session's only one. Stopping it unlinks its socket and refuses
             // admission for good, and the session is still usable -- the pair is
@@ -824,6 +829,12 @@ impl Session {
                     reason,
                 },
                 None,
+            )
+            .await;
+        self.emitter
+            .end_telemetry(
+                reason.as_str(),
+                matches!(reason, EndReason::Error) || self.emitter.failure().is_some(),
             )
             .await;
         // The session is over, so the writer must not outlive it: a handle on the
@@ -2295,6 +2306,80 @@ mod tests {
         // turns that may follow, not for the process to keep.
         drop(session);
         assert!(!socket.exists(), "{}", socket.display());
+    }
+
+    #[tokio::test]
+    async fn a_close_before_the_first_turn_leaves_the_resumed_trace_open() {
+        use opentelemetry_sdk::error::OTelSdkResult;
+        use opentelemetry_sdk::trace::{SpanData, SpanExporter};
+        use servo_agent_sdk::{EventPayload, SessionId, TurnId};
+
+        #[derive(Debug)]
+        struct RecordingExporter(Arc<Mutex<Vec<SpanData>>>);
+
+        impl SpanExporter for RecordingExporter {
+            fn export(
+                &self,
+                batch: Vec<SpanData>,
+            ) -> impl std::future::Future<Output = OTelSdkResult> + Send {
+                self.0
+                    .lock()
+                    .expect("no test poisons the lock")
+                    .extend(batch);
+                async move { Ok(()) }
+            }
+
+            fn shutdown_with_timeout(&self, _timeout: std::time::Duration) -> OTelSdkResult {
+                Ok(())
+            }
+        }
+
+        let cwd = std::env::temp_dir();
+        let mut session = session(&cwd);
+        let spans = Arc::new(Mutex::new(Vec::new()));
+        let telemetry =
+            crate::Telemetry::with_exporter(RecordingExporter(Arc::clone(&spans)), false);
+        let session_id = SessionId::from("sess_1");
+        session.emitter().attach_telemetry(&telemetry, &session_id);
+        session.emitter().commit(EventPayload::SessionResumed {
+            recovered_events: 2,
+            dropped_bytes: 0,
+            servo_version: "0.0.0".into(),
+            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            model: None,
+            provider: None,
+        });
+
+        session
+            .end(EndReason::Completed)
+            .await
+            .expect("a close before the first turn");
+        session.emitter().commit(EventPayload::TurnStarted {
+            turn_id: TurnId::from("turn-1"),
+        });
+        session.emitter().commit(EventPayload::TurnFinished {
+            turn_id: TurnId::from("turn-1"),
+            reason: servo_agent_sdk::TurnReason::Completed,
+            stopped_by: None,
+        });
+        session.emitter().end_telemetry("completed", false).await;
+        telemetry.shutdown(std::time::Duration::from_secs(1));
+
+        let spans = spans.lock().expect("no test poisons the lock");
+        let session_span = spans
+            .iter()
+            .find(|span| span.name == "servo.session")
+            .expect("the resumed session span exists");
+        let turn_span = spans
+            .iter()
+            .find(|span| span.name == "servo.turn")
+            .expect("a later turn span exists");
+        assert_eq!(
+            turn_span.parent_span_id,
+            session_span.span_context.span_id(),
+            "a pre-turn close must not finish the trace later turns parent under"
+        );
     }
 
     /// A sink whose every write fails, so the latch has something to hold.

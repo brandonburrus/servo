@@ -32,6 +32,7 @@ mod retry;
 mod session;
 mod shell;
 mod store;
+mod telemetry;
 
 pub use actor::{Closer, Started, start};
 pub use child::{
@@ -41,8 +42,9 @@ pub use child::{
 pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
-    DEFAULT_SANDBOX_MODE, Endpoint, PromptConfig, PromptSetup, ProviderConfig, ResolvedModel,
-    SandboxConfig, Sources, TuiConfig, load, load_prompt_config, load_tui_config, load_with,
+    DEFAULT_SANDBOX_MODE, Endpoint, OtlpConfig, OtlpProtocol, PromptConfig, PromptSetup,
+    ProviderConfig, ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load,
+    load_prompt_config, load_tui_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -75,4 +77,7 @@ pub use shell::{
 pub use store::{
     BIN_DIR, BLOBS_DIR, DROPPED_FILE, EVENTS_FILE, LOCK_FILE, Listed, LockedDir, META_FILE,
     NewSession, OUTPUTS_DIR, OpenSession, RUN_DIR, SessionStore, Skipped, StoreError,
+};
+pub use telemetry::{
+    SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };

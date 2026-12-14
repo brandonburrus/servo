@@ -21,6 +21,7 @@ mod shim;
 mod sink;
 mod style;
 mod table;
+mod telemetry;
 mod version;
 
 use std::path::Path;

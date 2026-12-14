@@ -204,6 +204,57 @@ impl Default for PromptConfig {
     }
 }
 
+/// Which wire protocol carries OTLP trace export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OtlpProtocol {
+    /// OTLP over gRPC.
+    Grpc,
+    /// OTLP over HTTP.
+    Http,
+}
+
+impl OtlpProtocol {
+    /// The configuration spelling of this protocol.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Grpc => "grpc",
+            Self::Http => "http",
+        }
+    }
+}
+
+/// Tracing export settings, as resolved from config.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OtlpConfig {
+    /// The collector endpoint. HTTP endpoints are used verbatim; gRPC endpoints
+    /// are authority roots with no path, query, or fragment.
+    pub endpoint: String,
+    /// The selected OTLP transport.
+    pub protocol: OtlpProtocol,
+    /// Whether interaction content is allowed in span attributes.
+    pub include_content: bool,
+}
+
+// The endpoint can carry a token in its query or user portion, so a `Debug`
+// dump of the config must not put it in logs.
+impl fmt::Debug for OtlpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OtlpConfig")
+            .field("endpoint", &"<configured>")
+            .field("protocol", &self.protocol)
+            .field("include_content", &self.include_content)
+            .finish()
+    }
+}
+
+/// Trace export configuration. An absent `otlp` disables tracing.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct TelemetryConfig {
+    /// OTLP export, when configured.
+    pub otlp: Option<OtlpConfig>,
+}
+
 /// The merged, validated, resolved configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -224,6 +275,8 @@ pub struct Config {
     /// Per-plugin settings, keyed by plugin id. A plugin validates its own keys;
     /// core only owns `disabled` and `hook_timeout_s`.
     pub plugin: BTreeMap<String, Map<String, Value>>,
+    /// Opt-in operational trace export.
+    pub telemetry: TelemetryConfig,
 }
 
 impl Config {
@@ -273,6 +326,53 @@ impl Config {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// Configured endpoints, header values, and resolved keys that must never
+    /// appear in exported trace content.
+    #[must_use]
+    pub fn sensitive_values(&self) -> Vec<String> {
+        let env: BTreeMap<String, String> = crate::env::vars().collect();
+        self.sensitive_values_from_env(&env)
+    }
+
+    /// Configured endpoints, header values, and keys present in `env`, for
+    /// callers with a captured environment instead of the process variables.
+    #[must_use]
+    pub fn sensitive_values_from_env(&self, env: &BTreeMap<String, String>) -> Vec<String> {
+        let mut values = Vec::new();
+        let push = |values: &mut Vec<String>, value: &str| {
+            if !value.is_empty() {
+                values.push(value.to_owned());
+            }
+        };
+        push(&mut values, &self.endpoint.base_url);
+        for value in self.endpoint.headers.values() {
+            push(&mut values, value);
+        }
+        for provider in self.providers.values() {
+            if let Some(base_url) = &provider.base_url {
+                push(&mut values, base_url);
+            }
+            for value in provider.headers.values() {
+                push(&mut values, value);
+            }
+        }
+        let mut names = self.secret_env_names();
+        names.push(self.endpoint.api_key_env.clone());
+        names.sort();
+        names.dedup();
+        for name in names {
+            if let Some(value) = env.get(&name) {
+                push(&mut values, value);
+            }
+        }
+        if let Some(otlp) = &self.telemetry.otlp {
+            push(&mut values, &otlp.endpoint);
+        }
+        values.sort();
+        values.dedup();
+        values
     }
 }
 
@@ -394,6 +494,7 @@ pub fn load_with(
         prompt: extract_prompt(&merged)?,
         tui: extract_tui(&merged)?,
         plugin: extract_plugin(&merged),
+        telemetry: extract_telemetry(&merged)?,
     })
 }
 
@@ -424,6 +525,7 @@ pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError>
     extract_providers(&merged)?;
     extract_sandbox(&merged)?;
     extract_bash(&merged)?;
+    extract_telemetry(&merged)?;
     Ok(PromptSetup {
         prompt: extract_prompt(&merged)?,
         plugin: extract_plugin(&merged),
@@ -733,6 +835,86 @@ fn extract_prompt(merged: &Value) -> Result<PromptConfig, ConfigError> {
     Ok(prompt)
 }
 
+fn extract_telemetry(merged: &Value) -> Result<TelemetryConfig, ConfigError> {
+    let Some(otlp) = merged
+        .get("telemetry")
+        .and_then(|telemetry| telemetry.get("otlp"))
+        .and_then(Value::as_object)
+    else {
+        return Ok(TelemetryConfig::default());
+    };
+
+    let endpoint = otlp
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            ConfigError::global(
+                "telemetry.otlp.endpoint is required when telemetry.otlp is set",
+                "set telemetry.otlp.endpoint to an http:// or https:// collector URL, or remove \
+                 telemetry.otlp to disable tracing",
+            )
+        })?;
+
+    let url = reqwest::Url::parse(endpoint).map_err(|_| {
+        ConfigError::global(
+            "telemetry.otlp.endpoint is not a valid absolute URL",
+            "set telemetry.otlp.endpoint to an http:// or https:// collector URL",
+        )
+    })?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(ConfigError::global(
+            "telemetry.otlp.endpoint must use http:// or https://",
+            "set telemetry.otlp.endpoint to an http:// or https:// collector URL",
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(ConfigError::global(
+            "telemetry.otlp.endpoint must not include credentials",
+            "remove the userinfo from telemetry.otlp.endpoint; put authentication in the \
+             collector or your network configuration",
+        ));
+    }
+
+    let protocol = match otlp.get("protocol").and_then(Value::as_str) {
+        Some("grpc") => OtlpProtocol::Grpc,
+        Some("http") => OtlpProtocol::Http,
+        Some(_) => {
+            return Err(ConfigError::global(
+                "telemetry.otlp.protocol must be `grpc` or `http`",
+                "set telemetry.otlp.protocol to `grpc` or `http`, or remove it to infer from \
+                 the endpoint",
+            ));
+        }
+        None if url.path().ends_with("/v1/traces") => OtlpProtocol::Http,
+        None => OtlpProtocol::Grpc,
+    };
+
+    if protocol == OtlpProtocol::Grpc
+        && ((!url.path().is_empty() && url.path() != "/")
+            || url.query().is_some()
+            || url.fragment().is_some())
+    {
+        return Err(ConfigError::global(
+            "telemetry.otlp.endpoint for gRPC must not carry a path, query, or fragment",
+            "use an authority such as http://localhost:4317, or set telemetry.otlp.protocol to \
+             `http` and give the full traces URL",
+        ));
+    }
+
+    let include_content = otlp
+        .get("include_content")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    Ok(TelemetryConfig {
+        otlp: Some(OtlpConfig {
+            endpoint: endpoint.to_owned(),
+            protocol,
+            include_content,
+        }),
+    })
+}
+
 fn extract_plugin(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
     merged
         .get("plugin")
@@ -813,6 +995,43 @@ mod tests {
     }
 
     #[test]
+    fn sensitive_values_collect_endpoints_headers_and_resolved_keys() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "OPENAI_API_KEY",
+                        "headers": { "x-session": "ses_secret" }
+                    }
+                },
+                "telemetry": {
+                    "otlp": { "endpoint": "http://localhost:4318/v1/traces" }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("OPENAI_API_KEY", "sk-test-secret");
+        let config = load(&sources, None).expect("loads");
+        let values = config.sensitive_values_from_env(&sources.env);
+        for expected in [
+            "https://api.openai.com/v1",
+            "ses_secret",
+            "sk-test-secret",
+            "http://localhost:4318/v1/traces",
+        ] {
+            assert!(
+                values.iter().any(|value| value == expected),
+                "missing {expected} in {values:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_minimal_config_loads_with_every_default() {
         let (_dir, sources) = ready();
         let config = load(&sources, None).expect("loads");
@@ -825,6 +1044,7 @@ mod tests {
         assert_eq!(config.bash, BashConfig::default());
         assert_eq!(config.prompt, PromptConfig::default());
         assert!(config.plugin.is_empty());
+        assert_eq!(config.telemetry, TelemetryConfig::default());
         assert_eq!(config.providers.len(), 1);
     }
 
@@ -1287,16 +1507,188 @@ mod tests {
     fn an_unknown_key_fails_the_load() {
         let dir = tree(&[(
             "home/config.json",
-            r#"{"model": "openai/gpt-5", "telemetry": {"otlp": {}}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+            r#"{"model": "openai/gpt-5", "surprise": true, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
         )]);
         let sources =
             Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
         let error = error(&sources, None);
         assert!(
-            error.problem().contains("sets telemetry"),
+            error.problem().contains("sets surprise"),
             "{}",
             error.problem()
         );
+    }
+
+    fn with_telemetry(otlp: serde_json::Value) -> (tempfile::TempDir, Sources) {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
+                },
+                "telemetry": { "otlp": otlp }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        (dir, sources)
+    }
+
+    #[test]
+    fn telemetry_is_disabled_when_otlp_is_absent() {
+        let (_dir, sources) = ready();
+        assert!(
+            load(&sources, None)
+                .expect("loads")
+                .telemetry
+                .otlp
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn telemetry_infers_the_protocol_from_the_endpoint() {
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "http://localhost:4317"
+        }));
+        let config = load(&sources, None)
+            .expect("loads")
+            .telemetry
+            .otlp
+            .expect("configured");
+        assert_eq!(config.protocol, OtlpProtocol::Grpc);
+        assert!(!config.include_content);
+        assert_eq!(config.endpoint, "http://localhost:4317");
+
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "https://collector.test/custom/v1/traces"
+        }));
+        let config = load(&sources, None)
+            .expect("loads")
+            .telemetry
+            .otlp
+            .expect("configured");
+        assert_eq!(config.protocol, OtlpProtocol::Http);
+        assert_eq!(config.endpoint, "https://collector.test/custom/v1/traces");
+    }
+
+    #[test]
+    fn an_explicit_protocol_wins_over_inference() {
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "http://localhost:4318",
+            "protocol": "http"
+        }));
+        let config = load(&sources, None)
+            .expect("loads")
+            .telemetry
+            .otlp
+            .expect("configured");
+        assert_eq!(config.protocol, OtlpProtocol::Http);
+
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "http://localhost:4317",
+            "protocol": "grpc",
+            "include_content": true
+        }));
+        let config = load(&sources, None)
+            .expect("loads")
+            .telemetry
+            .otlp
+            .expect("configured");
+        assert_eq!(config.protocol, OtlpProtocol::Grpc);
+        assert!(config.include_content);
+    }
+
+    #[test]
+    fn an_http_endpoint_keeps_its_path_verbatim() {
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "http://localhost:4318/prefix/traces",
+            "protocol": "http"
+        }));
+        assert_eq!(
+            load(&sources, None)
+                .expect("loads")
+                .telemetry
+                .otlp
+                .expect("configured")
+                .endpoint,
+            "http://localhost:4318/prefix/traces"
+        );
+    }
+
+    #[test]
+    fn telemetry_rejects_invalid_endpoints_and_protocols() {
+        for (otlp, expected) in [
+            (json!({}), "telemetry.otlp.endpoint is required"),
+            (
+                json!({ "endpoint": "collector:4317" }),
+                "must use http:// or https://",
+            ),
+            (
+                json!({ "endpoint": "ftp://collector:4317" }),
+                "must use http:// or https://",
+            ),
+            (
+                json!({ "endpoint": "http://user:secret@collector:4317" }),
+                "must not include credentials",
+            ),
+            (
+                json!({ "endpoint": "http://localhost:4317", "protocol": "udp" }),
+                "protocol must be `grpc` or `http`",
+            ),
+            (
+                json!({ "endpoint": "http://localhost:4317/v1/traces", "protocol": "grpc" }),
+                "must not carry a path, query, or fragment",
+            ),
+            (
+                json!({ "endpoint": "http://localhost:4317?key=1", "protocol": "grpc" }),
+                "must not carry a path, query, or fragment",
+            ),
+            (
+                json!({ "endpoint": "http://localhost:4317#frag", "protocol": "grpc" }),
+                "must not carry a path, query, or fragment",
+            ),
+        ] {
+            let (_dir, sources) = with_telemetry(otlp);
+            let error = error(&sources, None);
+            assert!(
+                error.problem().contains(expected),
+                "expected {expected:?}, got {:?}",
+                error.problem()
+            );
+        }
+    }
+
+    #[test]
+    fn an_http_endpoint_may_carry_any_path_query_or_fragment() {
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "https://collector.test/traces?tenant=1#section",
+            "protocol": "http"
+        }));
+        let config = load(&sources, None)
+            .expect("loads")
+            .telemetry
+            .otlp
+            .expect("configured");
+        assert_eq!(
+            config.endpoint,
+            "https://collector.test/traces?tenant=1#section"
+        );
+    }
+
+    #[test]
+    fn a_telemetry_endpoint_stays_out_of_debug_output() {
+        let (_dir, sources) = with_telemetry(json!({
+            "endpoint": "https://collector.test/traces?token=secret-token",
+            "protocol": "http"
+        }));
+        let config = load(&sources, None).expect("loads");
+        let rendered = format!("{config:?}");
+        assert!(!rendered.contains("secret-token"), "{rendered}");
+        assert!(!rendered.contains("collector.test"), "{rendered}");
     }
 
     #[test]

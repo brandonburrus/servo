@@ -22,6 +22,7 @@ use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Opening, Request};
 use crate::sessions;
+use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -48,6 +49,8 @@ pub(crate) struct Sessions {
     open: Mutex<BTreeMap<SessionId, Registered>>,
     /// What config names as switchable, read once because `models` cannot await.
     catalogue: Vec<String>,
+    /// The process's one OTLP handle, shared by every session and child.
+    telemetry: TelemetryCell,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -116,6 +119,7 @@ impl Sessions {
         Self {
             open: Mutex::new(BTreeMap::new()),
             catalogue,
+            telemetry: TelemetryCell::new(),
         }
     }
 
@@ -149,6 +153,7 @@ impl Sessions {
             // way, so nothing is forwarded anywhere else.
             params: serde_json::Map::new(),
             forward: Arc::new(DiscardEvents),
+            telemetry: self.telemetry.clone(),
         })
         .map_err(failed)?;
         self.drive(built, warnings)
@@ -602,6 +607,7 @@ mod tests {
         let sessions = Sessions {
             open: Mutex::new(BTreeMap::new()),
             catalogue: Vec::new(),
+            telemetry: crate::telemetry::TelemetryCell::new(),
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -633,6 +639,7 @@ mod tests {
         let sessions = Sessions {
             open: Mutex::new(BTreeMap::new()),
             catalogue: Vec::new(),
+            telemetry: crate::telemetry::TelemetryCell::new(),
         };
         let settled = Settled {
             store,

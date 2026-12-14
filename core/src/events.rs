@@ -13,11 +13,12 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream;
-use servo_agent_sdk::{Event, EventPayload};
+use servo_agent_sdk::{Event, EventPayload, SessionId};
 use servo_agent_sdk::{EventStream, StreamItem};
 use tokio::sync::{broadcast, watch};
 
 use crate::clock::utc_now;
+use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 
 /// The one exit for every event a session emits.
 ///
@@ -114,6 +115,18 @@ struct EmitterInner {
     /// take (via [`Emitter::failure`]) while it is being written to.
     commit_gate: Mutex<()>,
     failed: Mutex<Option<SinkError>>,
+    trace: Mutex<Option<TraceAttachment>>,
+}
+
+#[derive(Clone)]
+struct TraceAttachment {
+    session: SessionId,
+    telemetry: Telemetry,
+    trace: Arc<Mutex<SessionTrace>>,
+    /// Only a session whose events reach a person may claim the process's one
+    /// export warning. A child's emitter writes to `DiscardEvents`, so a warning
+    /// committed there would be consumed and never seen.
+    deliver_warning: bool,
 }
 
 impl fmt::Debug for Emitter {
@@ -143,6 +156,7 @@ impl Emitter {
                 clock: Arc::new(clock),
                 commit_gate: Mutex::new(()),
                 failed: Mutex::new(None),
+                trace: Mutex::new(None),
             }),
         }
     }
@@ -171,6 +185,12 @@ impl Emitter {
     /// after a lost `tool.finished` would make the log look complete, and
     /// recovery would never synthesize the result it is missing.
     pub fn commit(&self, payload: EventPayload) {
+        if self.commit_durable(payload) {
+            self.deliver_telemetry_warning();
+        }
+    }
+
+    fn commit_durable(&self, payload: EventPayload) -> bool {
         // The check, the number, the write and the latch are one critical
         // section: two threads sharing an emitter cannot number in one order and
         // append in another, nor append past a failure the other just latched.
@@ -188,7 +208,7 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if self.failure().is_some() {
-            return;
+            return false;
         }
         // Only the gate holder numbers, so the mutex's release/acquire edge is
         // what orders commits; the counter is atomic only so `next_seq` and
@@ -202,12 +222,122 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let attachment = self.trace_attachment();
+        let observed = attachment.as_ref().map(|_| payload.clone());
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
         );
         if let Err(error) = written {
             self.latch(SinkError::from(error));
+            return false;
+        }
+        if let (Some(attachment), Some(payload)) = (attachment, observed) {
+            attachment
+                .trace
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .observe(&payload);
+        }
+        true
+    }
+
+    /// Attach opt-in trace observation to this emitter. Only committed events
+    /// whose durable write succeeded are observed.
+    pub fn attach_telemetry(&self, telemetry: &Telemetry, session_id: &SessionId) {
+        self.attach_telemetry_with_warning(telemetry, session_id, true);
+    }
+
+    /// Attach trace observation, choosing whether this session may report the
+    /// process's export warning.
+    ///
+    /// A child records into `DiscardEvents`; letting it claim the warning would
+    /// spend the process's one report where no frontend or log can see it. The
+    /// warning then stays pending for a visible session, or for process shutdown.
+    pub fn attach_telemetry_with_warning(
+        &self,
+        telemetry: &Telemetry,
+        session_id: &SessionId,
+        deliver_warning: bool,
+    ) {
+        let trace = telemetry.session(session_id.clone());
+        *self
+            .inner
+            .trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(TraceAttachment {
+            session: session_id.clone(),
+            telemetry: telemetry.clone(),
+            trace,
+            deliver_warning,
+        });
+    }
+
+    fn trace_attachment(&self) -> Option<TraceAttachment> {
+        self.inner
+            .trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn deliver_telemetry_warning(&self) {
+        let Some(attachment) = self.trace_attachment() else {
+            return;
+        };
+        if !attachment.deliver_warning {
+            return;
+        }
+        let Some(message) = attachment.telemetry.claim_warning(&attachment.session) else {
+            return;
+        };
+        let payload = EventPayload::Warning {
+            code: TELEMETRY_WARNING_CODE.to_owned(),
+            message: message.to_owned(),
+        };
+        if self.commit_durable(payload) {
+            attachment.telemetry.consume_warning(&attachment.session);
+        } else {
+            attachment.telemetry.release_warning(&attachment.session);
+        }
+    }
+
+    /// Flush and close this session's spans. The wait is bounded and yields to
+    /// the runtime, so a stalled collector cannot freeze other sessions,
+    /// frontend work, or cancellation while this one closes.
+    pub(crate) async fn end_telemetry(&self, outcome: &str, failed: bool) {
+        let Some(attachment) = self.trace_attachment() else {
+            return;
+        };
+        attachment
+            .trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .finish(outcome, failed);
+        // Waiting for the acknowledgement rather than checking immediately is
+        // what lets an export already inside its 2 s timeout latch a failure
+        // while this session's sink is still here to record it.
+        attachment.telemetry.flush().await;
+        self.deliver_telemetry_warning();
+    }
+
+    /// Start a hook span and return a handle that ends it on finish or drop.
+    pub(crate) fn start_hook_span(
+        &self,
+        point: servo_agent_sdk::HookPoint,
+        plugin: &str,
+    ) -> HookSpan {
+        let Some(attachment) = self.trace_attachment() else {
+            return HookSpan::disabled();
+        };
+        let span = attachment
+            .trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .start_hook(point, plugin);
+        HookSpan {
+            span: Some(span),
+            content: attachment.telemetry.includes_content(),
         }
     }
 
@@ -269,6 +399,46 @@ impl Emitter {
     #[must_use]
     pub fn next_seq(&self) -> u64 {
         self.inner.next_seq.load(Ordering::Relaxed)
+    }
+}
+
+/// The live span of one hook invocation.
+pub(crate) struct HookSpan {
+    span: Option<crate::telemetry::SpanNode>,
+    content: bool,
+}
+
+impl HookSpan {
+    fn disabled() -> Self {
+        Self {
+            span: None,
+            content: false,
+        }
+    }
+
+    /// Finish the hook span with its outcome. `failed` marks the span error.
+    pub(crate) fn finish(mut self, outcome: &'static str, failed: bool, reason: Option<&str>) {
+        let Some(mut span) = self.span.take() else {
+            return;
+        };
+        let mut attrs = vec![opentelemetry::KeyValue::new("hook.outcome", outcome)];
+        if failed {
+            attrs.push(opentelemetry::KeyValue::new("servo.outcome", "error"));
+        }
+        if self.content
+            && let Some(reason) = reason
+        {
+            attrs.push(opentelemetry::KeyValue::new(
+                "servo.content.hook_reason",
+                reason.to_owned(),
+            ));
+        }
+        let status = if failed {
+            opentelemetry::trace::Status::error(outcome)
+        } else {
+            opentelemetry::trace::Status::Ok
+        };
+        span.finish(status, attrs);
     }
 }
 

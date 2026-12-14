@@ -28,6 +28,7 @@ use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions};
 use crate::manager::NO_SESSION;
 use crate::sessions;
+use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -275,6 +276,8 @@ pub(crate) struct Request {
     pub(crate) params: Map<String, Value>,
     /// Where the committed events also go. The log is written either way.
     pub(crate) forward: Arc<dyn EventSink>,
+    /// The process's one OTLP handle, resolved lazily from the first config.
+    pub(crate) telemetry: TelemetryCell,
 }
 
 /// A session, built and ready to be driven by whichever frontend asked for it.
@@ -309,8 +312,13 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         unsettled,
         params,
         forward,
+        telemetry: telemetry_cell,
     } = request;
     let mut warnings = Vec::new();
+    let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
+    let (telemetry, telemetry_warning) =
+        telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
+    warnings.extend(telemetry_warning);
 
     // What this session hosts, and the prompt that says so. A resumed child keeps
     // the filter it was spawned under: the session that started it recorded the
@@ -345,6 +353,9 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         open.events().to_vec(),
     );
     let emitter = Emitter::new(fanout.clone());
+    if let Some(telemetry) = &telemetry {
+        emitter.attach_telemetry(telemetry, &open.meta().id);
+    }
 
     // The session's command socket, before the shell: what a shell needs to find
     // a plugin command by name is the `PATH` entry the dispatcher installs, and
@@ -356,8 +367,12 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     let children = Children::new();
     // The knobs this run sends with its own prompt are the knobs its children send
     // with theirs: a child asks the same endpoint.
-    let host: Arc<dyn ChildHost> =
-        ChildSessions::new(store.clone(), children.clone(), params.clone());
+    let host: Arc<dyn ChildHost> = ChildSessions::new(
+        store.clone(),
+        children.clone(),
+        params.clone(),
+        telemetry_cell,
+    );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
     let selector = ModelSelector::new(prepared.config.model_selector());
@@ -604,6 +619,7 @@ pub(crate) mod tests {
             prepared,
             params: serde_json::Map::new(),
             forward: Arc::new(DiscardEvents),
+            telemetry: crate::telemetry::TelemetryCell::new(),
         }
     }
 
