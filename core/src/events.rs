@@ -123,6 +123,10 @@ struct TraceAttachment {
     session: SessionId,
     telemetry: Telemetry,
     trace: Arc<Mutex<SessionTrace>>,
+    /// Only a session whose events reach a person may claim the process's one
+    /// export warning. A child's emitter writes to `DiscardEvents`, so a warning
+    /// committed there would be consumed and never seen.
+    deliver_warning: bool,
 }
 
 impl fmt::Debug for Emitter {
@@ -241,6 +245,21 @@ impl Emitter {
     /// Attach opt-in trace observation to this emitter. Only committed events
     /// whose durable write succeeded are observed.
     pub fn attach_telemetry(&self, telemetry: &Telemetry, session_id: &SessionId) {
+        self.attach_telemetry_with_warning(telemetry, session_id, true);
+    }
+
+    /// Attach trace observation, choosing whether this session may report the
+    /// process's export warning.
+    ///
+    /// A child records into `DiscardEvents`; letting it claim the warning would
+    /// spend the process's one report where no frontend or log can see it. The
+    /// warning then stays pending for a visible session, or for process shutdown.
+    pub fn attach_telemetry_with_warning(
+        &self,
+        telemetry: &Telemetry,
+        session_id: &SessionId,
+        deliver_warning: bool,
+    ) {
         let trace = telemetry.session(session_id.clone());
         *self
             .inner
@@ -250,6 +269,7 @@ impl Emitter {
             session: session_id.clone(),
             telemetry: telemetry.clone(),
             trace,
+            deliver_warning,
         });
     }
 
@@ -265,6 +285,9 @@ impl Emitter {
         let Some(attachment) = self.trace_attachment() else {
             return;
         };
+        if !attachment.deliver_warning {
+            return;
+        }
         let Some(message) = attachment.telemetry.claim_warning(&attachment.session) else {
             return;
         };
@@ -279,9 +302,10 @@ impl Emitter {
         }
     }
 
-    /// Flush and close this session's spans. A bounded operation that never
-    /// blocks session shutdown for longer than the telemetry timeouts.
-    pub(crate) fn end_telemetry(&self, outcome: &str, failed: bool) {
+    /// Flush and close this session's spans. The wait is bounded and yields to
+    /// the runtime, so a stalled collector cannot freeze other sessions,
+    /// frontend work, or cancellation while this one closes.
+    pub(crate) async fn end_telemetry(&self, outcome: &str, failed: bool) {
         let Some(attachment) = self.trace_attachment() else {
             return;
         };
@@ -290,7 +314,10 @@ impl Emitter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .finish(outcome, failed);
-        attachment.telemetry.flush();
+        // Waiting for the acknowledgement rather than checking immediately is
+        // what lets an export already inside its 2 s timeout latch a failure
+        // while this session's sink is still here to record it.
+        attachment.telemetry.flush().await;
         self.deliver_telemetry_warning();
     }
 

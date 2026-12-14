@@ -327,6 +327,53 @@ impl Config {
         names.dedup();
         names
     }
+
+    /// Configured endpoints, header values, and resolved keys that must never
+    /// appear in exported trace content.
+    #[must_use]
+    pub fn sensitive_values(&self) -> Vec<String> {
+        let env: BTreeMap<String, String> = crate::env::vars().collect();
+        self.sensitive_values_from_env(&env)
+    }
+
+    /// Configured endpoints, header values, and keys present in `env`, for
+    /// callers with a captured environment instead of the process variables.
+    #[must_use]
+    pub fn sensitive_values_from_env(&self, env: &BTreeMap<String, String>) -> Vec<String> {
+        let mut values = Vec::new();
+        let push = |values: &mut Vec<String>, value: &str| {
+            if !value.is_empty() {
+                values.push(value.to_owned());
+            }
+        };
+        push(&mut values, &self.endpoint.base_url);
+        for value in self.endpoint.headers.values() {
+            push(&mut values, value);
+        }
+        for provider in self.providers.values() {
+            if let Some(base_url) = &provider.base_url {
+                push(&mut values, base_url);
+            }
+            for value in provider.headers.values() {
+                push(&mut values, value);
+            }
+        }
+        let mut names = self.secret_env_names();
+        names.push(self.endpoint.api_key_env.clone());
+        names.sort();
+        names.dedup();
+        for name in names {
+            if let Some(value) = env.get(&name) {
+                push(&mut values, value);
+            }
+        }
+        if let Some(otlp) = &self.telemetry.otlp {
+            push(&mut values, &otlp.endpoint);
+        }
+        values.sort();
+        values.dedup();
+        values
+    }
 }
 
 /// Where configuration comes from.
@@ -945,6 +992,43 @@ mod tests {
             !env.iter().any(|(name, _)| name == "OPENAI_API_KEY"),
             "the model's shell must not inherit the key servo was given"
         );
+    }
+
+    #[test]
+    fn sensitive_values_collect_endpoints_headers_and_resolved_keys() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "OPENAI_API_KEY",
+                        "headers": { "x-session": "ses_secret" }
+                    }
+                },
+                "telemetry": {
+                    "otlp": { "endpoint": "http://localhost:4318/v1/traces" }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("OPENAI_API_KEY", "sk-test-secret");
+        let config = load(&sources, None).expect("loads");
+        let values = config.sensitive_values_from_env(&sources.env);
+        for expected in [
+            "https://api.openai.com/v1",
+            "ses_secret",
+            "sk-test-secret",
+            "http://localhost:4318/v1/traces",
+        ] {
+            assert!(
+                values.iter().any(|value| value == expected),
+                "missing {expected} in {values:?}"
+            );
+        }
     }
 
     #[test]

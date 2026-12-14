@@ -106,11 +106,15 @@ background jobs (`F33`).
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
     only, with no query or fragment. For HTTP, the endpoint is the full traces URL
     and is requested verbatim; Servo never appends `/v1/traces` or any other path.
+    Redirects are not followed, so a redirect response is an export failure rather
+    than a second destination for span content.
   - `protocol` (optional, `grpc` or `http`): explicit transport choice. When omitted,
     a path ending in `/v1/traces` selects `http`; every other endpoint defaults to
     `grpc` (so `http://localhost:4317` is gRPC).
   - `include_content` (boolean, default `false`): when true, interaction content is
-    exported; credentials are never exported, even then.
+    exported; credentials are never exported, even then. Config is reloaded for each
+    session create or resume, so opt-in and `include_content` follow that session's
+    config while the process's one exporter, queue, and failure latch stay shared.
 - **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
 - **User-only keys:** a project `.servo.json` may not set:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`

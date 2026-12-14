@@ -315,7 +315,9 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         telemetry: telemetry_cell,
     } = request;
     let mut warnings = Vec::new();
-    let (telemetry, telemetry_warning) = telemetry_cell.resolve(&prepared.config.telemetry);
+    let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
+    let (telemetry, telemetry_warning) =
+        telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
     warnings.extend(telemetry_warning);
 
     // What this session hosts, and the prompt that says so. A resumed child keeps

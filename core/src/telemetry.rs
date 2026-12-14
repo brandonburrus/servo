@@ -15,7 +15,7 @@ use std::time::Duration;
 use opentelemetry::trace::{
     Span, SpanBuilder, SpanContext, SpanKind, Status, TraceContextExt, Tracer, TracerProvider as _,
 };
-use opentelemetry::{Context, KeyValue};
+use opentelemetry::{Array, Context, KeyValue, StringValue, Value};
 use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response, ResponseBodyTooLarge};
 use opentelemetry_otlp::{
     RetryPolicy, SpanExporter as OtlpExporter, WithExportConfig, WithHttpConfig, WithTonicConfig,
@@ -38,6 +38,10 @@ pub const TELEMETRY_WARNING_MESSAGE: &str =
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a session-end flush waits for queued spans.
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a session-end acknowledgement may take while the worker is already
+/// inside an export. Two export windows cover the one in flight and the final
+/// batch, so a late failure can latch before the session releases its log.
+const SESSION_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
 /// How many spans may wait in the export queue.
 const QUEUE_CAPACITY: usize = 1024;
 /// The largest batch sent in one export request.
@@ -103,13 +107,23 @@ impl Latch {
 
     fn claim(&self, session: &SessionId) -> Option<&'static str> {
         let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
-        if warning.pending
-            && warning
-                .claimed
-                .as_ref()
-                .is_none_or(|owner| owner == session)
-        {
+        // A claim belongs to the one commit that will write it. Accepting a
+        // second claim from the same session would let two concurrent commits
+        // both write the process's warning; `release` is what permits a retry
+        // after the first write fails.
+        if warning.pending && warning.claimed.is_none() {
             warning.claimed = Some(session.clone());
+            return Some(TELEMETRY_WARNING_MESSAGE);
+        }
+        None
+    }
+
+    fn take_pending(&self) -> Option<&'static str> {
+        let mut warning = self.warning.lock().unwrap_or_else(PoisonError::into_inner);
+        if warning.pending && !warning.consumed {
+            warning.pending = false;
+            warning.claimed = None;
+            warning.consumed = true;
             return Some(TELEMETRY_WARNING_MESSAGE);
         }
         None
@@ -141,8 +155,10 @@ pub struct Telemetry {
 struct TelemetryInner {
     tracer: SdkTracer,
     provider: SdkTracerProvider,
+    sender: SyncSender<Message>,
     include_content: bool,
     latch: Arc<Latch>,
+    redactions: Arc<Redactions>,
 }
 
 impl fmt::Debug for Telemetry {
@@ -161,6 +177,7 @@ impl Telemetry {
         let resource = resource();
         let (sender, receiver) = mpsc::sync_channel::<Message>(QUEUE_CAPACITY);
         let include_content = config.include_content;
+        let redactions = Arc::new(Redactions::new([config.endpoint.as_str()]));
         let config = config.clone();
         let (ready, built) = mpsc::sync_channel(1);
         spawn_worker(
@@ -173,7 +190,13 @@ impl Telemetry {
         built
             .recv()
             .map_err(|_| TelemetryError::new("could not start the OTLP exporter"))??;
-        Ok(Self::from_parts(sender, resource, include_content, latch))
+        Ok(Self::from_parts(
+            sender,
+            resource,
+            include_content,
+            latch,
+            redactions,
+        ))
     }
 
     /// Build tracing around a caller-supplied exporter.
@@ -192,7 +215,13 @@ impl Telemetry {
             Arc::clone(&latch),
             None,
         );
-        Self::from_parts(sender, resource, include_content, latch)
+        Self::from_parts(
+            sender,
+            resource,
+            include_content,
+            latch,
+            Arc::new(Redactions::default()),
+        )
     }
 
     fn from_parts(
@@ -200,9 +229,10 @@ impl Telemetry {
         resource: Resource,
         include_content: bool,
         latch: Arc<Latch>,
+        redactions: Arc<Redactions>,
     ) -> Self {
         let processor = TelemetryProcessor {
-            sender,
+            sender: sender.clone(),
             latch: Arc::clone(&latch),
         };
         let provider = SdkTracerProvider::builder()
@@ -214,8 +244,58 @@ impl Telemetry {
             inner: Arc::new(TelemetryInner {
                 tracer,
                 provider,
+                sender,
                 include_content,
                 latch,
+                redactions,
+            }),
+        }
+    }
+
+    /// The same shared exporter, queue, and failure latch under another
+    /// session's content permission.
+    ///
+    /// Telemetry config is reloaded for each session, and `include_content` may
+    /// change while the process's one exporter stays alive. A new handle shares
+    /// the provider (and therefore the queue and latch) so one session turning
+    /// content off cannot be overridden by the immutable policy of whichever
+    /// session happened to build the exporter first.
+    #[must_use]
+    pub fn with_include_content(&self, include_content: bool) -> Self {
+        if include_content == self.inner.include_content {
+            return self.clone();
+        }
+        Self {
+            inner: Arc::new(TelemetryInner {
+                tracer: self.inner.tracer.clone(),
+                provider: self.inner.provider.clone(),
+                sender: self.inner.sender.clone(),
+                include_content,
+                latch: Arc::clone(&self.inner.latch),
+                redactions: Arc::clone(&self.inner.redactions),
+            }),
+        }
+    }
+
+    /// The same shared exporter with additional configured values that must
+    /// never appear in exported content.
+    ///
+    /// Callers pass the configured endpoints, header values, and resolved
+    /// provider credentials for the session being traced.
+    #[must_use]
+    pub fn with_sensitive_values<I, S>(&self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        Self {
+            inner: Arc::new(TelemetryInner {
+                tracer: self.inner.tracer.clone(),
+                provider: self.inner.provider.clone(),
+                sender: self.inner.sender.clone(),
+                include_content: self.inner.include_content,
+                latch: Arc::clone(&self.inner.latch),
+                redactions: Arc::new(self.inner.redactions.with_values(values)),
             }),
         }
     }
@@ -232,9 +312,36 @@ impl Telemetry {
         Arc::new(Mutex::new(SessionTrace::new(self.clone(), session_id)))
     }
 
-    /// Ask the exporter to send queued spans within a bounded delay.
-    pub fn flush(&self) {
-        let _ = self.inner.provider.force_flush();
+    /// Ask the exporter to send queued spans, bounded and without blocking the
+    /// caller's runtime while the collector responds.
+    ///
+    /// The wait covers an export already in flight as well as this session's
+    /// final batch: a failure that latches during either one is then visible to
+    /// the emitter before it releases its log.
+    pub async fn flush(&self) {
+        let (ack, done) = tokio::sync::oneshot::channel();
+        let deadline = tokio::time::Instant::now() + SESSION_FLUSH_TIMEOUT;
+        let mut message = Some(Message::Flush(FlushAck::Async(ack)));
+        loop {
+            let Some(pending) = message.take() else {
+                return;
+            };
+            match self.inner.sender.try_send(pending) {
+                Ok(()) => break,
+                // A full queue means the worker is behind a bounded export.
+                // Waiting for room here must yield rather than block, or a
+                // stalled collector would freeze the caller's runtime.
+                Err(mpsc::TrySendError::Full(pending)) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return;
+                    }
+                    message = Some(pending);
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(mpsc::TrySendError::Disconnected(_)) => return,
+            }
+        }
+        let _ = tokio::time::timeout_at(deadline, done).await;
     }
 
     /// Flush and stop the worker. The handle must not be used afterwards.
@@ -246,6 +353,13 @@ impl Telemetry {
     #[must_use]
     pub fn has_failed(&self) -> bool {
         self.inner.latch.is_failed()
+    }
+
+    /// Take the process warning when no session could commit it, so normal
+    /// process shutdown can still report it on a visible surface.
+    #[must_use]
+    pub fn take_pending_warning(&self) -> Option<&'static str> {
+        self.inner.latch.take_pending()
     }
 
     /// Claim the process's one warning for a session that is about to commit it.
@@ -283,6 +397,12 @@ fn build_exporter(config: &OtlpConfig) -> Result<OtlpExporter, TelemetryError> {
         OtlpProtocol::Http => {
             let client = reqwest::Client::builder()
                 .timeout(EXPORT_TIMEOUT)
+                // The collector named in config is the only destination these
+                // spans may reach. Following a redirect would let a collector
+                // send opted-in content somewhere else; a redirect response is
+                // therefore a non-success export the exporter reports as a
+                // failure, not a second request.
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(|_| TelemetryError::new("could not configure the OTLP/HTTP client"))?;
             OtlpExporter::builder()
@@ -326,9 +446,27 @@ impl HttpClient for ReqwestHttpClient {
     }
 }
 
+enum FlushAck {
+    Sync(mpsc::SyncSender<()>),
+    Async(tokio::sync::oneshot::Sender<()>),
+}
+
+impl FlushAck {
+    fn send(self) {
+        match self {
+            Self::Sync(ack) => {
+                let _ = ack.send(());
+            }
+            Self::Async(ack) => {
+                let _ = ack.send(());
+            }
+        }
+    }
+}
+
 enum Message {
     Span(Box<SpanData>),
-    Flush(mpsc::SyncSender<()>),
+    Flush(FlushAck),
     Shutdown(mpsc::SyncSender<()>),
 }
 
@@ -405,7 +543,7 @@ fn spawn_worker<E, F>(
                         if !failed && !batch.is_empty() {
                             failed = !export_batch(&runtime, &mut exporter, &mut batch, &latch);
                         }
-                        let _ = ack.send(());
+                        ack.send();
                     }
                     Some(Message::Shutdown(ack)) => {
                         if !failed && !batch.is_empty() {
@@ -478,7 +616,11 @@ impl SpanProcessor for TelemetryProcessor {
         let (ack, done) = mpsc::sync_channel(1);
         // A full queue means the worker is already behind a bounded export;
         // waiting for room would turn that bound into an unbounded wait.
-        if self.sender.try_send(Message::Flush(ack)).is_err() {
+        if self
+            .sender
+            .try_send(Message::Flush(FlushAck::Sync(ack)))
+            .is_err()
+        {
             return Ok(());
         }
         let _ = done.recv_timeout(FLUSH_TIMEOUT);
@@ -497,10 +639,356 @@ impl SpanProcessor for TelemetryProcessor {
     fn set_resource(&mut self, _resource: &Resource) {}
 }
 
+const REDACTED: &str = "[redacted]";
+const REDACTED_URL: &str = "[redacted-url]";
+
+/// Configured values and credential patterns stripped from free-form content.
+#[derive(Debug)]
+struct Redactions {
+    values: Vec<String>,
+}
+
+impl Default for Redactions {
+    fn default() -> Self {
+        Self::new(std::iter::empty::<&str>())
+    }
+}
+
+impl Redactions {
+    fn new<I, S>(values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut values: Vec<String> = values
+            .into_iter()
+            .map(|value| value.as_ref().to_owned())
+            .collect();
+        for (name, value) in std::env::vars_os() {
+            let name = name.to_string_lossy();
+            if !(is_secret_env_name(&name) || is_endpoint_env_name(&name)) {
+                continue;
+            }
+            let value = value.to_string_lossy();
+            if value.len() >= 4 {
+                values.push(value.into_owned());
+            }
+        }
+        Self::from_values(values)
+    }
+
+    fn with_values<I, S>(&self, values: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut all = self.values.clone();
+        all.extend(values.into_iter().map(|value| value.as_ref().to_owned()));
+        Self::from_values(all)
+    }
+
+    fn from_values(mut values: Vec<String>) -> Self {
+        values.retain(|value| !value.is_empty());
+        values.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        values.dedup();
+        Self { values }
+    }
+
+    fn filter_attrs(&self, attrs: Vec<KeyValue>) -> Vec<KeyValue> {
+        attrs
+            .into_iter()
+            .map(|mut attr| {
+                if !attr.key.as_str().starts_with("servo.content.") {
+                    return attr;
+                }
+                if !matches!(attr.value, Value::String(_)) {
+                    return attr;
+                }
+                let Value::String(value) = std::mem::replace(&mut attr.value, Value::Bool(false))
+                else {
+                    return attr;
+                };
+                let original = value.as_str();
+                let sanitized = self.sanitize(original);
+                attr.value = if sanitized == original {
+                    Value::String(value)
+                } else {
+                    Value::String(StringValue::from(sanitized))
+                };
+                attr
+            })
+            .collect()
+    }
+
+    fn sanitize(&self, input: &str) -> String {
+        if input.is_empty() {
+            return String::new();
+        }
+        let mut out = String::with_capacity(input.len());
+        let mut index = 0;
+        while index < input.len() {
+            let rest = &input[index..];
+            if let Some(end) = url_end(input, index) {
+                out.push_str(REDACTED_URL);
+                index = end;
+                continue;
+            }
+            if let Some(value) = self
+                .values
+                .iter()
+                .find(|value| rest.starts_with(value.as_str()))
+            {
+                out.push_str(REDACTED);
+                index += value.len();
+                continue;
+            }
+            if let Some((token_start, token_end)) = credential_scheme_token(input, index) {
+                out.push_str(&input[index..token_start]);
+                out.push_str(REDACTED);
+                index = token_end;
+                continue;
+            }
+            if let Some((value_start, value_end)) = named_credential(input, index) {
+                out.push_str(&input[index..value_start]);
+                out.push_str(REDACTED);
+                index = value_end;
+                continue;
+            }
+            if let Some(end) = secret_token_end(input, index) {
+                out.push_str(REDACTED);
+                index = end;
+                continue;
+            }
+            let ch = rest.chars().next().expect("index is a char boundary");
+            out.push(ch);
+            index += ch.len_utf8();
+        }
+        out
+    }
+}
+
+fn is_secret_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    [
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "API_KEY",
+        "PRIVATE_KEY",
+        "ACCESS_KEY",
+        "AUTH_TOKEN",
+        "AUTHORIZATION",
+        "AUTH_SOCK",
+        "COOKIE",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
+        || upper.ends_with("_KEY")
+        || upper == "KEY"
+        || upper.ends_with("_PAT")
+}
+
+fn is_endpoint_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.contains("ENDPOINT") || upper.ends_with("_URL") || upper.ends_with("_BASE_URL")
+}
+
+fn at_word_boundary(input: &str, index: usize) -> bool {
+    index == 0
+        || !input[..index]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn url_end(input: &str, start: usize) -> Option<usize> {
+    let rest = &input[start..];
+    let bytes = rest.as_bytes();
+    let scheme = if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        8
+    } else if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://") {
+        7
+    } else {
+        return None;
+    };
+    let mut end = start + scheme;
+    for ch in input[end..].chars() {
+        if ch.is_whitespace() || matches!(ch, ')' | ']' | '}' | '"' | '\'' | '<' | '>' | '`' | ',')
+        {
+            break;
+        }
+        end += ch.len_utf8();
+    }
+    Some(end)
+}
+
+fn credential_scheme_token(input: &str, start: usize) -> Option<(usize, usize)> {
+    if !at_word_boundary(input, start) {
+        return None;
+    }
+    let rest = &input[start..];
+    let bytes = rest.as_bytes();
+    let scheme = if bytes.len() >= 6 && bytes[..6].eq_ignore_ascii_case(b"bearer") {
+        if bytes.get(6).is_some_and(u8::is_ascii_whitespace) {
+            6
+        } else {
+            return None;
+        }
+    } else if bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"basic") {
+        if bytes.get(5).is_some_and(u8::is_ascii_whitespace) {
+            5
+        } else {
+            return None;
+        }
+    } else {
+        return None;
+    };
+    let mut token_start = start + scheme;
+    while token_start < input.len() {
+        let ch = input[token_start..].chars().next()?;
+        if !ch.is_whitespace() {
+            break;
+        }
+        token_start += ch.len_utf8();
+    }
+    if token_start >= input.len() {
+        return None;
+    }
+    let mut token_end = token_start;
+    for ch in input[token_start..].chars() {
+        if ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ')' | ']' | '}' | '<' | '>' | '`')
+        {
+            break;
+        }
+        token_end += ch.len_utf8();
+    }
+    (token_end - token_start >= 6).then_some((token_start, token_end))
+}
+
+fn named_credential(input: &str, start: usize) -> Option<(usize, usize)> {
+    if !at_word_boundary(input, start) {
+        return None;
+    }
+    const NAMES: [&str; 8] = [
+        "authorization",
+        "access_token",
+        "api_key",
+        "apikey",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+    ];
+    let rest = &input[start..];
+    let lower: String = rest.chars().take(14).flat_map(char::to_lowercase).collect();
+    let name = NAMES.iter().find(|name| lower.starts_with(**name))?;
+    let mut value_start = start + name.len();
+    while value_start < input.len() {
+        let ch = input[value_start..].chars().next()?;
+        if ch == '=' || ch == ':' {
+            value_start += ch.len_utf8();
+            break;
+        }
+        if ch.is_whitespace() {
+            value_start += ch.len_utf8();
+            continue;
+        }
+        return None;
+    }
+    while value_start < input.len() {
+        let ch = input[value_start..].chars().next()?;
+        if ch.is_whitespace() || matches!(ch, '"' | '\'') {
+            value_start += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if *name == "authorization" {
+        let scheme: String = input[value_start..]
+            .chars()
+            .take(8)
+            .flat_map(char::to_lowercase)
+            .collect();
+        for prefix in ["bearer", "basic", "token"] {
+            if scheme.starts_with(prefix) {
+                let after = value_start + prefix.len();
+                if input
+                    .as_bytes()
+                    .get(after)
+                    .is_some_and(u8::is_ascii_whitespace)
+                {
+                    value_start = after;
+                    while value_start < input.len() {
+                        let ch = input[value_start..].chars().next()?;
+                        if ch.is_whitespace() || matches!(ch, '"' | '\'') {
+                            value_start += ch.len_utf8();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    if value_start >= input.len() {
+        return None;
+    }
+    let mut value_end = value_start;
+    for ch in input[value_start..].chars() {
+        if ch.is_whitespace()
+            || matches!(
+                ch,
+                '"' | '\'' | ',' | ')' | ']' | '}' | '<' | '>' | '`' | '&'
+            )
+        {
+            break;
+        }
+        value_end += ch.len_utf8();
+    }
+    (value_end > value_start).then_some((value_start, value_end))
+}
+
+fn secret_token_end(input: &str, start: usize) -> Option<usize> {
+    if !at_word_boundary(input, start) {
+        return None;
+    }
+    let rest = &input[start..];
+    const PREFIXES: [&str; 12] = [
+        "sk-",
+        "rk-",
+        "pk-",
+        "sk_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "github_pat_",
+        "xoxb-",
+        "xoxp-",
+        "AKIA",
+        "AIza",
+    ];
+    if !PREFIXES.iter().any(|prefix| rest.starts_with(prefix)) {
+        return None;
+    }
+    let mut end = start;
+    for ch in rest.chars() {
+        if ch.is_whitespace() || matches!(ch, '"' | '\'' | ',' | ')' | ']' | '}' | '<' | '>' | '`')
+        {
+            break;
+        }
+        end += ch.len_utf8();
+    }
+    (end - start >= 8).then_some(end)
+}
+
 /// A live span together with the context children use as their parent.
 pub(crate) struct SpanNode {
     context: Context,
     span: Arc<Mutex<opentelemetry_sdk::trace::Span>>,
+    redactions: Arc<Redactions>,
     ended: bool,
 }
 
@@ -511,7 +999,9 @@ impl SpanNode {
         kind: SpanKind,
         attrs: Vec<KeyValue>,
         parent: &Context,
+        redactions: Arc<Redactions>,
     ) -> Self {
+        let attrs = redactions.filter_attrs(attrs);
         let builder = SpanBuilder::from_name(name)
             .with_kind(kind)
             .with_attributes(attrs);
@@ -526,6 +1016,7 @@ impl SpanNode {
         Self {
             context,
             span: shared,
+            redactions,
             ended: false,
         }
     }
@@ -535,7 +1026,7 @@ impl SpanNode {
             self.span
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .add_event(name, attrs);
+                .add_event(name, self.redactions.filter_attrs(attrs));
         }
     }
 
@@ -545,7 +1036,7 @@ impl SpanNode {
         }
         self.ended = true;
         let mut span = self.span.lock().unwrap_or_else(PoisonError::into_inner);
-        span.set_attributes(attrs);
+        span.set_attributes(self.redactions.filter_attrs(attrs));
         span.set_status(status);
         span.end();
     }
@@ -663,9 +1154,17 @@ pub struct SessionTrace {
     session: Option<Active>,
     turn: Option<TurnActive>,
     models: HashMap<String, Active>,
+    failed_models: HashMap<String, FailedModel>,
     tools: HashMap<String, Active>,
     commands: HashMap<String, Active>,
+    pending_user: Vec<String>,
     order: u64,
+}
+
+struct FailedModel {
+    active: Active,
+    attrs: Vec<KeyValue>,
+    reason: &'static str,
 }
 
 struct TurnActive {
@@ -682,6 +1181,7 @@ impl fmt::Debug for SessionTrace {
                 &self.turn.as_ref().map(|turn| turn.id.as_str()),
             )
             .field("models", &self.models.len())
+            .field("failed_models", &self.failed_models.len())
             .field("tools", &self.tools.len())
             .field("commands", &self.commands.len())
             .finish_non_exhaustive()
@@ -696,8 +1196,10 @@ impl SessionTrace {
             session: None,
             turn: None,
             models: HashMap::new(),
+            failed_models: HashMap::new(),
             tools: HashMap::new(),
             commands: HashMap::new(),
+            pending_user: Vec::new(),
             order: 0,
         }
     }
@@ -708,6 +1210,10 @@ impl SessionTrace {
 
     fn content(&self) -> bool {
         self.telemetry.inner.include_content
+    }
+
+    fn redactions(&self) -> Arc<Redactions> {
+        Arc::clone(&self.telemetry.inner.redactions)
     }
 
     fn next_order(&mut self) -> u64 {
@@ -842,6 +1348,20 @@ impl SessionTrace {
                 }
                 self.start_session_label(session_id, attrs);
             }
+            EventPayload::UserMessage { content: parts, .. } => {
+                if content {
+                    let text: Vec<&str> = parts
+                        .iter()
+                        .filter_map(|part| match part {
+                            servo_agent_sdk::ContentPart::Text { text } => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    if !text.is_empty() {
+                        self.pending_user.push(text.join("\n"));
+                    }
+                }
+            }
             EventPayload::TurnStarted { turn_id } => {
                 let id = turn_id.to_string();
                 let parent = self.session.as_ref().map_or_else(
@@ -865,7 +1385,14 @@ impl SessionTrace {
                     SpanKind::Internal,
                     attrs,
                     &parent,
+                    self.redactions(),
                 );
+                for text in self.pending_user.drain(..) {
+                    span.add_event(
+                        "user.message",
+                        vec![KeyValue::new("servo.content.user", text)],
+                    );
+                }
                 let order = self.next_order();
                 self.turn = Some(TurnActive {
                     id,
@@ -899,7 +1426,7 @@ impl SessionTrace {
                 } else {
                     Status::Ok
                 };
-                self.drain_children();
+                self.drain_turn_children();
                 if let Some(mut turn) = self.turn.take() {
                     turn.active.span.finish(status, attrs);
                 }
@@ -937,6 +1464,7 @@ impl SessionTrace {
                     SpanKind::Client,
                     attrs,
                     &parent,
+                    self.redactions(),
                 );
                 let order = self.next_order();
                 self.models
@@ -959,7 +1487,9 @@ impl SessionTrace {
                     vec![
                         KeyValue::new(
                             "gen_ai.response.finish_reasons",
-                            finish_reason.as_str().to_owned(),
+                            Value::Array(Array::String(vec![StringValue::from(
+                                finish_reason.as_str().to_owned(),
+                            )])),
                         ),
                         KeyValue::new(
                             "servo.latency_ms",
@@ -991,6 +1521,13 @@ impl SessionTrace {
                 };
                 if let Some(mut span) = self.models.remove(req_id.as_str()) {
                     span.span.finish(status, attrs);
+                } else if let Some(mut failed) = self.failed_models.remove(req_id.as_str()) {
+                    let mut combined = failed.attrs;
+                    combined.extend(attrs);
+                    failed
+                        .active
+                        .span
+                        .finish(Status::error(failed.reason), combined);
                 }
             }
             EventPayload::ModelError {
@@ -1000,7 +1537,7 @@ impl SessionTrace {
                 message,
             } => {
                 let mut attrs = vec![
-                    KeyValue::new("error.kind", format!("{error_kind:?}")),
+                    KeyValue::new("error.kind", error_kind.as_str().to_owned()),
                     KeyValue::new("servo.outcome", "error"),
                 ];
                 if let Some(status) = http_status {
@@ -1015,9 +1552,15 @@ impl SessionTrace {
                         message.clone(),
                     ));
                 }
-                if let Some(mut span) = self.models.remove(req_id.as_str()) {
-                    span.span
-                        .finish(Status::error("model request failed"), attrs);
+                if let Some(active) = self.models.remove(req_id.as_str()) {
+                    self.failed_models.insert(
+                        req_id.to_string(),
+                        FailedModel {
+                            active,
+                            attrs,
+                            reason: "model request failed",
+                        },
+                    );
                 }
             }
             EventPayload::ModelRetry {
@@ -1026,9 +1569,9 @@ impl SessionTrace {
                 status: http_status,
                 ..
             } => {
-                if let Some(span) = self.models.get(req_id.as_str()) {
+                if let Some(mut span) = self.models.remove(req_id.as_str()) {
                     let mut attrs = vec![
-                        KeyValue::new("error.kind", format!("{error_kind:?}")),
+                        KeyValue::new("error.kind", error_kind.as_str().to_owned()),
                         KeyValue::new("servo.outcome", "retry"),
                     ];
                     if let Some(status) = http_status {
@@ -1037,7 +1580,9 @@ impl SessionTrace {
                             i64::from(*status),
                         ));
                     }
-                    span.span.add_event("model.retry", attrs);
+                    span.span.add_event("model.retry", attrs.clone());
+                    span.span
+                        .finish(Status::error("model request failed"), attrs);
                 }
             }
             EventPayload::ToolStarted {
@@ -1074,6 +1619,7 @@ impl SessionTrace {
                     SpanKind::Internal,
                     attrs,
                     &parent,
+                    self.redactions(),
                 );
                 let order = self.next_order();
                 self.tools
@@ -1126,19 +1672,37 @@ impl SessionTrace {
                 }
                 let failed = *timed_out
                     || *interrupted
-                    || exit_code.is_some_and(|code| code != 0)
+                    || exit_code.is_none_or(|code| code != 0)
                     || signal.is_some();
-                let status = if failed {
-                    Status::error(if *timed_out {
-                        "tool timed out"
-                    } else {
-                        "tool failed"
-                    })
+                let failure_reason = if *timed_out {
+                    Some("tool timed out")
+                } else if failed {
+                    Some("tool failed")
                 } else {
-                    Status::Ok
+                    None
                 };
                 if let Some(mut span) = self.tools.remove(call_id.as_str()) {
-                    span.span.finish(status, attrs);
+                    span.span
+                        .finish(failure_reason.map_or(Status::Ok, Status::error), attrs);
+                } else if self.turn.is_some() {
+                    let parent = self.turn_parent();
+                    let mut span = SpanNode::start(
+                        self.tracer(),
+                        "servo.tool.bash",
+                        SpanKind::Internal,
+                        vec![
+                            KeyValue::new("tool.name", "bash"),
+                            KeyValue::new("tool.call.id", call_id.to_string()),
+                            KeyValue::new("turn.id", self.turn_label()),
+                            KeyValue::new("session.id", self.session_label()),
+                        ],
+                        &parent,
+                        self.redactions(),
+                    );
+                    span.finish(
+                        Status::error(failure_reason.unwrap_or("tool result without start")),
+                        attrs,
+                    );
                 }
             }
             EventPayload::ToolVetoed {
@@ -1166,6 +1730,7 @@ impl SessionTrace {
                     SpanKind::Internal,
                     attrs,
                     &parent,
+                    self.redactions(),
                 );
                 span.finish(Status::error("tool vetoed"), vec![]);
             }
@@ -1202,6 +1767,7 @@ impl SessionTrace {
                     SpanKind::Internal,
                     attrs,
                     &parent,
+                    self.redactions(),
                 );
                 let order = self.next_order();
                 self.commands
@@ -1277,6 +1843,7 @@ impl SessionTrace {
             SpanKind::Internal,
             attrs,
             &parent,
+            self.redactions(),
         )
     }
 
@@ -1292,15 +1859,25 @@ impl SessionTrace {
         self.session = Some(Active { span, order });
     }
 
-    fn drain_children(&mut self) {
+    fn drain_turn_children(&mut self) {
         for (_, mut span) in self.models.drain() {
             span.span
                 .finish(Status::error("model request undrained"), vec![]);
+        }
+        for (_, mut failed) in self.failed_models.drain() {
+            failed
+                .active
+                .span
+                .finish(Status::error(failed.reason), failed.attrs);
         }
         for (_, mut span) in self.tools.drain() {
             span.span
                 .finish(Status::error("tool call undrained"), vec![]);
         }
+    }
+
+    fn drain_all_children(&mut self) {
+        self.drain_turn_children();
         for (_, mut span) in self.commands.drain() {
             span.span.finish(Status::error("command undrained"), vec![]);
         }
@@ -1317,7 +1894,7 @@ impl SessionTrace {
             KeyValue::new("session.end", outcome.to_owned()),
             KeyValue::new("servo.outcome", outcome.to_owned()),
         ];
-        self.drain_children();
+        self.drain_all_children();
         if let Some(mut turn) = self.turn.take() {
             turn.active
                 .span
@@ -1342,6 +1919,7 @@ impl SessionTrace {
             SpanKind::Internal,
             attrs,
             &parent,
+            self.redactions(),
         )
     }
 }
@@ -1385,8 +1963,8 @@ mod tests {
     use opentelemetry::{KeyValue, Value};
     use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
     use servo_agent_sdk::{
-        BlobRef, CallId, Event, EventPayload, FinishReason, HookPoint, InvocationId, MsgId, ReqId,
-        Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
+        BlobRef, CallId, ErrorKind, Event, EventPayload, FinishReason, HookPoint, InvocationId,
+        MsgId, ReqId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
     };
 
     use super::*;
@@ -1398,12 +1976,21 @@ mod tests {
         attempts: Arc<AtomicUsize>,
         fail: bool,
         stall: bool,
+        delay: Option<Duration>,
     }
 
     impl Collector {
         fn failing() -> Self {
             Self {
                 fail: true,
+                ..Self::default()
+            }
+        }
+
+        fn failing_after(delay: Duration) -> Self {
+            Self {
+                fail: true,
+                delay: Some(delay),
                 ..Self::default()
             }
         }
@@ -1426,9 +2013,13 @@ mod tests {
             let spans = Arc::clone(&self.spans);
             let fail = self.fail;
             let stall = self.stall;
+            let delay = self.delay;
             async move {
                 if stall {
                     std::future::pending::<()>().await;
+                }
+                if let Some(delay) = delay {
+                    tokio::time::sleep(delay).await;
                 }
                 if fail {
                     return Err(OTelSdkError::InternalFailure(
@@ -1626,6 +2217,12 @@ mod tests {
 
     fn observe_full_session(trace: &mut SessionTrace, suffix: &str) {
         trace.observe(&session_created("sess-1"));
+        trace.observe(&EventPayload::UserMessage {
+            msg_id: MsgId::from("msg-0"),
+            content: vec![servo_agent_sdk::ContentPart::Text {
+                text: format!("USER_{suffix}"),
+            }],
+        });
         trace.observe(&EventPayload::TurnStarted {
             turn_id: TurnId::from("turn-1"),
         });
@@ -1669,15 +2266,16 @@ mod tests {
         trace.finish("completed", false);
     }
 
-    #[test]
-    fn all_six_spans_correlate_by_event_ids() {
+    #[tokio::test]
+    async fn all_six_spans_correlate_by_event_ids() {
         let collector = Collector::default();
         let telemetry = telemetry(collector.clone(), false);
-        let trace = telemetry.session(SessionId::from("sess-1"));
-        let mut trace = trace.lock().unwrap();
-        observe_full_session(&mut trace, "X");
-        drop(trace);
-        telemetry.flush();
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            observe_full_session(&mut trace, "X");
+        }
+        telemetry.flush().await;
         let spans = collector.spans();
         let names: Vec<&str> = spans.iter().map(|span| span.name.as_ref()).collect();
         assert_eq!(names.len(), 7);
@@ -1732,8 +2330,13 @@ mod tests {
             Some("3")
         );
         assert_eq!(
-            attr(chat, "gen_ai.response.finish_reasons").as_deref(),
-            Some("tool_calls")
+            chat.attributes
+                .iter()
+                .find(|kv| kv.key.as_str() == "gen_ai.response.finish_reasons")
+                .map(|kv| &kv.value),
+            Some(&Value::Array(opentelemetry::Array::String(vec![
+                opentelemetry::StringValue::from("tool_calls")
+            ])))
         );
         assert_eq!(attr(chat, "request.id").as_deref(), Some("req-1"));
 
@@ -1771,17 +2374,19 @@ mod tests {
         assert_eq!(hooks[1].status, Status::Ok);
     }
 
-    #[test]
-    fn default_export_omits_all_interaction_content() {
+    #[tokio::test]
+    async fn default_export_omits_all_interaction_content() {
         let collector = Collector::default();
         let telemetry = telemetry(collector.clone(), false);
-        let trace = telemetry.session(SessionId::from("sess-1"));
-        let mut trace = trace.lock().unwrap();
-        observe_full_session(&mut trace, "SECRET");
-        drop(trace);
-        telemetry.flush();
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            observe_full_session(&mut trace, "SECRET");
+        }
+        telemetry.flush().await;
         let rendered = format!("{:?}", collector.spans());
         for sentinel in [
+            "USER_SECRET",
             "ASSISTANT_SECRET",
             "REASONING_SECRET",
             "DESC_SECRET",
@@ -1796,17 +2401,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn include_content_exports_allowlisted_interaction_text() {
+    #[tokio::test]
+    async fn include_content_exports_allowlisted_interaction_text() {
         let collector = Collector::default();
         let telemetry = telemetry(collector.clone(), true);
-        let trace = telemetry.session(SessionId::from("sess-1"));
-        let mut trace = trace.lock().unwrap();
-        observe_full_session(&mut trace, "VISIBLE");
-        drop(trace);
-        telemetry.flush();
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            observe_full_session(&mut trace, "VISIBLE");
+        }
+        telemetry.flush().await;
         let rendered = format!("{:?}", collector.spans());
         for sentinel in [
+            "USER_VISIBLE",
             "ASSISTANT_VISIBLE",
             "REASONING_VISIBLE",
             "DESC_VISIBLE",
@@ -1821,8 +2428,471 @@ mod tests {
         }
     }
 
-    #[test]
-    fn failed_export_warns_once_and_sessions_continue() {
+    #[tokio::test]
+    async fn include_content_redacts_configured_secrets_and_endpoint_urls() {
+        let collector = Collector::default();
+        let telemetry =
+            telemetry(collector.clone(), true).with_sensitive_values(["CONFIG_SECRET_VALUE"]);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::UserMessage {
+                msg_id: MsgId::from("msg-0"),
+                content: vec![servo_agent_sdk::ContentPart::Text {
+                    text: "USER_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1?token=QUERY_SECRET".into(),
+                }],
+            });
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&model_request("req-1"));
+            trace.observe(&model_response(
+                "req-1",
+                "ASSISTANT_VISIBLE CONFIG_SECRET_VALUE Bearer BEARER_SECRET_123 sk-live-SECRET_123",
+                "REASONING_VISIBLE https://alice:URL_PASSWORD@api.example.test/v1",
+            ));
+            let mut hook = trace.start_hook(HookPoint::ToolBefore, "guard");
+            hook.finish(
+                Status::error("deny"),
+                vec![
+                    KeyValue::new("hook.outcome", "deny"),
+                    KeyValue::new(
+                        "servo.content.hook_reason",
+                        "HOOK_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1 Bearer BEARER_SECRET_123",
+                    ),
+                ],
+            );
+            trace.observe(&tool_started(
+                "DESC_VISIBLE CONFIG_SECRET_VALUE",
+                "COMMAND_VISIBLE curl https://alice:URL_PASSWORD@api.example.test/v1",
+            ));
+            trace.observe(&tool_finished(
+                "OUTPUT_VISIBLE CONFIG_SECRET_VALUE Bearer BEARER_SECRET_123 sk-live-SECRET_123",
+                0,
+            ));
+            trace.observe(&command_invoked(
+                "ARGV_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1",
+            ));
+            trace.observe(&command_finished(0));
+            trace.observe(&EventPayload::Warning {
+                code: "warn".into(),
+                message: "WARNING_VISIBLE CONFIG_SECRET_VALUE https://alice:URL_PASSWORD@api.example.test/v1"
+                    .into(),
+            });
+            trace.observe(&EventPayload::PluginError {
+                plugin: "guard".into(),
+                point: HookPoint::ToolBefore,
+                message: "PLUGIN_ERROR_VISIBLE Bearer BEARER_SECRET_123".into(),
+            });
+            trace.observe(&model_request("req-2"));
+            trace.observe(&EventPayload::ModelError {
+                req_id: ReqId::from("req-2"),
+                error_kind: ErrorKind::new(ErrorKind::STREAM),
+                status: None,
+                message: "ERROR_VISIBLE CONFIG_SECRET_VALUE https://bob:URL_PASSWORD@error.example.test/chat?api_key=QUERY_SECRET"
+                    .into(),
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Error,
+                stopped_by: Some(StoppedBy {
+                    plugin: "guard".into(),
+                    reason: "STOP_VISIBLE CONFIG_SECRET_VALUE".into(),
+                }),
+            });
+            trace.finish("failed", true);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let rendered = format!("{spans:?}");
+        for visible in [
+            "USER_VISIBLE",
+            "ASSISTANT_VISIBLE",
+            "REASONING_VISIBLE",
+            "HOOK_VISIBLE",
+            "DESC_VISIBLE",
+            "COMMAND_VISIBLE",
+            "OUTPUT_VISIBLE",
+            "ARGV_VISIBLE",
+            "WARNING_VISIBLE",
+            "PLUGIN_ERROR_VISIBLE",
+            "ERROR_VISIBLE",
+            "STOP_VISIBLE",
+        ] {
+            assert!(rendered.contains(visible), "missing safe content {visible}");
+        }
+        for secret in [
+            "CONFIG_SECRET_VALUE",
+            "URL_PASSWORD",
+            "api.example.test",
+            "error.example.test",
+            "QUERY_SECRET",
+            "BEARER_SECRET_123",
+            "sk-live-SECRET_123",
+        ] {
+            assert!(!rendered.contains(secret), "leaked {secret}");
+        }
+        assert!(rendered.contains("[redacted]"));
+        assert!(rendered.contains("[redacted-url]"));
+    }
+
+    #[tokio::test]
+    async fn missing_tool_exit_code_is_exported_as_a_failure() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&tool_started("run", "echo hi"));
+            trace.observe(&EventPayload::ToolFinished {
+                call_id: CallId::from("call-1"),
+                exit_code: None,
+                signal: None,
+                timed_out: false,
+                interrupted: false,
+                shell_reset: false,
+                cwd: Some("/tmp/work".into()),
+                duration_ms: 0,
+                output_inline: "spawn failed".into(),
+                output_path: None,
+                output_bytes: 12,
+                output_lines: 1,
+                binary: false,
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let tool = find(&spans, "servo.tool.bash");
+        assert_eq!(tool.status, Status::error("tool failed"));
+        assert_eq!(attr(tool, "tool.exit_code"), None);
+    }
+
+    #[tokio::test]
+    async fn partial_response_after_model_error_keeps_error_metadata_and_text() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), true);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&model_request("req-1"));
+            trace.observe(&EventPayload::ModelError {
+                req_id: ReqId::from("req-1"),
+                error_kind: ErrorKind::new(ErrorKind::STREAM),
+                status: Some(502),
+                message: "stream failed".into(),
+            });
+            trace.observe(&EventPayload::ModelResponse {
+                req_id: ReqId::from("req-1"),
+                msg_id: MsgId::from("msg-2"),
+                text: "PARTIAL_VISIBLE".into(),
+                tool_calls: vec![],
+                reasoning: None,
+                thought_ms: None,
+                finish_reason: FinishReason::new("error"),
+                usage: Usage {
+                    input_tokens: 7,
+                    output_tokens: 5,
+                    cached_tokens: None,
+                },
+                latency_ms: 40,
+                raw_blob: blob(),
+                interrupted: true,
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Error,
+                stopped_by: None,
+            });
+            trace.finish("failed", true);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let chats: Vec<&SpanData> = spans
+            .iter()
+            .filter(|span| span.name == "gen_ai.chat")
+            .collect();
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].status, Status::error("model request failed"));
+        assert_eq!(attr(chats[0], "error.kind").as_deref(), Some("stream"));
+        assert_eq!(attr(chats[0], "servo.outcome").as_deref(), Some("error"));
+        assert_eq!(
+            attr(chats[0], "servo.content.assistant").as_deref(),
+            Some("PARTIAL_VISIBLE")
+        );
+        assert_eq!(attr(chats[0], "servo.interrupted").as_deref(), Some("true"));
+    }
+
+    #[tokio::test]
+    async fn model_error_without_partial_response_exports_at_turn_finish() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&model_request("req-1"));
+            trace.observe(&EventPayload::ModelError {
+                req_id: ReqId::from("req-1"),
+                error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
+                status: Some(503),
+                message: "unavailable".into(),
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Error,
+                stopped_by: None,
+            });
+            trace.finish("failed", true);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let chat = find(&spans, "gen_ai.chat");
+        assert_eq!(chat.status, Status::error("model request failed"));
+        assert_eq!(attr(chat, "error.kind").as_deref(), Some("http_status"));
+        assert_eq!(
+            attr(chat, "http.response.status_code").as_deref(),
+            Some("503")
+        );
+    }
+
+    #[tokio::test]
+    async fn model_retry_finishes_the_failed_attempt_span() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&model_request("req-1"));
+            trace.observe(&EventPayload::ModelRetry {
+                req_id: ReqId::from("req-1"),
+                attempt: 1,
+                error_kind: ErrorKind::new(ErrorKind::HTTP_STATUS),
+                status: Some(503),
+                retry_in_ms: 20,
+            });
+            trace.observe(&model_request("req-2"));
+            trace.observe(&model_response("req-2", "done", "thought"));
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let chats: Vec<&SpanData> = spans
+            .iter()
+            .filter(|span| span.name == "gen_ai.chat")
+            .collect();
+        assert_eq!(chats.len(), 2);
+        let failed = chats
+            .iter()
+            .find(|span| attr(span, "request.id").as_deref() == Some("req-1"))
+            .unwrap();
+        assert_eq!(failed.status, Status::error("model request failed"));
+        assert_eq!(attr(failed, "error.kind").as_deref(), Some("http_status"));
+        assert_eq!(
+            attr(failed, "http.response.status_code").as_deref(),
+            Some("503")
+        );
+        assert_eq!(attr(failed, "servo.outcome").as_deref(), Some("retry"));
+        assert!(
+            failed
+                .events
+                .iter()
+                .any(|event| event.name == "model.retry"),
+            "retry event is retained on the failed attempt"
+        );
+        let succeeded = chats
+            .iter()
+            .find(|span| attr(span, "request.id").as_deref() == Some("req-2"))
+            .unwrap();
+        assert_eq!(succeeded.status, Status::Ok);
+    }
+
+    #[tokio::test]
+    async fn unmatched_tool_result_during_turn_synthesizes_an_error_span() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&EventPayload::ToolFinished {
+                call_id: CallId::from("call-missing"),
+                exit_code: None,
+                signal: None,
+                timed_out: false,
+                interrupted: true,
+                shell_reset: false,
+                cwd: None,
+                duration_ms: 0,
+                output_inline: "cancelled before start".into(),
+                output_path: None,
+                output_bytes: 21,
+                output_lines: 1,
+                binary: false,
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let turn = find(&spans, "servo.turn");
+        let tools: Vec<&SpanData> = spans
+            .iter()
+            .filter(|span| span.name == "servo.tool.bash")
+            .collect();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0].parent_span_id, turn.span_context.span_id());
+        assert_eq!(
+            attr(tools[0], "tool.call.id").as_deref(),
+            Some("call-missing")
+        );
+        assert_eq!(tools[0].status, Status::error("tool failed"));
+    }
+
+    #[tokio::test]
+    async fn resume_repair_tool_result_stays_outside_the_new_trace() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&EventPayload::ToolFinished {
+                call_id: CallId::from("call-repaired"),
+                exit_code: None,
+                signal: None,
+                timed_out: false,
+                interrupted: true,
+                shell_reset: false,
+                cwd: None,
+                duration_ms: 0,
+                output_inline: "interrupted".into(),
+                output_path: None,
+                output_bytes: 11,
+                output_lines: 1,
+                binary: false,
+            });
+            trace.observe(&EventPayload::SessionResumed {
+                recovered_events: 2,
+                dropped_bytes: 0,
+                servo_version: "1.2.3".into(),
+                system_prompt_sha256: sha(),
+                system_prompt_blob: blob(),
+                model: None,
+                provider: None,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        assert!(
+            spans.iter().all(|span| span.name != "servo.tool.bash"),
+            "repair records must not create spans in the resumed session"
+        );
+        assert!(spans.iter().any(|span| span.name == "servo.session"));
+    }
+
+    #[tokio::test]
+    async fn command_span_outlives_its_turn_until_completion() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&EventPayload::CommandInvoked {
+                call_id: None,
+                invocation_id: InvocationId::from("inv-late"),
+                name: "plugin".into(),
+                argv: vec!["plugin".into(), "run".into()],
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.observe(&EventPayload::CommandFinished {
+                invocation_id: InvocationId::from("inv-late"),
+                exit_code: 0,
+                duration_ms: 80,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let command = find(&spans, "servo.command");
+        assert_eq!(command.status, Status::Ok);
+        assert_eq!(attr(command, "command.exit_code").as_deref(), Some("0"));
+        assert_eq!(attr(command, "servo.duration_ms").as_deref(), Some("80"));
+    }
+
+    #[tokio::test]
+    async fn unfinished_command_drains_when_the_session_ends() {
+        let collector = Collector::default();
+        let telemetry = telemetry(collector.clone(), false);
+        let session = telemetry.session(SessionId::from("sess-1"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&EventPayload::CommandInvoked {
+                call_id: None,
+                invocation_id: InvocationId::from("inv-open"),
+                name: "plugin".into(),
+                argv: vec!["plugin".into()],
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+        let spans = collector.spans();
+        let command = find(&spans, "servo.command");
+        assert_eq!(command.status, Status::error("command undrained"));
+    }
+
+    #[tokio::test]
+    async fn failed_export_warns_once_and_sessions_continue() {
         let collector = Collector::failing();
         let telemetry = telemetry(collector.clone(), false);
         let first = Arc::new(Recorder::default());
@@ -1838,7 +2908,7 @@ mod tests {
             stopped_by: None,
         });
         // Turn span is now queued; flushing exports it and fails.
-        telemetry.flush();
+        telemetry.flush().await;
         assert!(telemetry.has_failed());
         // The next ordinary commit delivers the one warning after the write.
         emitter.commit(EventPayload::ModelChanged {
@@ -1884,15 +2954,15 @@ mod tests {
         assert_eq!(collector.attempts.load(Ordering::SeqCst), 1);
     }
 
-    #[test]
-    fn session_end_flushes_and_delivers_failure_warning() {
+    #[tokio::test]
+    async fn session_end_flushes_and_delivers_failure_warning() {
         let collector = Collector::failing();
         let telemetry = telemetry(collector.clone(), false);
         let recorder = Arc::new(Recorder::default());
         let emitter = Emitter::new(recorder.clone());
         emitter.attach_telemetry(&telemetry, &SessionId::from("sess-1"));
         emitter.commit(session_created("sess-1"));
-        emitter.end_telemetry("completed", false);
+        emitter.end_telemetry("completed", false).await;
         let warnings = recorder.warnings();
         assert_eq!(
             warnings,
@@ -1905,39 +2975,133 @@ mod tests {
         telemetry.shutdown(Duration::from_secs(1));
     }
 
+    #[tokio::test]
+    async fn a_slow_failing_export_still_warns_before_the_sink_is_released() {
+        let collector = Collector::failing_after(Duration::from_millis(700));
+        let telemetry = telemetry(collector, false);
+        let recorder = Arc::new(Recorder::default());
+        let emitter = Emitter::new(recorder.clone());
+        emitter.attach_telemetry(&telemetry, &SessionId::from("sess-1"));
+        emitter.commit(session_created("sess-1"));
+        emitter.end_telemetry("completed", false).await;
+        assert!(telemetry.has_failed());
+        assert_eq!(
+            recorder.warnings(),
+            vec![(
+                TELEMETRY_WARNING_CODE.to_owned(),
+                TELEMETRY_WARNING_MESSAGE.to_owned()
+            )],
+            "an export slower than the old flush window must still reach a live sink"
+        );
+    }
+
     #[test]
-    fn flush_is_bounded_and_full_queue_never_blocks_observation() {
-        let collector = Collector::stalled();
+    fn shutdown_waits_for_a_slow_export_failure_before_the_warning_can_be_lost() {
+        let collector = Collector::failing_after(Duration::from_millis(700));
         let telemetry = telemetry(collector, false);
         let trace = telemetry.session(SessionId::from("sess-1"));
         let mut trace = trace.lock().unwrap();
         trace.observe(&session_created("sess-1"));
-        trace.observe(&EventPayload::TurnStarted {
-            turn_id: TurnId::from("turn-1"),
-        });
-        trace.observe(&EventPayload::TurnFinished {
-            turn_id: TurnId::from("turn-1"),
-            reason: TurnReason::Completed,
-            stopped_by: None,
-        });
+        trace.finish("completed", false);
+        drop(trace);
+        telemetry.shutdown(Duration::from_secs(2));
+        assert!(telemetry.has_failed());
+        assert_eq!(
+            telemetry.take_pending_warning(),
+            Some(TELEMETRY_WARNING_MESSAGE),
+            "process shutdown keeps the warning available for a visible fallback"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_without_a_visible_warning_path_does_not_claim_it() {
+        let collector = Collector::failing();
+        let telemetry = telemetry(collector, false);
+        let silent = Arc::new(Recorder::default());
+        let child = Emitter::new(silent.clone());
+        child.attach_telemetry_with_warning(&telemetry, &SessionId::from("child"), false);
+        child.commit(session_created("child"));
+        child.end_telemetry("completed", false).await;
+        assert!(telemetry.has_failed());
+        assert!(
+            silent.warnings().is_empty(),
+            "a discard log cannot make the process warning visible"
+        );
+
+        let visible = Arc::new(Recorder::default());
+        let parent = Emitter::new(visible.clone());
+        parent.attach_telemetry(&telemetry, &SessionId::from("parent"));
+        parent.commit(session_created("parent"));
+        parent.end_telemetry("completed", false).await;
+        assert_eq!(
+            visible.warnings(),
+            vec![(
+                TELEMETRY_WARNING_CODE.to_owned(),
+                TELEMETRY_WARNING_MESSAGE.to_owned()
+            )],
+            "the warning stays available for a session that can show it"
+        );
+    }
+
+    #[test]
+    fn a_claimed_warning_is_not_claimed_again_until_it_is_released() {
+        let latch = Latch::default();
+        latch.fail();
+        let session = SessionId::from("sess-1");
+        assert_eq!(latch.claim(&session), Some(TELEMETRY_WARNING_MESSAGE));
+        assert!(
+            latch.claim(&session).is_none(),
+            "one commit owns the claim, including a concurrent one from the same session"
+        );
+        latch.release(&session);
+        assert_eq!(
+            latch.claim(&session),
+            Some(TELEMETRY_WARNING_MESSAGE),
+            "a failed write returns the warning for retry"
+        );
+        latch.consume(&session);
+        assert!(latch.claim(&session).is_none());
+        assert!(latch.take_pending().is_none());
+    }
+
+    #[tokio::test]
+    async fn flush_is_bounded_and_full_queue_never_blocks_observation() {
+        let collector = Collector::stalled();
+        let telemetry = telemetry(collector, false);
+        let session = telemetry.session(SessionId::from("sess-1"));
         let started = Instant::now();
-        for index in 0..1_100 {
-            trace.observe(&EventPayload::CommandInvoked {
-                call_id: None,
-                invocation_id: InvocationId::from(format!("inv-{index}")),
-                name: "plugin".into(),
-                argv: vec![],
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("sess-1"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
             });
-            trace.observe(&EventPayload::CommandFinished {
-                invocation_id: InvocationId::from(format!("inv-{index}")),
-                exit_code: 0,
-                duration_ms: 1,
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
             });
+            for index in 0..1_100 {
+                trace.observe(&EventPayload::CommandInvoked {
+                    call_id: None,
+                    invocation_id: InvocationId::from(format!("inv-{index}")),
+                    name: "plugin".into(),
+                    argv: vec![],
+                });
+                trace.observe(&EventPayload::CommandFinished {
+                    invocation_id: InvocationId::from(format!("inv-{index}")),
+                    exit_code: 0,
+                    duration_ms: 1,
+                });
+            }
         }
         assert!(started.elapsed() < Duration::from_secs(1));
         let flush_started = Instant::now();
-        telemetry.flush();
-        assert!(flush_started.elapsed() < Duration::from_millis(900));
+        telemetry.flush().await;
+        assert!(
+            flush_started.elapsed() < SESSION_FLUSH_TIMEOUT + Duration::from_millis(500),
+            "a stalled collector must not hold the close past the flush bound"
+        );
     }
 
     #[test]
@@ -2010,6 +3174,75 @@ mod tests {
             "the endpoint must be requested verbatim, not with a path appended"
         );
         collector.join().expect("collector thread");
+    }
+
+    #[tokio::test]
+    async fn otlp_http_does_not_follow_a_collector_redirect() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let target = TcpListener::bind("127.0.0.1:0").expect("bind the redirect target");
+        target
+            .set_nonblocking(true)
+            .expect("poll the redirect target without blocking");
+        let target_addr = target.local_addr().expect("target address");
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local collector");
+        let addr = listener.local_addr().expect("collector address");
+        let (asked, asked_rx) = mpsc::sync_channel(1);
+        let collector = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept the export");
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("read timeout");
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 4096];
+            loop {
+                let read = stream.read(&mut buf).expect("read the export");
+                assert!(read > 0, "the exporter closed before sending a request");
+                request.extend_from_slice(&buf[..read]);
+                if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            asked.send(()).expect("report the request");
+            let response = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: http://{target_addr}/stolen\r\ncontent-length: 0\r\n\r\n"
+            );
+            stream
+                .write_all(response.as_bytes())
+                .expect("send the redirect");
+        });
+
+        let telemetry = Telemetry::from_config(&OtlpConfig {
+            endpoint: format!("http://{addr}/v1/traces"),
+            protocol: OtlpProtocol::Http,
+            include_content: true,
+        })
+        .expect("the local endpoint builds");
+        let session = telemetry.session(SessionId::from("redirect-session"));
+        {
+            let mut trace = session.lock().unwrap();
+            trace.observe(&session_created("redirect-session"));
+            trace.finish("completed", false);
+        }
+        telemetry.flush().await;
+
+        asked_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("the configured collector received the export");
+        assert!(
+            telemetry.has_failed(),
+            "a redirect is an export failure, not a second destination"
+        );
+        // Give a followed redirect ample time to arrive; nothing may reach it.
+        thread::sleep(Duration::from_millis(200));
+        assert!(
+            target.accept().is_err(),
+            "span content reached a collector the config never named"
+        );
+        collector.join().expect("collector thread");
+        telemetry.shutdown(Duration::from_secs(1));
     }
 
     #[test]

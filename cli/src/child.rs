@@ -139,7 +139,10 @@ impl ChildSessions {
                 .map_err(sessions::fail)?,
         );
         let id = open.meta().id;
-        let (telemetry, telemetry_warning) = self.telemetry.resolve(&prepared.config.telemetry);
+        let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
+        let (telemetry, telemetry_warning) = self
+            .telemetry
+            .resolve(&prepared.config.telemetry, &sensitive);
         if let Some(warning) = telemetry_warning {
             eprintln!("warning: {warning}");
         }
@@ -155,7 +158,7 @@ impl ChildSessions {
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
         if let Some(telemetry) = &telemetry {
-            emitter.attach_telemetry(telemetry, &id);
+            emitter.attach_telemetry_with_warning(telemetry, &id, false);
         }
 
         // Everything that can fail without a socket is done before one exists.
