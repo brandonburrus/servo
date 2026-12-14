@@ -3,9 +3,11 @@
 //! plugin commands arrive on, and (later) the `serve` protocol a desktop frontend
 //! drives.
 //!
-//! This crate is MIT so plugin authors can vendor it without inheriting the
-//! harness license (see `spec/adr/0006-license-split.md`). Schemas live in
-//! `spec/tech/protocols.md`.
+//! The types are MIT like the crate that holds them, so a plugin author can
+//! vendor them without inheriting the harness license (see
+//! `spec/adr/0010-publishable-crates.md`). Schemas live in
+//! `spec/tech/protocols.md`. The crate root re-exports this module, so a caller
+//! names `servo_agent_sdk::Event` either way.
 //!
 //! Two rules keep `Provider::encode` byte-deterministic:
 //!

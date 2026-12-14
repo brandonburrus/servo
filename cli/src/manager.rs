@@ -11,19 +11,19 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
-use servo_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
-use servo_plugin_api::{
+use servo_agent_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
+use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Reaped, Result, ResumeOpts,
     ResumeTarget, SessionHandle, SessionManager,
 };
-use servo_protocol::SessionId;
 
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Opening, Request};
 use crate::sessions;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// How many stored sessions a listing returns without a limit of its own.
 const LIST_LIMIT: usize = 50;
@@ -86,7 +86,7 @@ fn holds(opened: &Weak<dyn SessionHandle>, session: &Arc<dyn SessionHandle>) -> 
 /// would continue, not the one the cache happens to sort first. A session that
 /// could not be read is named in the warnings rather than dropped, because the
 /// frontends show those and the manager writes to no terminal of its own.
-fn listing(store: &SessionStore, listed: servo_core::Listed, limit: usize) -> Listing {
+fn listing(store: &SessionStore, listed: servo_agent_core::Listed, limit: usize) -> Listing {
     let mut entries = store.ordered_by_activity(listed.entries);
     entries.truncate(limit);
     let warnings = listed.skipped.iter().map(sessions::skipped_line).collect();
@@ -167,7 +167,8 @@ impl Sessions {
         } = built;
         warnings.extend(reported);
         warnings.extend(shadowed);
-        let Started { session, closer } = servo_core::start(session, hosted, children, fanout);
+        let Started { session, closer } =
+            servo_agent_core::start(session, hosted, children, fanout);
         self.registry()?.insert(
             session.id(),
             Registered {
@@ -396,8 +397,8 @@ mod tests {
     /// decided on is the allocation, so the rest of the trait is not reached.
     struct Named(SessionId);
 
-    use servo_plugin_api::{ChildSpec, EventStream, ModelInfo, Spawned, TurnOutcome};
-    use servo_protocol::{SessionSnapshot, TurnId};
+    use servo_agent_sdk::{ChildSpec, EventStream, ModelInfo, Spawned, TurnOutcome};
+    use servo_agent_sdk::{SessionSnapshot, TurnId};
 
     #[async_trait]
     impl SessionHandle for Named {
@@ -490,11 +491,11 @@ mod tests {
     fn a_listing_names_the_session_it_could_not_read() {
         let store = SessionStore::new(tempdir());
         let id = SessionId::from("01JR000000000000000000SKIP".to_owned());
-        let listed = servo_core::Listed {
+        let listed = servo_agent_core::Listed {
             entries: Vec::new(),
-            skipped: vec![servo_core::Skipped {
+            skipped: vec![servo_agent_core::Skipped {
                 id: id.clone(),
-                error: servo_core::StoreError::NotInitialized(id.clone()),
+                error: servo_agent_core::StoreError::NotInitialized(id.clone()),
             }],
         };
         let listing = listing(&store, listed, LIST_LIMIT);
@@ -510,8 +511,8 @@ mod tests {
         );
     }
 
-    fn meta(id: &str, updated_at: &str) -> servo_protocol::SessionMeta {
-        servo_protocol::SessionMeta {
+    fn meta(id: &str, updated_at: &str) -> servo_agent_sdk::SessionMeta {
+        servo_agent_sdk::SessionMeta {
             id: SessionId::from(id.to_owned()),
             cwd: "/work".to_owned(),
             title: None,
@@ -522,7 +523,7 @@ mod tests {
             api: "chat-completions".to_owned(),
             parent_id: None,
             depth: 0,
-            status: servo_protocol::SessionStatus::Idle,
+            status: servo_agent_sdk::SessionStatus::Idle,
             servo_version: "0.1.0".to_owned(),
         }
     }
@@ -538,7 +539,7 @@ mod tests {
     #[test]
     fn a_listing_is_newest_first_and_stops_at_the_limit() {
         let store = empty_store();
-        let listed = servo_core::Listed {
+        let listed = servo_agent_core::Listed {
             entries: vec![
                 meta("01JR0000000000000000000MILD", "2026-12-09T11:00:00.000Z"),
                 meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),
@@ -564,7 +565,7 @@ mod tests {
 
         let everything = listing(
             &store,
-            servo_core::Listed {
+            servo_agent_core::Listed {
                 entries: vec![
                     meta("01JR0000000000000000000OLD", "2026-12-09T10:00:00.000Z"),
                     meta("01JR000000000000000000NEWEST", "2026-12-09T13:00:00.000Z"),

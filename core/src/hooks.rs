@@ -1,6 +1,6 @@
 //! Running the hooks a plugin registered, at the points the loop offers.
 //!
-//! The chain is the host's side of [`servo_plugin_api::Hook`]: it decides the run
+//! The chain is the host's side of [`servo_agent_sdk::Hook`]: it decides the run
 //! order, holds each plugin to its timeout, and turns a hook that raises, panics,
 //! or runs too long into a plugin that is off for the rest of the session. The
 //! loop never learns that a plugin faulted. It reads the verdict, and a point that
@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures::FutureExt;
-use servo_plugin_api::{Hook, HookEvent, HookOutcome, RegisteredHook, SessionState};
-use servo_protocol::{EventPayload, HookPoint, SessionId};
+use servo_agent_sdk::{EventPayload, HookPoint, SessionId};
+use servo_agent_sdk::{Hook, HookEvent, HookOutcome, RegisteredHook, SessionState};
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
@@ -309,12 +309,12 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use async_trait::async_trait;
-    use servo_plugin_api::{BashCall, Error, Result as PluginResult};
-    use servo_protocol::{BashArgs, CallId, Event, SessionId};
+    use servo_agent_sdk::{BashArgs, CallId, Event, SessionId};
+    use servo_agent_sdk::{BashCall, Error, Result as PluginResult};
 
     use super::*;
     use crate::events::EventSink;
-    use servo_plugin_api::SessionCtx;
+    use servo_agent_sdk::SessionCtx;
 
     /// A sink that keeps what was committed, so a test can read the log.
     #[derive(Clone, Default)]

@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
-use servo_plugin_api::CommandLevel;
+use servo_agent_sdk::CommandLevel;
 
 use crate::style;
 
@@ -22,6 +22,8 @@ pub(crate) enum Command {
     Plugin(PluginArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
+    /// `-V`, `--version`: where this build came from.
+    Version,
 }
 
 /// `servo session`: what to do with stored sessions.
@@ -165,6 +167,9 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
     };
     let name = match arg {
         Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::Root)),
+        // Answered before anything can resolve config or start a runtime: a
+        // script probing an install must not need one to exist.
+        Short('V') | Long("version") => return Ok(Command::Version),
         Value(value) => value,
         other => return Err(other.unexpected().into()),
     };
@@ -464,6 +469,10 @@ Commands:
   plugin <sub-command>   Show the plugins this build installs
   help [command]         Show this text, or one command's
 
+Options:
+  -h, --help             Show this text, or the one for a command
+  -V, --version          Print the version, the commit, and the build target
+
 Run `servo <command> --help` for its arguments, options, and output.
 ";
 
@@ -698,6 +707,25 @@ mod tests {
         let error = parse_args(&["run", "--bogus", "x"]).unwrap_err();
         assert!(error.problem.contains("--bogus"), "{}", error.problem);
         assert!(error.hint.contains("--help"));
+    }
+
+    #[test]
+    fn version_is_a_root_flag_and_takes_no_command() {
+        assert_eq!(parse_args(&["--version"]).unwrap(), Command::Version);
+        assert_eq!(parse_args(&["-V"]).unwrap(), Command::Version);
+        // It is the build's own answer, so a command after it is not a command
+        // servo was asked to run.
+        assert_eq!(parse_args(&["--version", "run"]).unwrap(), Command::Version);
+        // A command's arguments are the command's: `run --version` is not servo's
+        // version, and `run` has no such option.
+        assert!(parse_args(&["run", "--version", "x"]).is_err());
+    }
+
+    #[test]
+    fn the_index_names_the_version_flag() {
+        let index = help(HelpTopic::Root);
+        assert!(index.contains("-V, --version"), "{index}");
+        assert!(!index.contains("servo version"), "{index}");
     }
 
     #[test]

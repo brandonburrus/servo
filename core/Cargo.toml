@@ -1,5 +1,5 @@
 [package]
-name = "servo-core"
+name = "servo-agent-core"
 description = "Agent loop, sessions, command runtime, and the built-in provider and executor"
 version.workspace = true
 edition.workspace = true
@@ -20,8 +20,7 @@ reqwest.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-plugin-api.workspace = true
-servo-protocol.workspace = true
+servo-agent-sdk.workspace = true
 subtle.workspace = true
 tokio = { workspace = true, features = [
     "process",

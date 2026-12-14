@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{ContentPart, FinishReason, HookPoint, ToolCall, Usage, id_type};
+use crate::protocol::{ContentPart, FinishReason, HookPoint, ToolCall, Usage, id_type};
 
 id_type! {
     /// Identifies a session; also its directory name.

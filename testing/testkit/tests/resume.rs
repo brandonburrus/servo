@@ -4,12 +4,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_core::{
+use servo_agent_core::{
     DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
     Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_protocol::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
-use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
+use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
 
 fn tempdir(name: &str) -> PathBuf {
@@ -52,7 +52,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
-        &servo_plugin_api::Contributions::default(),
+        &servo_agent_sdk::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )
@@ -295,7 +295,7 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
     // of it.
     let added: Vec<_> = log[written..]
         .iter()
-        .map(servo_testkit::event_type)
+        .map(servo_agent_testkit::event_type)
         .collect();
     assert_eq!(
         added,
@@ -309,7 +309,7 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
         ]
     );
     // The turn it just ran is finished, so there is nothing in flight.
-    assert_eq!(open.meta().status, servo_protocol::SessionStatus::Idle);
+    assert_eq!(open.meta().status, servo_agent_sdk::SessionStatus::Idle);
     assert_eq!(open.meta().title.as_deref(), Some("say hello"));
 }
 

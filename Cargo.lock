@@ -1993,28 +1993,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "servo-cli"
-version = "0.0.0"
+name = "servo-agent"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "insta",
  "lexopt",
  "serde_json",
- "servo-core",
- "servo-fixture-plugin",
- "servo-plugin-api",
- "servo-protocol",
- "servo-testkit",
- "servo-tui",
+ "servo-agent-core",
+ "servo-agent-fixture-plugin",
+ "servo-agent-sdk",
+ "servo-agent-testkit",
+ "servo-agent-tui",
  "tempfile",
  "tokio",
  "tokio-util",
 ]
 
 [[package]]
-name = "servo-core"
-version = "0.0.0"
+name = "servo-agent-core"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2027,8 +2026,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "servo-plugin-api",
- "servo-protocol",
+ "servo-agent-sdk",
  "sha2",
  "subtle",
  "tempfile",
@@ -2037,8 +2035,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "servo-e2e"
-version = "0.0.0"
+name = "servo-agent-e2e"
+version = "0.1.0"
 dependencies = [
  "axum",
  "insta",
@@ -2047,68 +2045,56 @@ dependencies = [
  "serde",
  "serde-saphyr",
  "serde_json",
- "servo-testkit",
+ "servo-agent-testkit",
  "tempfile",
  "tokio",
  "unicode-width",
 ]
 
 [[package]]
-name = "servo-fixture-plugin"
-version = "0.0.0"
+name = "servo-agent-fixture-plugin"
+version = "0.1.0"
 dependencies = [
  "async-trait",
- "servo-plugin-api",
- "servo-protocol",
+ "servo-agent-sdk",
  "tokio",
 ]
 
 [[package]]
-name = "servo-plugin-api"
-version = "0.0.0"
+name = "servo-agent-plugin-jobs"
+version = "0.1.0"
+dependencies = [
+ "servo-agent-sdk",
+]
+
+[[package]]
+name = "servo-agent-sdk"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
  "serde",
  "serde_json",
- "servo-protocol",
  "tokio",
  "tokio-util",
 ]
 
 [[package]]
-name = "servo-plugin-jobs"
-version = "0.0.0"
-dependencies = [
- "servo-plugin-api",
- "servo-protocol",
-]
-
-[[package]]
-name = "servo-protocol"
-version = "0.0.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "servo-testkit"
-version = "0.0.0"
+name = "servo-agent-testkit"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "futures",
  "serde_json",
- "servo-core",
- "servo-plugin-api",
- "servo-protocol",
+ "servo-agent-core",
+ "servo-agent-sdk",
  "tokio",
  "tokio-util",
 ]
 
 [[package]]
-name = "servo-tui"
-version = "0.0.0"
+name = "servo-agent-tui"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "crossterm",
@@ -2117,8 +2103,7 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "serde_json",
- "servo-plugin-api",
- "servo-protocol",
+ "servo-agent-sdk",
  "syntect",
  "tokio",
  "tracing",

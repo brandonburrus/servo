@@ -5,7 +5,7 @@
 //! failure is one block, and the fix steps back behind the problem. A command a
 //! reader is meant to type takes the accent, the same cyan the surface gives a
 //! `$`. The escapes are written here rather than shared with the binary because a
-//! frontend owns its own exit messages, and `servo-plugin-api` is the plugin
+//! frontend owns its own exit messages, and `servo-agent-sdk` is the plugin
 //! contract, not a toolkit both sides draw from; the one line both sides print is
 //! one function on each side so no site can spell it differently.
 

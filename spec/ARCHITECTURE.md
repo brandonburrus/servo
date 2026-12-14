@@ -43,7 +43,7 @@ The design-relevant requirements are:
 - Rust, single static binary per platform. macOS first. The benchmark containers use a Linux musl build. Native Windows support is tracked separately.
 - Frontier models only. No prompt scaffolding for weaker models.
 - No PTY: commands run with stdin closed and no controlling terminal.
-- License split: `servo-protocol` and `servo-plugin-api` are MIT. Everything else is FSL-1.1-MIT ([ADR-0006](adr/0006-licensing.md)).
+- License split: `servo-agent-sdk` is MIT. Everything else is FSL-1.1-MIT ([ADR-0010](adr/0010-publishable-crates.md)).
 - Until a sandbox executor is selected, commands run with the user's permissions. Terminal MVP documents that risk here and in the README, not in a dismissible notice.
 
 ### Assumptions
@@ -75,7 +75,7 @@ flowchart LR
   RUN --> CORE
   SERVE --> CORE
   subgraph proc[one servo process per session]
-    CORE[servo-core<br/>loop + session + registry]
+    CORE[servo-agent-core<br/>loop + session + registry]
   end
   CORE -->|HTTPS SSE| LLM[(OpenAI-compatible<br/>Chat Completions)]
   CORE -->|spawn via executor| BASH[bash processes]
@@ -93,29 +93,28 @@ flowchart LR
 
 ### Workspace and crates
 
-| Path | Crate | License | Role | Depends on |
-|---|---|---|---|---|
-| `sdk/protocol` | `servo-protocol` | MIT | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods. No I/O. | serde |
-| `sdk/plugin-api` | `servo-plugin-api` | MIT | `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, and the `SessionHandle` and `SessionManager` traits | servo-protocol |
-| `core` | `servo-core` | FSL | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | api, protocol |
-| `plugins/tui` | `servo-tui` | FSL | `tui` frontend plugin (ratatui) | api |
-| `plugins/jobs` | `servo-plugin-jobs` | FSL | `job` command | api |
-| `testing/fixture-plugin` | `servo-fixture-plugin` | FSL | Test-only plugin that installs a hosted command. Behind the `servo-cli` `fixtures` feature, so no released binary carries it | api |
-| `cli` | `servo-cli` | FSL | `servo` binary: composition root, arg parsing, headless runner, shim-client mode | core, all plugins |
-| `testing/testkit` | `servo-testkit` | FSL | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, api, protocol |
-| `testing/e2e` | `servo-e2e` | FSL | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
-| `evals/benchmark` | `servo-bench` | FSL | Python Harbor agent adapter and the task subset list | — |
+| Path | Crate | License | Ships | Role | Depends on |
+|---|---|---|---|---|---|
+| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
+| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | sdk |
+| `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
+| `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
+| `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command. Behind the `servo-agent` `fixtures` feature, so no released binary carries it | sdk |
+| `cli` | `servo-agent` | FSL | yes | `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugins |
+| `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |
+| `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
+| `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
-Crates use `servo-*` names internally and are unpublished. Publishing needs a prefix because `servo` belongs to Mozilla on crates.io (see Open Questions).
+The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). Every crate is still `publish = false`; the four marked `Ships` are the ones that will be published, bottom-up in the same order as this table.
 
-Dependency rule: plugins depend only on `servo-plugin-api` and `servo-protocol`, never on `servo-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crates self-contained.
+Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crate self-contained.
 
 ### Plugin system
 
 Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
-- Plugins are compiled in and listed in `servo-cli`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; a build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
+- Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a `plugin.<id>` config object. A plugin is enabled unless `plugin.<id>.disabled` is `true`; a build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
 - Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
@@ -160,12 +159,11 @@ planned, not an existing out-of-process session transport.
 | Command index outgrows the budget as plugins accumulate | Medium | Medium | Soft budget warnings, per-server MCP commands, the 60-word summary cap |
 | Persistent shell sentinel protocol breaks on odd output (sentinel in output) | Low | Medium | Per-call random nonce plus the `\x1e` prefix. Fuzz test. |
 | Compile-time plugins slow down plugin authorship | High | Low | Accepted while the owner is the only author; subprocess plugins need no host rebuild. |
-| FSL deters contributors | Medium | Low | MIT for the SDK and protocol. Revisit trigger in ADR-0006. |
-| Hook API churn breaks plugins | Medium | Medium | Version `servo-plugin-api`; keep changes additive within a published major version. |
+| FSL deters contributors | Medium | Low | MIT for the SDK. Revisit trigger in ADR-0010. |
+| Hook API churn breaks plugins | Medium | Medium | Version `servo-agent-sdk`; keep changes additive within a published major version. |
 
 ## Technical open questions
 
-- **Published crate prefix:** decide when publishing the Rust plugin SDK, because `servo` is taken.
 - **Canvas and extension interfaces:** deferred to their design. They depend on how the plugin interfaces hold up.
 - **Linux sandbox backend** (Landlock + seccomp vs bubblewrap): decide based on kernel support on the owner's machines.
 - **WASM plugins:** deferred (PRD). Revisit only if subprocess plugins prove too slow or hard to distribute.

@@ -22,7 +22,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo app` | Planned: open the desktop app against the current workspace |
 | `servo web` | Planned: run the web app locally on loopback and print its URL once it is listening |
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
-| `servo --version` | Planned: print the version, commit, and build target without resolving config or credentials |
+| `servo --version`, `servo -V` | Print `<version> (<build target>)` from the build itself, before any config or credential is read; needs no command, so a script can probe an install |
 | `servo update [--check]` | Planned: compare the running version with the available release and install only on an explicit request |
 | `servo run [--json] [--no-stream] [--commands LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]] <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |
@@ -82,7 +82,7 @@ the loaded settings, so a config that will not load is reported as a config prob
 missing surface. `servo run` is not a frontend: it is a command line with flags, JSONL output,
 and eval exit codes.
 
-- **headless** (in `servo-cli`, always present):
+- **headless** (in `servo-agent`, always present):
   - `servo run "<task>"` creates a session, sends the task, and waits until idle.
   - The final assistant text goes to stdout. Progress lines go to stderr unless `-q/--quiet`.
   - The reply is drawn as it arrives: each delta is written to the answer stream when it reaches the
@@ -99,7 +99,7 @@ and eval exit codes.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).
   - The task can be read from stdin with `-`.
-- **headless frontend** (also in `servo-cli`): what a build links when it has no terminal one.
+- **headless frontend** (also in `servo-agent`): what a build links when it has no terminal one.
   It opens a session through the manager, sends the task it was given, prints the answer, and
   closes with the reason the turn ended: the same exit codes as `servo run`, so a build without a
   TUI is scriptable in the same way. A resumed session takes the model it was asked for, or the
@@ -118,7 +118,7 @@ and eval exit codes.
   - The answer is written to stdout with a write that can fail. A pipe that went away is the
     reader's problem, not the session's: the run still closes, so the log ends the way a resume
     expects, and one line says the answer could not be written.
-- **tui** (`servo-tui` plugin):
+- **tui** (`servo-agent-tui` plugin, a default-on feature of `servo-agent`):
   - An event-driven ratatui app that renders from the broadcast stream only. It holds no conversation state beyond view state, and redraws on a stream item, a keystroke, or a tick.
   - Seven rows top to bottom when nothing is waiting: a title row, the transcript, a blank row, the queued dock (no rows when the queue is empty), a rounded prompt field, a blank row, and a status row. The blank rows are what keep the field from reading as part of the transcript above it. Components: transcript (Markdown via `pulldown-cmark`, code blocks highlighted with `syntect`), tool blocks, and a multi-line input with history at `~/.servo/history`. A note printed into the transcript is wrapped rather than clipped, because the transcript does not scroll sideways.
 

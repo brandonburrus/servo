@@ -3,7 +3,7 @@
 //!
 //! A frontend test needs a session it can send to without a provider, a store, or
 //! a process. [`FakeSession`] records what it was sent and answers
-//! [`wait_idle`](servo_plugin_api::SessionHandle::wait_idle) from its script, so a
+//! [`wait_idle`](servo_agent_sdk::SessionHandle::wait_idle) from its script, so a
 //! test can drive a surface step by step without a thread or a socket. A turn
 //! the script did not plan fails the test rather than hanging it.
 
@@ -15,14 +15,14 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
-use servo_plugin_api::{
+use servo_agent_sdk::{
+    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
+    SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
+};
+use servo_agent_sdk::{
     ChildSpec, CreateOpts, EndReason, Error, EventStream, ListFilter, Listing, ModelInfo, Opened,
     Result, ResumeOpts, ResumeTarget, SessionHandle, SessionManager, Spawned, StreamItem,
     TurnOutcome,
-};
-use servo_protocol::{
-    BlobRef, ContentPart, Event, EventPayload, FinishReason, MsgId, PluginRef, ReqId, SessionId,
-    SessionMeta, SessionSnapshot, SessionStatus, Sha256Hex, TurnId, TurnReason, Usage,
 };
 use tokio::sync::{Notify, broadcast};
 
@@ -286,7 +286,7 @@ impl FakeSession {
             seq,
             "2026-01-01T00:00:00.000Z",
             EventPayload::SessionCreated {
-                schema_version: servo_core::SCHEMA_VERSION,
+                schema_version: servo_agent_core::SCHEMA_VERSION,
                 session_id: self.id.clone(),
                 parent_id: None,
                 depth: self.depth,
@@ -745,7 +745,7 @@ impl SessionHandle for FakeSession {
         // A session nothing has happened to yet still has a log with the event
         // that says what it is.
         self.open_log(&mut events);
-        Ok(servo_core::fold(events.clone()))
+        Ok(servo_agent_core::fold(events.clone()))
     }
 
     async fn interrupt(&self) -> Result<()> {
@@ -1104,7 +1104,7 @@ mod tests {
             &events[4].payload,
             EventPayload::TurnFinished { .. }
         ));
-        let folded = servo_core::fold(events);
+        let folded = servo_agent_core::fold(events);
         assert_eq!(folded.messages.len(), 2);
     }
 

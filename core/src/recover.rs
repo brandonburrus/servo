@@ -11,7 +11,7 @@
 //! that a live interrupt would have committed. A plugin command the dead process
 //! was hosting is closed the same way, before the call that hosted it.
 
-use servo_protocol::{CallId, Event, EventPayload, InvocationId, TurnId, TurnReason};
+use servo_agent_sdk::{CallId, Event, EventPayload, InvocationId, TurnId, TurnReason};
 
 /// The log as a store found it on disk, which is what a resume is built from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -312,7 +312,7 @@ fn counter_of(event: &Event) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use servo_protocol::{
+    use servo_agent_sdk::{
         BlobRef, ContentPart, FinishReason, Message, MsgId, ReqId, SessionId, Sha256Hex, ToolCall,
         Usage,
     };

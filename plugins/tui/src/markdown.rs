@@ -20,6 +20,8 @@ use syntect::highlighting::FontStyle;
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
 
+use crate::palette_style::PaletteStyle;
+
 /// How deeply an indent nests before a line has no room left to say anything.
 const MAX_INDENT: usize = 12;
 
@@ -48,8 +50,8 @@ pub(crate) struct Chrome {
 }
 
 impl Chrome {
-    pub(crate) fn new(palette: &crate::palette::Palette) -> Self {
-        use crate::palette::Role;
+    pub(crate) fn new(palette: &servo_agent_sdk::palette::Palette) -> Self {
+        use servo_agent_sdk::palette::Role;
         Self {
             dim: palette.style(Role::Dim),
             faint: palette.style(Role::Faint),
@@ -917,14 +919,14 @@ fn width_of<'a>(text: impl Iterator<Item = &'a str>) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palette::Role;
+    use servo_agent_sdk::palette::Role;
 
     /// One palette for every test: what a line says does not depend on the
     /// terminal it will be said on, and a test that checks a hue checks the hue
     /// a dark 24-bit terminal gets.
-    fn palette() -> &'static crate::palette::Palette {
-        static ONCE: OnceLock<crate::palette::Palette> = OnceLock::new();
-        ONCE.get_or_init(|| crate::palette::Palette::new(true, false, false))
+    fn palette() -> &'static servo_agent_sdk::palette::Palette {
+        static ONCE: OnceLock<servo_agent_sdk::palette::Palette> = OnceLock::new();
+        ONCE.get_or_init(|| servo_agent_sdk::palette::Palette::new(true, false, false))
     }
 
     /// The render every layout test wants: the palette is the frame's problem.
@@ -1005,7 +1007,7 @@ mod tests {
     /// keyword is still a keyword when the hue is gone.
     #[test]
     fn a_block_in_a_frame_without_colour_keeps_the_attributes() {
-        let plain = Chrome::new(&crate::palette::Palette::new(false, false, true));
+        let plain = Chrome::new(&servo_agent_sdk::palette::Palette::new(false, false, true));
         let lines = highlight("let s = 1;", "rust", plain);
         let keyword = lines[0]
             .iter()
@@ -1021,7 +1023,7 @@ mod tests {
     /// a near-white and on paper has to be ink.
     #[test]
     fn a_block_on_paper_is_drawn_in_ink() {
-        let paper = Chrome::new(&crate::palette::Palette::new(true, true, false));
+        let paper = Chrome::new(&servo_agent_sdk::palette::Palette::new(true, true, false));
         let lines = highlight("echo plain", "", paper);
         let span = lines[0].first().expect("the line has text");
         let fg = span.style.fg.expect("a coloured frame asks for a hue");

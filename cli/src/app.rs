@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use servo_core::{
+use servo_agent_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
     DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
     ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
     today,
 };
-use servo_plugin_api::CommandLevel;
-use servo_protocol::PromptEnv;
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::PromptEnv;
 
 use crate::args::Fail;
 use crate::plugins;
@@ -250,7 +250,7 @@ impl Prepared {
     pub(crate) fn shell(
         &self,
         workspace: &Path,
-        session: Option<&servo_core::OpenSession>,
+        session: Option<&servo_agent_core::OpenSession>,
         extra_env: &[(String, String)],
     ) -> Result<Shell, Fail> {
         let mode = &self.config.sandbox.mode;
@@ -261,8 +261,8 @@ impl Prepared {
             ));
         }
         let mut settings = ShellSettings::from_config(&self.config, workspace);
-        settings.outputs_dir = session.map(servo_core::OpenSession::outputs_dir);
-        settings.guard_dir = session.map(servo_core::OpenSession::run_dir);
+        settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
+        settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
         // `$SESSION` is the directory those two live in: a result names a spilled
         // file through it, so the model reads `$SESSION/outputs/bash-1.txt`.
         settings.session_dir = session.map(|open| open.dir().to_path_buf());
@@ -294,15 +294,15 @@ pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
 
 /// The soft budget's own warning, or the one `Prompt` does not raise for the
 /// base contribution: nothing else checks it, and it is the one that grows with
-/// edits to `servo-core`.
+/// edits to `servo-agent-core`.
 pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
     prompt.budget_warning().or_else(|| {
-        let over_base = prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS;
+        let over_base = prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS;
         over_base.then(|| {
             format!(
                 "{CORE_BASE} is {} tokens, over its {} token budget",
                 prompt.base_tokens(),
-                servo_core::BASE_PROMPT_MAX_TOKENS
+                servo_agent_core::BASE_PROMPT_MAX_TOKENS
             )
         })
     })
@@ -326,7 +326,7 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use servo_plugin_api::{
+    use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig, Registry,
         Result as PluginResult,
     };
@@ -530,7 +530,7 @@ mod tests {
     struct Hosts;
 
     #[async_trait]
-    impl servo_plugin_api::Plugin for Hosts {
+    impl servo_agent_sdk::Plugin for Hosts {
         fn manifest(&self) -> Manifest {
             Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
         }
@@ -632,7 +632,7 @@ mod tests {
     /// so a switch sees the keys and overrides the endpoint was resolved with.
     #[test]
     fn a_model_switch_resolves_against_the_environment_startup_read() {
-        use servo_core::Providers;
+        use servo_agent_core::Providers;
 
         let (_dir, prepared) = configured(&[]);
         // The key is only ever in the environment startup read, never in the
@@ -645,7 +645,7 @@ mod tests {
             .expect("the key came from the environment startup read");
         assert_eq!(choice.model, "gpt-5-mini");
         assert_eq!(choice.provider, "openai");
-        assert_eq!(choice.api, servo_core::DEFAULT_API);
+        assert_eq!(choice.api, servo_agent_core::DEFAULT_API);
     }
 
     /// A build with no encoder for the api the endpoint names says so and lists
@@ -665,7 +665,7 @@ mod tests {
         );
         assert!(
             fail.message()
-                .contains(&servo_core::AVAILABLE_APIS.join(", ")),
+                .contains(&servo_agent_core::AVAILABLE_APIS.join(", ")),
             "{}",
             fail.message()
         );
@@ -771,7 +771,7 @@ mod tests {
     }
 
     /// Nothing else checks the base block's own budget, and it is the part that
-    /// grows with edits to `servo-core`: a base past it is reported even when the
+    /// grows with edits to `servo-agent-core`: a base past it is reported even when
     /// whole prompt fits.
     #[test]
     fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {
@@ -782,13 +782,13 @@ mod tests {
         let long = "spend it on the task at hand. ".repeat(200);
         let prompt = prepared.child_prompt("/work", &[], Some(&long));
         assert!(
-            prompt.base_tokens() > servo_core::BASE_PROMPT_MAX_TOKENS,
+            prompt.base_tokens() > servo_agent_core::BASE_PROMPT_MAX_TOKENS,
             "the base chosen for the test is not over the budget"
         );
         let warning = budget_warning(&prompt).expect("the base alone is over its budget");
         assert!(warning.starts_with(CORE_BASE), "{warning}");
         assert!(
-            warning.contains(&servo_core::BASE_PROMPT_MAX_TOKENS.to_string()),
+            warning.contains(&servo_agent_core::BASE_PROMPT_MAX_TOKENS.to_string()),
             "{warning}"
         );
     }

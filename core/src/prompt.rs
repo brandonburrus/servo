@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
-use servo_plugin_api::{Contributions, PromptContribution};
-use servo_protocol::PromptEnv;
+use servo_agent_sdk::PromptEnv;
+use servo_agent_sdk::{Contributions, PromptContribution};
 
 /// The most tokens the base contribution may spend (tech spec, "System prompt").
 ///
@@ -331,7 +331,7 @@ fn index_block(commands: &[IndexEntry]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use servo_plugin_api::Registry;
+    use servo_agent_sdk::Registry;
 
     use super::*;
 

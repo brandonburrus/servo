@@ -2,7 +2,7 @@
 //! sink that records the event log.
 //!
 //! Unit tests that only need a deterministic provider belong here rather than in
-//! `servo-e2e`, which pays for a real process and a real filesystem.
+//! `servo-agent-e2e`, which pays for a real process and a real filesystem.
 
 mod fake;
 
@@ -14,11 +14,11 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_core::{Emitter, EventSink};
-use servo_plugin_api::{Error, Provider, Result};
-use servo_protocol::{
+use servo_agent_core::{Emitter, EventSink};
+use servo_agent_sdk::{
     CallId, Event, EventPayload, FinishReason, ModelDelta, ModelRequest, Usage, WireRequest,
 };
+use servo_agent_sdk::{Error, Provider, Result};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 

@@ -173,7 +173,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # The end-to-end suite builds `servo-cli` with the test-only plugin, which is
+  # The end-to-end suite builds `servo-agent` with the test-only plugin, which is
   # a different feature set from the unit run. Its own job means neither run
   # rebuilds the binary underneath the other, and its own cache keeps the
   # fixtures build out of the `Test` job's target directory.

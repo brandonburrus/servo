@@ -25,13 +25,13 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use servo_plugin_api::{
-    Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionHandle,
-};
-use servo_protocol::{
+use servo_agent_sdk::{
     CallId, EventPayload, InvocationId, InvokeParams, InvokeResult, METHOD_INVOKE, METHOD_OUTPUT,
     Notification, OUTPUT_CHUNK, OutputParams, REQUEST_LIMIT, Refusal, Request, Response, RpcError,
     STDIN_LIMIT, SessionId, Stream, VERSION,
+};
+use servo_agent_sdk::{
+    Command, CommandIo, CommandSpec, Invocation, RegisteredCommand, SessionHandle,
 };
 use subtle::ConstantTimeEq as _;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWrite, AsyncWriteExt, BufReader};
@@ -342,7 +342,7 @@ impl Dispatcher {
     /// caller releases the writer on return, so the error is the difference
     /// between a log whose last invocation closed itself and one that was cut
     /// short, and the session's close has to say which it was.
-    pub async fn shutdown(&self) -> servo_plugin_api::Result<()> {
+    pub async fn shutdown(&self) -> servo_agent_sdk::Result<()> {
         // A connection that is already open is answered `busy` rather than left
         // waiting on a session that is going away.
         self.closed.store(true, Ordering::SeqCst);
@@ -362,7 +362,7 @@ impl Dispatcher {
         let unrecorded = self.running.unrecorded();
         let _ = std::fs::remove_file(&self.socket);
         if waited.is_err() {
-            return Err(servo_plugin_api::Error::Other(format!(
+            return Err(servo_agent_sdk::Error::Other(format!(
                 "the session closed while {unrecorded} command(s) were still running, so \
                  their invocations never recorded a completion"
             )));
@@ -1409,8 +1409,8 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
-    use servo_plugin_api::{Invocation, Registry, Result, Spawned};
-    use servo_protocol::{Event, SessionId};
+    use servo_agent_sdk::{Event, SessionId};
+    use servo_agent_sdk::{Invocation, Registry, Result, Spawned};
     use tokio::io::AsyncReadExt as _;
     use tokio::sync::Notify;
 
@@ -1447,7 +1447,7 @@ mod tests {
         }
 
         async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> Result<i32> {
-            Err(servo_plugin_api::Error::Other("it broke".to_owned()))
+            Err(servo_agent_sdk::Error::Other("it broke".to_owned()))
         }
     }
 
@@ -1561,7 +1561,7 @@ mod tests {
 
         async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
             let Some(session) = invocation.session.clone() else {
-                return Err(servo_plugin_api::Error::Other(
+                return Err(servo_agent_sdk::Error::Other(
                     "no session hosted".to_owned(),
                 ));
             };
@@ -1586,8 +1586,8 @@ mod tests {
             0
         }
 
-        async fn spawn(&self, _spec: servo_plugin_api::ChildSpec) -> Result<Spawned> {
-            Err(servo_plugin_api::Error::Other(
+        async fn spawn(&self, _spec: servo_agent_sdk::ChildSpec) -> Result<Spawned> {
+            Err(servo_agent_sdk::Error::Other(
                 "this test only asks".to_owned(),
             ))
         }
@@ -1597,15 +1597,15 @@ mod tests {
             Ok(executing.map_or_else(|| "none".to_owned(), |id| id.to_string()))
         }
 
-        async fn send(&self, _input: &str) -> Result<servo_protocol::TurnId> {
+        async fn send(&self, _input: &str) -> Result<servo_agent_sdk::TurnId> {
             Err(self.undrivable())
         }
 
-        async fn subscribe(&self, _since: Option<u64>) -> Result<servo_plugin_api::EventStream> {
+        async fn subscribe(&self, _since: Option<u64>) -> Result<servo_agent_sdk::EventStream> {
             Err(self.undrivable())
         }
 
-        async fn snapshot(&self) -> Result<servo_protocol::SessionSnapshot> {
+        async fn snapshot(&self) -> Result<servo_agent_sdk::SessionSnapshot> {
             Err(self.undrivable())
         }
 
@@ -1613,18 +1613,18 @@ mod tests {
             Err(self.undrivable())
         }
 
-        async fn wait_idle(&self) -> Result<servo_plugin_api::TurnOutcome> {
+        async fn wait_idle(&self) -> Result<servo_agent_sdk::TurnOutcome> {
             Err(self.undrivable())
         }
 
-        async fn set_model(&self, _spec: &str) -> Result<servo_plugin_api::ModelInfo> {
+        async fn set_model(&self, _spec: &str) -> Result<servo_agent_sdk::ModelInfo> {
             Err(self.undrivable())
         }
     }
 
     impl Scoped {
-        fn undrivable(&self) -> servo_plugin_api::Error {
-            servo_plugin_api::Error::Reentrant("this test only asks".to_owned())
+        fn undrivable(&self) -> servo_agent_sdk::Error {
+            servo_agent_sdk::Error::Reentrant("this test only asks".to_owned())
         }
     }
 
@@ -2961,34 +2961,32 @@ mod tests {
         );
 
         assert!(matches!(
-            scoped
-                .spawn(servo_plugin_api::ChildSpec::new("do it"))
-                .await,
-            Err(servo_plugin_api::Error::Other(_))
+            scoped.spawn(servo_agent_sdk::ChildSpec::new("do it")).await,
+            Err(servo_agent_sdk::Error::Other(_))
         ));
         assert!(matches!(
             scoped.send("go on").await,
-            Err(servo_plugin_api::Error::Reentrant(_))
+            Err(servo_agent_sdk::Error::Reentrant(_))
         ));
         assert!(matches!(
             scoped.subscribe(None).await,
-            Err(servo_plugin_api::Error::Reentrant(_))
+            Err(servo_agent_sdk::Error::Reentrant(_))
         ));
         assert!(matches!(
             scoped.snapshot().await,
-            Err(servo_plugin_api::Error::Reentrant(_))
+            Err(servo_agent_sdk::Error::Reentrant(_))
         ));
         assert!(matches!(
             scoped.interrupt().await,
-            Err(servo_plugin_api::Error::Reentrant(_))
+            Err(servo_agent_sdk::Error::Reentrant(_))
         ));
         assert!(matches!(
             scoped.wait_idle().await,
-            Err(servo_plugin_api::Error::Reentrant(_))
+            Err(servo_agent_sdk::Error::Reentrant(_))
         ));
         assert!(matches!(
             scoped.set_model("other/model").await,
-            Err(servo_plugin_api::Error::Reentrant(_))
+            Err(servo_agent_sdk::Error::Reentrant(_))
         ));
     }
 }

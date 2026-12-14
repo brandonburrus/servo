@@ -17,10 +17,10 @@ use std::sync::atomic::{self, AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::time::Duration;
 
-use servo_core::EventSink;
-use servo_plugin_api::CommandLevel;
-use servo_protocol::{Event, EventPayload, ReapOutcome, TurnReason};
-use servo_tui::palette::{Palette, Role};
+use servo_agent_core::EventSink;
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::palette::{Palette, Role};
+use servo_agent_sdk::{Event, EventPayload, ReapOutcome, TurnReason};
 
 use crate::hint;
 use crate::style;
@@ -636,13 +636,13 @@ mod tests {
         failure_line, reaped, settle,
     };
     use crate::hint;
-    use servo_core::EventSink;
-    use servo_plugin_api::CommandLevel;
-    use servo_protocol::{
+    use servo_agent_core::EventSink;
+    use servo_agent_sdk::CommandLevel;
+    use servo_agent_sdk::palette::{Palette, Role};
+    use servo_agent_sdk::{
         BlobRef, ErrorKind, Event, EventPayload, FinishReason, MsgId, ReapOutcome, ReqId, TurnId,
         TurnReason, Usage,
     };
-    use servo_tui::palette::{Palette, Role};
     use std::io::Write;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;

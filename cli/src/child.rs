@@ -13,22 +13,22 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value};
-use servo_core::{
+use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, RetryPolicy, Session,
     SessionSettings, SessionStore, commands_from, granted_from,
 };
-use servo_plugin_api::{
+use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
 };
-use servo_protocol::{Event, EventPayload, SessionId, SessionMeta};
+use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 
 use crate::app;
 use crate::args::Fail;
 use crate::assemble::{hook_timeouts, store_prompt};
 use crate::sessions;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// Builds the session a plugin asked for.
 ///
@@ -413,12 +413,12 @@ fn is_symlink(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use servo_core::{PluginSettings, SCHEMA_VERSION};
-    use servo_plugin_api::{
+    use servo_agent_core::{PluginSettings, SCHEMA_VERSION};
+    use servo_agent_sdk::{BlobRef, SessionId, Sha256Hex};
+    use servo_agent_sdk::{
         Command, CommandFilter, CommandIo, CommandSpec, Invocation, Manifest, PluginConfig,
         Registry,
     };
-    use servo_protocol::{BlobRef, SessionId, Sha256Hex};
 
     use super::*;
 
@@ -427,7 +427,7 @@ mod tests {
     struct Hosts;
 
     #[async_trait]
-    impl servo_plugin_api::Plugin for Hosts {
+    impl servo_agent_sdk::Plugin for Hosts {
         fn manifest(&self) -> Manifest {
             Manifest::new("hosts", "0.0.0", "hosts two commands, for a filter test")
         }
@@ -576,7 +576,7 @@ mod tests {
         tempfile::TempDir,
         SessionStore,
         SessionMeta,
-        Arc<servo_core::OpenSession>,
+        Arc<servo_agent_core::OpenSession>,
     ) {
         let root = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::at(root.path());
@@ -595,7 +595,7 @@ mod tests {
             if let Some(spec) = spec {
                 spawner.commit(EventPayload::ChildSpawned {
                     child_id: id.clone(),
-                    kind: servo_protocol::ChildKind::Child,
+                    kind: servo_agent_sdk::ChildKind::Child,
                     spec,
                 });
             }

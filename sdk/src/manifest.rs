@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-/// The major version of `servo-plugin-api` a plugin is written against.
+/// The major version of `servo-agent-sdk` a plugin is written against.
 ///
 /// A plugin states this in its [`Manifest`] and the host refuses a mismatch at
 /// startup. The trait signatures *are* the contract, so a plugin built against
@@ -19,7 +19,7 @@ pub struct Manifest {
     /// The plugin's own version, semver. Recorded in `session.created` so a stored
     /// session names the build it ran on.
     pub version: &'static str,
-    /// The `servo-plugin-api` major this plugin was built against; must equal
+    /// The `servo-agent-sdk` major this plugin was built against; must equal
     /// [`API_VERSION`].
     pub api_version: u32,
     /// One line, for `servo plugin ls`.

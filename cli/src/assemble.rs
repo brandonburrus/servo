@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use servo_core::EventSink;
-use servo_core::{
+use servo_agent_core::EventSink;
+use servo_agent_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
     Hosting, Identity, LockedDir, ModelSelector, OpenSession, Session, SessionSettings,
     SessionStore, StoreError,
 };
-use servo_plugin_api::{Reaped, RegisteredCommand, SessionHandle};
-use servo_protocol::SessionId;
+use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 
 use crate::app;
 use crate::args::{Fail, Resume};
@@ -29,7 +29,7 @@ use crate::child::{self, ChildSessions};
 use crate::manager::NO_SESSION;
 use crate::sessions;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// The store, and the session's lock with every command a killed servo left
 /// running already settled.
@@ -83,7 +83,7 @@ impl OpenError {
 
 /// What a frontend is told when the store refuses: a lock names its owner, and
 /// anything else is a failure that is not about the log being busy.
-impl From<OpenError> for servo_plugin_api::Error {
+impl From<OpenError> for servo_agent_sdk::Error {
     fn from(error: OpenError) -> Self {
         match error {
             OpenError::Locked(fail) => Self::Locked(fail.message().to_owned()),
@@ -419,7 +419,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         plugins: prepared.plugins.refs(),
         params,
         providers: Some(Arc::new(prepared.providers())),
-        retry: servo_core::RetryPolicy::default(),
+        retry: servo_agent_core::RetryPolicy::default(),
         blobs: Some(blobs),
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
@@ -526,12 +526,12 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use serde_json::json;
-    use servo_core::StoreError;
-    use servo_core::{
+    use servo_agent_core::StoreError;
+    use servo_agent_core::{
         DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
     };
-    use servo_plugin_api::Error;
-    use servo_protocol::SessionId;
+    use servo_agent_sdk::Error;
+    use servo_agent_sdk::SessionId;
 
     use crate::app::Prepared;
     use crate::args::Resume;
@@ -609,9 +609,9 @@ pub(crate) mod tests {
 
     /// The `session.created` record, written the way the session writes it when
     /// it is first used: nothing else in a log can be read without it.
-    fn created(id: &SessionId) -> servo_protocol::EventPayload {
-        servo_protocol::EventPayload::SessionCreated {
-            schema_version: servo_core::SCHEMA_VERSION,
+    fn created(id: &SessionId) -> servo_agent_sdk::EventPayload {
+        servo_agent_sdk::EventPayload::SessionCreated {
+            schema_version: servo_agent_core::SCHEMA_VERSION,
             session_id: id.clone(),
             parent_id: None,
             depth: 0,
@@ -622,8 +622,8 @@ pub(crate) mod tests {
             executor: "local".to_owned(),
             servo_version: "0.1.0".to_owned(),
             plugins: Vec::new(),
-            system_prompt_sha256: servo_protocol::Sha256Hex::new("00"),
-            system_prompt_blob: servo_protocol::BlobRef::new("sha256:00"),
+            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("00"),
+            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
         }
     }
 
@@ -640,7 +640,7 @@ pub(crate) mod tests {
         let built = build(request(&store, prepared(dir), open)).expect("a session");
         let id = built.session.id().clone();
         drop(built);
-        servo_core::Emitter::new(log.sink(Arc::new(DiscardEvents))).commit(created(&id));
+        servo_agent_core::Emitter::new(log.sink(Arc::new(DiscardEvents))).commit(created(&id));
         drop(log);
         (store, id)
     }
@@ -671,10 +671,10 @@ pub(crate) mod tests {
         assert!(built.shadowed.is_empty(), "{:?}", built.shadowed);
 
         assert!(
-            !open.dir().join(servo_core::EVENTS_FILE).exists(),
+            !open.dir().join(servo_agent_core::EVENTS_FILE).exists(),
             "a session with no message in it has no log"
         );
-        let blobs: Vec<_> = fs::read_dir(open.dir().join(servo_core::BLOBS_DIR))
+        let blobs: Vec<_> = fs::read_dir(open.dir().join(servo_agent_core::BLOBS_DIR))
             .expect("the blob directory")
             .collect();
         assert_eq!(blobs.len(), 1, "the system prompt is stored with the log");
@@ -702,7 +702,7 @@ pub(crate) mod tests {
         .expect("a resumed session");
 
         assert_eq!(built.session.id(), &id);
-        let log = fs::read_to_string(dir.join(servo_core::EVENTS_FILE)).expect("the log");
+        let log = fs::read_to_string(dir.join(servo_agent_core::EVENTS_FILE)).expect("the log");
         assert!(log.contains("session.resumed"), "{log}");
         assert!(
             log.contains("session.created"),
@@ -818,7 +818,7 @@ pub(crate) mod tests {
             None,
             None,
             &[],
-            servo_core::Emitter::new(Arc::new(DiscardEvents)),
+            servo_agent_core::Emitter::new(Arc::new(DiscardEvents)),
             None,
         );
         assert!(

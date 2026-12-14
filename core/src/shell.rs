@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use servo_plugin_api::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
-use servo_protocol::resolve_dir;
+use servo_agent_sdk::resolve_dir;
+use servo_agent_sdk::{Error, ExecChild, Executor, ExitStatus, Reaped, Signal, SpawnSpec, Stdin};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
@@ -1099,7 +1099,7 @@ fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
         .chars()
         .filter(|character| *character == '\0' || *character == char::REPLACEMENT_CHARACTER)
         .count();
-    let text = servo_protocol::without_escapes(&lossy);
+    let text = servo_agent_sdk::without_escapes(&lossy);
     let lines = text.split_inclusive('\n').count() as u64;
     if junk * 100 > text.chars().count() {
         return View {
@@ -1740,11 +1740,11 @@ mod tests {
             Box::new(tokio::io::empty())
         }
 
-        fn signal_group(&self, _: Signal) -> servo_plugin_api::Result<()> {
+        fn signal_group(&self, _: Signal) -> servo_agent_sdk::Result<()> {
             Ok(())
         }
 
-        fn guard(&self, path: &Path) -> servo_plugin_api::Result<()> {
+        fn guard(&self, path: &Path) -> servo_agent_sdk::Result<()> {
             if self.fails {
                 return Err(Error::Process("the record cannot be written".to_owned()));
             }
@@ -1755,7 +1755,7 @@ mod tests {
             Ok(())
         }
 
-        async fn wait(&mut self) -> servo_plugin_api::Result<ExitStatus> {
+        async fn wait(&mut self) -> servo_agent_sdk::Result<ExitStatus> {
             Ok(ExitStatus {
                 code: Some(0),
                 signal: None,

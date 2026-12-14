@@ -230,7 +230,7 @@ fn binary() -> std::path::PathBuf {
     let binary = target.join("debug").join("servo");
     assert!(
         binary.exists(),
-        "{} does not exist; build it first (`cargo build -p servo-cli`, or run the suite with `task test:e2e`)",
+        "{} does not exist; build it first (`cargo build -p servo-agent`, or run the suite with `task test:e2e`)",
         binary.display()
     );
     binary

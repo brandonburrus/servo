@@ -27,10 +27,11 @@ use ratatui::widgets::Paragraph;
 use crate::ansi;
 use crate::app::{App, Block, NoteKind, Status, Tool, ToolState};
 use crate::menu::Menu;
-use crate::palette::{Palette, Role};
+use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
-use servo_plugin_api::CommandLevel;
-use servo_protocol::Usage;
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::Usage;
+use servo_agent_sdk::palette::{Palette, Role};
 
 use crate::markdown;
 
@@ -1856,10 +1857,10 @@ impl Tool {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
-    use servo_protocol::{CallId, Usage};
+    use servo_agent_sdk::{CallId, Usage};
 
     use ratatui::style::Color;
-    use servo_plugin_api::PickItem;
+    use servo_agent_sdk::PickItem;
 
     use super::*;
 
@@ -2281,7 +2282,7 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Tool({
-                let mut tool = finished("compiling servo-core\n");
+                let mut tool = finished("compiling servo-agent-core\n");
                 tool.state = ToolState::Running;
                 tool
             }),
@@ -2395,7 +2396,7 @@ mod tests {
 
     #[test]
     fn a_command_that_is_running_grows_output_and_has_no_exit_yet() {
-        let mut tool = finished("compiling servo-core\n");
+        let mut tool = finished("compiling servo-agent-core\n");
         tool.state = ToolState::Running;
         tool.exit = None;
         tool.duration_ms = None;

@@ -8,7 +8,7 @@
 //! attribute state, advanced one sequence at a time, and the text between them in
 //! the style that is set.
 //!
-//! The model is not shown any of this. It reads the words ([`servo_protocol::
+//! The model is not shown any of this. It reads the words ([`servo_agent_sdk::
 //! without_escapes`]), and the colour is the reader's, so it is applied here where
 //! the reader is.
 

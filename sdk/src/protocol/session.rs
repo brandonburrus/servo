@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::SessionId;
+use crate::protocol::SessionId;
 
 /// Where a session stands, as far as its last turn says.
 ///

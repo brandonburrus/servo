@@ -6,7 +6,7 @@
 //! `spec/tech/protocols.md`; anything the log does not answer is absent on
 //! purpose rather than guessed.
 
-use servo_protocol::{
+use servo_agent_sdk::{
     Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord,
     answered_calls,
 };
@@ -231,7 +231,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use servo_protocol::{
+    use servo_agent_sdk::{
         BlobRef, CallId, ContentPart, ErrorKind, FinishReason, MsgId, ReapOutcome, ReqId,
         SessionId, Sha256Hex, ToolCall, TurnId, TurnReason, Usage,
     };
@@ -458,7 +458,7 @@ mod tests {
         // Recovery and the transcript agree on what is answered, so a resume does
         // not answer the call a second time.
         assert_eq!(
-            servo_protocol::answered_calls(&events),
+            servo_agent_sdk::answered_calls(&events),
             [CallId::from("call_1")]
         );
     }

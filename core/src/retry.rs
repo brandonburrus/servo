@@ -12,8 +12,8 @@
 use std::future::Future;
 use std::time::Duration;
 
-use servo_plugin_api::{Error, Result};
-use servo_protocol::ErrorKind;
+use servo_agent_sdk::ErrorKind;
+use servo_agent_sdk::{Error, Result};
 use tokio_util::sync::CancellationToken;
 
 /// How many times a request may be tried, and how long to wait between tries.

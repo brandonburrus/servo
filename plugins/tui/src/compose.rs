@@ -9,7 +9,7 @@
 //! Nothing here validates the call: the session runs what it ends up with, and
 //! this only draws it.
 
-use servo_protocol::{CallId, ToolCallDelta};
+use servo_agent_sdk::{CallId, ToolCallDelta};
 
 /// One call of the round in flight, and the row it is being drawn on.
 #[derive(Clone, Debug)]
@@ -150,7 +150,7 @@ fn unescape(body: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use servo_protocol::{CallId, ToolCallDelta};
+    use servo_agent_sdk::{CallId, ToolCallDelta};
 
     use super::{Composing, ComposingCall};
 

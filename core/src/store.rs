@@ -27,8 +27,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
-use servo_plugin_api::Reaped;
-use servo_protocol::{
+use servo_agent_sdk::Reaped;
+use servo_agent_sdk::{
     BlobRef, ContentPart, Event, EventPayload, SessionId, SessionMeta, SessionStatus, TurnReason,
 };
 
@@ -1685,7 +1685,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use std::io::Write as _;
 
-    use servo_protocol::{CallId, ContentPart, MsgId};
+    use servo_agent_sdk::{CallId, ContentPart, MsgId};
 
     use super::*;
     use crate::events::DiscardEvents;
@@ -1736,7 +1736,7 @@ mod tests {
                 executor: "none".to_owned(),
                 servo_version: "0.0.0".to_owned(),
                 plugins: Vec::new(),
-                system_prompt_sha256: servo_protocol::Sha256Hex::new("abc"),
+                system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
             },
         )
@@ -2006,7 +2006,7 @@ mod tests {
                     recovered_events: 1,
                     dropped_bytes: torn.len() as u64,
                     servo_version: "0.0.0".to_owned(),
-                    system_prompt_sha256: servo_protocol::Sha256Hex::new("abc"),
+                    system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                     system_prompt_blob: BlobRef::new("sha256:abc"),
                     model: None,
                     provider: None,
@@ -2719,7 +2719,7 @@ mod tests {
                 2,
                 "2026-12-09T10:00:01.000Z",
                 EventPayload::TurnStarted {
-                    turn_id: servo_protocol::TurnId::from("turn_1"),
+                    turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 },
             ))
             .expect("write");
@@ -2792,7 +2792,7 @@ mod tests {
                     recovered_events: 1,
                     dropped_bytes: 0,
                     servo_version: "0.1.0".to_owned(),
-                    system_prompt_sha256: servo_protocol::Sha256Hex::new("abc"),
+                    system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                     system_prompt_blob: BlobRef::new("sha256:abc"),
                     model: Some("b/model".to_owned()),
                     provider: Some("b".to_owned()),
@@ -3088,7 +3088,7 @@ mod tests {
                 2,
                 "2026-12-09T10:00:01.000Z",
                 EventPayload::TurnStarted {
-                    turn_id: servo_protocol::TurnId::from("turn_1"),
+                    turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                 },
             ))
             .expect("write");
@@ -3099,7 +3099,7 @@ mod tests {
                 3,
                 "2026-12-09T10:00:02.000Z",
                 EventPayload::TurnFinished {
-                    turn_id: servo_protocol::TurnId::from("turn_1"),
+                    turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                     reason: TurnReason::Interrupted,
                     stopped_by: None,
                 },
@@ -3285,7 +3285,7 @@ mod tests {
         let (_home, store) = store();
         let open = Arc::new(store.create(new_session("/work")).expect("create"));
         let events = open.sink(Arc::new(DiscardEvents));
-        let turn = || servo_protocol::TurnId::from("turn_1");
+        let turn = || servo_agent_sdk::TurnId::from("turn_1");
 
         for (seq, reason, expected) in [
             (2, TurnReason::Completed, SessionStatus::Idle),
@@ -3352,14 +3352,14 @@ mod tests {
                         2,
                         "2026-12-09T10:00:01.000Z",
                         EventPayload::TurnStarted {
-                            turn_id: servo_protocol::TurnId::from("turn_1"),
+                            turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                         },
                     ),
                     Event::committed(
                         3,
                         "2026-12-09T10:00:02.000Z",
                         EventPayload::TurnFinished {
-                            turn_id: servo_protocol::TurnId::from("turn_1"),
+                            turn_id: servo_agent_sdk::TurnId::from("turn_1"),
                             reason,
                             stopped_by: None,
                         },

@@ -27,28 +27,33 @@ refactor, and needs an ADR in `spec/adr/`.
   and frontends. They do not run their own loop or mutate conversation directly.
 - **Providers are thin encoders.** The canonical transcript is Servo's own; a
   provider only encodes it for the wire (`encode` must be deterministic).
-- **Frontends are plugins.** `servo-core` must compile and pass its tests with no
-  frontend linked; the desktop surface will never link `servo-tui`.
+- **Frontends are plugins.** `servo-agent-core` must compile and pass its tests
+  with no frontend linked; the desktop surface will never link `servo-agent-tui`.
+  `cargo check -p servo-agent --no-default-features` holds the CLI to the same
+  rule.
 - **Sandboxing is the executor's job**, not the tool's. A different sandbox is a
   different `Executor`.
-- **Licenses split.** `servo-protocol` and `servo-plugin-api` are MIT; everything
-  else is FSL-1.1-MIT, except the vendored OKF scripts under `scripts/okf/`
-  (Apache-2.0, `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend
-  only on the two MIT crates (`task deps:rule` enforces this).
+- **Licenses split.** `servo-agent-sdk` is MIT; everything else is FSL-1.1-MIT,
+  except the vendored OKF scripts under `scripts/okf/` (Apache-2.0,
+  `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
+  SDK (`task deps:rule` enforces this).
+- **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. Everything is
+  `publish = false`; the four that will ship are named in
+  `spec/adr/0010-publishable-crates.md`.
 
 ## Layout
 
 | Path | Crate | Role |
 |---|---|---|
-| `core/` | `servo-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
-| `sdk/protocol/` | `servo-protocol` | Wire types for every boundary (MIT) |
-| `sdk/plugin-api/` | `servo-plugin-api` | The plugin contract (MIT) |
-| `cli/` | `servo-cli` | The `servo` binary |
-| `plugins/tui/` | `servo-tui` | Terminal frontend |
-| `plugins/jobs/` | `servo-plugin-jobs` | Background job commands |
-| `testing/fixture-plugin/` | `servo-fixture-plugin` | Test-only plugin behind `servo-cli`'s `fixtures` feature |
-| `testing/testkit/` | `servo-testkit` | In-process fakes |
-| `testing/e2e/` | `servo-e2e` | Real-binary end-to-end tests |
+| `core/` | `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor |
+| `sdk/` | `servo-agent-sdk` | Wire types (`servo_agent_sdk::protocol`) and the plugin contract, plus the palette (MIT) |
+| `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
+| `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
+| `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin behind `servo-agent`'s `fixtures` feature |
+| `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
+| `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests |
 | `evals/benchmark/` | `servo-bench` (Python) | Harbor benchmark adapter |
 
 ## Commands
@@ -77,9 +82,10 @@ jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
 `End-to-end`), and the `Verification gate` job that requires all of them is the
 check to put in branch protection. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.
-Coverage is a floor per crate rather than a workspace total (95% for `servo-core`, 85% for the rest); `task coverage`
+Coverage is a floor per crate rather than a workspace total (95% for
+`servo-agent-core`, 85% for the rest); `task coverage`
 reproduces it, and new code is expected to arrive with the tests that keep its
-crate above its floor. `servo-fixture-plugin` is the one crate reported without
+crate above its floor. `servo-agent-fixture-plugin` is the one crate reported without
 a floor: it is installed only by tests. A change that touches only `spec/` runs
 `task spec:validate` and no Rust gate.
 
@@ -133,7 +139,7 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 ## Testing
 
 - Unit tests live next to the code they test.
-- Deterministic-provider tests use `servo-testkit`, not a real process.
-- `servo-e2e` spawns the real binary; use it only where process behavior (signals,
+- Deterministic-provider tests use `servo-agent-testkit`, not a real process.
+- `servo-agent-e2e` spawns the real binary; use it only where process behavior (signals,
   resume, sandboxing) is the thing under test.
 - `insta` snapshots for the event log and rendered prompts. `task snap` reviews.

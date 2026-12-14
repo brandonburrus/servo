@@ -461,8 +461,8 @@ impl fmt::Debug for RegisteredPrompt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::PromptEnv;
     use serde::Deserialize;
-    use servo_protocol::PromptEnv;
 
     struct Fixed {
         id: &'static str,

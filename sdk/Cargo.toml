@@ -1,6 +1,6 @@
 [package]
-name = "servo-plugin-api"
-description = "Traits and types a servo plugin implements"
+name = "servo-agent-sdk"
+description = "The plugin contract, wire types, and visual tokens servo shares with its plugins"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,7 +14,6 @@ async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-servo-protocol.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tokio-util = { workspace = true, features = ["rt"] }
 

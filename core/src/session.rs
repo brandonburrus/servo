@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use servo_plugin_api::{
-    BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped, RegisteredHook, Result,
-};
-use servo_protocol::{
+use servo_agent_sdk::{
     BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint, Message,
     ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId,
     SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason,
     Usage,
+};
+use servo_agent_sdk::{
+    BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped, RegisteredHook, Result,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -480,7 +480,7 @@ impl Session {
 
         // `fold` reads payloads only, so the repairs go in unnumbered rather than
         // through a second clock read to stamp them.
-        let repaired: Vec<servo_protocol::Event> = log
+        let repaired: Vec<servo_agent_sdk::Event> = log
             .events
             .iter()
             .cloned()
@@ -489,7 +489,7 @@ impl Session {
                     .repair
                     .iter()
                     .cloned()
-                    .map(servo_protocol::Event::transient),
+                    .map(servo_agent_sdk::Event::transient),
             )
             .collect();
         let snapshot = fold(repaired);
@@ -2034,8 +2034,8 @@ mod tests {
 
     use async_trait::async_trait;
     use futures::stream::BoxStream;
-    use servo_plugin_api::{Provider, Reaped};
-    use servo_protocol::{FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage, WireRequest};
+    use servo_agent_sdk::{FinishReason, ModelDelta, ModelRequest, PromptEnv, Usage, WireRequest};
+    use servo_agent_sdk::{Provider, Reaped};
     use tokio_util::sync::CancellationToken;
 
     use super::leftover_of;
@@ -2148,7 +2148,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2187,7 +2187,7 @@ mod tests {
             settings,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2215,7 +2215,7 @@ mod tests {
     struct FailingSink;
 
     impl crate::EventSink for FailingSink {
-        fn write(&self, _event: servo_protocol::Event) -> std::io::Result<()> {
+        fn write(&self, _event: servo_agent_sdk::Event) -> std::io::Result<()> {
             Err(std::io::Error::new(
                 std::io::ErrorKind::StorageFull,
                 "no space left on device",
@@ -2233,7 +2233,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2264,7 +2264,7 @@ mod tests {
     impl super::Providers for AnyModel {
         fn resolve(&self, spec: &str) -> super::Result<(Arc<dyn Provider>, super::ModelChoice)> {
             if spec == self.refuse {
-                return Err(servo_plugin_api::Error::Invalid(format!(
+                return Err(servo_agent_sdk::Error::Invalid(format!(
                     "no model named `{spec}`"
                 )));
             }
@@ -2296,7 +2296,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2319,7 +2319,7 @@ mod tests {
         assert!(
             matches!(
                 &last.payload,
-                servo_protocol::EventPayload::ModelChanged { provider, model, .. }
+                servo_agent_sdk::EventPayload::ModelChanged { provider, model, .. }
                     if provider == "beta" && model == "other"
             ),
             "{last:?}"
@@ -2340,7 +2340,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2361,7 +2361,7 @@ mod tests {
         let _ = session.send("hello", &cancel).await;
 
         match &committed(&keeps)[0].payload {
-            servo_protocol::EventPayload::SessionCreated {
+            servo_agent_sdk::EventPayload::SessionCreated {
                 provider, model, ..
             } => {
                 assert_eq!(provider, "beta");
@@ -2372,7 +2372,7 @@ mod tests {
         assert!(
             committed_of(&keeps, |payload| matches!(
                 payload,
-                servo_protocol::EventPayload::ModelChanged { .. }
+                servo_agent_sdk::EventPayload::ModelChanged { .. }
             ))
             .is_empty(),
             "the identity already says which model the session is on"
@@ -2385,7 +2385,7 @@ mod tests {
     /// The first write is always the session's record, because nothing else can
     /// be committed before it, so holding it open is holding the record settling.
     struct HeldFirst {
-        payloads: Mutex<Vec<servo_protocol::EventPayload>>,
+        payloads: Mutex<Vec<servo_agent_sdk::EventPayload>>,
         entered: std::sync::mpsc::Sender<()>,
         held: Mutex<std::sync::mpsc::Receiver<()>>,
         started: std::sync::atomic::AtomicBool,
@@ -2408,7 +2408,7 @@ mod tests {
             (log, entered_rx, release)
         }
 
-        fn payloads(&self) -> Vec<servo_protocol::EventPayload> {
+        fn payloads(&self) -> Vec<servo_agent_sdk::EventPayload> {
             self.payloads
                 .lock()
                 .expect("the test does not poison its own lock")
@@ -2417,7 +2417,7 @@ mod tests {
     }
 
     impl crate::EventSink for HeldFirst {
-        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
             if !self.started.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 let _ = self.entered.send(());
                 if let Ok(held) = self.held.lock() {
@@ -2461,9 +2461,9 @@ mod tests {
                 // What spawning a child commits the moment it is told the log
                 // names the session.
                 if named {
-                    emitter.commit(servo_protocol::EventPayload::ChildSpawned {
+                    emitter.commit(servo_agent_sdk::EventPayload::ChildSpawned {
                         child_id: "sess_child".into(),
-                        kind: servo_protocol::ChildKind::Child,
+                        kind: servo_agent_sdk::ChildKind::Child,
                         spec: serde_json::json!({}),
                     });
                 }
@@ -2492,14 +2492,14 @@ mod tests {
         assert!(
             matches!(
                 payloads.first(),
-                Some(servo_protocol::EventPayload::SessionCreated { .. })
+                Some(servo_agent_sdk::EventPayload::SessionCreated { .. })
             ),
             "the identity is not the first record: {payloads:?}"
         );
         assert!(
             matches!(
                 payloads.get(1),
-                Some(servo_protocol::EventPayload::ChildSpawned { .. })
+                Some(servo_agent_sdk::EventPayload::ChildSpawned { .. })
             ),
             "the child went in ahead of the session it belongs to: {payloads:?}"
         );
@@ -2545,7 +2545,7 @@ mod tests {
 
         let payloads = log.payloads();
         match payloads.first() {
-            Some(servo_protocol::EventPayload::SessionCreated {
+            Some(servo_agent_sdk::EventPayload::SessionCreated {
                 provider, model, ..
             }) => {
                 assert_eq!((provider.as_str(), model.as_str()), ("test", "test"));
@@ -2555,7 +2555,7 @@ mod tests {
         assert!(
             matches!(
                 payloads.get(1),
-                Some(servo_protocol::EventPayload::ModelChanged { provider, model, .. })
+                Some(servo_agent_sdk::EventPayload::ModelChanged { provider, model, .. })
                     if provider == "beta" && model == "other"
             ),
             "the switch is not recorded after the record it waited for: {payloads:?}"
@@ -2633,7 +2633,7 @@ mod tests {
                 "alpha" => self.alpha.clone(),
                 "beta" => self.beta.clone(),
                 other => {
-                    return Err(servo_plugin_api::Error::Invalid(format!(
+                    return Err(servo_agent_sdk::Error::Invalid(format!(
                         "no endpoint named `{other}`"
                     )));
                 }
@@ -2669,7 +2669,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2707,7 +2707,7 @@ mod tests {
             .events()
             .into_iter()
             .filter_map(|event| match event.payload {
-                servo_protocol::EventPayload::ModelRequest {
+                servo_agent_sdk::EventPayload::ModelRequest {
                     provider, model, ..
                 } => Some((provider, model)),
                 _ => None,
@@ -2737,7 +2737,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2768,7 +2768,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2815,7 +2815,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2854,7 +2854,7 @@ mod tests {
             set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -2880,16 +2880,16 @@ mod tests {
     /// A sink that keeps everything it is handed, so a test can tell what the log
     /// holds from what a frontend was shown.
     #[derive(Default, Clone)]
-    struct Keeps(Arc<std::sync::Mutex<Vec<servo_protocol::Event>>>);
+    struct Keeps(Arc<std::sync::Mutex<Vec<servo_agent_sdk::Event>>>);
 
     impl Keeps {
-        fn events(&self) -> Vec<servo_protocol::Event> {
+        fn events(&self) -> Vec<servo_agent_sdk::Event> {
             self.0.lock().expect("no test poisons the lock").clone()
         }
     }
 
     impl crate::EventSink for Keeps {
-        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
             self.0.lock().expect("no test poisons the lock").push(event);
             Ok(())
         }
@@ -2929,7 +2929,7 @@ mod tests {
         let shown: String = events
             .iter()
             .filter_map(|event| match &event.payload {
-                servo_protocol::EventPayload::ToolOutput { call_id, data }
+                servo_agent_sdk::EventPayload::ToolOutput { call_id, data }
                     if call_id.as_str() == "call_live" =>
                 {
                     Some(data.clone())
@@ -2949,7 +2949,7 @@ mod tests {
     struct FailingBlobs;
 
     impl super::BlobStore for FailingBlobs {
-        fn write(&self, _bytes: &[u8]) -> super::Result<servo_protocol::BlobRef> {
+        fn write(&self, _bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
             Err(super::Error::Other("the disk is full".to_owned()))
         }
     }
@@ -2982,21 +2982,21 @@ mod tests {
         struct RewritesPrompt;
 
         #[async_trait]
-        impl servo_plugin_api::Hook for RewritesPrompt {
-            fn point(&self) -> servo_protocol::HookPoint {
-                servo_protocol::HookPoint::ModelRequest
+        impl servo_agent_sdk::Hook for RewritesPrompt {
+            fn point(&self) -> servo_agent_sdk::HookPoint {
+                servo_agent_sdk::HookPoint::ModelRequest
             }
 
             async fn call(
                 &self,
-                event: &mut servo_plugin_api::HookEvent<'_>,
-                _ctx: &servo_plugin_api::SessionCtx,
-            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
-                let servo_plugin_api::HookEvent::ModelRequest { request } = event else {
+                event: &mut servo_agent_sdk::HookEvent<'_>,
+                _ctx: &servo_agent_sdk::SessionCtx,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+                let servo_agent_sdk::HookEvent::ModelRequest { request } = event else {
                     panic!("asked at another point");
                 };
                 request.system_prompt = "a prompt a hook wrote".to_owned();
-                Ok(servo_plugin_api::HookOutcome::Continue)
+                Ok(servo_agent_sdk::HookOutcome::Continue)
             }
         }
 
@@ -3006,7 +3006,7 @@ mod tests {
         let mut session = Session::start(
             SessionSettings {
                 blobs: Some(Arc::new(FailingBlobs)),
-                hooks: vec![servo_plugin_api::RegisteredHook::new(
+                hooks: vec![servo_agent_sdk::RegisteredHook::new(
                     "guard",
                     Arc::new(RewritesPrompt),
                 )],
@@ -3014,7 +3014,7 @@ mod tests {
             },
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3244,7 +3244,7 @@ mod tests {
             settings(cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3254,7 +3254,7 @@ mod tests {
         )
     }
 
-    fn committed(keeps: &Keeps) -> Vec<servo_protocol::Event> {
+    fn committed(keeps: &Keeps) -> Vec<servo_agent_sdk::Event> {
         keeps
             .events()
             .into_iter()
@@ -3284,8 +3284,8 @@ mod tests {
         assert!(
             matches!(
                 &last.payload,
-                servo_protocol::EventPayload::TurnFinished {
-                    reason: servo_protocol::TurnReason::Error,
+                servo_agent_sdk::EventPayload::TurnFinished {
+                    reason: servo_agent_sdk::TurnReason::Error,
                     stopped_by: None,
                     ..
                 }
@@ -3345,14 +3345,14 @@ mod tests {
     /// before the caller does.
     struct DiesOn {
         keeps: Keeps,
-        dies_on: fn(&servo_protocol::EventPayload) -> bool,
+        dies_on: fn(&servo_agent_sdk::EventPayload) -> bool,
         /// How many events it falls over on after letting this many through, so a
         /// test can pick which of several it unwinds on.
         passes: std::sync::atomic::AtomicUsize,
     }
 
     impl crate::EventSink for DiesOn {
-        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
             let dies = (self.dies_on)(&event.payload)
                 && self
                     .passes
@@ -3372,7 +3372,7 @@ mod tests {
     /// falls over on the next one.
     fn dying(
         keeps: &Keeps,
-        which: fn(&servo_protocol::EventPayload) -> bool,
+        which: fn(&servo_agent_sdk::EventPayload) -> bool,
         passes: usize,
     ) -> Arc<DiesOn> {
         Arc::new(DiesOn {
@@ -3382,27 +3382,27 @@ mod tests {
         })
     }
 
-    fn on_reply(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::ModelResponse { .. })
+    fn on_reply(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
     }
 
-    fn on_opening(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::TurnStarted { .. })
+    fn on_opening(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::TurnStarted { .. })
     }
 
-    fn on_closing(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::TurnFinished { .. })
+    fn on_closing(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::TurnFinished { .. })
     }
 
-    fn on_result(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::ToolFinished { .. })
+    fn on_result(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::ToolFinished { .. })
     }
 
     /// The committed events of one kind, in the order they were recorded.
     fn committed_of(
         keeps: &Keeps,
-        which: fn(&servo_protocol::EventPayload) -> bool,
-    ) -> Vec<servo_protocol::EventPayload> {
+        which: fn(&servo_agent_sdk::EventPayload) -> bool,
+    ) -> Vec<servo_agent_sdk::EventPayload> {
         committed(keeps)
             .into_iter()
             .map(|event| event.payload)
@@ -3422,7 +3422,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3450,7 +3450,7 @@ mod tests {
         let answered: Vec<CallId> = committed(&keeps)
             .into_iter()
             .filter_map(|event| match event.payload {
-                servo_protocol::EventPayload::ToolFinished { call_id, .. } => Some(call_id),
+                servo_agent_sdk::EventPayload::ToolFinished { call_id, .. } => Some(call_id),
                 _ => None,
             })
             .collect();
@@ -3594,7 +3594,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3633,7 +3633,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3657,8 +3657,8 @@ mod tests {
         assert!(
             matches!(
                 closes[0],
-                servo_protocol::EventPayload::TurnFinished {
-                    reason: servo_protocol::TurnReason::Error,
+                servo_agent_sdk::EventPayload::TurnFinished {
+                    reason: servo_agent_sdk::TurnReason::Error,
                     ..
                 }
             ),
@@ -3677,7 +3677,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3700,8 +3700,8 @@ mod tests {
         assert!(
             !matches!(
                 closes[0],
-                servo_protocol::EventPayload::TurnFinished {
-                    reason: servo_protocol::TurnReason::Error,
+                servo_agent_sdk::EventPayload::TurnFinished {
+                    reason: servo_agent_sdk::TurnReason::Error,
                     ..
                 }
             ),
@@ -3721,7 +3721,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3765,16 +3765,16 @@ mod tests {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let records = tempfile::tempdir().expect("a temporary directory");
-        let executor: Arc<dyn servo_plugin_api::Executor> = Arc::new(LocalExecutor::new());
+        let executor: Arc<dyn servo_agent_sdk::Executor> = Arc::new(LocalExecutor::new());
         // What a call leaves behind when its future is dropped mid-await: the
         // group is still running and only its record says so.
         let mut running = executor
-            .spawn(servo_plugin_api::SpawnSpec {
+            .spawn(servo_agent_sdk::SpawnSpec {
                 program: "bash".to_owned(),
                 args: vec!["-c".to_owned(), "sleep 30".to_owned()],
                 cwd: cwd.clone(),
                 env: Vec::new(),
-                stdin: servo_plugin_api::Stdin::Null,
+                stdin: servo_agent_sdk::Stdin::Null,
             })
             .expect("the command starts");
         let record = records
@@ -3788,7 +3788,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -3818,7 +3818,7 @@ mod tests {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut session = session_with(&cwd, &keeps, Arc::new(UnusedProvider));
-        let turn = servo_protocol::TurnId::from("01J0000000000000000000000T");
+        let turn = servo_agent_sdk::TurnId::from("01J0000000000000000000000T");
         session.turn_started(&turn);
         let calls: Vec<ToolCall> = ["call_a", "call_b"]
             .into_iter()
@@ -3844,7 +3844,7 @@ mod tests {
         let mut answered: Vec<(CallId, bool)> = committed(&keeps)
             .into_iter()
             .filter_map(|event| match event.payload {
-                servo_protocol::EventPayload::ToolFinished {
+                servo_agent_sdk::EventPayload::ToolFinished {
                     call_id,
                     interrupted,
                     ..
@@ -3865,7 +3865,7 @@ mod tests {
             .filter(|event| {
                 matches!(
                     event.payload,
-                    servo_protocol::EventPayload::TurnFinished { .. }
+                    servo_agent_sdk::EventPayload::TurnFinished { .. }
                 )
             })
             .count();
@@ -4021,54 +4021,54 @@ mod tests {
     /// A hook that answers one point with the closure a test gives it, so a verdict
     /// can be described where it is used instead of in a struct per behaviour.
     struct Hooked<F> {
-        point: servo_protocol::HookPoint,
+        point: servo_agent_sdk::HookPoint,
         act: F,
     }
 
     #[async_trait]
-    impl<F> servo_plugin_api::Hook for Hooked<F>
+    impl<F> servo_agent_sdk::Hook for Hooked<F>
     where
         F: Fn(
-                &mut servo_plugin_api::HookEvent<'_>,
-            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome>
+                &mut servo_agent_sdk::HookEvent<'_>,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome>
             + Send
             + Sync
             + 'static,
     {
-        fn point(&self) -> servo_protocol::HookPoint {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
             self.point
         }
 
         async fn call(
             &self,
-            event: &mut servo_plugin_api::HookEvent<'_>,
-            _ctx: &servo_plugin_api::SessionCtx,
-        ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome> {
+            event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
             (self.act)(event)
         }
     }
 
     fn pointed<F>(
         plugin: &str,
-        point: servo_protocol::HookPoint,
+        point: servo_agent_sdk::HookPoint,
         act: F,
-    ) -> servo_plugin_api::RegisteredHook
+    ) -> servo_agent_sdk::RegisteredHook
     where
         F: Fn(
-                &mut servo_plugin_api::HookEvent<'_>,
-            ) -> servo_plugin_api::Result<servo_plugin_api::HookOutcome>
+                &mut servo_agent_sdk::HookEvent<'_>,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome>
             + Send
             + Sync
             + 'static,
     {
-        servo_plugin_api::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
+        servo_agent_sdk::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
     }
 
     fn session_watched(
         cwd: &Path,
         keeps: &Keeps,
         provider: Arc<dyn Provider>,
-        hooks: Vec<servo_plugin_api::RegisteredHook>,
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
     ) -> Session {
         Session::start(
             SessionSettings {
@@ -4077,7 +4077,7 @@ mod tests {
             },
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -4087,28 +4087,31 @@ mod tests {
         )
     }
 
-    fn on_input(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::UserMessage { .. })
+    fn on_input(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::UserMessage { .. })
     }
 
-    fn on_request(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::ModelRequest { .. })
+    fn on_request(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::ModelRequest { .. })
     }
 
-    fn on_retry(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::ModelRetry { .. })
+    fn on_retry(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::ModelRetry { .. })
     }
 
-    fn on_veto(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::ToolVetoed { .. })
+    fn on_veto(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::ToolVetoed { .. })
     }
 
-    fn on_warning(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::Warning { .. })
+    fn on_warning(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::Warning { .. })
     }
 
-    fn on_resumed(payload: &servo_protocol::EventPayload) -> bool {
-        matches!(payload, servo_protocol::EventPayload::SessionResumed { .. })
+    fn on_resumed(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(
+            payload,
+            servo_agent_sdk::EventPayload::SessionResumed { .. }
+        )
     }
 
     /// The tool results the model read in the request at `which`, in order.
@@ -4140,10 +4143,10 @@ mod tests {
             .await
             .expect("the turn runs");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Completed);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
         let results = committed_of(&keeps, on_result);
         let [
-            servo_protocol::EventPayload::ToolFinished {
+            servo_agent_sdk::EventPayload::ToolFinished {
                 call_id,
                 exit_code,
                 output_inline,
@@ -4160,9 +4163,9 @@ mod tests {
             "the log keeps what the command wrote: {output_inline}"
         );
         assert_eq!(
-            committed_of(&keeps, |payload: &servo_protocol::EventPayload| matches!(
+            committed_of(&keeps, |payload: &servo_agent_sdk::EventPayload| matches!(
                 payload,
-                servo_protocol::EventPayload::ToolStarted { .. }
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
             ))
             .len(),
             1,
@@ -4198,9 +4201,9 @@ mod tests {
             .expect("the turn runs");
 
         let replies = committed_of(&keeps, |payload| {
-            matches!(payload, servo_protocol::EventPayload::ModelResponse { .. })
+            matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
         });
-        let servo_protocol::EventPayload::ModelResponse {
+        let servo_agent_sdk::EventPayload::ModelResponse {
             reasoning,
             thought_ms,
             ..
@@ -4277,9 +4280,9 @@ mod tests {
             .expect("the turn runs");
 
         let replies = committed_of(&keeps, |payload| {
-            matches!(payload, servo_protocol::EventPayload::ModelResponse { .. })
+            matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
         });
-        let servo_protocol::EventPayload::ModelResponse {
+        let servo_agent_sdk::EventPayload::ModelResponse {
             reasoning,
             thought_ms,
             ..
@@ -4324,7 +4327,7 @@ mod tests {
             .expect("a call that never ran is not a failed turn");
 
         let results = committed_of(&keeps, on_result);
-        let [servo_protocol::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
         else {
             panic!("one result: {results:?}");
         };
@@ -4335,7 +4338,7 @@ mod tests {
         assert!(
             committed(&keeps).iter().all(|event| !matches!(
                 event.payload,
-                servo_protocol::EventPayload::ToolStarted { .. }
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
             )),
             "a call that never parsed never ran"
         );
@@ -4373,7 +4376,7 @@ mod tests {
             .expect("a call that never ran is not a failed turn");
 
         let results = committed_of(&keeps, on_result);
-        let [servo_protocol::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
         else {
             panic!("one result: {results:?}");
         };
@@ -4384,7 +4387,7 @@ mod tests {
         assert!(
             committed(&keeps).iter().all(|event| !matches!(
                 event.payload,
-                servo_protocol::EventPayload::ToolStarted { .. }
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
             )),
             "a call with no description never ran"
         );
@@ -4407,13 +4410,13 @@ mod tests {
         ]);
         let hooks = vec![pointed(
             "trimmer",
-            servo_protocol::HookPoint::ToolAfter,
-            |event: &mut servo_plugin_api::HookEvent<'_>| {
-                let servo_plugin_api::HookEvent::ToolAfter { output } = event else {
+            servo_agent_sdk::HookPoint::ToolAfter,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ToolAfter { output } = event else {
                     panic!("asked at another point");
                 };
                 output.set_text("the rewritten output");
-                Ok(servo_plugin_api::HookOutcome::Continue)
+                Ok(servo_agent_sdk::HookOutcome::Continue)
             },
         )];
         let mut session = session_watched(&cwd, &keeps, provider.clone(), hooks);
@@ -4423,7 +4426,7 @@ mod tests {
             .expect("the turn runs");
 
         let results = committed_of(&keeps, on_result);
-        let [servo_protocol::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
         else {
             panic!("one result: {results:?}");
         };
@@ -4453,16 +4456,16 @@ mod tests {
         ]);
         let hooks = vec![pointed(
             "gate",
-            servo_protocol::HookPoint::ToolBefore,
-            |event: &mut servo_plugin_api::HookEvent<'_>| {
-                let servo_plugin_api::HookEvent::ToolBefore { call } = event else {
+            servo_agent_sdk::HookPoint::ToolBefore,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ToolBefore { call } = event else {
                     panic!("asked at another point");
                 };
                 assert_eq!(
                     call.args.command, "printf 'never runs'",
                     "the hook is shown what the call would run"
                 );
-                Ok(servo_plugin_api::HookOutcome::Deny {
+                Ok(servo_agent_sdk::HookOutcome::Deny {
                     reason: "writes are off today".to_owned(),
                 })
             },
@@ -4475,7 +4478,7 @@ mod tests {
 
         let vetoed = committed_of(&keeps, on_veto);
         let [
-            servo_protocol::EventPayload::ToolVetoed {
+            servo_agent_sdk::EventPayload::ToolVetoed {
                 call_id,
                 plugin,
                 reason,
@@ -4490,7 +4493,7 @@ mod tests {
         assert!(
             committed(&keeps).iter().all(|event| !matches!(
                 event.payload,
-                servo_protocol::EventPayload::ToolStarted { .. }
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
             )),
             "nothing ran, so nothing started"
         );
@@ -4513,9 +4516,9 @@ mod tests {
         let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
         let hooks = vec![pointed(
             "curfew",
-            servo_protocol::HookPoint::TurnStart,
-            |_event: &mut servo_plugin_api::HookEvent<'_>| {
-                Ok(servo_plugin_api::HookOutcome::Stop {
+            servo_agent_sdk::HookPoint::TurnStart,
+            |_event: &mut servo_agent_sdk::HookEvent<'_>| {
+                Ok(servo_agent_sdk::HookOutcome::Stop {
                     reason: "quiet hours".to_owned(),
                 })
             },
@@ -4526,7 +4529,7 @@ mod tests {
             .await
             .expect("a stopped turn is not a failure");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Stopped);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
         assert!(provider.asked().is_empty(), "the model was never asked");
         assert!(
             committed_of(&keeps, on_input).is_empty(),
@@ -4534,14 +4537,14 @@ mod tests {
         );
         let closing = committed_of(&keeps, on_closing);
         let [
-            servo_protocol::EventPayload::TurnFinished {
+            servo_agent_sdk::EventPayload::TurnFinished {
                 reason, stopped_by, ..
             },
         ] = &closing[..]
         else {
             panic!("one ending: {closing:?}");
         };
-        assert_eq!(*reason, servo_protocol::TurnReason::Stopped);
+        assert_eq!(*reason, servo_agent_sdk::TurnReason::Stopped);
         let stopped_by = stopped_by
             .as_ref()
             .expect("the log says who ended the turn");
@@ -4558,13 +4561,13 @@ mod tests {
         let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
         let hooks = vec![pointed(
             "filter",
-            servo_protocol::HookPoint::UserMessage,
-            |event: &mut servo_plugin_api::HookEvent<'_>| {
-                let servo_plugin_api::HookEvent::UserMessage { input } = event else {
+            servo_agent_sdk::HookPoint::UserMessage,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::UserMessage { input } = event else {
                     panic!("asked at another point");
                 };
                 assert_eq!(*input, "hello");
-                Ok(servo_plugin_api::HookOutcome::Stop {
+                Ok(servo_agent_sdk::HookOutcome::Stop {
                     reason: "nothing to say to that".to_owned(),
                 })
             },
@@ -4575,7 +4578,7 @@ mod tests {
             .await
             .expect("a stopped turn is not a failure");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Stopped);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
         assert!(provider.asked().is_empty(), "the model was never asked");
         assert!(
             committed_of(&keeps, on_input).is_empty(),
@@ -4594,9 +4597,9 @@ mod tests {
         let provider = Plays::new([saying("never asked", FinishReason::STOP)]);
         let hooks = vec![pointed(
             "budget",
-            servo_protocol::HookPoint::ModelRequest,
-            |_event: &mut servo_plugin_api::HookEvent<'_>| {
-                Ok(servo_plugin_api::HookOutcome::Stop {
+            servo_agent_sdk::HookPoint::ModelRequest,
+            |_event: &mut servo_agent_sdk::HookEvent<'_>| {
+                Ok(servo_agent_sdk::HookOutcome::Stop {
                     reason: "out of budget".to_owned(),
                 })
             },
@@ -4607,7 +4610,7 @@ mod tests {
             .await
             .expect("a stopped turn is not a failure");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Stopped);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Stopped);
         assert_eq!(
             committed_of(&keeps, on_input).len(),
             1,
@@ -4619,7 +4622,7 @@ mod tests {
         );
         assert!(provider.asked().is_empty(), "the model was never asked");
         let closing = committed_of(&keeps, on_closing);
-        let [servo_protocol::EventPayload::TurnFinished { stopped_by, .. }] = &closing[..] else {
+        let [servo_agent_sdk::EventPayload::TurnFinished { stopped_by, .. }] = &closing[..] else {
             panic!("one ending: {closing:?}");
         };
         assert_eq!(
@@ -4639,19 +4642,19 @@ mod tests {
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let hooks = vec![pointed(
             "watcher",
-            servo_protocol::HookPoint::ModelResponse,
+            servo_agent_sdk::HookPoint::ModelResponse,
             {
                 let cancel = cancel.clone();
                 let seen = Arc::clone(&seen);
-                move |event: &mut servo_plugin_api::HookEvent<'_>| {
-                    let servo_plugin_api::HookEvent::ModelResponse { reply } = event else {
+                move |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                    let servo_agent_sdk::HookEvent::ModelResponse { reply } = event else {
                         panic!("asked at another point");
                     };
                     seen.lock()
                         .expect("no test poisons the lock")
                         .push(reply.text.clone());
                     cancel.cancel();
-                    Ok(servo_plugin_api::HookOutcome::Continue)
+                    Ok(servo_agent_sdk::HookOutcome::Continue)
                 }
             },
         )];
@@ -4662,7 +4665,7 @@ mod tests {
             .await
             .expect("an interrupted turn is not a failure");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Interrupted);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
         assert_eq!(
             seen.lock().expect("no test poisons the lock").as_slice(),
             ["a whole thought"],
@@ -4672,7 +4675,7 @@ mod tests {
         assert!(
             matches!(
                 &replies[0],
-                servo_protocol::EventPayload::ModelResponse {
+                servo_agent_sdk::EventPayload::ModelResponse {
                     interrupted: false,
                     text,
                     ..
@@ -4700,9 +4703,9 @@ mod tests {
             .await
             .expect("a truncated reply is not a failure");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Completed);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
         let warnings = committed_of(&keeps, on_warning);
-        let [servo_protocol::EventPayload::Warning { code, message }] = &warnings[..] else {
+        let [servo_agent_sdk::EventPayload::Warning { code, message }] = &warnings[..] else {
             panic!("one warning: {warnings:?}");
         };
         assert_eq!(code, "truncated");
@@ -4755,7 +4758,7 @@ mod tests {
         assert!(
             matches!(
                 &replies[0],
-                servo_protocol::EventPayload::ModelResponse {
+                servo_agent_sdk::EventPayload::ModelResponse {
                     interrupted: true,
                     text,
                     finish_reason,
@@ -4767,8 +4770,8 @@ mod tests {
         let closing = committed_of(&keeps, on_closing);
         assert!(matches!(
             &closing[0],
-            servo_protocol::EventPayload::TurnFinished {
-                reason: servo_protocol::TurnReason::Error,
+            servo_agent_sdk::EventPayload::TurnFinished {
+                reason: servo_agent_sdk::TurnReason::Error,
                 ..
             }
         ));
@@ -4828,12 +4831,12 @@ mod tests {
             .await
             .expect("an interrupted turn is not a failure");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Interrupted);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
         let replies = committed_of(&keeps, on_reply);
         assert!(
             matches!(
                 &replies[0],
-                servo_protocol::EventPayload::ModelResponse {
+                servo_agent_sdk::EventPayload::ModelResponse {
                     interrupted: true,
                     text,
                     ..
@@ -4863,7 +4866,7 @@ mod tests {
             .await
             .expect("the second attempt answers");
 
-        assert_eq!(turn.reason, servo_protocol::TurnReason::Completed);
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
         assert_eq!(
             committed_of(&keeps, on_request).len(),
             2,
@@ -4871,7 +4874,7 @@ mod tests {
         );
         let retries = committed_of(&keeps, on_retry);
         let [
-            servo_protocol::EventPayload::ModelRetry {
+            servo_agent_sdk::EventPayload::ModelRetry {
                 attempt,
                 error_kind,
                 status,
@@ -4907,7 +4910,7 @@ mod tests {
         let before: Vec<String> = committed_of(&keeps, on_input)
             .into_iter()
             .filter_map(|payload| match payload {
-                servo_protocol::EventPayload::UserMessage { msg_id, .. } => {
+                servo_agent_sdk::EventPayload::UserMessage { msg_id, .. } => {
                     Some(msg_id.to_string())
                 }
                 _ => None,
@@ -4921,7 +4924,7 @@ mod tests {
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -4940,7 +4943,7 @@ mod tests {
         );
         let opened = committed_of(&keeps, on_resumed);
         let [
-            servo_protocol::EventPayload::SessionResumed {
+            servo_agent_sdk::EventPayload::SessionResumed {
                 recovered_events,
                 dropped_bytes,
                 model,
@@ -4962,13 +4965,13 @@ mod tests {
             (None, None),
             "a resume that changed nothing says nothing about the model"
         );
-        let reaped = committed_of(&keeps, |payload: &servo_protocol::EventPayload| {
-            matches!(payload, servo_protocol::EventPayload::CommandReaped { .. })
+        let reaped = committed_of(&keeps, |payload: &servo_agent_sdk::EventPayload| {
+            matches!(payload, servo_agent_sdk::EventPayload::CommandReaped { .. })
         });
         assert!(
             matches!(
                 &reaped[..],
-                [servo_protocol::EventPayload::CommandReaped {
+                [servo_agent_sdk::EventPayload::CommandReaped {
                     pid: 42,
                     reason: Some(reason),
                     ..
@@ -4990,7 +4993,7 @@ mod tests {
                 Message::User { content }
                     if content.iter().any(|part| matches!(
                         part,
-                        servo_protocol::ContentPart::Text { text } if text == "do it"
+                        servo_agent_sdk::ContentPart::Text { text } if text == "do it"
                     ))
             )),
             "the earlier input is cited: {messages:?}"
@@ -5005,7 +5008,7 @@ mod tests {
         let after: Vec<String> = committed_of(&keeps, on_input)
             .into_iter()
             .filter_map(|payload| match payload {
-                servo_protocol::EventPayload::UserMessage { msg_id, .. } => {
+                servo_agent_sdk::EventPayload::UserMessage { msg_id, .. } => {
                     Some(msg_id.to_string())
                 }
                 _ => None,
@@ -5042,7 +5045,7 @@ mod tests {
             switched,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
-                &servo_plugin_api::Contributions::default(),
+                &servo_agent_sdk::Contributions::default(),
                 &[],
                 SOFT_BUDGET_TOKENS,
             ),
@@ -5056,7 +5059,7 @@ mod tests {
 
         let opened = committed_of(&keeps, on_resumed);
         let [
-            servo_protocol::EventPayload::SessionResumed {
+            servo_agent_sdk::EventPayload::SessionResumed {
                 dropped_bytes,
                 model,
                 provider,

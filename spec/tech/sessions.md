@@ -25,7 +25,7 @@ The signatures and the rules behind them are in
 methods are planned, not methods on today's handle.
 
 `SessionManager` (`create`, `resume`, `list`, `models`, `close`) is handed to frontends and to
-plugins that need top-level sessions. `servo-cli` implements it once, over the same assembly
+plugins that need top-level sessions. `servo-agent` implements it once, over the same assembly
 `servo run` goes through, so a surface and a script cannot open a session differently. `list`
 returns the sessions it read together with the diagnostics for the ones it could not, so a
 directory left out of a listing is still named by every surface that shows one, not only by
