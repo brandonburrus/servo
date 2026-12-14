@@ -125,6 +125,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             }
             EventPayload::ModelResponse {
                 msg_id,
+                reasoning,
                 text,
                 tool_calls,
                 interrupted,
@@ -143,6 +144,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 snapshot.messages.push(Message::Assistant {
                     content: text,
                     tool_calls,
+                    reasoning,
                 });
             }
             EventPayload::ToolFinished {
@@ -277,11 +279,13 @@ mod tests {
         EventPayload::ModelResponse {
             req_id: ReqId::from(req_id),
             msg_id: MsgId::from(msg_id),
+            reasoning: None,
             text: text.to_owned(),
             tool_calls,
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),
             latency_ms: 5,
+            thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted,
         }
@@ -348,6 +352,7 @@ mod tests {
             Message::Assistant {
                 content: "checking".to_owned(),
                 tool_calls: vec![call("call_1")],
+                reasoning: None,
             }
         );
         assert_eq!(
@@ -408,6 +413,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: vec![call("call_1")],
+                reasoning: None,
             }
         );
         assert_eq!(

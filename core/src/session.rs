@@ -1214,11 +1214,18 @@ impl Session {
 
                 *partial.lock().expect("the reply slot is only locked here") = Reply::default();
                 let started = Instant::now();
+                let mut thought_ms = None;
                 let mut stream = provider.send(wire, cancel).await?;
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
                     let delta = delta?;
                     if let Some(event) = delta_event(&req_id, &delta) {
                         emitter.transient(event);
+                    }
+                    // Measured at the first thought rather than at the end: what
+                    // the surface reports is the wait before the model started
+                    // thinking, which is what a person sat through in silence.
+                    if thought_ms.is_none() && matches!(delta, ModelDelta::Reasoning { .. }) {
+                        thought_ms = Some(started.elapsed().as_millis() as u64);
                     }
                     partial
                         .lock()
@@ -1228,6 +1235,7 @@ impl Session {
                 let reply = Reply {
                     req_id: req_id.clone(),
                     latency_ms: started.elapsed().as_millis() as u64,
+                    thought_ms,
                     ..partial
                         .lock()
                         .expect("the reply slot is only locked here")
@@ -1329,11 +1337,13 @@ impl Session {
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
+            reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
             text: reply.text.clone(),
             tool_calls: calls.clone(),
             finish_reason: finish,
             usage: reply.usage,
             latency_ms: reply.latency_ms,
+            thought_ms: reply.thought_ms,
             raw_blob,
             interrupted,
         });
@@ -1342,6 +1352,7 @@ impl Session {
             Message::Assistant {
                 content: reply.text,
                 tool_calls: calls,
+                reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
             },
         ));
         self.announcing = None;
@@ -1837,14 +1848,16 @@ impl OutputTap for LiveTap<'_> {
 }
 
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
-    let (text, tool_call_delta) = match delta {
-        ModelDelta::Text { text } => (Some(text.clone()), None),
+    let (reasoning, text, tool_call_delta) = match delta {
+        ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
+        ModelDelta::Text { text } => (None, Some(text.clone()), None),
         ModelDelta::ToolCall {
             index,
             id,
             name,
             arguments,
         } => (
+            None,
             None,
             Some(ToolCallDelta {
                 index: *index,
@@ -1857,6 +1870,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     };
     Some(EventPayload::ModelDelta {
         req_id: req_id.clone(),
+        reasoning,
         text,
         tool_call_delta,
     })
@@ -1900,22 +1914,30 @@ fn store_error(error: SinkError) -> Error {
 #[derive(Clone, Debug)]
 struct Reply {
     req_id: ReqId,
+    /// What the model thought before it said anything, in the order it arrived.
+    reasoning: String,
     text: String,
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
     latency_ms: u64,
+    /// How long it reasoned before it produced anything. Measured once, at the
+    /// first thought, so the number says what the wait was rather than what the
+    /// whole round cost.
+    thought_ms: Option<u64>,
 }
 
 impl Default for Reply {
     fn default() -> Self {
         Self {
             req_id: ReqId::from("req_unknown"),
+            reasoning: String::new(),
             text: String::new(),
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
             latency_ms: 0,
+            thought_ms: None,
         }
     }
 }
@@ -1930,6 +1952,7 @@ struct PartialCall {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
+            ModelDelta::Reasoning { text } => self.reasoning.push_str(&text),
             ModelDelta::Text { text } => self.text.push_str(&text),
             ModelDelta::ToolCall {
                 index,
@@ -3044,6 +3067,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: vec![call()],
+                reasoning: None,
             },
         ));
         session.transcript.push((
@@ -3058,6 +3082,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: vec![call()],
+                reasoning: None,
             },
         ));
 
@@ -3780,6 +3805,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: calls,
+                reasoning: None,
             },
         ));
 
@@ -4072,6 +4098,62 @@ mod tests {
         assert!(
             results[0].contains("from the command"),
             "the result is what the next request cites: {results:?}"
+        );
+    }
+
+    /// A thought is part of the reply: it is recorded with it, and it is sent back
+    /// with the turn it belonged to. A thinking-mode endpoint rejects a tool
+    /// continuation that drops it, so the echo is what keeps the next round legal.
+    #[tokio::test]
+    async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut first = vec![Ok(ModelDelta::Reasoning {
+            text: "look first".to_owned(),
+        })];
+        first.extend(running("printf 'ran'"));
+        let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session
+            .send("do it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, |payload| {
+            matches!(payload, servo_protocol::EventPayload::ModelResponse { .. })
+        });
+        let servo_protocol::EventPayload::ModelResponse {
+            reasoning,
+            thought_ms,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply: {replies:?}");
+        };
+        assert_eq!(reasoning.as_deref(), Some("look first"));
+        assert!(
+            thought_ms.is_some(),
+            "the wait before the thought is timed: {thought_ms:?}"
+        );
+        let thought = session
+            .transcript
+            .iter()
+            .find_map(|(_, message)| message.reasoning().map(str::to_owned));
+        assert_eq!(
+            thought.as_deref(),
+            Some("look first"),
+            "the transcript keeps the thought the log has"
+        );
+
+        let asked = provider.asked();
+        let echoed = asked[1].messages.iter().find_map(|message| match message {
+            Message::Assistant { reasoning, .. } => reasoning.clone(),
+            _ => None,
+        });
+        assert_eq!(
+            echoed.as_deref(),
+            Some("look first"),
+            "the turn that thought goes back with what it thought"
         );
     }
 

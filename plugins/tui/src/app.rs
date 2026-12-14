@@ -1651,6 +1651,7 @@ mod tests {
     fn delta(text: &str) -> StreamItem {
         event(EventPayload::ModelDelta {
             req_id: ReqId::from("r1".to_owned()),
+            reasoning: None,
             text: Some(text.to_owned()),
             tool_call_delta: None,
         })
@@ -2113,11 +2114,13 @@ mod tests {
         EventPayload::ModelResponse {
             req_id: ReqId::from("r1".to_owned()),
             msg_id: MsgId::from("m1".to_owned()),
+            reasoning: None,
             text: text.to_owned(),
             tool_calls: Vec::new(),
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),
             latency_ms: 1,
+            thought_ms: None,
             raw_blob: BlobRef::new(""),
             interrupted: false,
         }

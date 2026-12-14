@@ -469,6 +469,12 @@ impl Events {
             if *self.choice.get_or_insert(index) != index {
                 continue;
             }
+            // Thought comes before words, and only thinking-mode endpoints send
+            // it at all: an endpoint that does not reason leaves the field absent.
+            if let Some(thought) = choice.delta.reasoning_content.filter(|t| !t.is_empty()) {
+                self.ready
+                    .push_back(Ok(ModelDelta::Reasoning { text: thought }));
+            }
             if let Some(text) = choice.delta.content.filter(|text| !text.is_empty()) {
                 self.ready.push_back(Ok(ModelDelta::Text { text }));
             }
@@ -657,6 +663,7 @@ fn wire_message(message: &Message) -> Result<Value> {
         Message::Assistant {
             content,
             tool_calls,
+            reasoning,
         } => {
             let mut object = Map::new();
             object.insert("role".to_owned(), json!("assistant"));
@@ -668,6 +675,14 @@ fn wire_message(message: &Message) -> Result<Value> {
                     Value::String(content.clone())
                 },
             );
+            // Thinking-mode endpoints reject a request that carries tools and
+            // drops the reasoning of an earlier turn, so what the model thought
+            // has to go back with it. Absent stays absent: an endpoint that never
+            // reasons must not see the field at all, or the same transcript
+            // encodes differently than it did before.
+            if let Some(reasoning) = reasoning {
+                object.insert("reasoning_content".to_owned(), json!(reasoning));
+            }
             if !tool_calls.is_empty() {
                 object.insert(
                     "tool_calls".to_owned(),
@@ -720,6 +735,13 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
         return Err(Error::Decode("the reply carried no choices".to_owned()));
     };
     let mut deltas = Vec::new();
+    if let Some(thought) = choice
+        .message
+        .reasoning_content
+        .filter(|text| !text.is_empty())
+    {
+        deltas.push(ModelDelta::Reasoning { text: thought });
+    }
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
         deltas.push(ModelDelta::Text { text });
     }
@@ -767,6 +789,8 @@ struct WireMessage {
     #[serde(default)]
     content: Option<String>,
     #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
     tool_calls: Vec<WireCall>,
 }
 
@@ -807,6 +831,10 @@ struct ChunkChoice {
 
 #[derive(Default, Deserialize)]
 struct ChunkDelta {
+    /// What the model thought before it wrote anything. Only thinking-mode
+    /// endpoints send it, and it has to be sent back or the next request fails.
+    #[serde(default)]
+    reasoning_content: Option<String>,
     #[serde(default)]
     content: Option<String>,
     #[serde(default)]
@@ -957,6 +985,7 @@ mod tests {
         let mut request = request();
         request.messages.push(Message::Assistant {
             content: String::new(),
+            reasoning: None,
             tool_calls: vec![ToolCall {
                 call_id: CallId::new("call_7"),
                 name: "bash".to_owned(),
@@ -1084,6 +1113,57 @@ mod tests {
                 usage: Usage::default(),
             }
         );
+    }
+
+    /// Thinking-mode endpoints send the thought before the answer, and it goes
+    /// over as its own delta so a surface can draw the wait rather than the reply.
+    #[test]
+    fn a_reasoning_content_becomes_a_delta_before_the_text() {
+        let reply =
+            br#"{"choices":[{"message":{"reasoning_content":"counting","content":"three"}}]}"#;
+        let deltas = decode_body(reply).expect("decodes");
+        assert_eq!(
+            deltas[0],
+            ModelDelta::Reasoning {
+                text: "counting".into()
+            }
+        );
+        assert_eq!(
+            deltas[1],
+            ModelDelta::Text {
+                text: "three".into()
+            }
+        );
+    }
+
+    /// The streaming path reads the same field out of each chunk, ahead of that
+    /// chunk's content.
+    #[tokio::test]
+    async fn a_streamed_thought_arrives_before_the_words() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"reasoning_content":"thinking"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let mut deltas = Vec::new();
+        while let Some(delta) = futures::StreamExt::next(&mut stream).await {
+            deltas.push(delta.expect("a delta"));
+        }
+        server.await.expect("the server finishes");
+        assert_eq!(
+            deltas[0],
+            ModelDelta::Reasoning {
+                text: "thinking".into()
+            }
+        );
+        assert_eq!(deltas[1], ModelDelta::Text { text: "hi".into() });
     }
 
     #[test]
@@ -1925,12 +2005,41 @@ mod tests {
             .expect("a variable that is set provides the key");
     }
 
+    /// What the model thought goes back with the turn it thought it in: an
+    /// endpoint in thinking mode rejects a tool continuation that drops it.
+    #[test]
+    fn an_assistant_turn_echoes_its_reasoning() {
+        let mut request = request();
+        request.messages.push(Message::Assistant {
+            content: "three".to_owned(),
+            tool_calls: Vec::new(),
+            reasoning: Some("counting".to_owned()),
+        });
+        let body = body(&request);
+        assert_eq!(body["messages"][2]["reasoning_content"], "counting");
+    }
+
+    /// A turn that did not reason sends no such field, so an endpoint that never
+    /// reasons sees the bytes it always did.
+    #[test]
+    fn a_turn_that_did_not_reason_carries_no_reasoning_field() {
+        let mut request = request();
+        request.messages.push(Message::Assistant {
+            content: "on it".to_owned(),
+            tool_calls: Vec::new(),
+            reasoning: None,
+        });
+        let body = body(&request);
+        assert_eq!(body["messages"][2].get("reasoning_content"), None);
+    }
+
     #[test]
     fn an_assistant_turn_with_text_encodes_that_text() {
         let mut request = request();
         request.messages.push(Message::Assistant {
             content: "on it".to_owned(),
             tool_calls: Vec::new(),
+            reasoning: None,
         });
         let body = body(&request);
         assert_eq!(body["messages"][2]["content"], "on it");

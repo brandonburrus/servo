@@ -1787,11 +1787,13 @@ mod tests {
             Message::Assistant {
                 content: "old".to_owned(),
                 tool_calls: Vec::new(),
+                reasoning: None,
             },
             Message::user("second"),
             Message::Assistant {
                 content: "new".to_owned(),
                 tool_calls: Vec::new(),
+                reasoning: None,
             },
         ];
         assert_eq!(answer_since(&messages, 0).as_deref(), Some("new"));

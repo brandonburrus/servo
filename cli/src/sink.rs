@@ -676,6 +676,7 @@ mod tests {
             "2026-01-01T00:00:00Z",
             EventPayload::ModelDelta {
                 req_id: "req_1".into(),
+                reasoning: None,
                 text: Some(text.to_owned()),
                 tool_call_delta: None,
             },
@@ -1222,11 +1223,13 @@ mod tests {
             EventPayload::ModelResponse {
                 req_id: ReqId::from("req_1"),
                 msg_id: MsgId::from("msg_1"),
+                reasoning: None,
                 text: "Hello again".to_owned(),
                 tool_calls: Vec::new(),
                 finish_reason: FinishReason::new(FinishReason::STOP),
                 usage: Usage::default(),
                 latency_ms: 1,
+                thought_ms: None,
                 raw_blob: BlobRef::new("blob_1"),
                 interrupted: false,
             },
@@ -1457,6 +1460,7 @@ mod tests {
     fn piece(text: &str) -> Event {
         Event::transient(EventPayload::ModelDelta {
             req_id: "req_1".into(),
+            reasoning: None,
             text: Some(text.to_owned()),
             tool_call_delta: None,
         })
