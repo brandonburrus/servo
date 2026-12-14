@@ -88,7 +88,7 @@ so loading refuses the block with an error saying no plugin in this build is nam
   - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
   - `extra_body`: merged into every request body (for example, reasoning params).
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
-  - `pricing`: feeds cost display and evals.
+  - `pricing`: reserved for cost display and evals; this build rejects it with the other later-milestone keys (`F12`), so the benchmark prices tokens from its own fixed table.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. Servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
 - **Model resolution.** `model` is `<provider>/<model-id>` or a bare `<model-id>`:

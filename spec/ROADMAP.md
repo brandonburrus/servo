@@ -573,13 +573,13 @@ land independently when their dependencies are ready.
     - [ ] **S166** — Map non-human acceptance criteria to offline cases as their features land.
     - [ ] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.
     - [ ] **S168** — Drive a full session through the stdio protocol types over an in-process transport, beyond individual wire round trips.
-  - [ ] **F62 — Harbor benchmark and baseline** (M2) ([scaffold](../evals/benchmark/README.md), after `F18`)
-    - [ ] **S169** — Install a musl build in each Harbor container and invoke `servo run --no-stream --json -`, parsing the usage and completion events.
-    - [ ] **S170** — Commit the fixed stratified 10-task Terminal-Bench 2.0 subset in `evals/benchmark/tasks.txt` before recording the first baseline.
-    - [ ] **S171** — Price tokens with fixed rates; report per-task outcomes, tokens, cost, and wall time and their totals.
-    - [ ] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.
+  - [ ] **F62 — Harbor benchmark and baseline** (M2) ([harness](../evals/benchmark/README.md), after `F18`)
+    - [x] **S169** — Install a musl build in each Harbor container and invoke `servo run --no-stream --json -`, parsing the usage and completion events and recording the exit status.
+    - [x] **S170** — Commit the fixed stratified 10-task Terminal-Bench 2.0 subset in `evals/benchmark/tasks.txt` before recording the first baseline.
+    - [x] **S171** — Price tokens with fixed rates; report per-task outcomes, tokens, cost, and wall time and their totals.
+    - [x] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.
     - [ ] **S173** — Record the first reproducible run with one frontier model.
-    - [ ] **S267** — Make `task evals:run` build Servo and run `task evals:bench`. Implement its scaffolded entry point, `python -m servo_bench run --tasks <file> --servo-bin <path> --model <model> --out <file>`.
+    - [x] **S267** — Make `task evals:run` build Servo and run `task evals:bench`. Implement its scaffolded entry point, `python -m servo_bench run --tasks <file> --servo-bin <path> --model <model> --out <file>`.
   - [ ] **F63 — FreeHand parity** (M2) (after `F62`)
     - [ ] **S174** — Compare the same tasks and model; reach at least FreeHand's pass rate at no more than 10% higher cost per task.
   - [ ] **F64 — Performance evidence** (M2) ([targets](tech/quality.md#performance-targets))

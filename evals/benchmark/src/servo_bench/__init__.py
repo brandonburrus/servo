@@ -1,9 +1,9 @@
 """Benchmark adapter that runs servo against a fixed Harbor task subset.
 
-The harness exists so the product spec's M0 objective is measurable: servo must
-beat a published baseline on the same tasks before the loop counts as done.
-See ``spec/product-spec.md`` (success metrics) and ``spec/tech-spec.md``
-(evals) for what this is meant to prove.
+The harness makes the roadmap's eval objective measurable: the same fixed
+10-task Terminal-Bench 2.0 subset and model, with fixed pricing and a stable
+JSON report. See ``spec/tech/quality.md`` for the subset rule and baseline
+procedure, and ``spec/ROADMAP.md`` for the F62 deliverables.
 """
 
 __all__ = ["__version__"]
