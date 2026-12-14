@@ -686,7 +686,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         Access::Human => text.to_owned(),
         Access::AgentBash => match topic {
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(text, &["(none)", "secret <sub-command>"]),
+            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>"]),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             _ => text.to_owned(),
         },
@@ -716,14 +716,14 @@ Usage: servo [command]
 Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
-  session <sub-command>  List, resume, or inspect a session
-  secret <sub-command>   Store, list, and remove secrets in the keychain
-  plugin <sub-command>   Show the plugins this build installs
+  session <cmd>          List, resume, or inspect a session
+  secret <cmd>           Store, list, and remove secrets in the keychain
+  plugin <cmd>           Show the plugins this build installs
   help [command]         Show this text, or one command's
 
 Options:
   -h, --help             Show this text, or the one for a command
-  -V, --version          Print the version, the commit, and the build target
+  -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
 ";
@@ -1164,7 +1164,7 @@ mod tests {
         let root = help(HelpTopic::Root, Access::AgentBash);
         assert!(!root.contains("secret"), "{root}");
         let human = help(HelpTopic::Root, Access::Human);
-        assert!(human.contains("secret <sub-command>"), "{human}");
+        assert!(human.contains("secret <cmd>"), "{human}");
     }
 
     #[test]
@@ -1371,7 +1371,7 @@ mod tests {
             parse_args(&["help", "plugin", "ls"]).unwrap(),
             Command::Help(HelpTopic::PluginLs)
         );
-        assert!(help(HelpTopic::Root, Access::Human).contains("plugin <sub-command>"));
+        assert!(help(HelpTopic::Root, Access::Human).contains("plugin <cmd>"));
         assert!(help(HelpTopic::PluginLs, Access::Human).contains("--json"));
     }
 
