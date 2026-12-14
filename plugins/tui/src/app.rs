@@ -317,8 +317,9 @@ pub(crate) struct App {
     /// When the thought the model is having now began, if it is having one.
     ///
     /// The window the reply's own clock counts: it opens with the first fragment of
-    /// reasoning and closes when the turn stops thinking, which is the number the
-    /// log records for a reply it replays.
+    /// reasoning and closes at the first thing the model sends that is not a thought
+    /// — the answer's first word, or the first fragment of a call — which is the
+    /// number the log records for a reply it replays.
     thinking: Option<Instant>,
     /// How long the turn in flight has run, as of the last tick.
     ///
@@ -411,6 +412,20 @@ impl App {
         };
         *clock = Some(thought);
         self.mark(at);
+    }
+
+    /// Close the thought's window, keeping the time it measured.
+    ///
+    /// The window runs from the first thing the model thought to the first thing it
+    /// sent that was not a thought, so it is closed by the reply body, by a call the
+    /// model started writing, and by the end of the reply — whichever happens first.
+    /// Settling writes the exact number rather than leaving the last tick, and the
+    /// tick after it has nothing to count.
+    fn settle_thought(&mut self) {
+        let Some(since) = self.thinking.take() else {
+            return;
+        };
+        self.tick_thought(since.elapsed());
     }
 
     /// Count the calls that are running, and turn the marks of those that have one.
@@ -997,7 +1012,14 @@ impl App {
         // the log records for this reply, so the row counting it up live and the row
         // read from a replayed session report the same number.
         self.wait = None;
-        if self.thinking.is_none() {
+        // The window is opened once per thought. A thought that resumed after the
+        // reply body had started is not thinking that began again, and a clock that
+        // restarted on it would report a number neither the log nor the reader has.
+        let fresh = matches!(
+            self.blocks.get(at),
+            Some(Block::Reply { thought: None, .. })
+        );
+        if fresh {
             self.thinking = Some(Instant::now());
         }
         match &mut self.blocks[at] {
@@ -1008,7 +1030,9 @@ impl App {
                 ..
             } => {
                 *running = true;
-                *thought = Some(Duration::ZERO);
+                if fresh {
+                    *thought = Some(Duration::ZERO);
+                }
                 reasoning
             }
             _ => unreachable!("the slot is a reply"),
@@ -1019,6 +1043,10 @@ impl App {
     fn reply_text(&mut self) -> &mut String {
         let at = self.reply_slot();
         self.mark(at);
+        // The words end the thought's window: from here the model is answering, and
+        // a clock still counting would say it is still thinking over an answer it had
+        // already begun.
+        self.settle_thought();
         let waited = self.take_wait();
         match &mut self.blocks[at] {
             Block::Reply {
@@ -1052,6 +1080,9 @@ impl App {
     /// grows that row from then on: the point of drawing it is that the wait for a
     /// call to finish being written is the longest unexplained silence in a turn.
     fn compose(&mut self, delta: &ToolCallDelta) -> bool {
+        // A call is the answer taking shape, not more thinking: whatever window the
+        // thought opened closes here, or the clock would count the call as thought.
+        self.settle_thought();
         let at = match self
             .composing
             .iter()
@@ -1161,7 +1192,7 @@ impl App {
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
         self.wait = None;
-        self.thinking = None;
+        self.settle_thought();
         self.drop_composing();
         if let Some(at) = self.reply {
             self.mark(at);
@@ -1191,14 +1222,17 @@ impl App {
             text,
             reasoning,
             running,
+            thought,
             ..
         }) = self.blocks.get_mut(at)
         {
             // A command block was appended after the reply started, so the block
             // keeps its place and loses its text — and the thought that led to it,
-            // which is what the retry is redoing.
+            // which is what the retry is redoing. The clock it took goes with it: the
+            // next attempt thinks again, and it is that thought the row reports.
             text.clear();
             reasoning.clear();
+            *thought = None;
             *running = false;
         }
     }
@@ -1954,6 +1988,14 @@ mod tests {
         CallId::from(id.to_owned())
     }
 
+    /// The clock the turn's thought reads on the row that reports it.
+    fn thought_of(app: &App) -> Option<Duration> {
+        app.blocks.iter().find_map(|block| match block {
+            Block::Reply { thought, .. } => *thought,
+            _ => None,
+        })
+    }
+
     fn event_of(payload: EventPayload) -> Event {
         Event::committed(1, "1970-01-01T00:00:00.000Z", payload)
     }
@@ -2480,6 +2522,83 @@ mod tests {
         assert_eq!(app.status.activity().as_deref(), Some("Working"));
         app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
         assert_eq!(app.status.activity().as_deref(), Some("Executing"));
+    }
+
+    /// The thought's window is the thinking and nothing after it. A clock left
+    /// running through the answer reports the model's answering time as time spent
+    /// thinking, and the number it settles on is the one the log never recorded.
+    #[test]
+    fn the_thoughts_clock_stops_when_the_answer_starts() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(thought("Let me look."));
+        // Forty seconds in, which is what the tick would have counted.
+        app.thinking = Some(Instant::now() - Duration::from_secs(40));
+        app.spin();
+        let counting = thought_of(&app).expect("the thought is being clocked");
+        assert!(counting >= Duration::from_secs(40), "{counting:?}");
+
+        app.apply(delta("Looking."));
+        assert!(
+            app.thinking.is_none(),
+            "the answer closes the window it ended"
+        );
+        // The clock the row shows is the window it took, not the turn.
+        app.spin();
+        let thought = thought_of(&app).expect("the thought is still timed");
+        assert!(
+            thought.abs_diff(counting) < Duration::from_secs(1),
+            "the answer does not add to the thought: {thought:?}"
+        );
+    }
+
+    /// A thought that arrives after the reply has spoken does not reopen the
+    /// window. The model going back to itself over an answer it already started is
+    /// not the turn beginning to think again, and a clock restarted on it would
+    /// count the second half of a thought as if it were the whole of one.
+    #[test]
+    fn a_thought_after_the_answer_does_not_start_the_clock_again() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(thought("Let me look."));
+        app.thinking = Some(Instant::now() - Duration::from_secs(7));
+        app.apply(delta("Looking."));
+        let settled = thought_of(&app).expect("the thought was timed");
+
+        app.apply(thought("Hm, the suite is slow."));
+        app.spin();
+
+        assert!(
+            app.thinking.is_none(),
+            "the window the answer closed stays closed"
+        );
+        let thought = thought_of(&app).expect("the thought keeps its window");
+        assert!(
+            thought.abs_diff(settled) < Duration::from_secs(1),
+            "a later thought does not add to it: {thought:?} against {settled:?}"
+        );
+    }
+
+    /// A call is the answer taking shape, so it ends the thought too: the row that
+    /// said the model was thinking over the call it was writing was the surface
+    /// disagreeing with the `◜` at the call's own mark.
+    #[test]
+    fn a_call_the_thought_led_to_ends_the_thought() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(thought("The suite is slow, so run it quiet."));
+        app.thinking = Some(Instant::now() - Duration::from_secs(12));
+        app.apply(fragment(0, Some("c1"), "{\"command\":"));
+
+        assert!(app.thinking.is_none(), "the call closes the window");
+        let thought = thought_of(&app).expect("the thought keeps its window");
+        assert!(thought >= Duration::from_secs(12), "{thought:?}");
     }
 
     /// The row that previews the reply previews the call when the round has no

@@ -387,11 +387,15 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   is thinking the heading is `Thinking…` and the clock runs against the row's
   right end, because a turn that has not produced anything cannot yet say what
   its thought will have cost: `Thought for 1.5s` over rows that are still
-  arriving gave a finished answer to a question nobody had stopped asking. When
-  the turn produces something the heading settles to `Thought for 1.5s` — the
+  arriving gave a finished answer to a question nobody had stopped asking. The
+  first thing the model sends that is not a thought — the answer's first word, or
+  the first fragment of a call — ends the window, because from that point the
+  model is no longer thinking and a clock still counting would bill the answer to
+  the thought. From there the heading settles to `Thought for 1.5s` — the
   reasoning's own window, first reasoning delta to last, which is the time the
-  model spent thinking rather than the wait before it started — and the clock
-  stops where it was (`S396`, `S430`). What the model thought is drawn under the
+  model spent thinking rather than the wait before it started — with the clock
+  stopped where it was and the live form gone for the rest of the turn, so the
+  two never read as one state (`S396`, `S430`). What the model thought is drawn under the
   heading while the turn runs — `DIM` italic, in the body's column, newest rows
   kept and a cut marked with `…` — and folds away with the heading when the turn
   ends, so the transcript keeps the record of a turn and not the working it took.

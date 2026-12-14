@@ -1279,12 +1279,18 @@ fn block_lines(
             // that a reader watching an apparently idle surface needs and a reader
             // of a finished turn does not. That is the slot the row above was
             // always shaped for, and it was empty because nothing filled it.
-            let thinking = *running && !reasoning.trim().is_empty();
+            //
+            // It is what is happening only until the answer starts: the moment the
+            // reply says anything, the turn is answering, and a live clock over a
+            // finished thought says the model is still working on the thing it has
+            // already moved past. It went the other way once too — a `Thought for`
+            // over a thought still being written — so the two states are exclusive:
+            // live while the thought is the whole of the reply, the measurement once
+            // it is not.
+            let thinking = *running && !speaks && !reasoning.trim().is_empty();
             // One aside for the turn's thinking, never two. While a thought streams
             // the row says what is happening and how long it has been happening
-            // for; once it stops, the row reports how long it took. Saying both at
-            // once was the surface reporting a finished thought directly above the
-            // thought it was still writing.
+            // for; once it stops, the row reports how long it took.
             let aside = match thinking {
                 true => Some(heading(
                     "Thinking…",
@@ -1304,7 +1310,11 @@ fn block_lines(
             if let Some(row) = &aside {
                 out.push(row.clone());
             }
-            if thinking {
+            // The rows stay while the turn does, including under a reply that has
+            // begun: the thought is above the answer it led to, and rows that vanish
+            // the moment the model starts talking are the surface taking back what
+            // it just showed.
+            if *running && !reasoning.trim().is_empty() {
                 out.extend(thought_rows(reasoning, width, ink));
             }
             if aside.is_some() && speaks {
@@ -3254,6 +3264,36 @@ mod tests {
         assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
         assert!(!drawn.contains("Thinking"), "{drawn}");
         assert!(!drawn.contains("The suite is slow"), "{drawn}");
+    }
+
+    /// The thought is over the moment the answer starts, so the row stops saying it
+    /// is happening: what is left is the window it took, and no clock ticking over
+    /// an answer the model has already begun.
+    #[test]
+    fn a_thought_the_answer_followed_reports_its_window_and_stops_ticking() {
+        let blocks = vec![Block::Reply {
+            reasoning: "The suite is slow, so run it quiet.".to_owned(),
+            text: "Running it quiet now.".to_owned(),
+            running: true,
+            thought: Some(Duration::from_millis(1_200)),
+        }];
+        let working = Status::Working;
+        let drawn = drawn_at(&view(&blocks, &working), 60, 14);
+        assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+        assert!(
+            !drawn.contains("Thinking"),
+            "the model is answering, not thinking: {drawn}"
+        );
+        assert_eq!(
+            drawn.matches("1.2s").count(),
+            1,
+            "one clock, on the row that measured the thought: {drawn}"
+        );
+        assert!(
+            drawn.contains("The suite is slow, so run it quiet."),
+            "the thought stays under the row that measured it: {drawn}"
+        );
+        assert!(drawn.contains("Running it quiet now."), "{drawn}");
     }
 
     /// A thought runs long, and this block is built again on every frame of it: the
