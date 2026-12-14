@@ -38,21 +38,26 @@ impl ComposingCall {
 
     /// What the block above the command calls itself.
     ///
-    /// The tool's own name is what the model asked for, and it is the only word the
-    /// surface has for the call while it is being written: the session's
-    /// description arrives with the call, not with its fragments.
-    pub(crate) fn description(&self) -> &str {
-        match self.call.name.is_empty() {
-            true => "writing a call",
-            false => &self.call.name,
+    /// The model's own sentence as soon as the fragment carrying it lands, and a
+    /// stand-in until then. The tool's name is not that stand-in: `bash` is what
+    /// the model asked for, not what the command does, and a row headlined with it
+    /// reads as a call whose description went missing.
+    pub(crate) fn description(&self) -> String {
+        match self.said() {
+            Some(said) => said,
+            None => "Writing a command".to_owned(),
         }
+    }
+
+    /// The description the model wrote, once it has written one.
+    pub(crate) fn said(&self) -> Option<String> {
+        self.call.description()
     }
 }
 
 /// One call as it is being written, by delta index.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Composing {
-    pub(crate) name: String,
     arguments: String,
 }
 
@@ -60,9 +65,6 @@ impl Composing {
     /// Fold one fragment in. The id and name arrive once, in the first fragment
     /// of the call; the arguments arrive spread over the ones after it.
     pub(crate) fn merge(&mut self, delta: &ToolCallDelta) {
-        if let Some(name) = &delta.name {
-            self.name = name.clone();
-        }
         if let Some(arguments) = &delta.arguments {
             self.arguments.push_str(arguments);
         }
@@ -74,8 +76,26 @@ impl Composing {
     /// surface does not know, or one whose arguments are not the `bash` schema,
     /// has no command line to draw, and drawing the raw fragment would be noise.
     pub(crate) fn command(&self) -> Option<String> {
-        let at = self.arguments.find("\"command\"")?;
-        let rest = &self.arguments[at + "\"command\"".len()..];
+        self.arg("command")
+    }
+
+    /// The `description` argument as far as it has been written, once it says
+    /// something: a value that is open but empty is a sentence still on its way,
+    /// and drawing it would blank the row's own head.
+    pub(crate) fn description(&self) -> Option<String> {
+        self.arg("description")
+            .filter(|said| !said.trim().is_empty())
+    }
+
+    /// One string argument of the call, read out of the buffer as it fills.
+    ///
+    /// The search is for the quoted key, then a colon, then an opening quote: a
+    /// value that is not a string, or a key that has not arrived, has nothing to
+    /// draw.
+    fn arg(&self, key: &str) -> Option<String> {
+        let quoted = format!("\"{key}\"");
+        let at = self.arguments.find(&quoted)?;
+        let rest = &self.arguments[at + quoted.len()..];
         let rest = rest.trim_start().strip_prefix(':')?.trim_start();
         let rest = rest.strip_prefix('"')?;
         Some(unescape(rest))
@@ -132,7 +152,16 @@ fn unescape(body: &str) -> String {
 mod tests {
     use servo_protocol::{CallId, ToolCallDelta};
 
-    use super::Composing;
+    use super::{Composing, ComposingCall};
+
+    fn fragment(name: Option<&str>, arguments: &str) -> ToolCallDelta {
+        ToolCallDelta {
+            index: 0,
+            id: name.map(CallId::new),
+            name: name.map(str::to_owned),
+            arguments: Some(arguments.to_owned()),
+        }
+    }
 
     fn feed(fragments: &[&str]) -> Composing {
         let mut composing = Composing::default();
@@ -148,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn the_name_and_arguments_arrive_in_their_own_fragments() {
+    fn the_arguments_arrive_in_fragments_of_their_own() {
         let mut composing = Composing::default();
         composing.merge(&ToolCallDelta {
             index: 0,
@@ -162,8 +191,33 @@ mod tests {
             name: None,
             arguments: Some(r#"{"command":"ls"}"#.to_owned()),
         });
-        assert_eq!(composing.name, "bash");
         assert_eq!(composing.command().as_deref(), Some("ls"));
+    }
+
+    /// The head of the row is what the model says the command does, read the
+    /// same way the command is, and never the tool's name: `bash` says which
+    /// tool, not what the call does.
+    #[test]
+    fn the_description_is_read_as_it_arrives() {
+        let mut composing = ComposingCall::new(0);
+        composing.merge(&fragment(Some("bash"), r#"{"command":""#));
+        assert_eq!(composing.said(), None);
+        assert_eq!(composing.description(), "Writing a command");
+        composing.merge(&fragment(None, r#"ls","description":"Lists the"#));
+        assert_eq!(composing.said().as_deref(), Some("Lists the"));
+        composing.merge(&fragment(None, r#" files"}"#));
+        assert_eq!(composing.description(), "Lists the files");
+        assert_eq!(composing.call.command().as_deref(), Some("ls"));
+    }
+
+    /// A description that has opened but says nothing yet is a sentence still on
+    /// its way, not an empty head.
+    #[test]
+    fn an_empty_description_is_not_a_description() {
+        let open = feed(&[r#"{"command":"ls","description":""#]);
+        assert_eq!(open.description(), None);
+        let blank = feed(&[r#"{"command":"ls","description":" "}"#]);
+        assert_eq!(blank.description(), None);
     }
 
     #[test]

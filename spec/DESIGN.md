@@ -578,7 +578,14 @@ inferred from the words, and the two never trade places.
   answer comes. The mark is the only thing on the row that is coloured.
 - **Composing:** the call as the model is still writing it — the same turning
   spinner in `ACCENT`, its description, and nothing else: no clock, no command
-  row, no output row. The row is on screen for the whole wait, which is the
+  row, no output row. **The description is the model's own sentence from the
+  first fragment that carries it**, because the row's job is to say what is
+  being done and the call has already said it; until that fragment lands the row
+  says `Writing a command`, which is true of a call being written and says
+  nothing about the tool. The tool's name is never the head of the row: `bash`
+  names the plumbing, not the work, and a row headlined with it is a row with no
+  description — the shape a reader read as a call that forgot to say what it
+  does. The row is on screen for the whole wait, which is the
   longest silence in a turn, so a mark that stood still in it was the surface
   saying nothing was happening; and it takes no clock because the model is
   writing the call rather than running it. The started call takes over the row it

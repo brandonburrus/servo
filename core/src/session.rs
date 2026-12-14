@@ -1384,11 +1384,12 @@ impl Session {
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
-        let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw);
+        let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
+            .map_err(|error| format!("invalid arguments: {error}"))
+            .and_then(described);
         let args = match parsed {
             Ok(args) => args,
-            Err(error) => {
-                let note = format!("invalid arguments: {error}");
+            Err(note) => {
                 self.finish_tool(
                     &call.call_id,
                     EventPayload::ToolFinished {
@@ -1706,6 +1707,25 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
         plugins: settings.plugins.clone(),
         system_prompt_sha256: prompt_sha256.clone(),
         system_prompt_blob: blob_ref(prompt_sha256),
+    }
+}
+
+/// A call's arguments, refused unless it said what it is doing.
+///
+/// `description` is the schema's first requirement, so a call that omits the key
+/// never parses. The key is not the requirement, though: `""` and `"   "` parse,
+/// and a block headlined with a blank line is the same missing label with a
+/// different cause. The schema says the person reads this instead of the command,
+/// so a call without one is refused here, where it is still the model's to fix,
+/// rather than run under a label nobody wrote.
+fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
+    match args.description.trim().is_empty() {
+        true => Err(
+            "invalid arguments: `description` is required and was empty; say what the \
+                    command does in one plain sentence and call again"
+                .to_owned(),
+        ),
+        false => Ok(args),
     }
 }
 
@@ -4318,6 +4338,55 @@ mod tests {
                 servo_protocol::EventPayload::ToolStarted { .. }
             )),
             "a call that never parsed never ran"
+        );
+        assert_eq!(
+            provider.asked().len(),
+            2,
+            "the model is told what went wrong and asked again"
+        );
+    }
+
+    /// A call that leaves `description` blank is a call with no label, and the
+    /// label is the part of the call a person reads. The key is required, so an
+    /// omitted one never parses; a blank one parses, and is refused here rather
+    /// than run under a head nobody wrote.
+    #[tokio::test]
+    async fn a_call_that_does_not_say_what_it_does_does_not_run() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some(r#"{"command":"ls","description":"   "}"#.to_owned()),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("sorry", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("a call that never ran is not a failed turn");
+
+        let results = committed_of(&keeps, on_result);
+        let [servo_protocol::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert!(
+            output_inline.contains("`description` is required"),
+            "the model is told which argument is missing: {output_inline}"
+        );
+        assert!(
+            committed(&keeps).iter().all(|event| !matches!(
+                event.payload,
+                servo_protocol::EventPayload::ToolStarted { .. }
+            )),
+            "a call with no description never ran"
         );
         assert_eq!(
             provider.asked().len(),

@@ -1097,15 +1097,19 @@ impl App {
             call.call_id = Some(id.clone());
         }
         let command = call.call.command();
+        // The description is written after the command it describes as often as
+        // before it, so the head is read on every fragment and not only when the
+        // row first opens: a row that kept the stand-in after the model said what
+        // it meant would be showing the wrong label for the rest of the call.
+        let said = call.said();
+        let head = call.description();
         let slot = call.block;
-        // The row the call goes on and the two things it is already called: read
-        // before the block is touched, because drawing a block needs the surface.
         let open = match (slot, &command) {
             (None, Some(_)) => Some((
                 // The call has no id of its own until the fragment that carries
                 // one lands, and an empty id is one no real call can have.
                 call.call_id.clone().unwrap_or_else(|| CallId::new("")),
-                call.description().to_owned(),
+                head,
             )),
             _ => None,
         };
@@ -1114,6 +1118,9 @@ impl App {
                 self.mark(slot);
                 if let Some(Block::Tool(tool)) = self.blocks.get_mut(slot) {
                     tool.command = command;
+                    if let Some(said) = said {
+                        tool.description = said;
+                    }
                 }
                 true
             }
@@ -2488,6 +2495,28 @@ mod tests {
         let drawn = tools(&app);
         assert_eq!(drawn.len(), 1, "the command grows on the row it opened");
         assert_eq!(drawn[0].command, "cargo test");
+    }
+
+    /// The row's own head is the model's sentence about the command, and that
+    /// sentence is written after the command as often as before it: the head
+    /// keeps up either way, and is never the tool's own name.
+    #[test]
+    fn the_call_says_what_it_does_as_soon_as_the_model_says_it() {
+        let mut app = app();
+        app.apply(fragment(0, Some("c1"), r#"{"command": "cargo test","#));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(drawn[0].description, "Writing a command");
+        app.apply(fragment(0, None, r#""description": "Runs the suit"#));
+        assert_eq!(
+            tools(&app)[0].description,
+            "Runs the suit",
+            "the head grows with the sentence being written"
+        );
+        app.apply(fragment(0, None, r#"e"}"#));
+        let drawn = tools(&app);
+        assert_eq!(drawn[0].description, "Runs the suite");
+        assert_eq!(drawn[0].command, "cargo test", "the command is unchanged");
     }
 
     /// The real call takes the row the fragments opened rather than a second one,
