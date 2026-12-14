@@ -2,7 +2,7 @@
 //! sink that records the event log.
 //!
 //! Unit tests that only need a deterministic provider belong here rather than in
-//! `servo-e2e`, which pays for a real process and a real filesystem.
+//! `servo-agent-e2e`, which pays for a real process and a real filesystem.
 
 mod fake;
 

@@ -398,7 +398,7 @@ fn here() -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use servo_testkit::{FakeManager, FakeTurn};
+    use servo_agent_testkit::{FakeManager, FakeTurn};
 
     use super::*;
 

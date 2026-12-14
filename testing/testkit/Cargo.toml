@@ -1,5 +1,5 @@
 [package]
-name = "servo-testkit"
+name = "servo-agent-testkit"
 description = "Fixtures and fakes for testing the harness and its plugins in-process"
 version.workspace = true
 edition.workspace = true

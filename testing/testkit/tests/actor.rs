@@ -16,7 +16,7 @@ use servo_agent_core::{
     BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
     RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
 };
-use servo_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
+use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
 fn settings(cwd: &Path) -> SessionSettings {
     SessionSettings {
@@ -262,7 +262,7 @@ async fn interrupting_an_idle_session_is_not_an_error() {
 #[tokio::test]
 async fn a_turn_nobody_is_left_to_read_is_stopped_instead_of_run_to_the_end() {
     // A command that outlives the test if the turn is not cancelled.
-    let driven = Driven::scripted(vec![Script::Deltas(servo_testkit::tool_call_reply(
+    let driven = Driven::scripted(vec![Script::Deltas(servo_agent_testkit::tool_call_reply(
         "call_1",
         "bash",
         &serde_json::json!({"command": "sleep 60", "description": "A command"}).to_string(),

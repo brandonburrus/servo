@@ -13,7 +13,7 @@ use servo_agent_core::{
     SOFT_BUDGET_TOKENS, Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog,
     fold, render, sha256_hex,
 };
-use servo_testkit::{
+use servo_agent_testkit::{
     DyingSink, FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
 };
 use tokio_util::sync::CancellationToken;

@@ -2,7 +2,7 @@
 """Enforce the per-crate line-coverage floors.
 
 Coverage is measured by ``task coverage`` (``cargo-llvm-cov`` over the unit and
-integration suite; ``servo-e2e`` is excluded) and this script turns the lcov it
+integration suite; ``servo-agent-e2e`` is excluded) and this script turns the lcov it
 writes into a gate: every measured crate must reach its floor, and the table it
 prints is what the CI job appends to the run summary.
 
@@ -16,11 +16,11 @@ from under a threshold.
 through it that no test reaches is a path nobody has watched work. Everything
 else, including the frontends, is held to the same lower floor.
 
-A crate with no executable lines (the ``servo-plugin-jobs`` stub) is skipped: a
+A crate with no executable lines (the ``servo-agent-plugin-jobs`` stub) is skipped: a
 percentage of zero is not zero coverage. Nothing else is skipped, and no file is
 excluded from the measurement itself.
 
-The one crate measured but not gated is ``servo-fixture-plugin``: it exists only
+The one crate measured but not gated is ``servo-agent-fixture-plugin``: it exists only
 to be installed by tests, so a line floor on it grades the fakes its own tests
 need rather than anything a person runs. Its real behaviour is the end-to-end
 suite's, and that suite is outside this measurement. It still appears in the
@@ -43,7 +43,7 @@ DEFAULT = 85
 
 # Measured and reported, but never a reason to fail: test-only crates, whose lines
 # are the scaffolding their own tests have to declare.
-UNENFORCED = {"servo-fixture-plugin"}
+UNENFORCED = {"servo-agent-fixture-plugin"}
 
 
 @dataclass

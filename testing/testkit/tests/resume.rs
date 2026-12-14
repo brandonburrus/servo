@@ -9,7 +9,7 @@ use servo_agent_core::{
     DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
     Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
 };
-use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
 
 fn tempdir(name: &str) -> PathBuf {
@@ -295,7 +295,7 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
     // of it.
     let added: Vec<_> = log[written..]
         .iter()
-        .map(servo_testkit::event_type)
+        .map(servo_agent_testkit::event_type)
         .collect();
     assert_eq!(
         added,

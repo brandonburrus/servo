@@ -23,11 +23,11 @@ tui = ["dep:servo-agent-tui"]
 # Installs the test-only fixture plugin. The end-to-end suite needs a plugin that
 # installs a hosted command; shipping one in every build is what this replaces. Not
 # in `default`, so `cargo install` never resolves it.
-fixtures = ["dep:servo-fixture-plugin"]
+fixtures = ["dep:servo-agent-fixture-plugin"]
 
 [dependencies]
 servo-agent-core.workspace = true
-servo-fixture-plugin = { workspace = true, optional = true }
+servo-agent-fixture-plugin = { workspace = true, optional = true }
 servo-agent-sdk.workspace = true
 servo-agent-tui = { workspace = true, optional = true }
 async-trait.workspace = true
@@ -39,7 +39,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 insta.workspace = true
-servo-testkit.workspace = true
+servo-agent-testkit.workspace = true
 tempfile.workspace = true
 
 [lints]

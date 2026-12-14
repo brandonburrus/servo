@@ -57,7 +57,7 @@ fn tui() -> Vec<Arc<dyn Plugin>> {
 /// above reads the same way whichever way the build was configured.
 #[cfg(feature = "fixtures")]
 fn fixtures() -> Vec<Arc<dyn Plugin>> {
-    vec![servo_fixture_plugin::fixture_plugin()]
+    vec![servo_agent_fixture_plugin::fixture_plugin()]
 }
 
 #[cfg(not(feature = "fixtures"))]

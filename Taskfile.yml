@@ -91,17 +91,17 @@ tasks:
     cmds:
       - task: test:unit
       - cargo build -p servo-agent --features fixtures
-      - cargo nextest run -p servo-e2e --no-fail-fast --no-tests=pass
+      - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
 
   test:unit:
     desc: Run the workspace tests, excluding the end-to-end suite
     cmds:
-      # `servo-e2e` reads a binary that `cargo nextest` does not build for it, and
+      # `servo-agent-e2e` reads a binary that `cargo nextest` does not build for it, and
       # the suite needs the `fixtures` plugin. Running it in the same invocation
       # would rebuild `servo-agent` without the feature and take the binary the
       # scenarios drive away underneath them, so it runs on its own.
-      - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)'
+      - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)'
 
   test:doctests:
     desc: Run doctests, when the workspace has any
@@ -123,7 +123,7 @@ tasks:
       # build another package's binary. `fixtures` installs the test-only plugin
       # the hosted-command scenarios invoke; no other target turns it on.
       - cargo build -p servo-agent --features fixtures
-      - cargo nextest run -p servo-e2e --no-tests=pass
+      - cargo nextest run -p servo-agent-e2e --no-tests=pass
 
   coverage:run:
     desc: Run the unit and integration suite under coverage instrumentation
@@ -148,7 +148,7 @@ tasks:
       # `--no-report` leaves the profile data in the target directory instead of
       # writing a report, so the report can be produced even when a test fails.
       # That matters in CI: a red suite is exactly when the numbers are wanted.
-      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)' --no-report
+      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)' --no-report
 
   coverage:report:
     desc: Write the lcov and HTML reports from the profile data of a run

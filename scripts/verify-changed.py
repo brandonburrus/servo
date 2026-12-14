@@ -35,7 +35,7 @@ GLOBAL_FILES = (
 )
 
 # Crates whose change means the real binary the end-to-end suite drives changed.
-E2E_TRIGGERS = {"servo-agent", "servo-e2e"}
+E2E_TRIGGERS = {"servo-agent", "servo-agent-e2e"}
 
 
 def run(command: list[str], root: Path, *, capture: bool = False) -> str:
@@ -160,7 +160,7 @@ def main() -> int:
         if selected:
             packages = [flag for name in sorted(selected) for flag in ("-p", name)]
             commands.append(["cargo", "clippy", *packages, "--all-targets", "--", "-D", "warnings"])
-            unit = [name for name in sorted(selected) if name != "servo-e2e"]
+            unit = [name for name in sorted(selected) if name != "servo-agent-e2e"]
             if unit:
                 packages = [flag for name in unit for flag in ("-p", name)]
                 commands.append(
@@ -169,7 +169,7 @@ def main() -> int:
             if run_e2e:
                 commands.append(["cargo", "build", "-p", "servo-agent", "--features", "fixtures"])
                 commands.append(
-                    ["cargo", "nextest", "run", "-p", "servo-e2e", "--no-fail-fast", "--no-tests=pass"]
+                    ["cargo", "nextest", "run", "-p", "servo-agent-e2e", "--no-fail-fast", "--no-tests=pass"]
                 )
 
     for command in commands:

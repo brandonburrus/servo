@@ -17,7 +17,7 @@ use servo_agent_core::{
     BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
 };
-use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
 
 /// What a test hook does when it is called, so one hook type covers every case.

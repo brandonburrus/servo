@@ -1,5 +1,5 @@
 [package]
-name = "servo-fixture-plugin"
+name = "servo-agent-fixture-plugin"
 description = "Test-only plugin that exercises the registry seam"
 version.workspace = true
 edition.workspace = true
