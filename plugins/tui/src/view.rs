@@ -302,6 +302,14 @@ const BRANCH: char = '⤷';
 const CALL: char = '$';
 const COMMAND: char = '↳';
 
+/// The mark a thought takes: `◌` (DOTTED CIRCLE, U+25CC), drawn dimmed.
+///
+/// A thought is a block of its own the way a turn and a reply are, so it gets a mark
+/// of its own rather than the column's empty cells: `◆` is the person and the wedge
+/// or disc is the model's answer, and an outline is the model working towards one.
+/// Dimmed, because it is the model's own aside and it sits over its own words.
+const THOUGHT: char = '◌';
+
 /// The mark a passing remark takes: `~` (TILDE, U+007E), the machine talking about
 /// itself — a session started, a leftover command stopped.
 ///
@@ -815,9 +823,9 @@ const PREVIEW: usize = 40;
 /// in from prose.
 const FINISHED: char = '●';
 
-/// The shortest wait worth a sentence. Below this the row is just the mark: a
+/// The shortest thought worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
-const THOUGHT: Duration = Duration::from_millis(100);
+const THOUGHT_FLOOR: Duration = Duration::from_millis(100);
 
 /// How many rows of a thought the transcript shows while it arrives.
 ///
@@ -1082,16 +1090,15 @@ fn turned(
     Line::from(spans).style(ink.band)
 }
 
-/// The row above a reply's body: how long the turn took to start.
+/// The head of a thought: what the model is doing, and how long it has been doing
+/// it.
 ///
-/// The wait is what the surface can actually measure — from the turn starting to
-/// the first word of the reply — so that is what the row reports. There is no
-/// reasoning stream to draw into it, and a row that implied one would be claiming a
-/// state the surface cannot see. The text starts in the body's column so the mark's
-/// cell stays the mark's, and the row is italic so it reads as an aside about the
-/// reply rather than as its first sentence.
+/// The head takes the thought's own mark, so the block is a block the way a turn or
+/// a reply is and the aside under it is read as one thing. The words start in the
+/// body's column and the row is italic, so it reads as an aside about the reply
+/// rather than as its first sentence.
 ///
-/// A wait too short for anyone to have noticed it draws no row at all: a
+/// A window too short for anyone to have noticed it draws no row at all: a
 /// `Thought for 0.0s` is noise in the place where the reply belongs.
 ///
 /// The clock, when there is one, is against the right edge rather than beside the
@@ -1100,10 +1107,8 @@ fn turned(
 /// the sentence it belongs to.
 fn heading(head: &str, clock: Option<String>, width: usize, ink: Ink) -> Line<'static> {
     let style = ink.dim.add_modifier(Modifier::ITALIC);
-    let mut spans = vec![
-        Span::raw(" ".repeat(MARK)),
-        Span::styled(head.to_owned(), style),
-    ];
+    let mut spans = lead(THOUGHT, ink.dim);
+    spans.push(Span::styled(head.to_owned(), style));
     if let Some(clock) = clock {
         let room = width.saturating_sub(MARK + cells(head) + cells(&clock));
         if room >= 2 {
@@ -1259,6 +1264,7 @@ fn block_lines(
             reasoning,
             running,
             thought,
+            thinking: live,
         } => {
             // The turn is one object down one column: the mark sits in the cell the
             // user's `◆` sits in, on the turn's first row, and the reply's body
@@ -1280,14 +1286,15 @@ fn block_lines(
             // of a finished turn does not. That is the slot the row above was
             // always shaped for, and it was empty because nothing filled it.
             //
-            // It is what is happening only until the answer starts: the moment the
-            // reply says anything, the turn is answering, and a live clock over a
-            // finished thought says the model is still working on the thing it has
-            // already moved past. It went the other way once too — a `Thought for`
-            // over a thought still being written — so the two states are exclusive:
-            // live while the thought is the whole of the reply, the measurement once
-            // it is not.
-            let thinking = *running && !speaks && !reasoning.trim().is_empty();
+            // It is what is happening only while the model is thinking: the moment
+            // it answers, the window closes, and a live clock over a finished
+            // thought says the model is still working on the thing it has already
+            // moved past. It went the other way once too — a `Thought for` over a
+            // thought still being written, in a turn that had already said something
+            // and was thinking again — so the block carries the flag rather than the
+            // draw reading it out of how much reasoning there is: the two states are
+            // exclusive, live while the window is open, the measurement once closed.
+            let thinking = *running && *live;
             // One aside for the turn's thinking, never two. While a thought streams
             // the row says what is happening and how long it has been happening
             // for; once it stops, the row reports how long it took.
@@ -1298,7 +1305,7 @@ fn block_lines(
                     width,
                     ink,
                 )),
-                false => thought.filter(|wait| *wait >= THOUGHT).map(|wait| {
+                false => thought.filter(|wait| *wait >= THOUGHT_FLOOR).map(|wait| {
                     heading(
                         &format!("Thought for {}", elapsed(wait.as_millis() as u64)),
                         None,
@@ -2137,6 +2144,7 @@ mod tests {
                 text: "Running them now.\n\n```sh\ncargo test --quiet\n```\n".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
@@ -2154,6 +2162,7 @@ mod tests {
                 text: "Two of them fail.".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
         ];
         let queued = ["fix both, then run them again".to_owned()];
@@ -2473,6 +2482,7 @@ mod tests {
             text: "the last word".to_owned(),
             running: true,
             thought: None,
+            thinking: false,
         });
         let mut view = view(&blocks, &Status::Thinking);
         for height in 8..14 {
@@ -2598,6 +2608,7 @@ mod tests {
                 text: "Two of them fail.".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
             turn("and check the retry budget"),
         ];
@@ -2634,6 +2645,7 @@ mod tests {
             text: text.to_owned(),
             running: false,
             thought,
+            thinking: false,
         };
         let cases: Vec<(&str, Vec<Block>, usize)> = vec![
             (
@@ -2808,6 +2820,7 @@ mod tests {
                 text: "Two of them fail.\n\nLooking at the second one now.\n".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
@@ -2945,6 +2958,7 @@ mod tests {
                 text: "looking".to_owned(),
                 running: true,
                 thought: None,
+                thinking: false,
             },
         ];
         let status = Status::Working;
@@ -2965,6 +2979,7 @@ mod tests {
                 text: "looking".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
         ];
         // Cut from the same block as the turn's `◆` and at the same size, so the
@@ -3165,6 +3180,7 @@ mod tests {
                 text: String::new(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
             Block::Tool(finished("ok\n")),
         ];
@@ -3195,12 +3211,14 @@ mod tests {
                 text: "the retry budget was never reset".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
             Block::Reply {
                 reasoning: String::new(),
                 text: "  \n".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
         ];
         let frame = probe_at(&view(&mixed, &status), 80, 16);
@@ -3222,6 +3240,7 @@ mod tests {
             text: String::new(),
             running: false,
             thought: Some(Duration::from_millis(1_500)),
+            thinking: false,
         }];
         let drawn = drawn_at(&view(&waited, &status), 80, 16);
         assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
@@ -3240,6 +3259,7 @@ mod tests {
             text: String::new(),
             running: true,
             thought: Some(Duration::from_millis(1_200)),
+            thinking: true,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
@@ -3266,6 +3286,42 @@ mod tests {
         assert!(!drawn.contains("The suite is slow"), "{drawn}");
     }
 
+    /// A thought is a block, so it is drawn with a mark like one: `◌` in the column
+    /// the turn's `◆` and the reply's disc sit in, dimmed because the row is the
+    /// model's aside over its own words. It is never a turning row — the wedge is
+    /// the answer's — so nothing replaces it and the spinner never lands here.
+    #[test]
+    fn a_thought_is_drawn_with_a_mark_of_its_own() {
+        let blocks = vec![Block::Reply {
+            reasoning: "The suite is slow.".to_owned(),
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(1_200)),
+            thinking: true,
+        }];
+        let blocks = [blocks];
+        let mut rendered = Rendered::default();
+        let rows = rendered.lines(&blocks[0], 40, 0, ink(), level());
+        let all: Vec<&Line<'_>> = rows.iter().flatten().collect();
+        let head = all
+            .iter()
+            .position(|row| row.to_string().contains("Thinking"))
+            .expect("the thought is drawn");
+        assert_eq!(all[head].spans[1].content, "◌");
+        assert_eq!(all[head].spans[1].style, ink().dim);
+        assert_eq!(
+            all[head].spans[2].content, " ",
+            "the words keep the body column"
+        );
+        // The reasoning rows start in the body's column, under the words rather than
+        // under the mark: one mark heads the block and the aside hangs from it.
+        let reason = all
+            .iter()
+            .position(|row| row.to_string().contains("The suite is slow."))
+            .expect("the reasoning is drawn");
+        assert_eq!(all[reason].to_string().trim_start(), "The suite is slow.");
+    }
+
     /// The thought is over the moment the answer starts, so the row stops saying it
     /// is happening: what is left is the window it took, and no clock ticking over
     /// an answer the model has already begun.
@@ -3276,6 +3332,7 @@ mod tests {
             text: "Running it quiet now.".to_owned(),
             running: true,
             thought: Some(Duration::from_millis(1_200)),
+            thinking: false,
         }];
         let working = Status::Working;
         let drawn = drawn_at(&view(&blocks, &working), 60, 14);
@@ -3296,6 +3353,30 @@ mod tests {
         assert!(drawn.contains("Running it quiet now."), "{drawn}");
     }
 
+    /// A turn thinks again after it has answered, and the second thought is made of
+    /// the same event the first one was. A row that only says `Thinking…` while the
+    /// reply is silent reports the first thought's number over the second one as it
+    /// streams, so the row above the reasoning has to be the one that says the model
+    /// is thinking, whatever it has already said.
+    #[test]
+    fn a_second_thought_after_the_answer_is_still_thinking() {
+        let blocks = vec![Block::Reply {
+            reasoning: "The suite is slow. Hm, quiet hides the failures.".to_owned(),
+            text: "Running it quiet now.".to_owned(),
+            running: true,
+            thought: Some(Duration::from_millis(900)),
+            thinking: true,
+        }];
+        let working = Status::Working;
+        let drawn = drawn_at(&view(&blocks, &working), 60, 14);
+        assert!(drawn.contains("Thinking"), "{drawn}");
+        assert!(
+            !drawn.contains("Thought for"),
+            "the model is thinking again, so the window is open: {drawn}"
+        );
+        assert!(drawn.contains("Running it quiet now."), "{drawn}");
+    }
+
     /// A thought runs long, and this block is built again on every frame of it: the
     /// newest rows are the ones that are moving, and a thought that starts mid
     /// sentence without saying so reads as the model losing its place.
@@ -3307,6 +3388,7 @@ mod tests {
             text: String::new(),
             running: true,
             thought: Some(Duration::from_millis(4_000)),
+            thinking: true,
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 24);
@@ -3402,6 +3484,7 @@ mod tests {
                 text: "the retry budget was never reset".to_owned(),
                 running: false,
                 thought: None,
+                thinking: false,
             },
             Block::Tool(finished("ok\n")),
             Block::Note {
@@ -3468,18 +3551,21 @@ mod tests {
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: Some(Duration::from_millis(50)),
+            thinking: false,
         }];
         let none = vec![Block::Reply {
             reasoning: String::new(),
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: None,
+            thinking: false,
         }];
         let waited = vec![Block::Reply {
             reasoning: String::new(),
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: Some(Duration::from_millis(1_500)),
+            thinking: false,
         }];
         let status = Status::Idle;
         let view_waited = view(&waited, &status);
@@ -3507,6 +3593,7 @@ mod tests {
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: Some(Duration::from_millis(1_500)),
+            thinking: false,
         }];
         let frame = probe_at(&view(&blocks, &Status::Idle), 80, 12);
         let waited = (0..12)

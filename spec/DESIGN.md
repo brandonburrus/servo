@@ -287,6 +287,7 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | `↳` | the command that was run |
 | `◜◝◞◟` | a command is running, and the surface is at work on its last row |
 | `●` | a reply that has settled — the wedge come to rest |
+| `◌` | a thought — the head row of the model's reasoning, in `DIM` |
 | `━` on `─` | the turn is running — the wide sweep |
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
@@ -382,23 +383,35 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   size — so the gutter's marks read as two ends of the same conversation rather
   than a big mark for you and a small one for the model. A hollow mark would read
   as an outline of the turn's mark, which is a state the reply is not in.
-- **The thought sits above the body**, as one `DIM` italic line with no indent of
-  its own, and the line only says what the turn can already know. While the model
-  is thinking the heading is `Thinking…` and the clock runs against the row's
-  right end, because a turn that has not produced anything cannot yet say what
-  its thought will have cost: `Thought for 1.5s` over rows that are still
-  arriving gave a finished answer to a question nobody had stopped asking. The
-  first thing the model sends that is not a thought — the answer's first word, or
-  the first fragment of a call — ends the window, because from that point the
-  model is no longer thinking and a clock still counting would bill the answer to
-  the thought. From there the heading settles to `Thought for 1.5s` — the
-  reasoning's own window, first reasoning delta to last, which is the time the
-  model spent thinking rather than the wait before it started — with the clock
-  stopped where it was and the live form gone for the rest of the turn, so the
-  two never read as one state (`S396`, `S430`). What the model thought is drawn under the
-  heading while the turn runs — `DIM` italic, in the body's column, newest rows
-  kept and a cut marked with `…` — and folds away with the heading when the turn
-  ends, so the transcript keeps the record of a turn and not the working it took.
+- **The thought sits above the body**, as one `DIM` italic line behind its own
+  `◌` (DOTTED CIRCLE, U+25CC) in `DIM`, in the column the turn's `◆` and the
+  reply's `●` occupy. A thought is a block the way a turn and a reply are, so it
+  takes a mark of its own: an outline where the turn and the reply are solid, the
+  model working towards an answer rather than having one. The line itself only
+  says what the turn can already know. While a window is open the heading is
+  `Thinking…` and the clock runs against the row's right end, because a thought
+  that has not stopped cannot yet say what it will have cost: `Thought for 1.5s`
+  over rows that are still arriving gave a finished answer to a question nobody
+  had stopped asking. The first thing the model sends that is not a thought — the
+  answer's first word, or the first fragment of a call — closes the window,
+  because from that point the model is no longer thinking and a clock still
+  counting would bill the answer to the thought. From there the heading settles
+  to `Thought for 1.5s`, the window it measured, with the clock stopped where it
+  was, so the two forms never read as one state (`S396`, `S430`).
+  **A turn may think more than once.** The model thinks, answers, and thinks
+  again over the answer it just gave; each stretch of reasoning is its own
+  window, so the second stretch reopens the live form and restarts its clock
+  rather than inheriting the number the first one closed with. The row reports
+  the window it is in, which for a replay of the turn is the first one — the
+  live surface is the only place the later stretches are visible, and that is
+  the surface the reader is watching. What decides the form is the window, not
+  how much reasoning there is, because the two states can hold the same number:
+  a reply that has already said something and is thinking again is live, and a
+  row that read its state out of the reasoning alone reported a finished thought
+  over the next one arriving. What the model thought is drawn under the heading
+  while the turn runs — `DIM` italic, in the body's column, newest rows kept and
+  a cut marked with `…` — and folds away with the heading when the turn ends, so
+  the transcript keeps the record of a turn and not the working it took.
   A stream that carries no reasoning draws nothing there, so the line is never a
   slot implying words that did not arrive.
   A settled thought under a hundred milliseconds is not drawn at all, and one
@@ -544,14 +557,15 @@ inferred from the words, and the two never trade places.
 
 ### Command block
 
-- **Every mark shares one column.** `$` and `↳` sit in the cell the turn's `◆`
-  and the reply's `●` sit in, and their bodies start in the cell after it, so no
-  block on the surface hangs off the left edge and the transcript has one edge
-  rather than one per block type. The mark column is one constant and every
-  block derives its inset from it, so a fourth block type cannot drift. The
-  `$`, the turn's `◆` and the reply's `●` are the same role in one column, so a
-  reader learns the mark's tone once; `↳` stays `DIM` because it is a
-  continuation of the `$` line rather than a mark of its own.
+- **Every mark shares one column.** `$` and `↳` sit in the cell the turn's `◆`,
+  the reply's `●` and the thought's `◌` sit in, and their bodies start in the
+  cell after it, so no block on the surface hangs off the left edge and the
+  transcript has one edge rather than one per block type. The mark column is one
+  constant and every block derives its inset from it, so a fifth block type
+  cannot drift. The `$`, the turn's `◆`, the reply's `●` and the thought's `◌`
+  are the same role in one column, so a reader learns the mark's tone once; `↳`
+  stays `DIM` because it is a continuation of the `$` line rather than a mark of
+  its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
 - **Status on the right edge:** one row if it fits beside a one-row description,

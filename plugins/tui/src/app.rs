@@ -74,12 +74,13 @@ pub(crate) enum Block {
         ran: bool,
     },
     /// What the model thought, what it said, whether it is still saying it, and
-    /// how long it took to start on either.
+    /// how long it spent thinking.
     ///
-    /// The wait is measured from the turn being accepted to the first thing the
-    /// model sent — a thought or a word, whichever came first — so the row that
-    /// reports it reports the same wait for a model that reasons aloud and one
-    /// that does not.
+    /// The clock is the window the model spent reasoning, measured from its first
+    /// thought to the first thing it did that was not one — a word, a call, or the
+    /// end of the reply. A turn thinks more than once, so the window is the last
+    /// one the model opened: a clock still counting from the first thought would
+    /// report a number neither the log nor the reader has.
     Reply {
         text: String,
         /// The reasoning the model streamed, which is drawn under the thought row
@@ -87,6 +88,13 @@ pub(crate) enum Block {
         reasoning: String,
         running: bool,
         thought: Option<Duration>,
+        /// Whether the clock is still counting, which is whether the model is
+        /// thinking right now.
+        ///
+        /// Kept beside the clock rather than read from it: a thought that has ended
+        /// and one that has just begun can hold the same number, and only one of them
+        /// is something to show as happening.
+        thinking: bool,
     },
     /// A command, its tail, and how it ended.
     Tool(Tool),
@@ -302,10 +310,6 @@ pub(crate) struct App {
     /// How many idle ticks the surface has seen, for the spinner's own cadence.
     pub(crate) ticks: u64,
     reply: Option<usize>,
-    /// When the current wait for the model's first word began, which is what the
-    /// reply's `Thought for` is measured from. Taken by the first delta that
-    /// follows it, and nothing measures it if no word ever comes.
-    wait: Option<Instant>,
     /// The calls of the round in flight, as the model writes them.
     ///
     /// Kept beside the transcript because the fragments are not events the log
@@ -360,7 +364,6 @@ impl App {
             rendered: std::cell::RefCell::new(crate::view::Rendered::default()),
             ticks: 0,
             reply: None,
-            wait: None,
             composing: Vec::new(),
             turn_since: None,
             thinking: None,
@@ -421,11 +424,26 @@ impl App {
     /// model started writing, and by the end of the reply — whichever happens first.
     /// Settling writes the exact number rather than leaving the last tick, and the
     /// tick after it has nothing to count.
+    ///
+    /// The block is told the window closed in the same breath. A draw cannot read the
+    /// state off the number: a reply that thought for two seconds and one that is two
+    /// seconds into thinking hold the same clock, and the row would say `Thinking…`
+    /// over the first of them forever.
     fn settle_thought(&mut self) {
         let Some(since) = self.thinking.take() else {
             return;
         };
-        self.tick_thought(since.elapsed());
+        let Some(at) = self.reply else {
+            return;
+        };
+        if let Some(Block::Reply {
+            thought, thinking, ..
+        }) = self.blocks.get_mut(at)
+        {
+            *thought = Some(since.elapsed());
+            *thinking = false;
+        }
+        self.mark(at);
     }
 
     /// Count the calls that are running, and turn the marks of those that have one.
@@ -668,7 +686,6 @@ impl App {
                 self.turn = Some(turn_id);
                 self.turn_since = Some(Instant::now());
                 self.turn_ms = Some(0);
-                self.wait = Some(Instant::now());
                 self.thinking = None;
                 // The turn that just started is the oldest one waiting, and the
                 // dock above the field drops it rather than keeping a copy of
@@ -730,7 +747,7 @@ impl App {
                 if let Some(Block::Reply {
                     text: said,
                     reasoning: thought,
-                    thought: waited,
+                    thought: clock,
                     ..
                 }) = self.blocks.get_mut(at)
                 {
@@ -740,7 +757,7 @@ impl App {
                     // only copy a resumed session ever sees: the deltas that measured
                     // it live are not in the log.
                     if let Some(thought_ms) = thought_ms {
-                        *waited = Some(Duration::from_millis(thought_ms));
+                        *clock = Some(Duration::from_millis(thought_ms));
                     }
                 }
                 self.finish_reply();
@@ -895,10 +912,10 @@ impl App {
                     ToolState::Ok
                 };
                 // The command is done, so the session is waiting on the model again
-                // even if the next response is slow to arrive. That wait is the
-                // next reply's own, and it is measured from here.
+                // even if the next response is slow to arrive. The turn's clock is
+                // the one that counts that wait; a reply's is the thought it spent,
+                // and is opened by the thought itself.
                 self.set_status(Status::Working);
-                self.wait = Some(Instant::now());
                 true
             }
             // A session that was closed mid-turn leaves a process group behind,
@@ -1007,18 +1024,14 @@ impl App {
     fn thought_text(&mut self) -> &mut String {
         let at = self.reply_slot();
         self.mark(at);
-        // The wait was for the first thing the model sent, and this is it. What the
-        // thought is timed by starts here instead: the window it opened is the one
-        // the log records for this reply, so the row counting it up live and the row
-        // read from a replayed session report the same number.
-        self.wait = None;
-        // The window is opened once per thought. A thought that resumed after the
-        // reply body had started is not thinking that began again, and a clock that
-        // restarted on it would report a number neither the log nor the reader has.
-        let fresh = matches!(
-            self.blocks.get(at),
-            Some(Block::Reply { thought: None, .. })
-        );
+        // Each stretch of reasoning is its own window. A turn thinks, acts, and
+        // thinks again, and a thought that opens while the last one is still open
+        // is the same thought still being written; one that opens after the model
+        // has said something or written a call is a second thought, and a clock
+        // left closed over it would report the first one's number while the second
+        // one streams — which is the row above the words claiming the thinking is
+        // over as the thinking arrives under it.
+        let fresh = self.thinking.is_none();
         if fresh {
             self.thinking = Some(Instant::now());
         }
@@ -1027,12 +1040,14 @@ impl App {
                 reasoning,
                 running,
                 thought,
+                thinking,
                 ..
             } => {
                 *running = true;
                 if fresh {
                     *thought = Some(Duration::ZERO);
                 }
+                *thinking = true;
                 reasoning
             }
             _ => unreachable!("the slot is a reply"),
@@ -1047,31 +1062,13 @@ impl App {
         // a clock still counting would say it is still thinking over an answer it had
         // already begun.
         self.settle_thought();
-        let waited = self.take_wait();
         match &mut self.blocks[at] {
-            Block::Reply {
-                text,
-                running,
-                thought,
-                ..
-            } => {
+            Block::Reply { text, running, .. } => {
                 *running = true;
-                if thought.is_none() {
-                    *thought = waited;
-                }
                 text
             }
             _ => unreachable!("the slot is a reply"),
         }
-    }
-
-    /// How long the wait for the model's first word lasted, taken once.
-    ///
-    /// The window closes on the first thing the model sends — a thought or a word,
-    /// whichever comes first — and it closes once, so the second one of the two
-    /// reports the same wait the first one measured rather than starting a new one.
-    fn take_wait(&mut self) -> Option<Duration> {
-        self.wait.take().map(|since| since.elapsed())
     }
 
     /// Fold one fragment of the call the model is writing in.
@@ -1191,7 +1188,6 @@ impl App {
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
-        self.wait = None;
         self.settle_thought();
         self.drop_composing();
         if let Some(at) = self.reply {
@@ -1205,7 +1201,6 @@ impl App {
 
     /// Withdraw what an attempt streamed, so the next one starts from nothing.
     fn restart_reply(&mut self) {
-        self.wait = None;
         self.thinking = None;
         self.drop_composing();
         let Some(at) = self.reply.take() else {
@@ -1223,6 +1218,7 @@ impl App {
             reasoning,
             running,
             thought,
+            thinking,
             ..
         }) = self.blocks.get_mut(at)
         {
@@ -1233,6 +1229,7 @@ impl App {
             text.clear();
             reasoning.clear();
             *thought = None;
+            *thinking = false;
             *running = false;
         }
     }
@@ -1250,6 +1247,7 @@ impl App {
             reasoning: String::new(),
             running: true,
             thought: None,
+            thinking: false,
         });
         self.reply = Some(self.blocks.len() - 1);
         self.blocks.len() - 1
@@ -1298,9 +1296,6 @@ impl App {
         // quit the surface instead of stopping the turn.
         if !self.status.busy() {
             self.status = Status::Thinking;
-            // A turn that starts now is already waiting on the model, and the
-            // person sees it in the reply's own row when the first word lands.
-            self.wait = Some(Instant::now());
         }
         self.follow = true;
     }
@@ -1996,6 +1991,13 @@ mod tests {
         })
     }
 
+    fn thinking_of(app: &App) -> bool {
+        app.blocks.iter().any(|block| match block {
+            Block::Reply { thinking, .. } => *thinking,
+            _ => false,
+        })
+    }
+
     fn event_of(payload: EventPayload) -> Event {
         Event::committed(1, "1970-01-01T00:00:00.000Z", payload)
     }
@@ -2554,12 +2556,13 @@ mod tests {
         );
     }
 
-    /// A thought that arrives after the reply has spoken does not reopen the
-    /// window. The model going back to itself over an answer it already started is
-    /// not the turn beginning to think again, and a clock restarted on it would
-    /// count the second half of a thought as if it were the whole of one.
+    /// A turn thinks again after it has answered, and the second thought gets a
+    /// window of its own. The row over the reasoning says what is happening: a
+    /// thought left closed over the second one would report the first one's number
+    /// while the second one streams, which is the row saying the thinking is over
+    /// above thinking that is arriving.
     #[test]
-    fn a_thought_after_the_answer_does_not_start_the_clock_again() {
+    fn a_second_thought_after_the_answer_opens_its_own_window() {
         let mut app = app();
         app.apply(event(EventPayload::TurnStarted {
             turn_id: TurnId::from("t1".to_owned()),
@@ -2567,20 +2570,21 @@ mod tests {
         app.apply(thought("Let me look."));
         app.thinking = Some(Instant::now() - Duration::from_secs(7));
         app.apply(delta("Looking."));
-        let settled = thought_of(&app).expect("the thought was timed");
+        let first = thought_of(&app).expect("the thought was timed");
 
         app.apply(thought("Hm, the suite is slow."));
-        app.spin();
 
         assert!(
-            app.thinking.is_none(),
-            "the window the answer closed stays closed"
+            app.thinking.is_some(),
+            "the model is thinking again, so a window is open"
         );
-        let thought = thought_of(&app).expect("the thought keeps its window");
+        let reopened = thought_of(&app).expect("the second thought is timed");
         assert!(
-            thought.abs_diff(settled) < Duration::from_secs(1),
-            "a later thought does not add to it: {thought:?} against {settled:?}"
+            reopened < first,
+            "the second window counts from the second thought: {reopened:?} \
+             against the first, {first:?}"
         );
+        assert!(thinking_of(&app), "the block says the model is thinking");
     }
 
     /// A call is the answer taking shape, so it ends the thought too: the row that

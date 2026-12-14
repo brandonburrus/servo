@@ -317,6 +317,11 @@ pub enum EventPayload {
         /// between its first thought and the first thing it said after thinking.
         /// `None` when the reply carried no reasoning at all, or when it was read
         /// back from a log that predates the measurement.
+        ///
+        /// One field records one window. A turn that thinks, answers and thinks
+        /// again spends more windows than this, and the ones after the first are
+        /// only ever seen live: a resumed surface draws the first, which is the
+        /// answer to how long this reply's reasoning took.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thought_ms: Option<u64>,
         finish_reason: FinishReason,
