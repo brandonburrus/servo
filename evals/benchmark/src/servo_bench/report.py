@@ -247,7 +247,7 @@ def build_report(
             exit_code = _exit_code(trial)
             reward_valid = bool(getattr(trial, "reward_valid", False))
             primary_reward = _primary_reward(trial)
-            if not reward_valid or exit_code in _SERVO_INFRA_EXIT_CODES:
+            if not reward_valid or primary_reward is None or exit_code in _SERVO_INFRA_EXIT_CODES:
                 status = STATUS_INFRA_ERROR
                 reward = None
                 exception_type, exception_message = _exception_fields(_first_exception(trial))

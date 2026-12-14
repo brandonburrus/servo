@@ -81,7 +81,7 @@ one entry per task in `tasks.txt` order, and totals:
   count; `pass_rate`; token totals; `cost_usd`; and wall time.
 - `pass_rate` is `passed / graded`, excluding infrastructure errors. When any
   infrastructure errors are excluded, `note` says so. A missing trial, an
-  invalid Harbor reward, or a Servo sidecar exit code of 2 or 3 is an
+  invalid or missing Harbor reward, or a Servo sidecar exit code of 2 or 3 is an
   infrastructure error with a `null` reward.
 - Token usage comes from the `model.response` records in `servo.jsonl`, with
   Harbor's token totals as a fallback. Cost uses fixed rates of $2.00 per

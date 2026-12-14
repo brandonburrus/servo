@@ -260,9 +260,19 @@ def test_report_records_harbor_exception_for_infra_failure() -> None:
     assert report["totals"]["graded"] == 0
 
 
-def test_report_marks_valid_reward_without_primary_reward_as_fail() -> None:
+@pytest.mark.parametrize(
+    "rewards",
+    [
+        {"reward": "bad", "other": 1.0},
+        {"reward": float("nan")},
+        None,
+    ],
+)
+def test_report_marks_valid_reward_without_primary_reward_as_infra_error(
+    rewards: dict[str, Any] | None,
+) -> None:
     pricing = pricing_for_model("openai/gpt-6.2-sol")
-    trial = FakeTrial("task-a", rewards={"reward": "bad", "other": 1.0})
+    trial = FakeTrial("task-a", rewards=rewards)
     report = build_report(
         model="openai/gpt-6.2-sol",
         pricing=pricing,
@@ -270,9 +280,14 @@ def test_report_marks_valid_reward_without_primary_reward_as_fail() -> None:
         trial_results=[trial],
     )
     entry = report["tasks"][0]
-    assert entry["status"] == "fail"
+    assert entry["status"] == "infra_error"
     assert entry["reward"] is None
-    assert report["totals"]["failed"] == 1
+    assert entry["exception_type"] == "MissingVerifierReward"
+    assert report["totals"]["graded"] == 0
+    assert report["totals"]["failed"] == 0
+    assert report["totals"]["infra_errors"] == 1
+    assert report["totals"]["pass_rate"] is None
+    assert "1 infrastructure error" in report["note"]
 
 
 def test_write_report_creates_parent_and_replaces_atomically(tmp_path: Path) -> None:
