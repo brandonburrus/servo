@@ -29,7 +29,7 @@ use crate::child::{self, ChildSessions};
 use crate::manager::NO_SESSION;
 use crate::sessions;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// The store, and the session's lock with every command a killed servo left
 /// running already settled.

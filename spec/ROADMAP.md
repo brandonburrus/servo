@@ -242,7 +242,7 @@ land independently when their dependencies are ready.
     - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
     - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
     - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
-    - [ ] **S372** — `servo --version` prints the version, commit, and build target without resolving config or credentials, and exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
+    - [x] **S372** — `servo --version` prints the version, commit, and build target without resolving config or credentials, and exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
   - [ ] **F91 — Headless run contract extensions** (M3) (after `F18`)
     - [ ] **S290** — `servo run --max-turns <n>` sets the turn limit the budgeting plugin (`F12`) enforces for that run: the plugin stops at it through its own hook, records the budget reason, and returns reserved exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
     - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.

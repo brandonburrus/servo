@@ -21,6 +21,7 @@ mod shim;
 mod sink;
 mod style;
 mod table;
+mod version;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -45,6 +46,10 @@ fn main() -> ExitCode {
     match command {
         Command::Help(topic) => {
             print!("{}", args::help(topic));
+            ExitCode::SUCCESS
+        }
+        Command::Version => {
+            println!("{}", version::line());
             ExitCode::SUCCESS
         }
         Command::Run(run_args) => match runtime() {

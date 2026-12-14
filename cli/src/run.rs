@@ -21,7 +21,7 @@ use crate::sessions;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// The level a run shows: the flag when it was given, and `tui.commands` when it
 /// was not.

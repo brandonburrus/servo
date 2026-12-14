@@ -23,7 +23,7 @@ use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Opening, Request};
 use crate::sessions;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// How many stored sessions a listing returns without a limit of its own.
 const LIST_LIMIT: usize = 50;

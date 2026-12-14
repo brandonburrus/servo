@@ -22,7 +22,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo app` | Planned: open the desktop app against the current workspace |
 | `servo web` | Planned: run the web app locally on loopback and print its URL once it is listening |
 | `servo help [command [subcommand...]]`, `servo --help`, `servo -h` | Show the top-level command index or help for the named topic |
-| `servo --version` | Planned: print the version, commit, and build target without resolving config or credentials |
+| `servo --version`, `servo -V` | Print the version, commit, and build target from the build itself, before any config or credential is read; needs no command, so a script can probe an install |
 | `servo update [--check]` | Planned: compare the running version with the available release and install only on an explicit request |
 | `servo run [--json] [--no-stream] [--commands LEVEL] [-q\|--quiet] [-m\|--model M] [-r\|--resume[=ID]] <task\|->` | Headless run (see Frontends) |
 | `servo session [ls] [--all] [--json]` | List sessions for the current directory (or all of them), newest first; `ls` is the default sub-command |

@@ -28,7 +28,7 @@ use crate::args::Fail;
 use crate::assemble::{hook_timeouts, store_prompt};
 use crate::sessions;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// Builds the session a plugin asked for.
 ///
