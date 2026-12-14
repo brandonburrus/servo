@@ -870,9 +870,7 @@ impl OpenSession {
 
     /// A payload stored by [`OpenSession::write_blob`].
     pub fn read_blob(&self, blob: &BlobRef) -> Result<Vec<u8>, StoreError> {
-        let name = blob.as_str().trim_start_matches("sha256:");
-        let path = self.dir.join(BLOBS_DIR).join(name);
-        fs::read(&path).map_err(|error| StoreError::io(&path, error))
+        read_blob_in(&self.dir, blob)
     }
 
     /// Where full command output goes: `outputs/bash-<n>.txt`.
@@ -1267,6 +1265,18 @@ struct Read {
     dropped: u64,
     /// Bytes that were, which is where a repair truncates to.
     good: u64,
+}
+
+/// The bytes a blob reference stands for, from a session directory that need not
+/// be open.
+///
+/// Blobs are content-addressed, so this needs no lock and no index: a reader that
+/// must not disturb a running session — `servo session inspect request` replaying
+/// a prompt the writer still owns — resolves the name the log cites directly.
+pub(crate) fn read_blob_in(dir: &Path, blob: &BlobRef) -> Result<Vec<u8>, StoreError> {
+    let name = blob.as_str().trim_start_matches("sha256:");
+    let path = dir.join(BLOBS_DIR).join(name);
+    fs::read(&path).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Read the log, leaving the file alone.

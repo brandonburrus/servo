@@ -12,6 +12,7 @@ use crate::config::Config;
 use crate::session::{ModelChoice, Providers};
 
 pub use chat_completions::ChatCompletions;
+pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
 
 /// The endpoints a [`Config`] names, built on demand for a model named after the
 /// session started.

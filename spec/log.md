@@ -1,5 +1,28 @@
 # Log
 
+## 2026-12-14
+
+- Implemented stored-request replay (`F22`, `S57`–`S59`):
+  `servo session inspect request <session> <seq>` reads the committed
+  `model.request`, rebuilds the request from the recorded inputs (prompt from the
+  blob `system_prompt_sha256` names, messages from the fold of the earlier log
+  checked against `message_ids`, the `bash` tool, and the recorded `params`),
+  re-encodes it, and prints the wire body with the recorded and recomputed
+  fingerprints only when the bytes and length agree. Every way the record can
+  fail to replay is its own refusal with no body printed: no event at that `seq`,
+  an event that is not a `model.request`, an `api` this build has no encoder for,
+  an `encoder_version` it does not write, a missing, altered, or non-text prompt
+  blob, a cite the log disagrees with, and a fingerprint or length mismatch. The
+  reading takes no writer lock and leaves a torn tail alone, so a session another
+  process is running is inspectable; the encoder's `extra_body` is the one input
+  the recipe does not carry, which surfaces as a mismatch rather than a verified
+  body. The replay lives in `servo-agent-core` and the binary arm only resolves
+  the session and prints it; an end-to-end test holds a live writer with `flock`
+  and inspects its request while the turn is still in flight, and the [sessions
+  spec](tech/sessions.md), [surfaces](tech/surfaces.md), and
+  [inspectability requirements](product/requirements.md#inspectability) carry the
+  contract.
+
 ## 2026-12-13
 
 - Decoded the deprecated Chat Completions `function_call` reply (`S422`). An

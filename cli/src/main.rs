@@ -62,10 +62,12 @@ fn main() -> ExitCode {
         Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
             inspect_prompt(json)
         }
-        Command::Session(SessionArgs::Inspect(InspectArgs::Request { .. })) => missing(
-            "`session inspect request` needs a stored session log",
-            "session storage lands with the store; `servo run --json` writes one today",
-        ),
+        Command::Session(SessionArgs::Inspect(InspectArgs::Request { session, seq })) => {
+            match inspect::request(&session, seq) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Tui => surface(
             "tui",
             started(None),
