@@ -58,9 +58,12 @@ tasks:
       - cargo clippy --workspace --all-targets -- -D warnings
 
   check:
-    desc: Type-check the workspace
+    desc: Type-check the workspace, and the CLI with no frontend linked
     cmds:
       - cargo check --workspace --all-targets
+      # Frontends are plugins: the CLI has to build and stay frontend-free
+      # without its default features.
+      - cargo check -p servo-agent --no-default-features
 
   build:
     desc: Build the workspace in debug
