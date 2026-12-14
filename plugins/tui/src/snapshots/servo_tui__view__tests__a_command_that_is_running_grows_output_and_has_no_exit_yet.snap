@@ -4,11 +4,11 @@ expression: "drawn(&view(&blocks, &Status::Executing), 12)"
 ---
 ~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
 
- $ run the tests                                       ◜ running
+ $ run the tests                                               ◜
  ↳ cargo test
 
- ◜ executing
 
+ ◜ Executing
 ╭──────────────────────────────────────────────────────────────╮
 │ run the tests                                        queue → │
 ╰──────────────────────────────────────────────────────────────╯

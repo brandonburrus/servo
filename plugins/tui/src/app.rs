@@ -131,6 +131,12 @@ pub(crate) struct Tool {
     /// it lives beside `expanded` as the only other thing the view reads that the
     /// log does not have.
     pub(crate) phase: u8,
+    /// When the call began running, which is what the clock on its row counts from.
+    ///
+    /// The surface's own, so the row can count up while it runs: the log times a
+    /// call once it is over, and a reader watching one wants the number moving now
+    /// rather than the word `running` in the place the time goes.
+    pub(crate) started: Option<Instant>,
 }
 
 /// How a command ended.
@@ -149,11 +155,11 @@ pub(crate) enum ToolState {
 /// What the session is doing, in one phrase.
 ///
 /// The words are the three things that actually take time, and each is said only
-/// while it is true. A turn that has streamed nothing is `working`: something was
+/// while it is true. A turn that has streamed nothing is `Working`: something was
 /// asked for and nothing has come back, and a word for that is all the surface
-/// can honestly claim. `thinking` is reasoning and nothing else, and `executing`
+/// can honestly claim. `Thinking` is reasoning and nothing else, and `Executing`
 /// is a call being written or a command being run — the label used to cover all
-/// of it with `thinking`, so a round that was waiting on a command said the one
+/// of it with `Thinking`, so a round that was waiting on a command said the one
 /// thing that was not happening.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Status {
@@ -173,17 +179,20 @@ impl Status {
     ///
     /// One word wherever one will do: the line carries a spinner beside it, and the
     /// spinner is what makes it read as a surface at work rather than a label that
-    /// happens to be there. Idle has no word at all — a surface with nothing in
-    /// flight has nothing to report, and a name for that state would be a label
-    /// that is on the screen whether or not it is true.
+    /// happens to be there. It is capitalized like every other word the surface
+    /// uses as a label rather than as a sentence: a readout that opened in lower
+    /// case was the one place the surface lowered its voice for no reason. Idle has
+    /// no word at all — a surface with nothing in flight has nothing to report, and
+    /// a name for that state would be a label that is on the screen whether or not
+    /// it is true.
     pub(crate) fn activity(&self) -> Option<String> {
         match self {
             Status::Idle => None,
-            Status::Working => Some("working".to_owned()),
-            Status::Thinking => Some("thinking".to_owned()),
-            Status::Executing => Some("executing".to_owned()),
-            Status::Retrying(attempt) => Some(format!("retrying, attempt {attempt}")),
-            Status::Stopping => Some("stopping".to_owned()),
+            Status::Working => Some("Working".to_owned()),
+            Status::Thinking => Some("Thinking".to_owned()),
+            Status::Executing => Some("Executing".to_owned()),
+            Status::Retrying(attempt) => Some(format!("Retrying, attempt {attempt}")),
+            Status::Stopping => Some("Stopping".to_owned()),
         }
     }
 
@@ -305,17 +314,18 @@ pub(crate) struct App {
     composing: Vec<ComposingCall>,
     /// When the turn in flight started, which is what its total counts from.
     turn_since: Option<Instant>,
-    /// When the phase the readout names began. Moved by every status change, so no
-    /// transition can leave the clock counting the phase before it.
-    phase_since: Option<Instant>,
-    /// How long the turn in flight has run, and how long the phase has, as of the
-    /// last tick.
+    /// When the thought the model is having now began, if it is having one.
+    ///
+    /// The window the reply's own clock counts: it opens with the first fragment of
+    /// reasoning and closes when the turn stops thinking, which is the number the
+    /// log records for a reply it replays.
+    thinking: Option<Instant>,
+    /// How long the turn in flight has run, as of the last tick.
     ///
     /// Counted on the tick rather than when the frame is built, so a draw is a
     /// function of numbers the surface already has: a snapshot of the screen is
-    /// reproducible, and a test sets these to a value instead of waiting for one.
+    /// reproducible, and a test sets this to a value instead of waiting for one.
     pub(crate) turn_ms: Option<u64>,
-    pub(crate) phase_ms: Option<u64>,
 }
 
 impl App {
@@ -352,9 +362,8 @@ impl App {
             wait: None,
             composing: Vec::new(),
             turn_since: None,
-            phase_since: None,
+            thinking: None,
             turn_ms: None,
-            phase_ms: None,
         }
     }
 
@@ -369,63 +378,93 @@ impl App {
         self.branch = branch_at(path);
     }
 
-    /// Step the running command's mark on, if this is a frame the wedge moves on.
+    /// Move the clocks and the marks that turn inside the transcript.
     ///
-    /// The surface is redrawn on every tick, and the transcript is reused rather
-    /// than rebuilt, so the spinner costs one block every other tick: a 60ms tick
-    /// and a mark that turns every 120ms. Nothing else about a running command
-    /// changes between two ticks, and a settled one has no mark to turn.
+    /// Every clock in a block is counted here rather than when a frame is built, so
+    /// a draw stays a function of numbers the surface already has. The clocks move
+    /// on every tick; a wedge turns every other one, because a 60ms tick and a mark
+    /// that turns every 120ms is as fast as a person reads a spinner, and a block
+    /// built twice as often as it changes is a block built for nothing.
     pub(crate) fn spin(&mut self) {
         self.clock();
         if !self.status.busy() {
             return;
         }
         self.ticks = self.ticks.wrapping_add(1);
-        if !self.ticks.is_multiple_of(SPIN_EVERY) {
-            return;
+        let now = Instant::now();
+        // The thought the model is having, counted while it has it. This is the
+        // number the row reads once the thinking stops, so the tick is the
+        // measurement and the settle only takes the last one of them.
+        if let Some(since) = self.thinking {
+            self.tick_thought(now.duration_since(since));
         }
-        let Some(at) = self.blocks.iter().rposition(
-            |block| matches!(block, Block::Tool(tool) if tool.state == ToolState::Running),
-        ) else {
+        self.tick_calls(now, self.ticks.is_multiple_of(SPIN_EVERY));
+    }
+
+    /// Move the clock on the thought being streamed, if one is.
+    fn tick_thought(&mut self, thought: Duration) {
+        let Some(at) = self.reply else {
             return;
         };
-        if let Some(Block::Tool(tool)) = self.blocks.get_mut(at) {
-            tool.phase = tool.phase.wrapping_add(1);
-        }
+        let Some(Block::Reply { thought: clock, .. }) = self.blocks.get_mut(at) else {
+            return;
+        };
+        *clock = Some(thought);
         self.mark(at);
     }
 
-    /// Count the turn and the phase, in whole milliseconds.
+    /// Count the calls that are running, and turn the marks of those that have one.
     ///
-    /// The two rows that show these are drawn fresh on every frame, so counting
-    /// them is all this does: nothing in the transcript depends on the clock, and
-    /// a redraw that only moved a number rebuilds no block.
-    fn clock(&mut self) {
-        let now = Instant::now();
-        self.turn_ms = self
-            .turn_since
-            .map(|since| millis(now.duration_since(since)));
-        self.phase_ms = match self.status {
-            Status::Idle => None,
-            _ => self
-                .phase_since
-                .map(|since| millis(now.duration_since(since))),
-        };
+    /// A call being written turns too: it is the model at work, and the row that
+    /// says so is on the screen for as long as the model takes to write the call,
+    /// which is the longest silence in a turn. A settled call has neither a clock
+    /// nor a mark to turn, and is left to the cache.
+    fn tick_calls(&mut self, now: Instant, turn: bool) {
+        let mut from: Option<usize> = None;
+        for (at, block) in self.blocks.iter_mut().enumerate() {
+            let Block::Tool(tool) = block else {
+                continue;
+            };
+            if !matches!(tool.state, ToolState::Running | ToolState::Composing) {
+                continue;
+            }
+            let mut moved = turn;
+            if let Some(since) = tool.started {
+                let run = millis(now.duration_since(since));
+                if tool.duration_ms != Some(run) {
+                    tool.duration_ms = Some(run);
+                    moved = true;
+                }
+            }
+            if moved {
+                from.get_or_insert(at);
+                if turn {
+                    tool.phase = tool.phase.wrapping_add(1);
+                }
+            }
+        }
+        if let Some(at) = from {
+            self.mark(at);
+        }
     }
 
-    /// Say what the surface is doing, and start the clock on it.
+    /// Count the turn, in whole milliseconds.
     ///
-    /// Every status change comes through here, because every phase's duration is
-    /// "since the last thing that was true stopped being true" and a transition
-    /// that set the status directly would leave the clock counting the phase
-    /// before it.
+    /// The row that shows it is drawn fresh on every frame, so counting it is all
+    /// this does: nothing in the transcript depends on this clock, and a redraw
+    /// that only moved its number rebuilds no block.
+    fn clock(&mut self) {
+        self.turn_ms = self
+            .turn_since
+            .map(|since| millis(Instant::now().duration_since(since)));
+    }
+
+    /// Say what the surface is doing.
+    ///
+    /// Every status change comes through here, so what the readout says and what
+    /// the turn is doing cannot drift apart.
     fn set_status(&mut self, status: Status) {
-        if self.status == status {
-            return;
-        }
         self.status = status;
-        self.phase_since = Some(Instant::now());
-        self.phase_ms = status.busy().then_some(0);
     }
 
     /// Say that the transcript changed from `from` on.
@@ -615,6 +654,7 @@ impl App {
                 self.turn_since = Some(Instant::now());
                 self.turn_ms = Some(0);
                 self.wait = Some(Instant::now());
+                self.thinking = None;
                 // The turn that just started is the oldest one waiting, and the
                 // dock above the field drops it rather than keeping a copy of
                 // what the transcript now shows as a turn.
@@ -725,6 +765,7 @@ impl App {
                     binary: false,
                     expanded: false,
                     phase: 0,
+                    started: Some(Instant::now()),
                 };
                 match self.started_call(&tool.call_id) {
                     Some(at) => {
@@ -951,7 +992,14 @@ impl App {
     fn thought_text(&mut self) -> &mut String {
         let at = self.reply_slot();
         self.mark(at);
-        let waited = self.take_wait();
+        // The wait was for the first thing the model sent, and this is it. What the
+        // thought is timed by starts here instead: the window it opened is the one
+        // the log records for this reply, so the row counting it up live and the row
+        // read from a replayed session report the same number.
+        self.wait = None;
+        if self.thinking.is_none() {
+            self.thinking = Some(Instant::now());
+        }
         match &mut self.blocks[at] {
             Block::Reply {
                 reasoning,
@@ -960,9 +1008,7 @@ impl App {
                 ..
             } => {
                 *running = true;
-                if thought.is_none() {
-                    *thought = waited;
-                }
+                *thought = Some(Duration::ZERO);
                 reasoning
             }
             _ => unreachable!("the slot is a reply"),
@@ -1063,6 +1109,7 @@ impl App {
                     binary: false,
                     expanded: false,
                     phase: 0,
+                    started: None,
                 }));
                 self.mark(self.blocks.len());
                 true
@@ -1114,6 +1161,7 @@ impl App {
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
         self.wait = None;
+        self.thinking = None;
         self.drop_composing();
         if let Some(at) = self.reply {
             self.mark(at);
@@ -1126,6 +1174,8 @@ impl App {
 
     /// Withdraw what an attempt streamed, so the next one starts from nothing.
     fn restart_reply(&mut self) {
+        self.wait = None;
+        self.thinking = None;
         self.drop_composing();
         let Some(at) = self.reply.take() else {
             return;
@@ -2345,7 +2395,7 @@ mod tests {
         let mut app = app();
         app.apply(started("c1"));
         app.apply(finished("c1", Some(0), ""));
-        assert_eq!(app.status.activity().as_deref(), Some("working"));
+        assert_eq!(app.status.activity().as_deref(), Some("Working"));
     }
 
     /// Reasoning arrives as its own delta, ahead of any word of the reply, and it
@@ -2422,14 +2472,14 @@ mod tests {
         app.apply(event(EventPayload::TurnStarted {
             turn_id: servo_protocol::TurnId::new("t1"),
         }));
-        assert_eq!(app.status.activity().as_deref(), Some("working"));
+        assert_eq!(app.status.activity().as_deref(), Some("Working"));
         assert!(app.turn_ms.is_some(), "the turn is being clocked");
         app.apply(thought("Let me look."));
-        assert_eq!(app.status.activity().as_deref(), Some("thinking"));
+        assert_eq!(app.status.activity().as_deref(), Some("Thinking"));
         app.apply(delta("Looking."));
-        assert_eq!(app.status.activity().as_deref(), Some("working"));
+        assert_eq!(app.status.activity().as_deref(), Some("Working"));
         app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
-        assert_eq!(app.status.activity().as_deref(), Some("executing"));
+        assert_eq!(app.status.activity().as_deref(), Some("Executing"));
     }
 
     /// The row that previews the reply previews the call when the round has no
@@ -3458,7 +3508,7 @@ last line\n",
         assert_eq!(app.interrupt(), Action::Interrupt);
         assert_eq!(
             app.status.activity().as_deref(),
-            Some("stopping"),
+            Some("Stopping"),
             "the turn is on its way out"
         );
 
@@ -3501,6 +3551,7 @@ last line\n",
             binary: false,
             expanded: false,
             phase: 0,
+            started: None,
         };
         let mut app = app();
         app.blocks = vec![
@@ -3599,6 +3650,7 @@ last line\n",
             binary: false,
             expanded: false,
             phase: 0,
+            started: None,
         };
         let mut app = app();
         app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];

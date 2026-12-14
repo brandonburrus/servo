@@ -44,10 +44,12 @@ const TRANSCRIPT_FLOOR: usize = 5;
 /// field's own growth is measured against.
 ///
 /// The title row, the rows the transcript keeps whatever else is going on, the
-/// blank row under it, the dock, the completion list, the two rows of the field's
-/// frame, the blank row under it, and the status row.
+/// dock, the completion list, the two rows of the field's frame, the blank row
+/// under it, and the status row. There is no blank row between the transcript and
+/// the field: the readout under the transcript is already a row of air, and a
+/// second one only pushed the surface's own answer away from where it is typed.
 fn chrome(menu: usize, dock: usize) -> usize {
-    1 + TRANSCRIPT_FLOOR + 1 + dock + menu + 2 + 1 + 1
+    1 + TRANSCRIPT_FLOOR + dock + menu + 2 + 1 + 1
 }
 
 /// What the view draws, borrowed so a test can build one without a session.
@@ -72,13 +74,13 @@ pub(crate) struct View<'a> {
     pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first.
     pub(crate) queued: &'a [String],
-    /// How long the turn in flight has run, and how long the phase it is in has.
+    /// How long the turn in flight has run, which is the time the model has been
+    /// working on the line the reader is waiting on.
     ///
-    /// Counted by the surface on the tick and handed here as numbers, so a draw is
+    /// Counted by the surface on the tick and handed here as a number, so a draw is
     /// a function of what the surface already has: a snapshot of the screen does not
     /// depend on when it was taken.
     pub(crate) turn_ms: Option<u64>,
-    pub(crate) phase_ms: Option<u64>,
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
     /// The list the field has open, while it is naming a command.
@@ -112,7 +114,6 @@ impl<'a> From<&'a App> for View<'a> {
             preview: app.preview(),
             queued: &app.queued,
             turn_ms: app.turn_ms,
-            phase_ms: app.phase_ms,
             commands: app.commands,
             menu: app.list(),
             picker: app.picker.as_ref(),
@@ -166,7 +167,6 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let layout = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(TRANSCRIPT_FLOOR as u16),
-        Constraint::Length(1),
         Constraint::Length(dock_rows(view.queued)),
         Constraint::Length(menu as u16),
         Constraint::Length((rows + 2) as u16),
@@ -177,12 +177,12 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
 
     draw_title(frame, layout[0], view);
     let settled = draw_transcript(frame, layout[1], view);
-    draw_dock(frame, layout[3], view);
+    draw_dock(frame, layout[2], view);
     if let Some(open) = &view.menu {
-        crate::menu::draw(frame, layout[4], open, view.palette);
+        crate::menu::draw(frame, layout[3], open, view.palette);
     }
-    draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
-    draw_status(frame, layout[7], view);
+    draw_prompt(frame, layout[4], view, rows, view.picker.is_none());
+    draw_status(frame, layout[6], view);
     // Last, so a box can never be painted over: a command's box is over the
     // transcript's own band, and the rows below it belong to the field and the
     // status line whether or not a command is asking something.
@@ -379,18 +379,14 @@ fn draw_title(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// it either.
 fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let palette = view.palette;
-    // The model, and the turn's own clock while one is in flight. The name says
-    // whose words these are and the clock says how long they have been coming; both
-    // are the row's left group, so a narrow terminal sheds keys rather than either.
-    let mut lead = vec![Span::styled(
+    // The model, which is the one fact the row exists for. How long the turn has
+    // run is not here: it belongs with the words that say the turn is running, over
+    // the transcript, and a clock that sat here said how long the session had been
+    // open as much as it said how long anything was taking.
+    let mut left = vec![vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
-    )];
-    if let Some(turn) = view.turn_ms {
-        lead.push(Span::raw("  "));
-        lead.push(Span::styled(elapsed(turn), palette.style(Role::Dim)));
-    }
-    let mut left = vec![lead];
+    )]];
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
@@ -663,8 +659,14 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
 /// A mark that only turned on a running command left a model that was thinking, or
 /// streaming an answer the reader had scrolled away from, doing it invisibly. This
 /// is that work said out loud, and it wears the mark a running command wears so the
-/// whole surface turns one object rather than two. `retrying` is the one word that
+/// whole surface turns one object rather than two. `Retrying` is the one word that
 /// changes tone: an attempt that failed is a warning, not a status.
+///
+/// The clock on the right end is the turn's own: it counts from the request, not
+/// from the word beside it, so it does not restart every time the model stops
+/// thinking and starts running something. That is the number a person is waiting
+/// on — how long this has been going on — and the per-command and per-thought
+/// clocks over the transcript are the ones that say what the time went to.
 fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let Some(word) = view.status.activity() else {
         return;
@@ -677,7 +679,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     };
     // One cell in, the column the block marks hang in, so the row reads as part of
     // the transcript rather than as a second status line under it.
-    let mut row = vec![
+    let lead = vec![
         Span::raw(" "),
         Span::styled(
             spinner((view.ticks / WEDGE) as u8).to_string(),
@@ -686,14 +688,11 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         Span::raw(" "),
         Span::styled(word, palette.style(tone)),
     ];
-    // How long this phase has lasted, beside the word that names it. A long wait
-    // and a stuck one look the same without it, and which word is showing says the
-    // phase began again: the number is the same clock restarting, not a second one.
-    if let Some(phase) = view.phase_ms {
-        row.push(Span::raw("  "));
-        row.push(Span::styled(elapsed(phase), palette.style(Role::Dim)));
+    let mut clock = Vec::new();
+    if let Some(turn) = view.turn_ms {
+        clock.push(vec![Span::styled(elapsed(turn), palette.style(Role::Dim))]);
     }
-    frame.render_widget(Paragraph::new(vec![Line::from(row)]), area);
+    draw_row(frame, area, GAP, vec![lead], clock);
 }
 
 /// The transcript as it was last drawn, block by block.
@@ -1094,14 +1093,25 @@ fn turned(
 ///
 /// A wait too short for anyone to have noticed it draws no row at all: a
 /// `Thought for 0.0s` is noise in the place where the reply belongs.
-fn waited(wait: Duration, ink: Ink) -> Line<'static> {
-    Line::from(vec![
+///
+/// The clock, when there is one, is against the right edge rather than beside the
+/// words: it is the column every other clock on the transcript ends in, so a
+/// command's own cost and a thought line up, and a number that moves does not move
+/// the sentence it belongs to.
+fn heading(head: &str, clock: Option<String>, width: usize, ink: Ink) -> Line<'static> {
+    let style = ink.dim.add_modifier(Modifier::ITALIC);
+    let mut spans = vec![
         Span::raw(" ".repeat(MARK)),
-        Span::styled(
-            format!("Thought for {}", elapsed(wait.as_millis() as u64)),
-            ink.dim.add_modifier(Modifier::ITALIC),
-        ),
-    ])
+        Span::styled(head.to_owned(), style),
+    ];
+    if let Some(clock) = clock {
+        let room = width.saturating_sub(MARK + cells(head) + cells(&clock));
+        if room >= 2 {
+            spans.push(Span::raw(" ".repeat(room)));
+            spans.push(Span::styled(clock, ink.dim));
+        }
+    }
+    Line::from(spans)
 }
 
 /// The reasoning a running turn has streamed, as the rows it takes.
@@ -1263,19 +1273,41 @@ fn block_lines(
             // commands keeps its command blocks; its gutter stays empty until the
             // model says something there.
             let speaks = !text.trim().is_empty();
-            if let Some(wait) = thought.filter(|wait| *wait >= THOUGHT) {
-                out.push(waited(wait, ink));
-            }
             // The thought the model is having, while it is having it. It lives for
             // the length of the turn and folds away when the turn ends: what the
             // turn did is the reply, and the reasoning behind it is the working
             // that a reader watching an apparently idle surface needs and a reader
             // of a finished turn does not. That is the slot the row above was
             // always shaped for, and it was empty because nothing filled it.
-            if *running && !reasoning.trim().is_empty() {
+            let thinking = *running && !reasoning.trim().is_empty();
+            // One aside for the turn's thinking, never two. While a thought streams
+            // the row says what is happening and how long it has been happening
+            // for; once it stops, the row reports how long it took. Saying both at
+            // once was the surface reporting a finished thought directly above the
+            // thought it was still writing.
+            let aside = match thinking {
+                true => Some(heading(
+                    "Thinking…",
+                    Some(elapsed(thought.unwrap_or_default().as_millis() as u64)),
+                    width,
+                    ink,
+                )),
+                false => thought.filter(|wait| *wait >= THOUGHT).map(|wait| {
+                    heading(
+                        &format!("Thought for {}", elapsed(wait.as_millis() as u64)),
+                        None,
+                        width,
+                        ink,
+                    )
+                }),
+            };
+            if let Some(row) = &aside {
+                out.push(row.clone());
+            }
+            if thinking {
                 out.extend(thought_rows(reasoning, width, ink));
             }
-            if thought.is_some_and(|wait| wait >= THOUGHT) && speaks {
+            if aside.is_some() && speaks {
                 // One blank row, so the aside about the turn does not run into the
                 // first thing the turn said. The aside and the reply under it are
                 // one block, so there is nothing to separate it from when the reply
@@ -1547,13 +1579,12 @@ fn tool_lines(
 /// thing on the row that is coloured.
 fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
     let (mark, style) = match tool.state {
-        // A call being written is not a command: it is the model at work, and the
-        // dot is the stillest mark the surface has for work that has not started.
-        // Dim, because nothing has happened yet to report.
-        ToolState::Composing => ("·".to_owned(), ink.dim),
-        // The command's own state, which is why it is a wedge and not the turn's
-        // turning mark: this is one call reporting on itself.
-        ToolState::Running => (spinner(tool.phase).to_string(), ink.accent),
+        // A call being written and a call that is out are both the model at work,
+        // and the row is the reader's answer to a silence either way. It turns: a
+        // mark that stood still through the longest silence in a turn said nothing
+        // was happening in it. It is one call reporting on itself rather than the
+        // turn's mark, so it is a wedge of its own.
+        ToolState::Composing | ToolState::Running => (spinner(tool.phase).to_string(), ink.accent),
         // The same green the turn's `◆` takes, because a call that worked and the
         // turn that asked for it are the same kind of news. The two marks stay
         // different shapes so the green is never asked to say which is which.
@@ -1562,9 +1593,17 @@ fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
         ToolState::Stopped => ("■".to_owned(), ink.warn),
     };
     let word = match tool.state {
-        ToolState::Running => " running".to_owned(),
-        // The row is the call as the model is writing it; a word for that would be
-        // the readout's `executing` said twice in the same frame.
+        // How long it has been running, against the right edge: the number moves
+        // while the call does, and settles into what the call cost when it stops.
+        // It is the same clock a settled call shows, so a command's row reads one
+        // number before and after it ends.
+        ToolState::Running => tool
+            .duration_ms
+            .map(|run| format!(" {}", elapsed(run)))
+            .unwrap_or_default(),
+        // The row is the call as the model is writing it, and the model is not
+        // running it yet. A word for that would be the readout's `Executing` said
+        // twice in the same frame.
         ToolState::Composing => String::new(),
         _ => {
             let summary = tool.summary();
@@ -1864,7 +1903,6 @@ mod tests {
             preview: None,
             queued,
             turn_ms: None,
-            phase_ms: None,
             commands: CommandLevel::Command,
             menu: None,
             picker: None,
@@ -1895,6 +1933,7 @@ mod tests {
             binary: false,
             expanded: false,
             phase: 0,
+            started: None,
         }
     }
 
@@ -2331,7 +2370,7 @@ mod tests {
         Tool {
             state: ToolState::Running,
             exit: None,
-            duration_ms: None,
+            duration_ms: Some(1_400),
             output_bytes: None,
             output_path: None,
             phase,
@@ -2467,7 +2506,7 @@ mod tests {
     /// The only thing moving on the surface is coloured and the word that reports
     /// it is not: motion is the signal, `running` is a label.
     #[test]
-    fn a_running_command_is_a_cyan_mark_and_a_dim_word() {
+    fn a_running_command_is_a_cyan_mark_and_a_dim_clock() {
         let blocks = [Block::Tool(running(1))];
         let probe = probe_at(&view(&blocks, &Status::Executing), 40, 8);
         let y = (0..8)
@@ -2476,8 +2515,20 @@ mod tests {
         let row = probe.row(y);
         let at = row.find('◝').expect("the mark is drawn");
         assert_eq!(probe.hue(at, y), hue(Role::Accent), "the mark is accent");
-        let word = row.find("running").expect("the word is drawn");
-        assert_eq!(probe.hue(word, y), hue(Role::Dim), "the word is dim");
+        // What it has cost so far, against the right edge and dim: the mark is the
+        // signal, and the number is metadata. It is the same field a settled call
+        // reports, so the row reads one number before and after the answer comes.
+        let clock = row.find("1.4s").expect("the clock is drawn");
+        assert_eq!(probe.hue(clock, y), hue(Role::Dim), "the clock is dim");
+        assert_eq!(
+            cells(&row[..clock]) + 4,
+            cells(row),
+            "against the right edge: {row:?}"
+        );
+        assert!(
+            !row.contains("running"),
+            "the word is not the state's: {row:?}"
+        );
     }
 
     /// The level is how much of a command the transcript shows, and a failure is
@@ -3168,7 +3219,10 @@ mod tests {
     }
 
     /// A thinking model used to look like a surface that had stopped: the thought
-    /// is drawn under the row that reports it, and it goes when the turn does.
+    /// is drawn under the row that reports it, and it goes when the turn does. The
+    /// row says what is happening for as long as it is happening — a `Thought for`
+    /// above a thought still being written reported a finished turn over its own
+    /// unfinished work.
     #[test]
     fn a_thought_is_drawn_while_the_model_is_having_it() {
         let mut blocks = vec![Block::Reply {
@@ -3179,7 +3233,12 @@ mod tests {
         }];
         let thinking = Status::Thinking;
         let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
-        assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+        assert!(drawn.contains("Thinking"), "{drawn}");
+        assert!(drawn.contains("1.2s"), "the clock has moved: {drawn}");
+        assert!(
+            !drawn.contains("Thought for"),
+            "the turn has not finished thinking: {drawn}"
+        );
         assert!(
             drawn.contains("The suite is slow, so run it quiet."),
             "{drawn}"
@@ -3193,6 +3252,7 @@ mod tests {
         let idle = Status::Idle;
         let drawn = drawn_at(&view(&blocks, &idle), 60, 14);
         assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+        assert!(!drawn.contains("Thinking"), "{drawn}");
         assert!(!drawn.contains("The suite is slow"), "{drawn}");
     }
 
@@ -3233,6 +3293,7 @@ mod tests {
             expanded: false,
             call_id: CallId::new("c1"),
             phase: 0,
+            started: None,
         })];
         let executing = Status::Executing;
         let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
@@ -3240,27 +3301,46 @@ mod tests {
         assert!(drawn.contains("cargo test --quiet"), "{drawn}");
         // Nothing has run, so there is nothing to report about how it went.
         assert!(!drawn.contains("0.0s"), "{drawn}");
+        // The mark turns while the model writes the call: the row is on the screen
+        // for the whole wait, and a mark standing still through it said nothing was
+        // happening in it. The dot it used to take is gone — this is the same mark
+        // a call that is out takes, because both are the model at work.
+        let row = drawn
+            .lines()
+            .find(|row| row.contains("run the tests"))
+            .expect("the call is on the transcript");
+        assert!(row.contains('◜'), "{row}");
+        assert!(!row.contains('·'), "no dot on a row that is moving: {row}");
     }
 
-    /// The clock says how long the phase has run beside the word for it, and how
-    /// long the turn has run beside the model that is doing it: a wait without a
-    /// number is the same wait whether it is one second or forty minutes.
+    /// The clock over the transcript is the turn's, at the right end of the row
+    /// that says what the turn is doing: a wait without a number is the same wait
+    /// whether it is one second or forty minutes, and the number ends in the column
+    /// every other clock on the surface ends in.
     #[test]
-    fn the_readout_clocks_the_phase_and_the_row_clocks_the_turn() {
+    fn the_readout_clocks_the_turn_at_its_right_end() {
         let blocks = vec![turn("run the tests")];
         let thinking = Status::Thinking;
         let mut clocked = view(&blocks, &thinking);
-        clocked.phase_ms = Some(288_000);
         clocked.turn_ms = Some(65_000);
         let frame = probe_at(&clocked, 80, 24);
         let readout = (1..23)
             .map(|y| frame.row(y))
-            .find(|row| row.contains("thinking"))
+            .find(|row| row.contains("Thinking"))
             .unwrap_or_else(|| panic!("the readout says what it is doing"));
-        assert!(readout.contains("thinking  4m 48s"), "{readout}");
+        assert!(readout.contains("1m 05s"), "{readout}");
+        let clock = readout.find("1m 05s").unwrap_or_default();
+        let end = cells(&readout[..clock]) + cells("1m 05s");
+        assert_eq!(end, 80, "the clock ends the row: {readout}");
+        // The row under the prompt names the model and teaches the keys. A clock
+        // there said how long the session had been open as much as how long
+        // anything was taking, so it is not there.
         let status = frame.row(23);
         assert!(status.contains("claude-sonnet-5"), "{status}");
-        assert!(status.contains("1m 05s"), "the turn's own clock: {status}");
+        assert!(
+            !status.contains("1m 05s"),
+            "no clock on the status row: {status}"
+        );
         // Nothing is running when the surface is at rest, so a clock would be the
         // time since the last turn rather than this one.
         let idle = Status::Idle;
@@ -3467,7 +3547,7 @@ mod tests {
         // The mark and its word belong over the transcript, under the turn.
         let readout = (1..11)
             .map(|y| frame.row(y))
-            .find(|line| line.contains("executing"))
+            .find(|line| line.contains("Executing"))
             .unwrap_or_default();
         assert!(readout.contains('◜'), "the word is the mark's: {readout:?}");
     }
@@ -3536,7 +3616,7 @@ mod tests {
         );
         assert_eq!(view.branch, app.branch.as_deref());
         assert_eq!(view.usage, None, "nothing has been spent yet");
-        assert_eq!(view.status.activity().as_deref(), Some("stopping"));
+        assert_eq!(view.status.activity().as_deref(), Some("Stopping"));
         assert_eq!(view.scroll, 0);
         assert!(view.follow, "a fresh app follows the newest row");
         assert!(view.queued.is_empty());
@@ -3566,8 +3646,8 @@ mod tests {
     #[test]
     fn a_retry_and_a_stop_say_themselves_in_the_transcript() {
         for (status, said) in [
-            (Status::Retrying(2), "retrying, attempt 2"),
-            (Status::Stopping, "stopping"),
+            (Status::Retrying(2), "Retrying, attempt 2"),
+            (Status::Stopping, "Stopping"),
         ] {
             let view = view(&[], &status);
             let drawn = drawn_at(&view, 80, 14);

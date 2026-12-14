@@ -6,7 +6,7 @@ expression: "drawn_at(&view, 80, 24)"
 
  ◆ run the tests
 
- $ run the tests                                                       ◜ running
+ $ run the tests                                                          ◜ 1.4s
  ↳ cargo test
 
 
@@ -15,8 +15,8 @@ expression: "drawn_at(&view, 80, 24)"
 
 
 
- ◜ executing
 
+ ◜ Executing
 Queued Messages
  ◆ first
  ◆ second
