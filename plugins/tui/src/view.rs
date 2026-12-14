@@ -563,8 +563,11 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         }
         let block_end = at + block.len();
         // The last command the window holds, found while the rows are counted:
-        // nothing else knows where a block sits on the screen.
-        if matches!(view.blocks.get(index), Some(Block::Tool(_))) && block_end > top && at < end {
+        // nothing else knows where a block sits on the screen. A window that ends
+        // inside the gap above a command holds none of it, and the command it would
+        // open is off screen while an older one is not.
+        let opens = at + gap(block) < end;
+        if matches!(view.blocks.get(index), Some(Block::Tool(_))) && block_end > top && opens {
             command = Some(index);
         }
         if block_end <= top {
@@ -1127,6 +1130,18 @@ fn spaced(
         out.push(Line::default());
     }
     out.extend(lines);
+}
+
+/// The rows a block starts with that say nothing: the gap `spaced` puts above it.
+///
+/// A block drawn into a transcript begins with [`BLOCK_GAP`] blank rows, so a
+/// window can hold the gap and none of the block it was drawn for.
+fn gap(block: &[Line<'static>]) -> usize {
+    block
+        .iter()
+        .take(BLOCK_GAP)
+        .take_while(|line| line.spans.is_empty())
+        .count()
 }
 
 /// One block's lines, appended to `out`.
@@ -1929,6 +1944,51 @@ mod tests {
             anchor,
             "the rows the reader was on did not move"
         );
+    }
+
+    /// The command a page key opens is one the reader can see. Every block is
+    /// drawn under a blank gap, so a window that stops inside the gap of a later
+    /// command holds none of it: choosing that one would open a command off the
+    /// bottom while an older one is on screen.
+    #[test]
+    fn the_command_a_page_opens_is_one_the_reader_can_see() {
+        let blocks: Vec<Block> = (0..3)
+            .map(|n| {
+                let mut tool = finished(&format!("output {n}\n"));
+                tool.description = format!("command {n}");
+                tool.command = format!("echo {n}");
+                // Expanded, so each command draws the rows the test looks for.
+                tool.expanded = true;
+                Block::Tool(tool)
+            })
+            .collect();
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
+        let mut settled = Settled {
+            top: 0,
+            follow: true,
+            height: 0,
+            command: None,
+        };
+        let mut chosen = 0;
+        for scroll in 0..40 {
+            let mut view = view(&blocks, &Status::Idle);
+            view.scroll = scroll;
+            view.follow = false;
+            terminal
+                .draw(|frame| settled = draw(frame, &view))
+                .expect("the frame renders");
+            let Some(index) = settled.command else {
+                continue;
+            };
+            chosen += 1;
+            let seen = drawn_at(&view, 40, 12);
+            assert!(
+                seen.contains(&format!("command {index}"))
+                    || seen.contains(&format!("output {index}")),
+                "scroll {scroll} opens the command at {index}, which is not on screen:\n{seen}"
+            );
+        }
+        assert!(chosen > 0, "some scroll held a command to open");
     }
 
     #[test]

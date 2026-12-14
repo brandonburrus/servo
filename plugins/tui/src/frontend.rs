@@ -434,12 +434,18 @@ impl Interactive {
             Some(_) => TurnReason::Error,
             None => last_turn(left, busy, shared.app().last),
         };
-        let committed = shared.app().committed;
         let id = session.id();
         let closed = manager
             .close(Arc::clone(session), end_reason(reason))
             .await
             .err();
+        // Closing can write the record the run was waiting on: a send followed
+        // straight by `/quit` reaches the close before the surface has folded
+        // `session.created`, and a run that kept a session has to say where it is.
+        for item in drain(&mut stream) {
+            shared.app().apply(item);
+        }
+        let committed = shared.app().committed;
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
         // while the alternate screen is up is drawn over and then wiped by the drop.

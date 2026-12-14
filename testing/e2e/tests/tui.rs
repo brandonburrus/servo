@@ -161,6 +161,18 @@ impl Surface {
         }
     }
 
+    /// Everything the surface printed, read out after it has exited.
+    ///
+    /// A pty hands over its last bytes before it closes, so a test that reads once
+    /// the process is gone takes what is still in the reader rather than whatever
+    /// happened to arrive first.
+    fn printed(&mut self) -> String {
+        while let Ok(chunk) = self.seen.recv_timeout(Duration::from_millis(200)) {
+            self.screen.feed(&chunk);
+        }
+        self.screen.text()
+    }
+
     /// Wait for the process to exit and say what it exited with.
     fn wait_for_exit(&mut self) -> i32 {
         let deadline = Instant::now() + PATIENCE;
@@ -295,6 +307,30 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
         surface.wait_for_exit(),
         0,
         "the resume read the settings of the directory its session runs in"
+    );
+}
+
+/// A send followed straight by a quit reaches the close before the surface has
+/// folded the record the send wrote. A run that keeps a session has to name it:
+/// the resume line is the only pointer to the log, and the log is the way back.
+#[test]
+fn a_quit_straight_after_a_send_names_the_session_it_kept() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Both lines in one write, so the quit is behind the send in the same batch
+    // and the turn it started is still running when the surface closes. Quitting
+    // on a running turn is an interruption, which is the status the surface owes.
+    surface.type_at("say hello\r/quit\r");
+    assert_eq!(surface.wait_for_exit(), 3);
+
+    let kept = only_session(scratch.path());
+    let printed = surface.printed();
+    assert!(
+        printed.contains(&format!("Resume with: servo session resume {kept}")),
+        "the run kept session {kept} and never said so; it printed:\n{printed}"
     );
 }
 
