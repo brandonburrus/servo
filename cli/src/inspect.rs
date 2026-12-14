@@ -15,7 +15,7 @@ use servo_agent_sdk::{SessionId, ToolDefinition};
 
 use crate::args::Fail;
 use crate::sessions;
-use crate::table::printable;
+use crate::table::{printable, printable_lines};
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
 pub(crate) fn report(
@@ -235,7 +235,7 @@ fn response_fail(error: ResponseError) -> Fail {
         ResponseError::Store(cause) => sessions::hint(cause),
         _ => error.hint(),
     };
-    Fail::new(error.to_string(), hint)
+    Fail::new(printable(&error.to_string()), printable(hint))
 }
 
 /// The stable `--json` report for a verified response.
@@ -281,15 +281,19 @@ pub(crate) fn response_report(session: &str, reply: &StoredReply) -> serde_json:
 }
 
 /// The response for a person: what it said, then the accounting that verified it.
+///
+/// Reply content is prose, so its line breaks stay; every other control
+/// character from the stored reply is spelled rather than obeyed, and the
+/// accounting fields are escaped whole so a record value cannot forge a line.
 pub(crate) fn human_response(reply: &StoredReply) -> String {
     let mut out = String::new();
-    out.push_str(&reply.text);
+    out.push_str(&printable_lines(&reply.text));
     if !out.ends_with('\n') {
         out.push('\n');
     }
     if let Some(reasoning) = &reply.reasoning {
         out.push_str("\nreasoning:\n");
-        out.push_str(reasoning);
+        out.push_str(&printable_lines(reasoning));
         if !out.ends_with('\n') {
             out.push('\n');
         }
@@ -300,7 +304,9 @@ pub(crate) fn human_response(reply: &StoredReply) -> String {
             let _ = writeln!(
                 out,
                 "  {}  {}  {}",
-                call.call_id, call.name, call.arguments_raw
+                printable(call.call_id.as_str()),
+                printable(&call.name),
+                printable(&call.arguments_raw)
             );
         }
     }
@@ -308,7 +314,9 @@ pub(crate) fn human_response(reply: &StoredReply) -> String {
     let _ = writeln!(
         out,
         "response:  seq {} (req {}, msg {})",
-        reply.seq, reply.req_id, reply.msg_id
+        reply.seq,
+        printable(reply.req_id.as_str()),
+        printable(reply.msg_id.as_str())
     );
     let _ = writeln!(
         out,
@@ -317,12 +325,13 @@ pub(crate) fn human_response(reply: &StoredReply) -> String {
     let _ = writeln!(
         out,
         "blob:      {}  {} B  verified",
-        reply.blob, reply.blob_len
+        printable(reply.blob.as_str()),
+        reply.blob_len
     );
     let _ = writeln!(
         out,
         "finish:    {} ({})",
-        reply.finish_reason.as_str(),
+        printable(reply.finish_reason.as_str()),
         if reply.interrupted {
             "interrupted"
         } else {
@@ -715,5 +724,82 @@ mod tests {
         );
         assert!(text.contains("thought -"), "{text}");
         assert!(text.contains("cached -"), "{text}");
+    }
+
+    /// A stored reply is data a provider wrote, so its lines are escaped: text
+    /// and reasoning keep their line breaks but nothing else acts on the
+    /// terminal, and no record field can forge an accounting line.
+    #[test]
+    fn the_human_response_escapes_controls_and_keeps_line_breaks() {
+        let mut reply = stored_reply();
+        reply.text = "first\nsecond\u{1b}[2J\rspoof".to_owned();
+        reply.reasoning = Some("think\n\u{9b}31m".to_owned());
+        reply.req_id = ReqId::from("req_1\nforged:  yes");
+        reply.msg_id = MsgId::from("msg_1\t");
+        reply.blob = BlobRef::new("sha256:abc\nforged");
+        reply.finish_reason = FinishReason::new("tool_calls\u{7f}");
+        reply.tool_calls = vec![ToolCall {
+            call_id: CallId::from("call_1\nforged"),
+            name: "bash\u{1b}".to_owned(),
+            arguments_raw: "{\"command\":\"ls\"}\nforged".to_owned(),
+        }];
+
+        let text = human_response(&reply);
+        assert!(text.starts_with("first\nsecond\\u{1b}[2J\\u{d}spoof\n"));
+        assert!(text.contains("\nreasoning:\nthink\n\\u{9b}31m\n"), "{text}");
+        assert!(
+            text.contains("  call_1\\u{a}forged  bash\\u{1b}  {\"command\":\"ls\"}\\u{a}forged\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("response:  seq 12 (req req_1\\u{a}forged:  yes, msg msg_1\\u{9})"),
+            "{text}"
+        );
+        assert!(
+            text.contains("blob:      sha256:abc\\u{a}forged  123 B  verified"),
+            "{text}"
+        );
+        assert!(
+            text.contains("finish:    tool_calls\\u{7f} (not interrupted)"),
+            "{text}"
+        );
+        // The report's own line breaks are the only ones; content kept its own.
+        let forged_lines: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with("forged"))
+            .collect();
+        assert!(forged_lines.is_empty(), "{forged_lines:?}");
+
+        // The same reply through `--json` stays lossless.
+        let report = response_report("01ABC", &reply);
+        assert_eq!(report["response"]["text"], "first\nsecond\u{1b}[2J\rspoof");
+        assert_eq!(report["response"]["reasoning"], "think\n\u{9b}31m");
+        assert_eq!(report["response"]["tool_calls"][0]["name"], "bash\u{1b}");
+        assert_eq!(report["blob"]["ref"], "sha256:abc\nforged");
+    }
+
+    /// A refusal quotes values out of the record, so both its lines are escaped
+    /// just like a refused replay's.
+    #[test]
+    fn a_response_refusal_escapes_the_record_value_it_quotes() {
+        let refused = response_fail(ResponseError::InvalidBlobRef {
+            seq: 3,
+            blob: BlobRef::new("sha256:bad\u{1b}[2J\nforged"),
+        });
+        let message = refused.message();
+        assert!(
+            !message.chars().any(char::is_control),
+            "the refusal does not carry a control character: {message:?}"
+        );
+        assert!(
+            message.contains(r"sha256:bad\u{1b}[2J\u{a}forged"),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(
+                "(the record cites a malformed blob reference, so its reply cannot be verified)"
+            ),
+            "{message}"
+        );
     }
 }
