@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 use servo_core::EventSink;
 use servo_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
-    Hosting, LockedDir, ModelSelector, OpenSession, Session, SessionSettings, SessionStore,
-    StoreError,
+    Hosting, Identity, LockedDir, ModelSelector, OpenSession, Session, SessionSettings,
+    SessionStore, StoreError,
 };
 use servo_plugin_api::{Reaped, RegisteredCommand, SessionHandle};
 use servo_protocol::SessionId;
@@ -361,12 +361,17 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
     let selector = ModelSelector::new(prepared.config.model_selector());
+    // Made before the session is, and installed on it below: a child spawned
+    // before the session's first turn writes the session's identity through this
+    // rather than committing a link that comes before the record it belongs to.
+    let identity = Identity::pending();
     let hosted_handle: Arc<dyn SessionHandle> = CurrentSession::handle(
         Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
             // What this session hosts and the model it asks: every child of it
             // inherits both, and the child's filter can only narrow the first.
             .with_commands(hosted)
-            .with_model(selector.clone()),
+            .with_model(selector.clone())
+            .with_identity(identity.clone()),
         host,
         emitter.clone(),
         children.clone(),
@@ -435,6 +440,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
     session.share_model(&selector);
+    session.share_identity(&identity);
     // `Session::resume` is where the interrupted results and `command.reaped`
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that

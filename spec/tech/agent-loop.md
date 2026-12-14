@@ -59,10 +59,12 @@ flowchart TB
 
 The loop is fixed ([ADR-0003](../adr/0003-fixed-loop-drivable-sessions.md)). Plugins change behavior only through hooks, the context policy, the provider, the executor, and commands.
 
+A session is a session because it holds a message, so `session.created` is written when it is first used rather than when it is opened, and it is the first record in the log: a fold that meets a link or a command before the record naming the session has nothing to attach it to. Two things reach that point — a session's own first turn, and a command spawning a child from inside it, which can happen before any turn has — and only one record may be written, since a second identity is as unreadable as none. The record and the latch that guards it are therefore shared between the session and the handle a command spawns children through: a session that is only ever spawned from still logs its `session.created` first, and the turn that follows finds it written instead of writing it again. A handle whose session has not been opened has no record to write, so a spawn from one is refused rather than linked to a session the log does not name.
+
 ```text
 on session start (the first send, since a hook is async and a constructor is not):
   hooks.session_start
-  emit session.created               (by whoever created the session)
+  emit session.created               (once, by whichever use gets there first)
 on user input:
   hooks.turn_start(messages)      -> Continue | Stop(reason)
   hooks.user_message(&mut input)  -> Continue | Stop(reason)

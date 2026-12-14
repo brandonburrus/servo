@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -158,6 +158,124 @@ impl Default for Ids {
     }
 }
 
+/// The record that names a session, and the latch that says it is written.
+///
+/// A session is a session because it holds a message, so `session.created` goes
+/// in when it is first used rather than when it is opened. Two things can use it:
+/// the session's own first turn, and a command spawning a child — and the second
+/// reaches it from a handle, which cannot see the session it belongs to. The
+/// record and the latch live here so that whichever gets there first writes it
+/// and the other finds it written: a log whose first record is `child.spawned`
+/// is a log no fold can read.
+#[derive(Clone, Debug)]
+pub struct Identity {
+    state: Arc<IdentityState>,
+}
+
+#[derive(Debug)]
+struct IdentityState {
+    /// What `session.created` says, once the session this belongs to exists.
+    ///
+    /// Changed rather than set once, because a model switch before the first
+    /// turn is part of what the session is: the record says what it was opened
+    /// with until the switch rewrites it, and nothing reads it but a commit.
+    record: Mutex<Option<EventPayload>>,
+    /// Whether that record is in the log: committed, or already there because
+    /// this session was resumed rather than opened.
+    written: AtomicBool,
+}
+
+impl Identity {
+    /// A record no session has been opened under, for a handle that is built
+    /// before the session it starts children for.
+    ///
+    /// Nothing is written until the session seals it with `Session::share_identity`,
+    /// and until then a child cannot be linked to it: a handle that is never given
+    /// a session reports that rather than logging a link nothing names.
+    #[must_use]
+    pub fn pending() -> Self {
+        Self {
+            state: Arc::new(IdentityState {
+                record: Mutex::new(None),
+                written: AtomicBool::new(false),
+            }),
+        }
+    }
+
+    /// An identity the log already has, for a caller that has no record to write.
+    ///
+    /// A test handle stands in for a session whose first turn has already run;
+    /// anything it spawns is linked to a session the log already names.
+    #[must_use]
+    pub fn created() -> Self {
+        Self {
+            state: Arc::new(IdentityState {
+                record: Mutex::new(None),
+                written: AtomicBool::new(true),
+            }),
+        }
+    }
+
+    fn of(record: EventPayload, written: bool) -> Self {
+        Self {
+            state: Arc::new(IdentityState {
+                record: Mutex::new(Some(record)),
+                written: AtomicBool::new(written),
+            }),
+        }
+    }
+
+    /// Say what `session.created` will be.
+    ///
+    /// The session rewrites this when something it describes changes before the
+    /// record is written, so the handle it shares with a command sees the same
+    /// answer the session would have written itself.
+    fn seal(&self, record: EventPayload) {
+        *self
+            .state
+            .record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(record);
+    }
+
+    fn mark_written(&self) {
+        self.state.written.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the log holds the session's identity.
+    #[must_use]
+    pub fn written(&self) -> bool {
+        self.state.written.load(Ordering::SeqCst)
+    }
+
+    /// Commit `session.created`, unless one of this session's owners already has,
+    /// and say whether the log names the session.
+    ///
+    /// The latch is claimed before the write, so two owners reaching here at once
+    /// commit one record rather than two: a second identity is as unreadable as
+    /// none. `false` means nobody has sealed a record yet, which is the answer a
+    /// handle gives when the session it belongs to has not been opened.
+    pub fn ensure_created(&self, emitter: &Emitter) -> bool {
+        if self.written() {
+            return true;
+        }
+        let record = self
+            .state
+            .record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(record) = record else {
+            return false;
+        };
+        if self.state.written.swap(true, Ordering::SeqCst) {
+            return true;
+        }
+        emitter.commit(record);
+        true
+    }
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
@@ -177,9 +295,12 @@ pub struct Session {
     logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
-    /// Whether `session.created` has been committed. A session that is opened
-    /// and never used commits nothing, so it never becomes a session on disk.
-    created: bool,
+    /// The record that names this session, and the latch that says it is written.
+    ///
+    /// Shared with the handle a command spawns children through, because a child
+    /// can be started before this session's first turn: whichever of the two
+    /// speaks first writes it, and the other finds it written.
+    identity: Identity,
     /// Whether `session.start` has been asked. A session that is opened and never
     /// used never announces itself, so its hooks set nothing up.
     announced: bool,
@@ -235,6 +356,7 @@ impl Session {
         emitter: Emitter,
     ) -> Self {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
+        let identity = Identity::of(identity_of(&settings, &prompt_sha256), false);
         Self {
             hooks: chain_for(&settings, emitter.clone()),
             settings,
@@ -245,7 +367,7 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
-            created: false,
+            identity,
             announced: false,
             ended: false,
             selector: None,
@@ -341,6 +463,7 @@ impl Session {
             .collect();
         let snapshot = fold(repaired);
 
+        let identity = Identity::of(identity_of(&settings, &prompt_sha256), true);
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
             settings,
@@ -351,7 +474,7 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
-            created: true,
+            identity,
             announced: false,
             ended: false,
             selector: None,
@@ -454,7 +577,7 @@ impl Session {
         if choice == self.model_choice() {
             return Ok(choice);
         }
-        if self.created {
+        if self.identity.written() {
             self.emitter.commit(EventPayload::ModelChanged {
                 provider: choice.provider.clone(),
                 model: choice.model.clone(),
@@ -468,6 +591,10 @@ impl Session {
         self.settings.provider = choice.provider.clone();
         self.settings.api = choice.api.clone();
         self.provider = provider;
+        // A switch before the first turn is part of what this session is, so the
+        // record waiting to be written says the model it was switched to.
+        self.identity
+            .seal(identity_of(&self.settings, &self.prompt_sha256));
         if let Some(selector) = &self.selector {
             selector.set(self.model_selector());
         }
@@ -567,25 +694,31 @@ impl Session {
     ///
     /// It goes in ahead of the `session.start` hooks, because a hook may commit
     /// and a log whose first record is not its identity is a log no fold can read.
-    fn ensure_created(&mut self) {
-        if std::mem::replace(&mut self.created, true) {
-            return;
+    /// The latch is in `Identity` rather than here because a command can spawn a
+    /// child before this session's first turn, and that path reaches the same
+    /// record through the handle.
+    fn ensure_created(&self) {
+        self.identity.ensure_created(&self.emitter);
+    }
+
+    /// The record that names this session, for a handle that starts children from it.
+    #[must_use]
+    pub fn identity(&self) -> Identity {
+        self.identity.clone()
+    }
+
+    /// Share this session's identity with a handle that can spawn a child from it.
+    ///
+    /// A handle is built before the session it belongs to, so it holds a pending
+    /// identity until it is given this one: a command that spawns a child before
+    /// the first turn writes the session's record, and the first turn then finds
+    /// it written rather than writing a second.
+    pub fn share_identity(&mut self, identity: &Identity) {
+        identity.seal(identity_of(&self.settings, &self.prompt_sha256));
+        if self.identity.written() {
+            identity.mark_written();
         }
-        self.emitter.commit(EventPayload::SessionCreated {
-            schema_version: SCHEMA_VERSION,
-            session_id: self.settings.session_id.clone(),
-            parent_id: self.settings.parent_id.clone(),
-            depth: self.settings.depth,
-            cwd: self.settings.cwd.clone(),
-            model: self.settings.model.clone(),
-            provider: self.settings.provider.clone(),
-            api: self.settings.api.clone(),
-            executor: self.settings.executor.clone(),
-            servo_version: self.settings.servo_version.clone(),
-            plugins: self.settings.plugins.clone(),
-            system_prompt_sha256: self.prompt_sha256.clone(),
-            system_prompt_blob: blob_ref(&self.prompt_sha256),
-        });
+        self.identity = identity.clone();
     }
 
     /// Ask the `session.start` hooks, once, before the first turn.
@@ -1490,6 +1623,28 @@ impl Session {
 /// `sha256:<hex>`, the blob reference shape the log stores.
 pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
+}
+
+/// What `session.created` says about a session.
+///
+/// Built from the settings rather than from the session, so the handle a command
+/// spawns through can write it before the session's first turn.
+pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex) -> EventPayload {
+    EventPayload::SessionCreated {
+        schema_version: SCHEMA_VERSION,
+        session_id: settings.session_id.clone(),
+        parent_id: settings.parent_id.clone(),
+        depth: settings.depth,
+        cwd: settings.cwd.clone(),
+        model: settings.model.clone(),
+        provider: settings.provider.clone(),
+        api: settings.api.clone(),
+        executor: settings.executor.clone(),
+        servo_version: settings.servo_version.clone(),
+        plugins: settings.plugins.clone(),
+        system_prompt_sha256: prompt_sha256.clone(),
+        system_prompt_blob: blob_ref(prompt_sha256),
+    }
 }
 
 /// The session's hooks, bound to the session they run in.
