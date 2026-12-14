@@ -158,6 +158,7 @@ land independently when their dependencies are ready.
     - [ ] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics.
     - [ ] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value.
     - [ ] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled.
+    - [x] **S433** — Mark commands the bash tool spawns with `SERVO_BASH=1`; when set, the CLI hides and refuses interactive commands such as bare `servo` and `servo session resume` before reading config or starting a surface. ([shell](../core/src/shell.rs), [CLI access](../cli/src/args.rs))
   - [ ] **F14 — Image and document inputs** (M6)
     - [ ] **S35** — Accept `ContentPart::Image`, store its media type and blob reference with the session, and restore it on resume.
     - [ ] **S36** — Deliver images through an encoder that supports them; report unsupported inputs explicitly.

@@ -40,13 +40,19 @@ fn main() -> ExitCode {
         let argv: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         return as_command(&name, &argv);
     }
+    let access = args::Access::from_env();
     let command = match args::parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(fail) => return usage(fail),
     };
+    // Refused before config, credentials, or a runtime can be read: an agent
+    // reaching for an interactive surface gets an immediate error.
+    if let Some(fail) = access.denied(&command) {
+        return usage(fail);
+    }
     match command {
         Command::Help(topic) => {
-            print!("{}", args::help(topic));
+            print!("{}", args::help(topic, access));
             ExitCode::SUCCESS
         }
         Command::Version => {

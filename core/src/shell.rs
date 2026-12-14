@@ -46,6 +46,15 @@ const CHUNK: usize = 8 * 1024;
 /// variable the shell expands, the same text works as a command argument.
 pub const SESSION_ENV: &str = "SESSION";
 
+/// The variable that marks a command as one the bash tool spawned.
+///
+/// The CLI reads it to hide and refuse interfaces meant for a person — an
+/// interactive surface, or a command reserved for its owner. It is injected
+/// after the strip list, so configuration cannot remove it. This is an implicit
+/// guardrail, not containment: a command can still unset it before running
+/// `servo`, and the sandbox is what makes a boundary.
+pub const BASH_ENV: &str = "SERVO_BASH";
+
 /// The longest a piece of output waits before a frontend sees it.
 ///
 /// A command that writes continuously would otherwise produce one broadcast per
@@ -336,13 +345,15 @@ impl Shell {
         settings: ShellSettings,
         base: impl IntoIterator<Item = (String, String)>,
     ) -> Self {
-        // The session's own variables go in with the caller's extras rather than
-        // after the environment is built, so a strip cannot take `$SESSION` away
-        // from a result that names a file through it.
+        // The session's own variables and the bash-tool marker go in with the
+        // caller's extras rather than after the environment is built, so a strip
+        // cannot take `$SESSION` away from a result that names a file through it
+        // or `SERVO_BASH` away from the CLI it guards.
         let mut extra = settings.extra_env.clone();
         if let Some(dir) = &settings.session_dir {
             extra.push((SESSION_ENV.to_owned(), dir.display().to_string()));
         }
+        extra.push((BASH_ENV.to_owned(), "1".to_owned()));
         let env = command_env(base, &settings.strip, &extra);
         Self {
             executor,
@@ -1369,6 +1380,31 @@ mod tests {
         assert_eq!(env.get("PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("GIT_PAGER").map(String::as_str), Some("cat"));
         assert_eq!(env.get("SERVO_SESSION_ID").map(String::as_str), Some("abc"));
+    }
+
+    /// Every command the bash tool spawns carries the marker the CLI reads. It is
+    /// injected after the strip list and wins over anything the caller inherited,
+    /// so neither configuration nor a stale outer shell can clear it.
+    #[test]
+    fn every_command_is_marked_as_running_under_the_bash_tool() {
+        let root = std::env::temp_dir();
+        let mut settings = ShellSettings::new(&root);
+        settings.strip = vec![BASH_ENV.to_owned()];
+        let shell = Shell::with_env(
+            Arc::new(LocalExecutor::new()),
+            settings,
+            [
+                (BASH_ENV.to_owned(), "0".to_owned()),
+                ("HOME".to_owned(), "/home/u".to_owned()),
+            ],
+        );
+        let env: BTreeMap<_, _> = shell.env.iter().cloned().collect();
+        assert_eq!(
+            env.get(BASH_ENV).map(String::as_str),
+            Some("1"),
+            "the bash-tool marker survives the strip and replaces an inherited value"
+        );
+        assert_eq!(env.get("HOME").map(String::as_str), Some("/home/u"));
     }
 
     /// Everything a tap was handed, in the order it was handed over.
