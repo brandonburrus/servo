@@ -914,7 +914,9 @@ fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Opti
         .map(|call| {
             let arguments_raw = match serde_json::from_str::<serde_json::Value>(&call.arguments_raw)
             {
-                Ok(value) => sanitize_json_value(value, redactions).to_string(),
+                Ok(value) => {
+                    redactions.sanitize(&sanitize_json_value(value, redactions).to_string())
+                }
                 Err(_) => "[unparseable]".to_owned(),
             };
             serde_json::json!({
@@ -1840,6 +1842,24 @@ mod tests {
         assert!(text.contains("calls="), "{text}");
         assert!(!text.contains("secret"), "{text}");
         assert!(!text.contains("slash"), "{text}");
+    }
+
+    #[test]
+    fn tool_call_arguments_redact_unconfigured_named_credentials() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        let response = model_response(
+            vec![ToolCall {
+                call_id: CallId::from("call_1"),
+                name: "bash".to_owned(),
+                arguments_raw: r#"{"command":"true","password":"strawberry-747"}"#.to_owned(),
+            }],
+            "tool_calls",
+            false,
+        );
+        handle.observe(&session(), &response);
+        let text = read_log(&dir);
+        assert!(text.contains("[redacted]"), "{text}");
+        assert!(!text.contains("strawberry-747"), "{text}");
     }
 
     #[test]
