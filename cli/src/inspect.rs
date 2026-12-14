@@ -15,6 +15,7 @@ use servo_agent_sdk::{SessionId, ToolDefinition};
 
 use crate::args::Fail;
 use crate::sessions;
+use crate::table::printable;
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
 pub(crate) fn report(
@@ -125,13 +126,18 @@ pub(crate) fn request(session: &str, seq: u64) -> Result<u8, Fail> {
 
 /// The replay, with the store's and the record's refusals shaped the way every
 /// other error is: what failed, then what to do about it.
+///
+/// Both lines are escaped: a refusal names values out of the record — a model, an
+/// `api`, a blob reference, a session id — and those are the person's to have
+/// written, so a control character in one must reach the terminal spelled, not
+/// acting on it. The code and the hint are fixed text; escaping them is a no-op.
 fn replay_of(store: &SessionStore, id: &SessionId, seq: u64) -> Result<Replay, Fail> {
     replay(store, id, seq).map_err(|error| {
         let hint = match &error {
             ReplayError::Store(cause) => sessions::hint(cause),
             _ => error.hint(),
         };
-        Fail::new(error.to_string(), hint)
+        Fail::new(printable(&error.to_string()), printable(hint))
     })
 }
 
@@ -141,6 +147,13 @@ fn replay_of(store: &SessionStore, id: &SessionId, seq: u64) -> Result<Replay, F
 /// copies out is the bytes that were hashed; the hashes follow it with the
 /// record's and the recomputation's side by side, because their agreeing is the
 /// only thing that makes the body the request that was sent.
+///
+/// Everything after the body comes out of the record — a provider, a model id, an
+/// `api`, a turn or request id — so each of those is escaped before it is printed:
+/// a newline in a model id would otherwise forge a report line, and an escape
+/// sequence would be the terminal's to obey rather than the reader's to read. The
+/// body is not: it is the verified bytes, and re-spelling them would be lying
+/// about what was sent.
 pub(crate) fn human_request(replayed: &Replay) -> String {
     let mut out = replayed.body_text();
     if !out.ends_with('\n') {
@@ -149,27 +162,36 @@ pub(crate) fn human_request(replayed: &Replay) -> String {
     let _ = writeln!(
         out,
         "\nrequest:   seq {} (turn {}, {}, attempt {})",
-        replayed.seq, replayed.turn_id, replayed.req_id, replayed.attempt
+        replayed.seq,
+        printable(replayed.turn_id.as_str()),
+        printable(replayed.req_id.as_str()),
+        replayed.attempt
     );
     let _ = writeln!(
         out,
         "sent by:   provider {}  model {}  api {} v{}",
-        replayed.provider, replayed.model, replayed.api, replayed.encoder_version
+        printable(&replayed.provider),
+        printable(&replayed.model),
+        printable(&replayed.api),
+        replayed.encoder_version
     );
     let _ = writeln!(
         out,
         "messages:  {}  prompt {}",
-        replayed.messages, replayed.system_prompt_sha256
+        replayed.messages,
+        printable(replayed.system_prompt_sha256.as_str())
     );
     let _ = writeln!(
         out,
         "recorded:  sha256:{}  {} B",
-        replayed.recorded_sha256, replayed.recorded_len
+        printable(replayed.recorded_sha256.as_str()),
+        replayed.recorded_len
     );
     let _ = writeln!(
         out,
         "replayed:  sha256:{}  {} B",
-        replayed.recomputed_sha256, replayed.recomputed_len
+        printable(replayed.recomputed_sha256.as_str()),
+        replayed.recomputed_len
     );
     let _ = writeln!(
         out,
@@ -329,6 +351,75 @@ mod tests {
         let ended = human_request(&replayed("{\"a\":1}\n", &hash));
         assert!(ended.starts_with("{\"a\":1}\n\nrequest:"), "{ended}");
         assert!(!ended.starts_with("{\"a\":1}\n\n\nrequest:"), "{ended}");
+    }
+
+    /// Everything after the body is a value the record holds, and a record is a
+    /// file a person or an endpoint can put anything in: a model id with a newline
+    /// would forge a report line and an ESC would be the terminal's to obey. The
+    /// body, being the verified bytes, is the one thing left verbatim.
+    #[test]
+    fn metadata_out_of_the_record_is_escaped_and_the_body_is_not() {
+        let body = r#"{"model":"scenario","stream":true}"#;
+        let hash = "a".repeat(64);
+        let mut replay = replayed(body, &hash);
+        replay.provider = "mock\nverified:  forged".to_owned();
+        replay.model = "scenario\u{1b}[2J".to_owned();
+        replay.api = "chat-completions\u{7f}".to_owned();
+        replay.turn_id = TurnId::from("turn_1\r");
+        replay.req_id = ReqId::from("req_3\u{9b}");
+
+        let report = human_request(&replay);
+        let (printed, accounting) = report
+            .split_once("\n\nrequest:")
+            .expect("the body is followed by its accounting");
+        assert_eq!(printed, body, "the verified body stays verbatim");
+        // The report's own line breaks are the only control characters left: a
+        // value out of the record cannot add one or act on the terminal.
+        for line in accounting.lines() {
+            assert!(
+                !line.chars().any(char::is_control),
+                "no control character reaches the terminal: {line:?}"
+            );
+        }
+        assert!(
+            accounting.contains(r"mock\u{a}verified:  forged"),
+            "a newline in a provider is spelled, not obeyed: {accounting}"
+        );
+        assert!(
+            accounting.contains(r"scenario\u{1b}[2J"),
+            "an escape in a model id is spelled: {accounting}"
+        );
+        assert!(
+            accounting.contains(r"chat-completions\u{7f}"),
+            "{accounting}"
+        );
+        assert!(accounting.contains(r"turn_1\u{d}"), "{accounting}");
+        assert!(accounting.contains(r"req_3\u{9b}"), "{accounting}");
+        // The report's own lines are the only lines: a forged one cannot be built.
+        let lines: Vec<&str> = accounting.trim_start_matches('\n').lines().collect();
+        assert_eq!(lines.len(), 6, "{lines:?}");
+    }
+
+    /// A refusal names values out of the record too, so its two lines are escaped
+    /// the same way rather than printing a blob reference or an `api` raw.
+    #[test]
+    fn a_refusal_names_the_record_inside_escaped_lines() {
+        let store = SessionStore::at(std::env::temp_dir().join("servo-inspect-test-store"));
+        // A session id carrying an escape and a newline: the refusal quotes it
+        // back, so the quote has to be spelled rather than obeyed.
+        let id = SessionId::from("sess\u{1b}[31m\nforged");
+        let refused = replay_of(&store, &id, 1).expect_err("there is no event 1 to replay");
+        let message = refused.message();
+        assert!(
+            !message.chars().any(char::is_control),
+            "the refusal does not carry a control character: {message:?}"
+        );
+        assert!(message.contains(r"\u{1b}"), "{message}");
+        assert!(message.contains(r"\u{a}"), "{message}");
+        assert!(
+            message.ends_with("(`servo session ls --json` and the session's log name its events)"),
+            "{message}"
+        );
     }
 
     /// A refused replay is a usage error with the two-line shape: what failed, and

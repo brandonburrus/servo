@@ -86,6 +86,8 @@ pub enum StoreError {
     NotFound(SessionId),
     /// The id is not a plain directory name, so it cannot name a session.
     InvalidId(SessionId),
+    /// The reference is not a content address, so it names no blob.
+    InvalidBlob(BlobRef),
     /// Another process holds the lock.
     SessionLocked {
         id: SessionId,
@@ -124,6 +126,9 @@ impl std::fmt::Display for StoreError {
             Self::NotFound(id) => write!(f, "no session {id}"),
             Self::InvalidId(id) => {
                 write!(f, "{id:?} is not a session id")
+            }
+            Self::InvalidBlob(blob) => {
+                write!(f, "{blob:?} is not a content address")
             }
             Self::SessionLocked { id, pid: Some(pid) } => {
                 write!(
@@ -1273,10 +1278,31 @@ struct Read {
 /// Blobs are content-addressed, so this needs no lock and no index: a reader that
 /// must not disturb a running session — `servo session inspect request` replaying
 /// a prompt the writer still owns — resolves the name the log cites directly.
+///
+/// The name is checked before it is joined to the directory. A reference can come
+/// out of a log a person or a crash wrote, and a path-shaped one would otherwise
+/// name a file outside `blobs/` — `/dev/zero`, a FIFO, another session's log —
+/// which reading would hang on or exhaust memory with before the content ever
+/// got compared with its hash. A content address is sixty-four lowercase hex
+/// digits and nothing else, so anything that is not one is refused here.
 pub(crate) fn read_blob_in(dir: &Path, blob: &BlobRef) -> Result<Vec<u8>, StoreError> {
-    let name = blob.as_str().trim_start_matches("sha256:");
+    let name = blob
+        .as_str()
+        .strip_prefix("sha256:")
+        .filter(|name| is_blob_name(name))
+        .ok_or_else(|| StoreError::InvalidBlob(blob.clone()))?;
     let path = dir.join(BLOBS_DIR).join(name);
     fs::read(&path).map_err(|error| StoreError::io(&path, error))
+}
+
+/// Whether `name` is the one shape a blob file has: sixty-four lowercase hex
+/// digits, the sha256 of the bytes it holds. No separators, no dots, no case
+/// variants, so it cannot step outside the directory it is joined to.
+fn is_blob_name(name: &str) -> bool {
+    name.len() == 64
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ('a'..='f').contains(&ch))
 }
 
 /// Read the log, leaving the file alone.
@@ -3087,6 +3113,61 @@ mod tests {
         assert_eq!(count, 1);
     }
 
+    /// A blob reference is a content address or it names nothing. A path-shaped
+    /// one out of a hand-edited record must not reach the filesystem at all:
+    /// `fs::read` on `/dev/zero` or a FIFO never returns, and on a large file it
+    /// copies the whole thing into memory before any hash could reject it.
+    #[test]
+    fn a_reference_that_is_not_a_content_address_names_no_blob() {
+        let (_home, store) = store();
+        let open = store.create(new_session("/work")).expect("create");
+        let dir = open.dir().to_path_buf();
+        let real = open.write_blob(b"the prompt").expect("write blob");
+
+        // Everything that is not sixty-four lowercase hex digits: a traversal,
+        // an absolute path, a device, a directory, the wrong length, the wrong
+        // case, an embedded separator, and the empty string.
+        let hex = real.as_str().trim_start_matches("sha256:");
+        let hostile = [
+            "../escape",
+            "../../etc/passwd",
+            "/dev/zero",
+            "/dev/urandom",
+            ".",
+            "..",
+            "",
+            "sha256:",
+            "a",
+            &hex.to_ascii_uppercase(),
+            &format!("{hex}/extra"),
+            &format!("{hex} "),
+            &format!("0{hex}"),
+        ];
+        for name in hostile {
+            let blob = BlobRef::new(format!("sha256:{name}"));
+            match open.read_blob(&blob) {
+                Err(StoreError::InvalidBlob(reported)) => assert_eq!(reported, blob),
+                other => panic!("expected InvalidBlob for {name:?}, got {other:?}"),
+            }
+        }
+        // A prefix other than `sha256:` is not a content address either, and the
+        // real blob still reads: the check refuses the shape, not the caller.
+        assert!(matches!(
+            open.read_blob(&BlobRef::new(format!("md5:{hex}"))),
+            Err(StoreError::InvalidBlob(_))
+        ));
+        assert!(matches!(
+            open.read_blob(&BlobRef::new(hex)),
+            Err(StoreError::InvalidBlob(_))
+        ));
+        assert_eq!(open.read_blob(&real).expect("read"), b"the prompt");
+        // A directory in the blob's place is an io failure, not a content address
+        // the store happily hands back.
+        fs::remove_file(dir.join(BLOBS_DIR).join(hex)).expect("remove the blob");
+        fs::create_dir(dir.join(BLOBS_DIR).join(hex)).expect("a directory in its place");
+        assert!(matches!(open.read_blob(&real), Err(StoreError::Io { .. })));
+    }
+
     #[test]
     fn the_index_moves_status_with_the_turn() {
         let (_home, store) = store();
@@ -3129,6 +3210,10 @@ mod tests {
         let cases = [
             (StoreError::NotFound(id.clone()), id.as_str()),
             (StoreError::InvalidId(id.clone()), "is not a session id"),
+            (
+                StoreError::InvalidBlob(BlobRef::new("sha256:../elsewhere")),
+                "is not a content address",
+            ),
             (
                 StoreError::SessionLocked {
                     id: id.clone(),

@@ -4,8 +4,10 @@
 //! so the only honest way to show what a request was is to encode it again from
 //! the inputs the record names and check the bytes against the fingerprint it
 //! stored. The inputs are the prompt the blob store holds under
-//! `system_prompt_sha256`, the messages the transcript holds under `message_ids`,
-//! the `bash` tool schema, and the `params` the event carries.
+//! `system_prompt_sha256`, the messages — the list `messages_blob` cites when a
+//! hook rewrote one, and otherwise the transcript `message_ids` names — the tool
+//! list `tools_blob` cites or else the built-in `bash` schema, and the `params`
+//! the event carries.
 //!
 //! Everything here reads without the writer's lock. A session someone is running
 //! right now is exactly the one worth inspecting, and the log is append-only with
@@ -104,17 +106,37 @@ pub enum ReplayError {
         recorded: u32,
         current: u32,
     },
-    /// The blob the request's prompt was stored in is not in the session.
+    /// A blob the request cites is not a content address, so it names no file
+    /// the store may read: a record that holds one is called what it is rather
+    /// than looking like a missing blob.
+    InvalidBlob {
+        seq: u64,
+        field: &'static str,
+        blob: BlobRef,
+    },
+    /// A blob the request cites is not in the session.
     MissingBlob {
         seq: u64,
+        /// Which recorded input the blob holds: the `system prompt`, `messages`,
+        /// or `tools`.
+        field: &'static str,
         blob: BlobRef,
         path: PathBuf,
     },
     /// The blob is there but does not hash to the name it is stored under.
-    WrongBlob { seq: u64, blob: BlobRef },
-    /// The stored prompt is not text, so there is nothing the encoder could have
-    /// been handed.
-    PromptNotText { seq: u64, blob: BlobRef },
+    WrongBlob {
+        seq: u64,
+        field: &'static str,
+        blob: BlobRef,
+    },
+    /// The blob holds bytes its field cannot be read from: a prompt that is not
+    /// text, or a list that is not the JSON the record wrote.
+    UnreadableBlob {
+        seq: u64,
+        field: &'static str,
+        blob: BlobRef,
+        reason: String,
+    },
     /// The log no longer holds the messages the request cites, or holds a
     /// different set than the cite names.
     Transcript {
@@ -154,14 +176,15 @@ impl ReplayError {
             Self::EncoderVersion { .. } => {
                 "the bytes changed with the encoder; only a build that writes the recorded version can verify them"
             }
+            Self::InvalidBlob { .. } => "a blob is named by the sha256 of its own bytes",
             Self::MissingBlob { .. } => {
-                "the prompt the request recorded was never stored, or the blobs were removed; the request cannot be rebuilt"
+                "the input the request recorded was never stored, or the blobs were removed; the request cannot be rebuilt"
             }
             Self::WrongBlob { .. } => {
-                "the blob was changed under its own name; the stored prompt is not the one that was sent"
+                "the blob was changed under its own name; it is not the bytes the request was sent with"
             }
-            Self::PromptNotText { .. } => {
-                "the blob the request cites is not the prompt it recorded"
+            Self::UnreadableBlob { .. } => {
+                "the blob the request cites does not hold what its field recorded"
             }
             Self::Transcript { .. } => {
                 "the log no longer holds the transcript this request was built from"
@@ -200,18 +223,32 @@ impl fmt::Display for ReplayError {
                 f,
                 "the request at seq {seq} was encoded by `{api}` version {recorded}, and this build encodes version {current}"
             ),
-            Self::MissingBlob { seq, blob, path } => write!(
+            Self::InvalidBlob { seq, field, blob } => write!(
                 f,
-                "the system prompt for the request at seq {seq} is missing: no blob {blob} at {}",
+                "the {field} for the request at seq {seq} is recorded as {blob}, which is not a content address"
+            ),
+            Self::MissingBlob {
+                seq,
+                field,
+                blob,
+                path,
+            } => write!(
+                f,
+                "the {field} for the request at seq {seq} is missing: no blob {blob} at {}",
                 path.display()
             ),
-            Self::WrongBlob { seq, blob } => write!(
+            Self::WrongBlob { seq, field, blob } => write!(
                 f,
-                "the blob {blob} the request at seq {seq} cites does not hash to its own name"
+                "the {field} for the request at seq {seq} cites {blob}, which does not hash to its own name"
             ),
-            Self::PromptNotText { seq, blob } => write!(
+            Self::UnreadableBlob {
+                seq,
+                field,
+                blob,
+                reason,
+            } => write!(
                 f,
-                "the blob {blob} the request at seq {seq} cites is not a system prompt"
+                "the {field} for the request at seq {seq} cannot be read from {blob}: {reason}"
             ),
             Self::Transcript { seq, reason } => write!(
                 f,
@@ -258,9 +295,9 @@ impl From<StoreError> for ReplayError {
 /// # Errors
 ///
 /// Any [`ReplayError`]: a `seq` that names no event or another kind of event, an
-/// encoder this build cannot reproduce, a prompt blob that is missing or altered,
-/// a transcript the log no longer holds, or bytes that do not match the recorded
-/// fingerprint. None of them returns a body.
+/// encoder this build cannot reproduce, a blob the record cites that is missing,
+/// altered, or unreadable, a transcript the log no longer holds, or bytes that do
+/// not match the recorded fingerprint. None of them returns a body.
 pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Replay, ReplayError> {
     let dir = store.dir(session)?;
     let events = store.committed(session)?;
@@ -281,6 +318,8 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         encoder_version,
         model,
         message_ids,
+        messages_blob,
+        tools_blob,
         params,
         system_prompt_sha256,
         body_sha256,
@@ -312,34 +351,31 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
     // under: a blob that is not there, or that no longer hashes to its name, is a
     // prompt the model did not read.
     let prompt_blob = BlobRef::new(format!("sha256:{system_prompt_sha256}"));
-    let prompt_bytes = match store::read_blob_in(&dir, &prompt_blob) {
-        Ok(bytes) => bytes,
-        Err(StoreError::Io { path, source }) if source.kind() == io::ErrorKind::NotFound => {
-            return Err(ReplayError::MissingBlob {
-                seq,
-                blob: prompt_blob,
-                path,
-            });
-        }
-        Err(error) => return Err(ReplayError::Store(error)),
-    };
-    if sha256_hex(&prompt_bytes) != *system_prompt_sha256 {
-        return Err(ReplayError::WrongBlob {
-            seq,
-            blob: prompt_blob,
-        });
-    }
+    let prompt_bytes = blob_bytes(&dir, &prompt_blob, seq, "system prompt")?;
     let system_prompt =
-        String::from_utf8(prompt_bytes).map_err(|_| ReplayError::PromptNotText {
+        String::from_utf8(prompt_bytes).map_err(|error| ReplayError::UnreadableBlob {
             seq,
+            field: "system prompt",
             blob: prompt_blob,
+            reason: format!("the bytes are not UTF-8: {error}"),
         })?;
 
-    let messages = transcript(&events[..position], message_ids, seq)?;
+    // What a `ModelRequest` hook left in the request is stored beside it: the
+    // transcript the ids cite is what the round was built from, not what was sent
+    // if a hook rewrote it, and a tool list a hook emptied or replaced is not the
+    // built-in schema. Absent, the record carries no rewrite to replay.
+    let messages = match messages_blob {
+        Some(blob) => blob_json(&dir, blob, seq, "messages")?,
+        None => transcript(&events[..position], message_ids, seq)?,
+    };
+    let tools = match tools_blob {
+        Some(blob) => blob_json(&dir, blob, seq, "tools")?,
+        None => ToolDefinition::bash(),
+    };
     let request = ModelRequest {
         system_prompt,
         messages,
-        tools: ToolDefinition::bash(),
+        tools,
         params: params.clone(),
     };
     // The one input the recipe does not carry: the endpoint's `extra_body` is
@@ -379,6 +415,64 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         recomputed_sha256,
         recomputed_len,
         body: wire.body,
+    })
+}
+
+/// The bytes a blob the record cites holds.
+///
+/// The reference is a content address, so the name is also the check: bytes that
+/// do not hash to the name they were stored under are not what the record says
+/// was sent, whatever they say. [`store::read_blob_in`] refuses a reference that
+/// is not an address before it touches the filesystem.
+fn blob_bytes(
+    dir: &std::path::Path,
+    blob: &BlobRef,
+    seq: u64,
+    field: &'static str,
+) -> Result<Vec<u8>, ReplayError> {
+    let bytes = match store::read_blob_in(dir, blob) {
+        Ok(bytes) => bytes,
+        Err(StoreError::Io { path, source }) if source.kind() == io::ErrorKind::NotFound => {
+            return Err(ReplayError::MissingBlob {
+                seq,
+                field,
+                blob: blob.clone(),
+                path,
+            });
+        }
+        Err(StoreError::InvalidBlob(rejected)) => {
+            return Err(ReplayError::InvalidBlob {
+                seq,
+                field,
+                blob: rejected,
+            });
+        }
+        Err(error) => return Err(ReplayError::Store(error)),
+    };
+    if BlobRef::new(format!("sha256:{}", sha256_hex(&bytes))) != *blob {
+        return Err(ReplayError::WrongBlob {
+            seq,
+            field,
+            blob: blob.clone(),
+        });
+    }
+    Ok(bytes)
+}
+
+/// One of the lists a rewritten request is stored in: the JSON array of the
+/// canonical `Message` or `ToolDefinition` values the record wrote.
+fn blob_json<T: serde::de::DeserializeOwned>(
+    dir: &std::path::Path,
+    blob: &BlobRef,
+    seq: u64,
+    field: &'static str,
+) -> Result<T, ReplayError> {
+    let bytes = blob_bytes(dir, blob, seq, field)?;
+    serde_json::from_slice(&bytes).map_err(|error| ReplayError::UnreadableBlob {
+        seq,
+        field,
+        blob: blob.clone(),
+        reason: format!("not the recorded list: {error}"),
     })
 }
 
@@ -432,12 +526,16 @@ mod tests {
     use std::sync::Arc;
 
     use serde_json::{Map, Value};
-    use servo_agent_sdk::{CallId, ContentPart, FinishReason, Provider, ReqId, TurnId, Usage};
+    use servo_agent_sdk::{
+        CallId, ContentPart, FinishReason, ModelDelta, Provider, ReqId, TurnId, Usage, WireRequest,
+    };
 
     use super::*;
     use crate::events::{DiscardEvents, Emitter};
     use crate::fold::tool_result_text;
     use crate::provider::ChatCompletions;
+    use crate::retry::RetryPolicy;
+    use crate::session::{Session, SessionSettings};
     use crate::store::{BLOBS_DIR, EVENTS_FILE, NewSession};
 
     const PROMPT: &str = "You are servo.";
@@ -460,6 +558,7 @@ mod tests {
     struct Recipe {
         prompt: String,
         messages: Vec<Message>,
+        tools: Vec<ToolDefinition>,
         cited: Vec<String>,
         params: Map<String, Value>,
         sha: Option<Sha256Hex>,
@@ -467,6 +566,11 @@ mod tests {
         api: String,
         encoder_version: u32,
         prompt_hash: Option<Sha256Hex>,
+        /// Store the sent messages in a blob and cite it, the way the loop records
+        /// a list a `ModelRequest` hook rewrote.
+        messages_blob: bool,
+        /// Store the sent tools in a blob and cite it.
+        tools_blob: bool,
     }
 
     impl Recipe {
@@ -474,6 +578,7 @@ mod tests {
             Self {
                 prompt: prompt.to_owned(),
                 messages,
+                tools: ToolDefinition::bash(),
                 cited: cited.iter().map(|id| (*id).to_owned()).collect(),
                 params: Map::new(),
                 sha: None,
@@ -481,6 +586,8 @@ mod tests {
                 api: crate::DEFAULT_API.to_owned(),
                 encoder_version: encoder().encoder_version(),
                 prompt_hash: None,
+                messages_blob: false,
+                tools_blob: false,
             }
         }
     }
@@ -600,17 +707,42 @@ mod tests {
             hash
         }
 
+        /// The blob a rewritten list is stored in, serialized the way the loop
+        /// serializes it.
+        fn put_list<T: serde::Serialize>(&self, list: &T) -> BlobRef {
+            let bytes = serde_json::to_vec(list).expect("the list serializes");
+            BlobRef::new(format!("sha256:{}", self.put_blob(&bytes)))
+        }
+
         /// Record one request the way the loop does: encode the request, hash the
         /// bytes, commit the recipe, and return the `seq` it landed at.
         fn record(&self, recipe: Recipe) -> u64 {
             let request = ModelRequest {
                 system_prompt: recipe.prompt.clone(),
-                messages: recipe.messages,
-                tools: ToolDefinition::bash(),
+                messages: recipe.messages.clone(),
+                tools: recipe.tools.clone(),
                 params: recipe.params.clone(),
             };
             let wire = encoder().encode(&request).expect("the request encodes");
+            let messages_blob = recipe
+                .messages_blob
+                .then(|| self.put_list(&recipe.messages));
+            let tools_blob = recipe.tools_blob.then(|| self.put_list(&recipe.tools));
             let seq = self.emitter.next_seq();
+            self.record_at(seq, recipe, messages_blob, tools_blob, &wire.body);
+            seq
+        }
+
+        /// Commit the record itself, so a test can name the blobs it cites and
+        /// the fingerprint it claims.
+        fn record_at(
+            &self,
+            seq: u64,
+            recipe: Recipe,
+            messages_blob: Option<BlobRef>,
+            tools_blob: Option<BlobRef>,
+            body: &[u8],
+        ) {
             self.emitter.commit(EventPayload::ModelRequest {
                 turn_id: TurnId::from("turn_1"),
                 req_id: ReqId::from(format!("req_{seq}")),
@@ -620,13 +752,28 @@ mod tests {
                 encoder_version: recipe.encoder_version,
                 model: MODEL.to_owned(),
                 message_ids: recipe.cited.into_iter().map(MsgId::from).collect(),
+                messages_blob,
+                tools_blob,
                 params: recipe.params,
                 system_prompt_sha256: recipe
                     .prompt_hash
                     .unwrap_or_else(|| sha256_hex(recipe.prompt.as_bytes())),
-                body_sha256: recipe.sha.unwrap_or_else(|| sha256_hex(&wire.body)),
-                body_len: recipe.len.unwrap_or(wire.body.len() as u64),
+                body_sha256: recipe.sha.unwrap_or_else(|| sha256_hex(body)),
+                body_len: recipe.len.unwrap_or(body.len() as u64),
             });
+        }
+
+        /// A `model.request` that cites the blobs a test chose, with fingerprints
+        /// that claim nothing: the shape a refusal that happens before any byte is
+        /// compared needs.
+        fn record_citing(
+            &self,
+            recipe: Recipe,
+            messages_blob: Option<BlobRef>,
+            tools_blob: Option<BlobRef>,
+        ) -> u64 {
+            let seq = self.emitter.next_seq();
+            self.record_at(seq, recipe, messages_blob, tools_blob, b"");
             seq
         }
 
@@ -834,7 +981,11 @@ mod tests {
 
         let error = seeded.replay(seq).expect_err("a missing blob is refused");
         assert!(
-            matches!(&error, ReplayError::MissingBlob { seq: reported, .. } if *reported == seq),
+            matches!(
+                &error,
+                ReplayError::MissingBlob { seq: reported, field, .. }
+                    if *reported == seq && *field == "system prompt"
+            ),
             "{error:?}"
         );
         let text = error.to_string();
@@ -855,7 +1006,10 @@ mod tests {
         fs::write(&blob, b"You are servo. Be brief.").expect("alter the blob");
 
         let error = seeded.replay(seq).expect_err("an altered blob is refused");
-        assert!(matches!(error, ReplayError::WrongBlob { .. }), "{error:?}");
+        assert!(
+            matches!(&error, ReplayError::WrongBlob { field, .. } if *field == "system prompt"),
+            "{error:?}"
+        );
         assert!(error.to_string().contains("does not hash"), "{error}");
     }
 
@@ -874,10 +1028,203 @@ mod tests {
 
         let error = seeded.replay(seq).expect_err("a binary prompt is refused");
         assert!(
-            matches!(&error, ReplayError::PromptNotText { .. }),
+            matches!(&error, ReplayError::UnreadableBlob { field, .. } if *field == "system prompt"),
             "{error:?}"
         );
         assert!(error.to_string().contains(&hash.to_string()), "{error}");
+        assert!(error.to_string().contains("not UTF-8"), "{error}");
+    }
+
+    /// A `ModelRequest` hook can replace the message list the round was built
+    /// from, and `message_ids` still names the transcript behind it: the record
+    /// cites the list that was sent, and the replay sends that rather than
+    /// rebuilding the transcript the ids name.
+    #[test]
+    fn a_hook_rewritten_message_list_replays_from_the_blob_its_record_cites() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+        let sent = vec![
+            user("hi"),
+            user("a hook added this message after the transcript was read"),
+        ];
+        let seq = seeded.record(Recipe {
+            messages_blob: true,
+            ..Recipe::new(PROMPT, sent.clone(), &["msg_1"])
+        });
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        assert_eq!(replayed.messages, 2, "the sent list is what was counted");
+        let body: Value = serde_json::from_slice(&replayed.body).expect("json");
+        let contents: Vec<&str> = body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .filter_map(|message| message["content"].as_str())
+            .collect();
+        assert_eq!(
+            contents,
+            [
+                PROMPT,
+                "hi",
+                "a hook added this message after the transcript was read"
+            ]
+        );
+    }
+
+    /// The same for the tool list: a hook that empties it sends a body with no
+    /// `tools` key at all, and the record has to say so — an empty list is as far
+    /// from the built-in schema as a rewritten one.
+    #[test]
+    fn a_hook_rewritten_tool_list_replays_from_the_blob_its_record_cites() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+        let seq = seeded.record(Recipe {
+            tools: Vec::new(),
+            tools_blob: true,
+            ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
+        });
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("json");
+        assert!(
+            body.get("tools").is_none(),
+            "the emptied tool list is what was sent: {body}"
+        );
+    }
+
+    /// The blobs a rewritten request cites fail the way the prompt blob does: each
+    /// refusal names the input it belongs to, so a person knows which one to look
+    /// for.
+    #[test]
+    fn a_rewritten_list_whose_blob_is_gone_is_refused_naming_the_list() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+        let sent = vec![user("hi"), user("rewritten")];
+        let seq = seeded.record(Recipe {
+            messages_blob: true,
+            ..Recipe::new(PROMPT, sent.clone(), &["msg_1"])
+        });
+        let bytes = serde_json::to_vec(&sent).expect("serializes");
+        let blob = seeded
+            .dir()
+            .join(BLOBS_DIR)
+            .join(sha256_hex(&bytes).as_str());
+        fs::remove_file(&blob).expect("the blob is there to lose");
+
+        let error = seeded
+            .replay(seq)
+            .expect_err("a missing list blob is refused");
+        assert!(
+            matches!(&error, ReplayError::MissingBlob { field, .. } if *field == "messages"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("the messages"), "{error}");
+    }
+
+    /// A list blob altered under its own name is not the list that was sent.
+    #[test]
+    fn a_rewritten_list_whose_blob_was_altered_is_refused() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+        let tools = Vec::new();
+        let seq = seeded.record(Recipe {
+            tools: tools.clone(),
+            tools_blob: true,
+            ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
+        });
+        let bytes = serde_json::to_vec(&tools).expect("serializes");
+        let blob = seeded
+            .dir()
+            .join(BLOBS_DIR)
+            .join(sha256_hex(&bytes).as_str());
+        fs::write(
+            &blob,
+            serde_json::to_vec(&ToolDefinition::bash()).expect("serializes"),
+        )
+        .expect("alter the blob");
+
+        let error = seeded
+            .replay(seq)
+            .expect_err("an altered list blob is refused");
+        assert!(
+            matches!(&error, ReplayError::WrongBlob { field, .. } if *field == "tools"),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("does not hash"), "{error}");
+    }
+
+    /// A blob that hashes to its own name but holds something other than the list
+    /// it stands for is refused as unreadable rather than replayed as whatever the
+    /// JSON decoded to.
+    #[test]
+    fn a_rewritten_list_blob_that_holds_another_shape_is_refused() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+        let blob = seeded.put_list(&serde_json::json!({"not": "a list"}));
+        let seq = seeded.record_citing(
+            Recipe::new(PROMPT, Vec::new(), &["msg_1"]),
+            Some(blob),
+            None,
+        );
+
+        let error = seeded
+            .replay(seq)
+            .expect_err("a blob that is not the list is refused");
+        assert!(
+            matches!(&error, ReplayError::UnreadableBlob { field, .. } if *field == "messages"),
+            "{error:?}"
+        );
+        assert!(
+            error.to_string().contains("not the recorded list"),
+            "{error}"
+        );
+    }
+
+    /// A reference that is not a content address is refused before anything is
+    /// opened: a hand-edited record must not be able to point the reader at a path
+    /// outside `blobs/`, where reading could hang or exhaust memory.
+    #[test]
+    fn a_reference_that_is_not_a_content_address_is_refused_before_it_is_read() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "hi");
+
+        // The prompt's digest is a plain string in the record, so this is the one
+        // a log can carry.
+        for hostile in ["/dev/zero", "../../etc/passwd", "../blobs/x"] {
+            let seq = seeded.record(Recipe {
+                prompt_hash: Some(Sha256Hex::new(hostile)),
+                ..Recipe::new(PROMPT, vec![user("hi")], &["msg_1"])
+            });
+            let error = seeded
+                .replay(seq)
+                .expect_err("a path-shaped digest is refused");
+            assert!(
+                matches!(&error, ReplayError::InvalidBlob { field, blob, .. }
+                    if *field == "system prompt" && blob.as_str().contains(hostile)),
+                "{error:?}"
+            );
+            assert!(
+                error.to_string().contains("not a content address"),
+                "{error}"
+            );
+            assert!(error.to_string().contains("the system prompt"), "{error}");
+        }
+
+        // And a rewritten list's reference is refused the same way.
+        let seq = seeded.record_citing(
+            Recipe::new(PROMPT, Vec::new(), &["msg_1"]),
+            Some(BlobRef::new("sha256:/dev/zero")),
+            None,
+        );
+        let error = seeded
+            .replay(seq)
+            .expect_err("a path-shaped list reference is refused");
+        assert!(
+            matches!(&error, ReplayError::InvalidBlob { field, .. } if *field == "messages"),
+            "{error:?}"
+        );
     }
 
     /// The encoder that wrote the bytes has since changed what it writes, so this
@@ -1054,21 +1401,7 @@ mod tests {
         );
         // The record is written without encoding first: the point is what happens
         // when the rebuild cannot produce bytes at all.
-        let seq = seeded.emitter.next_seq();
-        seeded.emitter.commit(EventPayload::ModelRequest {
-            turn_id: TurnId::from("turn_1"),
-            req_id: ReqId::from("req_2"),
-            attempt: 1,
-            provider: "test".to_owned(),
-            api: crate::DEFAULT_API.to_owned(),
-            encoder_version: encoder().encoder_version(),
-            model: MODEL.to_owned(),
-            message_ids: vec![MsgId::from("msg_1")],
-            params: Map::new(),
-            system_prompt_sha256: sha256_hex(PROMPT.as_bytes()),
-            body_sha256: Sha256Hex::new("0".repeat(64)),
-            body_len: 0,
-        });
+        let seq = seeded.record_citing(Recipe::new(PROMPT, Vec::new(), &["msg_1"]), None, None);
 
         let error = seeded.replay(seq).expect_err("an image is not encodable");
         assert!(
@@ -1140,16 +1473,28 @@ mod tests {
                 recorded: 1,
                 current: 3,
             },
+            ReplayError::InvalidBlob {
+                seq: 5,
+                field: "messages",
+                blob: blob.clone(),
+            },
             ReplayError::MissingBlob {
                 seq: 6,
+                field: "system prompt",
                 blob: blob.clone(),
                 path: PathBuf::from("/store/blobs/blob"),
             },
             ReplayError::WrongBlob {
                 seq: 7,
+                field: "tools",
                 blob: blob.clone(),
             },
-            ReplayError::PromptNotText { seq: 8, blob },
+            ReplayError::UnreadableBlob {
+                seq: 8,
+                field: "messages",
+                blob,
+                reason: "not the recorded list".to_owned(),
+            },
             ReplayError::Transcript {
                 seq: 9,
                 reason: "the cite and the log disagree".to_owned(),
@@ -1185,6 +1530,339 @@ mod tests {
             .source()
             .is_some()
         );
+    }
+
+    /// A provider that encodes with the built-in encoder and answers from a
+    /// script: a real session's request, on the wire, with no endpoint behind it.
+    struct Scripted {
+        encoder: ChatCompletions,
+        script: std::sync::Mutex<std::collections::VecDeque<Vec<ModelDelta>>>,
+    }
+
+    impl Scripted {
+        fn new(script: Vec<Vec<ModelDelta>>) -> Arc<Self> {
+            Arc::new(Self {
+                encoder: encoder(),
+                script: std::sync::Mutex::new(script.into_iter().collect()),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Scripted {
+        fn id(&self) -> &str {
+            crate::DEFAULT_API
+        }
+
+        fn encode(&self, request: &ModelRequest) -> servo_agent_sdk::Result<WireRequest> {
+            self.encoder.encode(request)
+        }
+
+        fn encoder_version(&self) -> u32 {
+            self.encoder.encoder_version()
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> servo_agent_sdk::Result<
+            futures::stream::BoxStream<'static, servo_agent_sdk::Result<ModelDelta>>,
+        > {
+            let deltas = self
+                .script
+                .lock()
+                .expect("the script is only locked here")
+                .pop_front()
+                .expect("the script ran out of replies");
+            Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok))))
+        }
+    }
+
+    /// A `ModelRequest` hook that rewrites what the request carries beyond the
+    /// prompt: one extra message, and a tool list with nothing in it.
+    struct Rewrites;
+
+    #[async_trait::async_trait]
+    impl servo_agent_sdk::Hook for Rewrites {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::ModelRequest
+        }
+
+        async fn call(
+            &self,
+            event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            if let servo_agent_sdk::HookEvent::ModelRequest { request } = event {
+                request.messages.push(Message::user("a hook's addition"));
+                request.tools.clear();
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// A real `Session` over a real store, encoding with the built-in encoder:
+    /// the loop that writes the record and the replay that checks it, in one
+    /// process with no fake in between.
+    fn driven(
+        dir: &std::path::Path,
+        hooks: Vec<servo_agent_sdk::RegisteredHook>,
+        replies: Vec<Vec<ModelDelta>>,
+    ) -> (SessionStore, Arc<crate::OpenSession>, Session) {
+        let store = SessionStore::at(dir.join("sessions"));
+        let open = Arc::new(
+            store
+                .create(NewSession {
+                    cwd: dir.display().to_string(),
+                    model: MODEL.to_owned(),
+                    provider: "test".to_owned(),
+                    api: crate::DEFAULT_API.to_owned(),
+                    servo_version: "0.0.0".to_owned(),
+                })
+                .expect("a session directory"),
+        );
+        let id = open.meta().id.clone();
+        let settings = SessionSettings {
+            session_id: id,
+            parent_id: None,
+            depth: 0,
+            cwd: dir.display().to_string(),
+            model: MODEL.to_owned(),
+            provider: "test".to_owned(),
+            api: crate::DEFAULT_API.to_owned(),
+            executor: "none".to_owned(),
+            servo_version: "0.0.0".to_owned(),
+            plugins: Vec::new(),
+            params: Map::new(),
+            retry: RetryPolicy::immediate(),
+            blobs: Some(open.clone()),
+            dispatcher: None,
+            providers: None,
+            hooks,
+            hook_timeouts: BTreeMap::new(),
+        };
+        let prompt = crate::render(
+            &servo_agent_sdk::PromptEnv::new(
+                "macos",
+                "aarch64",
+                dir.display().to_string(),
+                "2026-12-09",
+            ),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            crate::SOFT_BUDGET_TOKENS,
+        );
+        // The frontend stores the prompt the session will send before its first
+        // event, so the hash the log records always resolves.
+        open.write_blob(prompt.text().as_bytes())
+            .expect("the prompt blob");
+        let session = Session::start(
+            settings,
+            prompt,
+            Scripted::new(replies),
+            crate::Shell::new(
+                Arc::new(crate::LocalExecutor::new()),
+                crate::ShellSettings::new(dir),
+            ),
+            crate::Emitter::new(open.sink(Arc::new(DiscardEvents))),
+        );
+        (store, open, session)
+    }
+
+    /// The `seq` of every `model.request` in the session's committed log.
+    fn request_seqs(store: &SessionStore, open: &crate::OpenSession) -> Vec<u64> {
+        store
+            .committed(&open.meta().id)
+            .expect("the committed log")
+            .iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::ModelRequest { .. } => event.seq,
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn tool_call(call_id: &str, arguments: &str) -> Vec<ModelDelta> {
+        vec![
+            ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::from(call_id)),
+                name: Some("bash".to_owned()),
+                arguments: Some(arguments.to_owned()),
+            },
+            ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                usage: Usage::default(),
+            },
+        ]
+    }
+
+    fn prose(text: &str) -> Vec<ModelDelta> {
+        vec![
+            ModelDelta::Text {
+                text: text.to_owned(),
+            },
+            ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage::default(),
+            },
+        ]
+    }
+
+    /// The loop writes the record and the replay reads it back: a real session
+    /// with a tool round, both requests replayed byte-for-byte through the real
+    /// encoder.
+    #[tokio::test]
+    async fn a_sessions_request_replays_to_the_bytes_the_encoder_sent() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let arguments =
+            serde_json::json!({"command": "printf hi", "description": "Print a greeting"})
+                .to_string();
+        let (store, open, mut session) = driven(
+            dir.path(),
+            Vec::new(),
+            vec![tool_call("call_1", &arguments), prose("done")],
+        );
+        session
+            .send("run it", &tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("a turn");
+
+        let seqs = request_seqs(&store, &open);
+        assert_eq!(seqs.len(), 2, "a tool round is two requests: {seqs:?}");
+        for seq in seqs {
+            let replayed = replay(&store, &open.meta().id, seq)
+                .unwrap_or_else(|error| panic!("seq {seq} replays: {error}"));
+            assert!(replayed.verified(), "seq {seq} matched its record");
+        }
+    }
+
+    /// A shell error carries the path it refused, and that path can hold a control
+    /// character: the transcript the model reads is stripped, and the replay has
+    /// to build the same text from the log or an intact request looks tampered
+    /// with. Here the call names a directory containing a carriage return.
+    #[tokio::test]
+    async fn a_shell_error_in_a_path_replays_as_the_live_transcript_sent_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let missing = format!("no\rsuch-directory-{}", std::process::id());
+        let arguments = serde_json::json!({
+            "command": "true",
+            "description": "Run in a directory that does not exist",
+            "dir": missing,
+        })
+        .to_string();
+        let (store, open, mut session) = driven(
+            dir.path(),
+            Vec::new(),
+            vec![tool_call("call_1", &arguments), prose("done")],
+        );
+        session
+            .send("run it", &tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("a turn");
+
+        // The log keeps the note the shell made; the model's copy has the
+        // carriage return stripped, which is what a fold of the log builds.
+        let events = store.committed(&open.meta().id).expect("the log");
+        let note = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                EventPayload::ToolFinished { output_inline, .. } => Some(output_inline.clone()),
+                _ => None,
+            })
+            .expect("a recorded result");
+        assert!(
+            note.contains(&missing),
+            "the shell's error names the path it refused, carriage return and all: {note:?}"
+        );
+
+        // The request after the result carries the model's copy of that note. If
+        // the live transcript and the fold disagreed about it, the replayed bytes
+        // would not hash to the recorded fingerprint.
+        let seqs = request_seqs(&store, &open);
+        let second = *seqs.last().expect("a second request");
+        let replayed = replay(&store, &open.meta().id, second)
+            .expect("the request after a shell error replays");
+        assert!(replayed.verified());
+        let body: Value = serde_json::from_slice(&replayed.body).expect("json");
+        let result = body["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .rev()
+            .find_map(|message| message["content"].as_str())
+            .expect("the tool result the model read");
+        let stripped = missing.replace('\r', "");
+        assert!(
+            result.contains(&stripped),
+            "the path reaches the model without the carriage return: {result:?}"
+        );
+        assert!(
+            !result.contains('\r'),
+            "no carriage return reaches the wire: {result:?}"
+        );
+    }
+
+    /// A `ModelRequest` hook that rewrites the message list and the tool list is
+    /// recorded and replayed as sent: the record cites the post-hook lists, and
+    /// the replay sends them instead of the transcript and the built-in schema.
+    #[tokio::test]
+    async fn a_hook_that_rewrites_messages_and_tools_replays_as_sent() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let hooks = vec![servo_agent_sdk::RegisteredHook::new(
+            "guard",
+            Arc::new(Rewrites),
+        )];
+        let (store, open, mut session) =
+            driven(dir.path(), hooks, vec![prose("done"), prose("done again")]);
+        session
+            .send("first", &tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("a turn");
+        session
+            .send("second", &tokio_util::sync::CancellationToken::new())
+            .await
+            .expect("a second turn");
+
+        let events = store.committed(&open.meta().id).expect("the log");
+        let requests: Vec<(u64, bool, bool)> = events
+            .iter()
+            .filter_map(|event| match &event.payload {
+                EventPayload::ModelRequest {
+                    messages_blob,
+                    tools_blob,
+                    ..
+                } => Some((event.seq?, messages_blob.is_some(), tools_blob.is_some())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(requests.len(), 2, "one request per turn: {requests:?}");
+        for (seq, has_messages, has_tools) in &requests {
+            assert!(*has_messages, "seq {seq} cites the messages the hook sent");
+            assert!(*has_tools, "seq {seq} cites the emptied tool list");
+        }
+
+        for (seq, _, _) in requests {
+            let replayed =
+                replay(&store, &open.meta().id, seq).expect("a hook-rewritten request replays");
+            assert!(replayed.verified());
+            let body: Value = serde_json::from_slice(&replayed.body).expect("json");
+            assert!(
+                body.get("tools").is_none(),
+                "the hook's empty tool list is what was sent"
+            );
+            let texts: Vec<&str> = body["messages"]
+                .as_array()
+                .expect("messages")
+                .iter()
+                .filter_map(|message| message["content"].as_str())
+                .collect();
+            assert!(
+                texts.contains(&"a hook's addition"),
+                "the hook's message is in the body: {texts:?}"
+            );
+        }
     }
 
     /// A replay reports the check it made instead of leaving it to the reader to

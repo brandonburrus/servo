@@ -2,6 +2,23 @@
 
 ## 2026-12-14
 
+- Resolved the review on stored-request replay. `model.request` now carries
+  `messages_blob` and `tools_blob` when a `ModelRequest` hook rewrote the message
+  list or the tool list, and replay sends those instead of the transcript and the
+  built-in schema, so a hook-rewritten request re-encodes instead of failing
+  verification: "including hook changes" now holds for every input a hook can
+  change. A blob reference is checked to be sixty-four lowercase hex digits
+  before it is joined to `blobs/`, so a hand-edited record cannot point a reader
+  at a path outside the session (`/dev/zero`, a FIFO, another file) where a read
+  could hang or exhaust memory before any hash was compared. The inspector escapes
+  control characters in the metadata it prints and in a refusal's two lines, with
+  the verified body still verbatim, and the loop now strips escape sequences from
+  the tool-result notes it writes itself — a shell error naming a path with a
+  carriage return, an argument parse failure — so the live transcript and the fold
+  agree and the next request replays. The [sessions](tech/sessions.md),
+  [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md) specs state
+  each of those contracts.
+
 - Implemented stored-request replay (`F22`, `S57`–`S59`):
   `servo session inspect request <session> <seq>` reads the committed
   `model.request`, rebuilds the request from the recorded inputs (prompt from the

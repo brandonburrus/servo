@@ -79,7 +79,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `model.changed` | yes | `provider`, `model`, `api`. A switch mid-session: the last one in the log is the model the session is on, and a resume starts there. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |
-| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len` |
 | `model.delta` | no | `req_id`, `reasoning?`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
@@ -122,7 +122,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
 
-The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded.
+The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded. The same holds for the other two inputs a hook may rewrite: `message_ids` names the transcript the round was built from, and `messages_blob` is present only when a hook replaced that list, holding the JSON array of the `Message` values that were sent; `tools_blob` is present only when a hook changed the tool list, holding the JSON array of the `ToolDefinition` values. Absent means the cited transcript and the built-in `bash` schema are what went out, so a log written before either field existed reads as one.
 
 ## Serve protocol
 

@@ -96,6 +96,7 @@ pub(crate) fn hint(error: &StoreError) -> &'static str {
         }
         StoreError::NotFound(_) => "`servo session ls` shows what is stored",
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
+        StoreError::InvalidBlob(_) => "a blob is named by the sha256 of its own bytes",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume(_) => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
