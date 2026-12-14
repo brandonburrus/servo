@@ -1,4 +1,5 @@
-//! `servo inspect --system-prompt`: the prompt as the model reads it.
+//! `servo session inspect`: the prompt as the model reads it, and a stored
+//! request as the model received it.
 //!
 //! Sizes are reported per contribution and for the tool schema separately,
 //! because the schema is not in the prompt's budget: it travels beside the
@@ -6,8 +7,15 @@
 
 use std::fmt::Write as _;
 
-use servo_agent_core::{BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, estimate_tokens};
-use servo_agent_sdk::ToolDefinition;
+use servo_agent_core::{
+    BASE_PROMPT_MAX_TOKENS, IndexEntry, Prompt, Replay, ReplayError, SessionStore, estimate_tokens,
+    replay,
+};
+use servo_agent_sdk::{SessionId, ToolDefinition};
+
+use crate::args::Fail;
+use crate::sessions;
+use crate::table::printable;
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
 pub(crate) fn report(
@@ -102,11 +110,106 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
     out
 }
 
+/// Re-encode the stored request at `seq` and print the body it was sent as.
+///
+/// The body only reaches stdout once its bytes have been checked against the
+/// fingerprint the log recorded: a refusal exits 2 naming which check failed and
+/// prints no body at all. The session is read without its writer lock, so a
+/// request another process is running right now is still one a person can look at.
+pub(crate) fn request(session: &str, seq: u64) -> Result<u8, Fail> {
+    let (store, _cwd) = sessions::store()?;
+    let id = store.resolve(session).map_err(sessions::fail)?;
+    let replayed = replay_of(&store, &id, seq)?;
+    print!("{}", human_request(&replayed));
+    Ok(0)
+}
+
+/// The replay, with the store's and the record's refusals shaped the way every
+/// other error is: what failed, then what to do about it.
+///
+/// Both lines are escaped: a refusal names values out of the record — a model, an
+/// `api`, a blob reference, a session id — and those are the person's to have
+/// written, so a control character in one must reach the terminal spelled, not
+/// acting on it. The code and the hint are fixed text; escaping them is a no-op.
+fn replay_of(store: &SessionStore, id: &SessionId, seq: u64) -> Result<Replay, Fail> {
+    replay(store, id, seq).map_err(|error| {
+        let hint = match &error {
+            ReplayError::Store(cause) => sessions::hint(cause),
+            _ => error.hint(),
+        };
+        Fail::new(printable(&error.to_string()), printable(hint))
+    })
+}
+
+/// The request for a person: the wire body, then what says it is the right one.
+///
+/// The body is printed verbatim rather than pretty-printed, so what a reader
+/// copies out is the bytes that were hashed; the hashes follow it with the
+/// record's and the recomputation's side by side, because their agreeing is the
+/// only thing that makes the body the request that was sent.
+///
+/// Everything after the body comes out of the record — a provider, a model id, an
+/// `api`, a turn or request id — so each of those is escaped before it is printed:
+/// a newline in a model id would otherwise forge a report line, and an escape
+/// sequence would be the terminal's to obey rather than the reader's to read. The
+/// body is not: it is the verified bytes, and re-spelling them would be lying
+/// about what was sent.
+pub(crate) fn human_request(replayed: &Replay) -> String {
+    let mut out = replayed.body_text();
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let _ = writeln!(
+        out,
+        "\nrequest:   seq {} (turn {}, {}, attempt {})",
+        replayed.seq,
+        printable(replayed.turn_id.as_str()),
+        printable(replayed.req_id.as_str()),
+        replayed.attempt
+    );
+    let _ = writeln!(
+        out,
+        "sent by:   provider {}  model {}  api {} v{}",
+        printable(&replayed.provider),
+        printable(&replayed.model),
+        printable(&replayed.api),
+        replayed.encoder_version
+    );
+    let _ = writeln!(
+        out,
+        "messages:  {}  prompt {}",
+        replayed.messages,
+        printable(replayed.system_prompt_sha256.as_str())
+    );
+    let _ = writeln!(
+        out,
+        "recorded:  sha256:{}  {} B",
+        printable(replayed.recorded_sha256.as_str()),
+        replayed.recorded_len
+    );
+    let _ = writeln!(
+        out,
+        "replayed:  sha256:{}  {} B",
+        printable(replayed.recomputed_sha256.as_str()),
+        replayed.recomputed_len
+    );
+    let _ = writeln!(
+        out,
+        "verified:  {}",
+        if replayed.verified() {
+            "the replayed bytes match the record"
+        } else {
+            "the replayed bytes do NOT match the record"
+        }
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use servo_agent_core::{PluginSet, PluginSettings, render};
-    use servo_agent_sdk::{PromptEnv, bash_tool_schema};
+    use servo_agent_sdk::{PromptEnv, ReqId, SessionId, Sha256Hex, TurnId, bash_tool_schema};
 
     use crate::plugins;
 
@@ -164,6 +267,190 @@ mod tests {
         let commands = plugins.index();
         let prompt = render(&env, plugins.contributions(), &commands, 2000);
         insta::assert_snapshot!(prompt.text());
+    }
+
+    /// A replay the way the core hands one back: the recorded fingerprint and the
+    /// recomputed one agree, which is the only shape a body reaches stdout in.
+    fn replayed(body: &str, recorded: &str) -> Replay {
+        let hash = Sha256Hex::new("a".repeat(64));
+        Replay {
+            seq: 4,
+            turn_id: TurnId::from("turn_1"),
+            req_id: ReqId::from("req_3"),
+            attempt: 1,
+            provider: "mock".to_owned(),
+            api: "chat-completions".to_owned(),
+            encoder_version: 3,
+            model: "scenario".to_owned(),
+            messages: 2,
+            system_prompt_sha256: Sha256Hex::new("b".repeat(64)),
+            recorded_sha256: Sha256Hex::new(recorded.to_owned()),
+            recorded_len: body.len() as u64,
+            recomputed_sha256: hash.clone(),
+            recomputed_len: body.len() as u64,
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn the_request_report_prints_the_body_then_the_hashes_it_verified() {
+        let body = r#"{"model":"scenario","stream":true}"#;
+        let hash = "a".repeat(64);
+        let report = human_request(&replayed(body, &hash));
+        let (printed, accounting) = report
+            .split_once("\n\nrequest:")
+            .expect("the body is followed by its accounting");
+        // The bytes come out verbatim: nothing reformats what was hashed.
+        assert_eq!(printed, body);
+        assert!(accounting.contains("seq 4"), "{accounting}");
+        assert!(accounting.contains("turn_1"), "{accounting}");
+        assert!(accounting.contains("req_3"), "{accounting}");
+        assert!(accounting.contains("provider mock"), "{accounting}");
+        assert!(
+            accounting.contains("api chat-completions v3"),
+            "{accounting}"
+        );
+        assert!(accounting.contains("messages:  2"), "{accounting}");
+        assert!(
+            accounting.contains(&format!("sha256:{hash}")),
+            "{accounting}"
+        );
+        assert!(
+            accounting.contains(&format!("{} B", body.len())),
+            "{accounting}"
+        );
+        assert!(
+            accounting.contains("the replayed bytes match the record"),
+            "{accounting}"
+        );
+        assert!(
+            !accounting.contains("do NOT match"),
+            "a verified replay does not hedge: {accounting}"
+        );
+    }
+
+    /// A replay whose fingerprints disagree is never what the command prints, but
+    /// the report says which one it is rather than leaving the reader to compare
+    /// two sixty-four character strings.
+    #[test]
+    fn a_report_whose_hashes_disagree_says_it_did_not_verify() {
+        let body = r#"{"model":"scenario"}"#;
+        let report = human_request(&replayed(body, &"c".repeat(64)));
+        assert!(report.contains(&format!("recorded:  sha256:{}", "c".repeat(64))));
+        assert!(report.contains(&format!("replayed:  sha256:{}", "a".repeat(64))));
+        assert!(report.contains("do NOT match"), "{report}");
+    }
+
+    /// The body is printed exactly as it was encoded, with a newline only when it
+    /// would otherwise run into the accounting below it.
+    #[test]
+    fn the_body_is_printed_verbatim_even_when_it_ends_in_a_newline() {
+        let hash = "a".repeat(64);
+        let bare = human_request(&replayed(r#"{"a":1}"#, &hash));
+        assert!(bare.starts_with("{\"a\":1}\n\nrequest:"));
+        let ended = human_request(&replayed("{\"a\":1}\n", &hash));
+        assert!(ended.starts_with("{\"a\":1}\n\nrequest:"), "{ended}");
+        assert!(!ended.starts_with("{\"a\":1}\n\n\nrequest:"), "{ended}");
+    }
+
+    /// Everything after the body is a value the record holds, and a record is a
+    /// file a person or an endpoint can put anything in: a model id with a newline
+    /// would forge a report line and an ESC would be the terminal's to obey. The
+    /// body, being the verified bytes, is the one thing left verbatim.
+    #[test]
+    fn metadata_out_of_the_record_is_escaped_and_the_body_is_not() {
+        let body = r#"{"model":"scenario","stream":true}"#;
+        let hash = "a".repeat(64);
+        let mut replay = replayed(body, &hash);
+        replay.provider = "mock\nverified:  forged".to_owned();
+        replay.model = "scenario\u{1b}[2J".to_owned();
+        replay.api = "chat-completions\u{7f}".to_owned();
+        replay.turn_id = TurnId::from("turn_1\r");
+        replay.req_id = ReqId::from("req_3\u{9b}");
+
+        let report = human_request(&replay);
+        let (printed, accounting) = report
+            .split_once("\n\nrequest:")
+            .expect("the body is followed by its accounting");
+        assert_eq!(printed, body, "the verified body stays verbatim");
+        // The report's own line breaks are the only control characters left: a
+        // value out of the record cannot add one or act on the terminal.
+        for line in accounting.lines() {
+            assert!(
+                !line.chars().any(char::is_control),
+                "no control character reaches the terminal: {line:?}"
+            );
+        }
+        assert!(
+            accounting.contains(r"mock\u{a}verified:  forged"),
+            "a newline in a provider is spelled, not obeyed: {accounting}"
+        );
+        assert!(
+            accounting.contains(r"scenario\u{1b}[2J"),
+            "an escape in a model id is spelled: {accounting}"
+        );
+        assert!(
+            accounting.contains(r"chat-completions\u{7f}"),
+            "{accounting}"
+        );
+        assert!(accounting.contains(r"turn_1\u{d}"), "{accounting}");
+        assert!(accounting.contains(r"req_3\u{9b}"), "{accounting}");
+        // The report's own lines are the only lines: a forged one cannot be built.
+        let lines: Vec<&str> = accounting.trim_start_matches('\n').lines().collect();
+        assert_eq!(lines.len(), 6, "{lines:?}");
+    }
+
+    /// A refusal names values out of the record too, so its two lines are escaped
+    /// the same way rather than printing a blob reference or an `api` raw.
+    #[test]
+    fn a_refusal_names_the_record_inside_escaped_lines() {
+        let store = SessionStore::at(std::env::temp_dir().join("servo-inspect-test-store"));
+        // A session id carrying an escape and a newline: the refusal quotes it
+        // back, so the quote has to be spelled rather than obeyed.
+        let id = SessionId::from("sess\u{1b}[31m\nforged");
+        let refused = replay_of(&store, &id, 1).expect_err("there is no event 1 to replay");
+        let message = refused.message();
+        assert!(
+            !message.chars().any(char::is_control),
+            "the refusal does not carry a control character: {message:?}"
+        );
+        assert!(message.contains(r"\u{1b}"), "{message}");
+        assert!(message.contains(r"\u{a}"), "{message}");
+        assert!(
+            message.ends_with("(`servo session ls --json` and the session's log name its events)"),
+            "{message}"
+        );
+    }
+
+    /// A refused replay is a usage error with the two-line shape: what failed, and
+    /// what to do about it — the store's own fix when the store was the refusal.
+    #[test]
+    fn a_refused_replay_becomes_a_two_line_failure() {
+        let store = SessionStore::at(std::env::temp_dir().join("servo-inspect-test-store"));
+        let invalid = replay_of(&store, &SessionId::from("../elsewhere"), 1)
+            .expect_err("an id that is not a name is refused");
+        assert!(
+            invalid
+                .message()
+                .ends_with("is not a session id (session ids come from `servo session ls`)"),
+            "{}",
+            invalid.message()
+        );
+
+        let missing =
+            replay_of(&store, &SessionId::from("01ABC"), 7).expect_err("no log holds an event 7");
+        assert!(
+            missing.message().contains("has no event 7"),
+            "{}",
+            missing.message()
+        );
+        assert!(
+            missing
+                .message()
+                .ends_with("(`servo session ls --json` and the session's log name its events)"),
+            "{}",
+            missing.message()
+        );
     }
 
     #[test]

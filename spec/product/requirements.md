@@ -103,6 +103,7 @@ These criteria describe intended behavior, not implementation status. Use the
   - Traces are off by default and turned on by setting an endpoint in configuration.
   - Message contents are excluded from traces unless explicitly enabled.
   - `/system-prompt` in the terminal UI and `servo session inspect --system-prompt` print the exact rendered prompt, with the command index and per-contribution sizes.
+  - `servo session inspect request <session> <seq>` reproduces one stored request byte-for-byte, compares it with the fingerprint recorded when it was sent, and prints the body only when the two agree. It refuses — naming the missing blob, the encoder this build does not write, the event that is not a request, or the fingerprint or length that differs — rather than presenting an unverified body as exact, and it reads a session another process owns without taking its writer lock.
 - Inputs: configuration. Outputs: session log, traces.
 - Business rules: everything stays local unless the owner configures an export endpoint.
 - Edge cases: trace endpoint down → session continues, one warning.
