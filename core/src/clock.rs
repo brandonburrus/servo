@@ -25,6 +25,28 @@ pub(crate) fn utc_now() -> String {
     rfc3339_millis(SystemTime::now())
 }
 
+/// The local calendar date an instant falls on, `YYYY-MM-DD`.
+#[must_use]
+pub(crate) fn local_date(time: SystemTime) -> String {
+    let instant = jiff::Timestamp::try_from(time).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let zoned = instant.to_zoned_datetime(jiff::tz::TimeZone::system());
+    format!("{}", zoned.strftime("%Y-%m-%d"))
+}
+
+/// The next local midnight as an RFC 3339 UTC timestamp with milliseconds.
+#[must_use]
+pub(crate) fn next_local_midnight() -> String {
+    let zoned = jiff::ZonedDateTime::now();
+    let next = zoned
+        .tomorrow()
+        .and_then(|tomorrow| tomorrow.start_of_day())
+        .map_or_else(
+            |_| jiff::Timestamp::UNIX_EPOCH,
+            |midnight| midnight.timestamp(),
+        );
+    format!("{}", next.strftime("%Y-%m-%dT%H:%M:%S%.3fZ"))
+}
+
 /// Today's date in the local zone, as the prompt states it: `2026-12-09`.
 ///
 /// The model is told the date so it can reason about "today" in a task; the

@@ -22,10 +22,12 @@ mod fold;
 mod hash;
 mod hooks;
 mod id;
+mod logging;
 mod plugins;
 mod prompt;
 mod provider;
 mod recover;
+mod redact;
 mod replay;
 mod response;
 mod retry;
@@ -41,10 +43,10 @@ pub use child::{
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
-    DEFAULT_SANDBOX_MODE, Endpoint, OtlpConfig, OtlpProtocol, PromptConfig, PromptSetup,
-    ProviderConfig, ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load,
-    load_prompt_config, load_tui_config, load_with,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError,
+    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, LogLevel, LoggingConfig, OtlpConfig, OtlpProtocol,
+    PromptConfig, PromptSetup, ProviderConfig, ResolvedModel, SandboxConfig, Sources,
+    TelemetryConfig, TuiConfig, load, load_prompt_config, load_tui_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -53,6 +55,9 @@ pub use fold::{fold, tool_result_text};
 pub use hash::sha256_hex;
 pub use hooks::{DEFAULT_HOOK_TIMEOUT, HookChain, Verdict};
 pub use id::new_session_id;
+pub use logging::{
+    LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
+};
 pub use plugins::{
     CorePlugin, Installed, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS,
 };

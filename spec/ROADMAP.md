@@ -169,9 +169,9 @@ land independently when their dependencies are ready.
     - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
     - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
     - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
-  - [ ] **F104 — Local diagnostic log** (M2) (after `F16`)
-    - [ ] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled.
-    - [ ] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.
+  - [ ] **F104 — Local diagnostic log** (M2) (after `F16`; the `servo doctor` status surface is deferred to `F90`)
+    - [x] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled. ([logging](../core/src/logging.rs), [logging tests](../core/src/logging.rs))
+    - [x] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.
     - [ ] **S376** — `servo doctor` reports the log path, its current size, and when it next rotates, so a failed run has one place to look.
   - [ ] **F87 — Reasoning effort control** (M4) (after `F2`, `S12`)
     - [ ] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` or a thinking budget), omitting it when the model has no such control. Selecting a level never changes the transcript.

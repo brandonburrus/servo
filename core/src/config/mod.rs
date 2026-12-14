@@ -255,6 +255,90 @@ pub struct TelemetryConfig {
     pub otlp: Option<OtlpConfig>,
 }
 
+/// The verbosity of the local diagnostic log.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LogLevel {
+    /// Problems that stop or fail an operation.
+    Error,
+    /// Recoverable problems and interrupted work.
+    Warn,
+    /// Session and operation lifecycle.
+    #[default]
+    Info,
+    /// Additional structural detail.
+    Debug,
+    /// Every committed structural detail.
+    Trace,
+    /// Write no local log record.
+    Off,
+}
+
+/// The levels `logging.level` and `SERVO_LOG_LEVEL` accept.
+pub const AVAILABLE_LOG_LEVELS: &[&str] = &["error", "warn", "info", "debug", "trace", "off"];
+
+impl LogLevel {
+    /// The configuration spelling of this level.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Error => "error",
+            Self::Warn => "warn",
+            Self::Info => "info",
+            Self::Debug => "debug",
+            Self::Trace => "trace",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parse one configured level spelling, case-insensitively.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "error" => Some(Self::Error),
+            "warn" => Some(Self::Warn),
+            "info" => Some(Self::Info),
+            "debug" => Some(Self::Debug),
+            "trace" => Some(Self::Trace),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    /// Whether a record at `level` is written at this threshold.
+    #[must_use]
+    pub const fn allows(self, level: Self) -> bool {
+        const fn rank(level: LogLevel) -> u8 {
+            match level {
+                LogLevel::Error => 0,
+                LogLevel::Warn => 1,
+                LogLevel::Info => 2,
+                LogLevel::Debug => 3,
+                LogLevel::Trace => 4,
+                LogLevel::Off => 5,
+            }
+        }
+        !matches!(self, Self::Off) && rank(level) <= rank(self)
+    }
+}
+
+/// Local diagnostic log settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoggingConfig {
+    /// The minimum level written locally, after `SERVO_LOG_LEVEL`.
+    pub level: LogLevel,
+    /// Whether interaction content may be included in the local log.
+    pub include_content: bool,
+}
+
+impl Default for LoggingConfig {
+    fn default() -> Self {
+        Self {
+            level: LogLevel::Info,
+            include_content: false,
+        }
+    }
+}
+
 /// The merged, validated, resolved configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -277,6 +361,8 @@ pub struct Config {
     pub plugin: BTreeMap<String, Map<String, Value>>,
     /// Opt-in operational trace export.
     pub telemetry: TelemetryConfig,
+    /// Local diagnostic log settings.
+    pub logging: LoggingConfig,
 }
 
 impl Config {
@@ -495,6 +581,7 @@ pub fn load_with(
         tui: extract_tui(&merged)?,
         plugin: extract_plugin(&merged),
         telemetry: extract_telemetry(&merged)?,
+        logging: extract_logging(&merged, &sources.env)?,
     })
 }
 
@@ -526,6 +613,7 @@ pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError>
     extract_sandbox(&merged)?;
     extract_bash(&merged)?;
     extract_telemetry(&merged)?;
+    extract_logging(&merged, &sources.env)?;
     Ok(PromptSetup {
         prompt: extract_prompt(&merged)?,
         plugin: extract_plugin(&merged),
@@ -833,6 +921,52 @@ fn extract_prompt(merged: &Value) -> Result<PromptConfig, ConfigError> {
         ));
     }
     Ok(prompt)
+}
+
+fn extract_logging(
+    merged: &Value,
+    env: &BTreeMap<String, String>,
+) -> Result<LoggingConfig, ConfigError> {
+    let logging = merged.get("logging");
+    let include_content = logging
+        .and_then(|logging| logging.get("include_content"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let override_level = env
+        .get("SERVO_LOG_LEVEL")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty());
+    let level = if let Some(value) = override_level {
+        LogLevel::parse(value).ok_or_else(|| {
+            ConfigError::env(
+                "SERVO_LOG_LEVEL",
+                format!("must be one of: {}", AVAILABLE_LOG_LEVELS.join(", ")),
+                "set $SERVO_LOG_LEVEL to a valid log level, or unset it to use logging.level",
+            )
+        })?
+    } else {
+        match logging
+            .and_then(|logging| logging.get("level"))
+            .and_then(Value::as_str)
+        {
+            Some(value) => LogLevel::parse(value).ok_or_else(|| {
+                ConfigError::global(
+                    format!("logging.level is `{value}`, which is not a valid log level"),
+                    format!(
+                        "set logging.level to one of: {}",
+                        AVAILABLE_LOG_LEVELS.join(", ")
+                    ),
+                )
+            })?,
+            None => LogLevel::Info,
+        }
+    };
+
+    Ok(LoggingConfig {
+        level,
+        include_content,
+    })
 }
 
 fn extract_telemetry(merged: &Value) -> Result<TelemetryConfig, ConfigError> {
@@ -1689,6 +1823,183 @@ mod tests {
         let rendered = format!("{config:?}");
         assert!(!rendered.contains("secret-token"), "{rendered}");
         assert!(!rendered.contains("collector.test"), "{rendered}");
+    }
+
+    fn with_logging(logging: serde_json::Value) -> (tempfile::TempDir, Sources) {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": "openai/gpt-5",
+                "providers": {
+                    "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
+                },
+                "logging": logging
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        (dir, sources)
+    }
+
+    #[test]
+    fn logging_defaults_to_info_without_content() {
+        let (_dir, sources) = ready();
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.logging, LoggingConfig::default());
+        assert_eq!(config.logging.level, LogLevel::Info);
+        assert!(!config.logging.include_content);
+    }
+
+    #[test]
+    fn logging_accepts_every_level_and_content() {
+        for level in AVAILABLE_LOG_LEVELS {
+            let (_dir, sources) = with_logging(json!({
+                "level": level,
+                "include_content": true
+            }));
+            let config = load(&sources, None).expect("loads").logging;
+            assert_eq!(config.level.as_str(), *level);
+            assert!(config.include_content);
+        }
+        for (spelling, expected) in [
+            ("error", LogLevel::Error),
+            ("warn", LogLevel::Warn),
+            ("info", LogLevel::Info),
+            ("debug", LogLevel::Debug),
+            ("trace", LogLevel::Trace),
+            ("off", LogLevel::Off),
+        ] {
+            assert_eq!(LogLevel::parse(spelling), Some(expected));
+        }
+        assert!(!LogLevel::Off.allows(LogLevel::Error));
+        assert!(LogLevel::Info.allows(LogLevel::Error));
+        assert!(LogLevel::Info.allows(LogLevel::Info));
+        assert!(!LogLevel::Info.allows(LogLevel::Debug));
+    }
+
+    #[test]
+    fn logging_rejects_invalid_values_and_unknown_keys() {
+        let (_dir, sources) = with_logging(json!({ "level": "verbose" }));
+        let first = error(&sources, None);
+        assert!(
+            first.problem().contains("logging.level is `verbose`"),
+            "{}",
+            first.problem()
+        );
+        assert!(
+            first
+                .hint()
+                .contains("error, warn, info, debug, trace, off"),
+            "{}",
+            first.hint()
+        );
+
+        let (_dir, sources) = with_logging(json!({ "include_content": "yes" }));
+        let second = error(&sources, None);
+        assert!(
+            second.problem().contains("logging.include_content"),
+            "{}",
+            second.problem()
+        );
+        assert!(second.hint().contains("true or false"), "{}", second.hint());
+
+        let (_dir, sources) = with_logging(json!({ "level": "info", "extra": true }));
+        let third = error(&sources, None);
+        assert!(
+            third.problem().contains("logging.extra"),
+            "{}",
+            third.problem()
+        );
+    }
+
+    #[test]
+    fn servo_log_level_overrides_file_level_only_for_local_logging() {
+        let (_dir, sources) = with_logging(json!({
+            "level": "error",
+            "include_content": true
+        }));
+        let sources = sources.with_env("SERVO_LOG_LEVEL", "debug");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.logging.level, LogLevel::Debug);
+        assert!(config.logging.include_content);
+
+        let (_dir, sources) = ready();
+        let sources = sources.with_env("SERVO_LOG_LEVEL", "trace");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.logging.level, LogLevel::Trace);
+        assert!(!config.logging.include_content);
+
+        let (_dir, sources) = with_logging(json!({ "level": "warn", "include_content": true }));
+        let sources = sources.with_env("SERVO_LOG_LEVEL", "");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.logging.level, LogLevel::Warn);
+        assert!(config.logging.include_content);
+
+        let (_dir, sources) = with_logging(json!({ "level": "verbose" }));
+        let sources = sources.with_env("SERVO_LOG_LEVEL", "off");
+        assert_eq!(
+            load(&sources, None).expect("loads").logging.level,
+            LogLevel::Off
+        );
+    }
+
+    #[test]
+    fn invalid_servo_log_level_is_an_environment_error() {
+        let (_dir, sources) = ready();
+        let sources = sources.with_env("SERVO_LOG_LEVEL", "loud");
+        let failure = error(&sources, None);
+        assert_eq!(failure.source(), Some("$SERVO_LOG_LEVEL"));
+        assert!(
+            failure
+                .problem()
+                .contains("error, warn, info, debug, trace, off"),
+            "{}",
+            failure.problem()
+        );
+    }
+
+    #[test]
+    fn logging_is_user_only_and_legacy_log_keeps_its_hint() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": "openai/gpt-5",
+                    "providers": {
+                        "openai": { "base_url": "https://x.test/v1", "api_key_env": "K" }
+                    }
+                })
+                .to_string(),
+            ),
+            (
+                ".servo.json",
+                &json!({ "logging": { "level": "debug" } }).to_string(),
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let failure = error(&sources, None);
+        assert!(
+            failure
+                .problem()
+                .contains("sets logging.level, which only user config may set"),
+            "{}",
+            failure.problem()
+        );
+
+        let dir = tree(&[("home/config.json", &json!({ "log": {} }).to_string())]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let failure = error(&sources, None);
+        assert!(
+            failure.hint().contains("removed from the spec"),
+            "{}",
+            failure.hint()
+        );
     }
 
     #[test]

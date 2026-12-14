@@ -26,6 +26,7 @@ use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::child::{self, ChildSessions};
+use crate::logging::LoggingCell;
 use crate::manager::NO_SESSION;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
@@ -278,6 +279,8 @@ pub(crate) struct Request {
     pub(crate) forward: Arc<dyn EventSink>,
     /// The process's one OTLP handle, resolved lazily from the first config.
     pub(crate) telemetry: TelemetryCell,
+    /// The process's one local diagnostic log, resolved lazily from the first config.
+    pub(crate) logging: LoggingCell,
 }
 
 /// A session, built and ready to be driven by whichever frontend asked for it.
@@ -313,12 +316,19 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         params,
         forward,
         telemetry: telemetry_cell,
+        logging: logging_cell,
     } = request;
     let mut warnings = Vec::new();
     let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
     let (telemetry, telemetry_warning) =
         telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
     warnings.extend(telemetry_warning);
+    let (local_log, logging_warning) = logging_cell.resolve(
+        prepared.home.as_deref(),
+        &prepared.config.logging,
+        &sensitive,
+    );
+    warnings.extend(logging_warning);
 
     // What this session hosts, and the prompt that says so. A resumed child keeps
     // the filter it was spawned under: the session that started it recorded the
@@ -356,6 +366,9 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     if let Some(telemetry) = &telemetry {
         emitter.attach_telemetry(telemetry, &open.meta().id);
     }
+    if let Some(local_log) = &local_log {
+        emitter.attach_logging(local_log, &open.meta().id);
+    }
 
     // The session's command socket, before the shell: what a shell needs to find
     // a plugin command by name is the `PATH` entry the dispatcher installs, and
@@ -372,6 +385,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         children.clone(),
         params.clone(),
         telemetry_cell,
+        logging_cell,
     );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
@@ -593,6 +607,7 @@ pub(crate) mod tests {
             config,
             cwd: dir.to_path_buf(),
             plugins,
+            home: Some(dir.join("home")),
             env: sources.env,
         }
     }
@@ -620,6 +635,7 @@ pub(crate) mod tests {
             params: serde_json::Map::new(),
             forward: Arc::new(DiscardEvents),
             telemetry: crate::telemetry::TelemetryCell::new(),
+            logging: crate::logging::LoggingCell::new(),
         }
     }
 
