@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_plugin_api::{
@@ -183,6 +183,16 @@ struct IdentityState {
     /// Whether that record is in the log: committed, or already there because
     /// this session was resumed rather than opened.
     written: AtomicBool,
+    /// Held across the write of the record, and by anything that would change it.
+    ///
+    /// Whether the record is in the log, what a commit of it says, and a switch
+    /// that has to fold into it are one decision. A commit that let go of the
+    /// record between reading it and writing it would let a second owner append
+    /// to a log that does not name the session yet, and a switch that ran between
+    /// a commit's read and its write would be in neither the record nor a
+    /// `model.changed`. The record's own mutex cannot be this lock: the write
+    /// runs under it, and a sink that reads the record would deadlock.
+    settling: Mutex<()>,
 }
 
 impl Identity {
@@ -198,6 +208,7 @@ impl Identity {
             state: Arc::new(IdentityState {
                 record: Mutex::new(None),
                 written: AtomicBool::new(false),
+                settling: Mutex::new(()),
             }),
         }
     }
@@ -212,6 +223,7 @@ impl Identity {
             state: Arc::new(IdentityState {
                 record: Mutex::new(None),
                 written: AtomicBool::new(true),
+                settling: Mutex::new(()),
             }),
         }
     }
@@ -221,6 +233,7 @@ impl Identity {
             state: Arc::new(IdentityState {
                 record: Mutex::new(Some(record)),
                 written: AtomicBool::new(written),
+                settling: Mutex::new(()),
             }),
         }
     }
@@ -242,6 +255,18 @@ impl Identity {
         self.state.written.store(true, Ordering::SeqCst);
     }
 
+    /// Take the lock that decides what the record says and whether it is written.
+    ///
+    /// Whoever holds it owns both answers until it is dropped: a commit of the
+    /// record and a switch that has to fold into it cannot interleave, so the
+    /// switch ends up either in the record or in the `model.changed` after it.
+    fn settling(&self) -> MutexGuard<'_, ()> {
+        self.state
+            .settling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Whether the log holds the session's identity.
     #[must_use]
     pub fn written(&self) -> bool {
@@ -251,11 +276,19 @@ impl Identity {
     /// Commit `session.created`, unless one of this session's owners already has,
     /// and say whether the log names the session.
     ///
-    /// The latch is claimed before the write, so two owners reaching here at once
-    /// commit one record rather than two: a second identity is as unreadable as
-    /// none. `false` means nobody has sealed a record yet, which is the answer a
-    /// handle gives when the session it belongs to has not been opened.
+    /// One owner writes it and the others wait for that write to land: a second
+    /// record would be as unreadable as none, and an owner that claimed the latch
+    /// before its write was in the log would let its own records in ahead of it.
+    /// `false` means nobody has sealed a record yet, which is the answer a handle
+    /// gives when the session it belongs to has not been opened.
     pub fn ensure_created(&self, emitter: &Emitter) -> bool {
+        if self.written() {
+            return true;
+        }
+        let _settling = self.settling();
+        // A second owner waits here rather than reading a half-settled identity:
+        // the latch it would have found true is published only once the record is
+        // in the log, so finding it true now means finding the log written.
         if self.written() {
             return true;
         }
@@ -268,10 +301,8 @@ impl Identity {
         let Some(record) = record else {
             return false;
         };
-        if self.state.written.swap(true, Ordering::SeqCst) {
-            return true;
-        }
         emitter.commit(record);
+        self.mark_written();
         true
     }
 }
@@ -577,6 +608,12 @@ impl Session {
         if choice == self.model_choice() {
             return Ok(choice);
         }
+        // The check and the seal are one critical section with a commit of the
+        // record: a commit landing between them would write the old model and
+        // nothing would say the session switched, so this waits for it and then
+        // writes the switch, or seals into a record the commit has not taken yet.
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
         if self.identity.written() {
             self.emitter.commit(EventPayload::ModelChanged {
                 provider: choice.provider.clone(),
@@ -714,8 +751,13 @@ impl Session {
     /// the first turn writes the session's record, and the first turn then finds
     /// it written rather than writing a second.
     pub fn share_identity(&mut self, identity: &Identity) {
+        let own = self.identity.clone();
+        let _settling = identity.settling();
         identity.seal(identity_of(&self.settings, &self.prompt_sha256));
-        if self.identity.written() {
+        // Everything a commit raised from here on sees is settled: either the
+        // record it is about to write says this session, or the handle it reads
+        // finds the record already in the log.
+        if own.written() {
             identity.mark_written();
         }
         self.identity = identity.clone();
@@ -2044,8 +2086,14 @@ mod tests {
     }
 
     fn session(cwd: &Path) -> Session {
+        started(settings(cwd), cwd, Arc::new(DiscardEvents))
+    }
+
+    /// A session over a sink the test chose, which is how a test holds a write
+    /// open while something else reaches for the same record.
+    fn started(set: SessionSettings, cwd: &Path, sink: Arc<dyn crate::EventSink>) -> Session {
         Session::start(
-            settings(cwd),
+            set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_plugin_api::Contributions::default(),
@@ -2054,7 +2102,7 @@ mod tests {
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
-            Emitter::new(Arc::new(DiscardEvents)),
+            Emitter::new(sink),
         )
     }
 
@@ -2277,6 +2325,190 @@ mod tests {
             .is_empty(),
             "the identity already says which model the session is on"
         );
+    }
+
+    /// A sink that holds the first write it is handed until the test lets it go,
+    /// keeping every write in the order the log would have them.
+    ///
+    /// The first write is always the session's record, because nothing else can
+    /// be committed before it, so holding it open is holding the record settling.
+    struct HeldFirst {
+        payloads: Mutex<Vec<servo_protocol::EventPayload>>,
+        entered: std::sync::mpsc::Sender<()>,
+        held: Mutex<std::sync::mpsc::Receiver<()>>,
+        started: std::sync::atomic::AtomicBool,
+    }
+
+    impl HeldFirst {
+        fn new() -> (
+            Arc<Self>,
+            std::sync::mpsc::Receiver<()>,
+            std::sync::mpsc::Sender<()>,
+        ) {
+            let (entered, entered_rx) = std::sync::mpsc::channel();
+            let (release, held) = std::sync::mpsc::channel();
+            let log = Arc::new(Self {
+                payloads: Mutex::new(Vec::new()),
+                entered,
+                held: Mutex::new(held),
+                started: std::sync::atomic::AtomicBool::new(false),
+            });
+            (log, entered_rx, release)
+        }
+
+        fn payloads(&self) -> Vec<servo_protocol::EventPayload> {
+            self.payloads
+                .lock()
+                .expect("the test does not poison its own lock")
+                .clone()
+        }
+    }
+
+    impl crate::EventSink for HeldFirst {
+        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+            if !self.started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let _ = self.entered.send(());
+                if let Ok(held) = self.held.lock() {
+                    let _ = held.recv();
+                }
+            }
+            self.payloads
+                .lock()
+                .expect("the test does not poison its own lock")
+                .push(event.payload);
+            Ok(())
+        }
+    }
+
+    /// The first turn writes the record from the session and a spawn writes it
+    /// from the handle a command holds. Whichever gets there first settles the
+    /// record, and the other waits for that write to land before appending:
+    /// a log whose first record is a child is a log no fold can read.
+    #[test]
+    fn an_owner_that_did_not_write_the_record_waits_for_the_one_that_did() {
+        let cwd = std::env::temp_dir();
+        let (log, entered, release) = HeldFirst::new();
+        let session = started(settings(&cwd), &cwd, log.clone());
+        let identity = session.identity();
+
+        let first = {
+            let identity = identity.clone();
+            let emitter = Emitter::new(log.clone());
+            std::thread::spawn(move || identity.ensure_created(&emitter))
+        };
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first owner reached the log");
+
+        let (done, done_rx) = std::sync::mpsc::channel();
+        let second = {
+            let identity = identity.clone();
+            let emitter = Emitter::new(log.clone());
+            std::thread::spawn(move || {
+                let named = identity.ensure_created(&emitter);
+                // What spawning a child commits the moment it is told the log
+                // names the session.
+                if named {
+                    emitter.commit(servo_protocol::EventPayload::ChildSpawned {
+                        child_id: "sess_child".into(),
+                        kind: servo_protocol::ChildKind::Child,
+                        spec: serde_json::json!({}),
+                    });
+                }
+                let _ = done.send(());
+                named
+            })
+        };
+
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(250))
+                .is_err(),
+            "a second owner answered while the record was still being written"
+        );
+        release
+            .send(())
+            .expect("the first owner is holding the write");
+        assert!(first.join().expect("the first owner finished"), "not named");
+        assert!(
+            second.join().expect("the second owner finished"),
+            "not named"
+        );
+
+        let payloads = log.payloads();
+        assert_eq!(payloads.len(), 2, "{payloads:?}");
+        assert!(
+            matches!(
+                payloads.first(),
+                Some(servo_protocol::EventPayload::SessionCreated { .. })
+            ),
+            "the identity is not the first record: {payloads:?}"
+        );
+        assert!(
+            matches!(
+                payloads.get(1),
+                Some(servo_protocol::EventPayload::ChildSpawned { .. })
+            ),
+            "the child went in ahead of the session it belongs to: {payloads:?}"
+        );
+    }
+
+    /// A switch made while the record is being written cannot precede it: it
+    /// either lands in the record the commit has not read yet, or follows it as
+    /// `model.changed`. A switch that slipped between the two would leave a log
+    /// on the old model with nothing saying the session switched.
+    #[test]
+    fn a_switch_made_while_the_record_is_written_lands_after_it() {
+        let cwd = std::env::temp_dir();
+        let (log, entered, release) = HeldFirst::new();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = started(set, &cwd, log.clone());
+        let identity = session.identity();
+
+        let written = {
+            let identity = identity.clone();
+            let emitter = Emitter::new(log.clone());
+            std::thread::spawn(move || identity.ensure_created(&emitter))
+        };
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the record reached the log");
+
+        // The switch waits for the write in flight, so the release has to come
+        // from a thread that is not waiting for it.
+        let releasing = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let _ = release.send(());
+        });
+
+        let choice = session
+            .set_model("beta/other")
+            .expect("the switch resolves");
+        assert_eq!(choice.model, "other");
+        releasing.join().expect("the releaser finished");
+        assert!(written.join().expect("the record was written"), "not named");
+
+        let payloads = log.payloads();
+        match payloads.first() {
+            Some(servo_protocol::EventPayload::SessionCreated {
+                provider, model, ..
+            }) => {
+                assert_eq!((provider.as_str(), model.as_str()), ("test", "test"));
+            }
+            other => panic!("expected the identity first, got {other:?}"),
+        }
+        assert!(
+            matches!(
+                payloads.get(1),
+                Some(servo_protocol::EventPayload::ModelChanged { provider, model, .. })
+                    if provider == "beta" && model == "other"
+            ),
+            "the switch is not recorded after the record it waited for: {payloads:?}"
+        );
+        assert_eq!(session.model_selector(), "beta/other");
     }
 
     /// A provider that answers every request with one word and keeps what it was
