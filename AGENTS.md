@@ -38,9 +38,9 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. Everything is
-  `publish = false`; the four that will ship are named in
-  `spec/adr/0010-publishable-crates.md`.
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. Only the four
+  crates named in `spec/adr/0010-publishable-crates.md` set `publish = true`;
+  everything else, including the test-only crates, stays `publish = false`.
 
 ## Layout
 
@@ -51,9 +51,9 @@ refactor, and needs an ADR in `spec/adr/`.
 | `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
-| `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin behind `servo-agent`'s `fixtures` feature |
+| `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin installed only by the E2E fixture binary |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
-| `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests |
+| `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests and the `servo-fixture` test binary |
 | `evals/benchmark/` | `servo-bench` (Python) | Harbor benchmark adapter |
 
 ## Commands

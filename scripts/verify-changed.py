@@ -167,7 +167,7 @@ def main() -> int:
                     ["cargo", "nextest", "run", *packages, "--no-fail-fast", "--no-tests=pass"]
                 )
             if run_e2e:
-                commands.append(["cargo", "build", "-p", "servo-agent", "--features", "fixtures"])
+                commands.append(["cargo", "build", "-p", "servo-agent", "-p", "servo-agent-e2e", "--bins"])
                 commands.append(
                     ["cargo", "nextest", "run", "-p", "servo-agent-e2e", "--no-fail-fast", "--no-tests=pass"]
                 )

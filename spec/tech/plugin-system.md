@@ -390,7 +390,7 @@ job kill <id>                         SIGTERM group, 2s, SIGKILL
 
 ### `hello` command (fixture)
 
-Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which `servo-agent` depends on only under its `fixtures` feature, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
+Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-plugin`, which only the unpublished `servo-agent-e2e` fixture binary `servo-fixture` links; the published `servo-agent` crate has no dependency on it, so the hello test cannot pass by accident in a build that would ship without it. Its summary is `Greet someone; use to verify plugin commands work.` and `hello <name>` prints `hello, <name>`. Its stdin, if present, is echoed after the greeting so tests can cover piped input. It also contributes one prompt block at order 50, which is what proves the index lands after a plugin's own block and not before it.
 
 ## Adapters
 

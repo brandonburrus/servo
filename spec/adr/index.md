@@ -20,3 +20,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0008 | [Reconcile a command that outlives a killed Servo](0008-reconcile-an-orphaned-command.md) | Proposed | 2026-12-09 |
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed | 2026-12-13 |
+| 0011 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0011-publish-releases-with-oidc.md) | Proposed | 2026-12-14 |

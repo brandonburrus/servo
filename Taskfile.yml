@@ -93,17 +93,17 @@ tasks:
     desc: Run all tests
     cmds:
       - task: test:unit
-      - cargo build -p servo-agent --features fixtures
+      - cargo build -p servo-agent -p servo-agent-e2e --bins
       - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
 
   test:unit:
     desc: Run the workspace tests, excluding the end-to-end suite
     cmds:
-      # `servo-agent-e2e` reads a binary that `cargo nextest` does not build for it, and
-      # the suite needs the `fixtures` plugin. Running it in the same invocation
-      # would rebuild `servo-agent` without the feature and take the binary the
-      # scenarios drive away underneath them, so it runs on its own.
+      # `servo-agent-e2e` reads binaries that `cargo nextest` does not build for
+      # it: the published `servo` and the fixture-enabled `servo-fixture` the
+      # hosted-command scenarios drive. Running it in the same invocation would
+      # rebuild one without the other, so it runs on its own.
       - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)'
 
   test:doctests:
@@ -122,10 +122,11 @@ tasks:
   test:e2e:
     desc: Run only the end-to-end suite
     cmds:
-      # The suite drives the real binary, and selecting one package does not
-      # build another package's binary. `fixtures` installs the test-only plugin
-      # the hosted-command scenarios invoke; no other target turns it on.
-      - cargo build -p servo-agent --features fixtures
+      # The suite drives real binaries, and selecting one package does not build
+      # another package's binary. `servo-fixture` is the test-only binary the
+      # hosted-command scenarios and TUI fixture tests invoke; no published
+      # crate links the fixture plugin.
+      - cargo build -p servo-agent -p servo-agent-e2e --bins
       - cargo nextest run -p servo-agent-e2e --no-tests=pass
 
   coverage:run:

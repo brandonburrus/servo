@@ -477,7 +477,7 @@ land independently when their dependencies are ready.
   - [x] **F46 — Frontend and slash registrations** (M1) ([SDK contracts](../sdk/src/frontend.rs), [plugin composition](../cli/src/plugins.rs))
     - [x] **S127** — Register frontends and slash commands without linking the TUI into core.
     - [x] **S128** — Validate frontend IDs, slash names, and aliases and route contributions to the enabled surface.
-    - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in builds with `fixtures`.
+    - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in the unpublished E2E `servo-fixture` binary.
   - [ ] **F47 — Additional registration and reload** (M4)
     - [ ] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable.
     - [ ] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
@@ -670,8 +670,9 @@ land independently when their dependencies are ready.
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
     - [ ] **S212** — Define and test supported older event logs and what readers report for unsupported versions.
   - [ ] **F81 — Rust SDK distribution** (M4) (after `F53`, `F80`)
-    - [x] **S413** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0` and stay `publish = false` until the release flips them. See [ADR-0010](adr/0010-publishable-crates.md).
-    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order.
+    - [x] **S413** — Choose the crates.io prefix and rename every crate for it: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI is a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions are `0.1.0`, and the four published crates carry `publish = true`; the test-only and unshipped crates stay `publish = false`. See [ADR-0010](adr/0010-publishable-crates.md).
+    - [x] **S414** — Automate crates.io publishing when a non-prerelease GitHub Release tagged `v<workspace version>` is published: a protected `release` environment, GitHub OIDC exchanged for a short-lived crates.io token with no stored secret, and an ordered, idempotent script that publishes `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, skipping versions already in the sparse index and waiting for each to appear before dependents. The published `servo-agent` is a library plus thin binary with no dependency on the test-only crates, whose fixture binary lives in `servo-agent-e2e`. See [ADR-0011](adr/0011-publish-releases-with-oidc.md).
+    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order. The first `0.1.0` release is bootstrapped manually with a temporary token because Trusted Publishing requires each crate to exist; later releases use `S414`.
     - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
   - [ ] **F82 — Python SDK** (M4) (after `F81`)
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.

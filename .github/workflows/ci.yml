@@ -173,10 +173,11 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
-  # The end-to-end suite builds `servo-agent` with the test-only plugin, which is
-  # a different feature set from the unit run. Its own job means neither run
-  # rebuilds the binary underneath the other, and its own cache keeps the
-  # fixtures build out of the `Test` job's target directory.
+  # The end-to-end suite drives the published `servo` binary alongside the
+  # test-only `servo-fixture` binary, which is a separate package's target from
+  # the unit run. Its own job means neither run rebuilds a binary underneath the
+  # other, and its own cache keeps those builds out of the `Test` job's target
+  # directory.
   e2e:
     name: End-to-end
     runs-on: ubuntu-latest

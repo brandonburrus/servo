@@ -411,8 +411,8 @@ mod tests {
             prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None).expect("loads");
         let refs = prepared.plugins.refs();
         let ids: Vec<&str> = refs.iter().map(|plugin| plugin.id.as_str()).collect();
-        // A `fixtures` build appends the test plugin after these two, which is
-        // what "in load order" means: the list decides, not `Manifest::priority`.
+        // The shipped plugins load in this order; any extra plugins a binary
+        // installs come after them, so the prefix here is stable.
         assert_eq!(&ids[..2], ["core", "headless"]);
     }
 
