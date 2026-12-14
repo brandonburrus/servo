@@ -279,10 +279,15 @@ pub enum EventPayload {
         body_sha256: Sha256Hex,
         body_len: u64,
     },
-    /// Broadcast only: the streamed text and tool-call fragments.
+    /// Broadcast only: the streamed reasoning, text, and tool-call fragments.
     #[serde(rename = "model.delta")]
     ModelDelta {
         req_id: ReqId,
+        /// What the model is thinking before it answers, when its provider
+        /// streams it. Its own field rather than a flavour of `text`, so a
+        /// reader tells a thought from an answer without reading either.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -303,6 +308,16 @@ pub enum EventPayload {
         msg_id: MsgId,
         text: String,
         tool_calls: Vec<ToolCall>,
+        /// The reasoning this reply carried, recorded so a resumed surface draws
+        /// the thought the live one drew, and so the next request can carry it
+        /// back to an endpoint that expects it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning: Option<String>,
+        /// How long the model reasoned before it produced anything, in
+        /// milliseconds. `None` when the reply carried no reasoning at all, or
+        /// when it was read back from a log that predates the measurement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thought_ms: Option<u64>,
         finish_reason: FinishReason,
         usage: Usage,
         latency_ms: u64,
@@ -509,6 +524,69 @@ mod tests {
         assert!(json.get("status").is_none());
         assert_eq!(json["type"], "model.retry");
         assert_eq!(json["error_kind"], "connect");
+    }
+
+    /// Reasoning is its own field rather than more `text`: a surface that draws
+    /// one and not the other has to be able to tell them apart.
+    #[test]
+    fn a_delta_of_thought_carries_no_text() {
+        let payload = EventPayload::ModelDelta {
+            req_id: ReqId::from("req_1"),
+            reasoning: Some("weighing it".to_owned()),
+            text: None,
+            tool_call_delta: None,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["reasoning"], "weighing it");
+        assert!(json.get("text").is_none());
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+    }
+
+    /// A reply that thought says so and says how long the wait was; one that did
+    /// not carries neither field, so an endpoint that never reasons reads as it
+    /// always did.
+    #[test]
+    fn a_reply_records_its_reasoning_and_the_wait_for_it() {
+        let payload = EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_1"),
+            reasoning: Some("counting".to_owned()),
+            text: "done".to_owned(),
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 900,
+            thought_ms: Some(6400),
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+        };
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["reasoning"], "counting");
+        assert_eq!(json["thought_ms"], 6400);
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            payload
+        );
+
+        let quiet = EventPayload::ModelResponse {
+            req_id: ReqId::from("req_1"),
+            msg_id: MsgId::from("msg_1"),
+            reasoning: None,
+            text: "done".to_owned(),
+            tool_calls: Vec::new(),
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage::default(),
+            latency_ms: 900,
+            thought_ms: None,
+            raw_blob: BlobRef::new("sha256:raw"),
+            interrupted: false,
+        };
+        let json = serde_json::to_value(&quiet).unwrap();
+        assert!(json.get("reasoning").is_none());
+        assert!(json.get("thought_ms").is_none());
     }
 
     /// The two outcomes are not the same shape: a stopped group has nothing to
