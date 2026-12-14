@@ -105,6 +105,10 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 - During planning, review every CLI command, API integration, and data schema
   contract (flags, config keys, wire types, events, trait signatures) with the
   owner before implementing it.
+- Never open a GitHub issue unless the owner asked for one. A review comment is
+  fixed on the pull request it was raised on: an out-of-scope-looking finding is
+  still fixed there by default, and where the right fix is genuinely unclear the
+  owner decides — filing a tracking issue is not a way to close a thread.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org):
   `type(scope)!: summary` in the imperative mood, lower-case summary, no trailing
   period. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`,
