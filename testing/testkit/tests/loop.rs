@@ -865,6 +865,73 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
     assert!(String::from_utf8(bytes).expect("utf-8").contains("stored"));
 }
 
+/// The blob is Servo's parsed reply, not a partial wire capture: it keeps the
+/// reasoning the model gave along with the text and finish reason.
+#[tokio::test]
+async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
+    let dir = tempdir();
+    let store = SessionStore::at(dir.join("home"));
+    let open = Arc::new(
+        store
+            .create(NewSession {
+                cwd: dir.display().to_string(),
+                model: "test-model".to_owned(),
+                provider: "test".to_owned(),
+                api: "chat-completions".to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a new session"),
+    );
+    let sink = RecordingSink::new();
+    let blobs: Arc<dyn BlobStore> = open.clone();
+    let reply = vec![
+        ModelDelta::Reasoning {
+            text: "think first".to_owned(),
+        },
+        ModelDelta::Text {
+            text: "answer".to_owned(),
+        },
+        ModelDelta::Finish {
+            finish_reason: FinishReason::new(FinishReason::STOP),
+            usage: Usage {
+                input_tokens: 3,
+                output_tokens: 5,
+                cached_tokens: None,
+            },
+        },
+    ];
+    let mut session = Session::start(
+        SessionSettings {
+            blobs: Some(blobs),
+            ..settings(&dir)
+        },
+        prompt(&dir),
+        ScriptedProvider::always(Script::Deltas(reply)),
+        shell(&dir),
+        Emitter::new(open.sink(sink.clone())),
+    );
+    session
+        .send("think", &CancellationToken::new())
+        .await
+        .expect("a turn");
+    drop(session);
+
+    let raw_blob = sink
+        .payloads()
+        .into_iter()
+        .find_map(|payload| match payload {
+            EventPayload::ModelResponse { raw_blob, .. } => Some(raw_blob),
+            _ => None,
+        })
+        .expect("a recorded response");
+    let bytes = open.read_blob(&raw_blob).expect("the blob the log cites");
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).expect("parsed reply json");
+    assert_eq!(reply["text"], "answer");
+    assert_eq!(reply["reasoning"], "think first");
+    assert_eq!(reply["finish_reason"], "stop");
+    assert_eq!(reply["usage"]["input_tokens"], 3);
+}
+
 /// A resume where the log says the command started and nothing outlived the
 /// process to say what became of it: the note has to reach the transcript and the
 /// next request, or the resumed model runs the command a second time.

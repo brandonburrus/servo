@@ -36,8 +36,8 @@ use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
 /// The version of the `events.jsonl` shape this core writes.
 pub const SCHEMA_VERSION: u32 = 1;
 
-/// Where a `model.response`'s raw bytes are written before the event that cites
-/// them is committed, so a `raw_blob` in the log always resolves.
+/// Where a `model.response`'s parsed reply bytes are written before the event
+/// that cites them is committed, so its blob reference in the log always resolves.
 ///
 /// `Debug` keeps [`SessionSettings`] debuggable without hiding the store.
 pub trait BlobStore: Send + Sync + fmt::Debug {
@@ -1176,6 +1176,21 @@ impl Session {
                 said: Reply::default(),
             };
         }
+        // A hook may rewrite the messages or the tool list as well, and neither is
+        // recoverable from the rest of the record: `message_ids` names the
+        // transcript the round was built from, not what a hook left in its place,
+        // and an emptied or added tool list is not the built-in schema. What was
+        // sent is stored and cited, or the request could never be re-encoded.
+        let (messages_blob, tools_blob) = match self.rewritten(&request) {
+            Ok(blobs) => blobs,
+            Err(error) => {
+                return Round::Failed {
+                    error,
+                    // Nothing was asked of the model, so nothing was said.
+                    said: Reply::default(),
+                };
+            }
+        };
         let provider = Arc::clone(&self.provider);
         let partial: Mutex<Reply> = Mutex::new(Reply::default());
         let last: Mutex<Option<ReqId>> = Mutex::new(None);
@@ -1188,6 +1203,8 @@ impl Session {
             *last.lock().expect("the request slot is only locked here") = Some(req_id.clone());
             let request = request.clone();
             let message_ids = message_ids.clone();
+            let messages_blob = messages_blob.clone();
+            let tools_blob = tools_blob.clone();
             let provider = Arc::clone(&provider);
             let cancel = cancel.clone();
             let partial = &partial;
@@ -1207,6 +1224,8 @@ impl Session {
                     encoder_version: provider.encoder_version(),
                     model: settings.model.clone(),
                     message_ids,
+                    messages_blob,
+                    tools_blob,
                     params: request.params,
                     system_prompt_sha256,
                     body_sha256,
@@ -1317,7 +1336,7 @@ impl Session {
         }
     }
 
-    /// Record what the model said, writing the raw bytes first.
+    /// Record what the model said, writing the parsed reply first.
     ///
     /// An event that cites a blob is only worth committing once the blob exists:
     /// a reference the log cannot resolve is worse than no response at all, so a
@@ -1329,14 +1348,14 @@ impl Session {
         turn_id: &TurnId,
         cancel: &CancellationToken,
     ) -> Result<()> {
-        let raw_blob = match self.raw_blob_for(&reply) {
+        let finish = finish_of(&reply);
+        let blob = match self.parsed_reply_blob_for(&reply, &finish) {
             Ok(blob) => blob,
             Err(error) => {
                 self.turn_finished(turn_id, TurnReason::Error, None);
                 return Err(error);
             }
         };
-        let finish = finish_of(&reply);
         let calls = reply.calls();
         if self.hooks.has(HookPoint::ModelResponse) {
             // Read-only: the reply is what the model said, so a hook may watch it
@@ -1369,7 +1388,7 @@ impl Session {
             usage: reply.usage,
             latency_ms: reply.latency_ms,
             thought_ms: reply.thought_ms,
-            raw_blob,
+            raw_blob: blob,
             interrupted,
         });
         self.transcript.push((
@@ -1385,10 +1404,58 @@ impl Session {
         Ok(())
     }
 
-    /// Resolve the reply's raw bytes into the reference the log stores: written
+    /// The blobs a rewritten request's message list and tool list are stored in,
+    /// when a `ModelRequest` hook changed either.
+    ///
+    /// Absent from the pair means the request carries what the log already has:
+    /// the transcript `message_ids` names, and the built-in `bash` schema. A
+    /// store that cannot take a rewritten list fails the round, for the same
+    /// reason a rewritten prompt does: a record must never cite bytes that were
+    /// never written. A session with no blob store keeps no copy and cites none,
+    /// which is the shape every in-process test session has, and a replay of such
+    /// a record reports the bytes it cannot reproduce rather than inventing them.
+    fn rewritten(&self, request: &ModelRequest) -> Result<(Option<BlobRef>, Option<BlobRef>)> {
+        let Some(store) = &self.settings.blobs else {
+            return Ok((None, None));
+        };
+        // With no hook at the point the request is the one the round built, so
+        // there is nothing to compare and the transcript is not copied a second
+        // time on the common path.
+        if !self.hooks.has(HookPoint::ModelRequest) {
+            return Ok((None, None));
+        }
+        let mut messages = None;
+        if request.messages != self.messages() {
+            let bytes = listed(&request.messages, "messages")?;
+            messages = Some(store.write(&bytes).map_err(|error| {
+                Error::Other(format!(
+                    "the messages a hook wrote could not be stored: {error}"
+                ))
+            })?);
+        }
+        let mut tools = None;
+        if request.tools != ToolDefinition::bash() {
+            let bytes = listed(&request.tools, "tools")?;
+            tools = Some(store.write(&bytes).map_err(|error| {
+                Error::Other(format!(
+                    "the tools a hook wrote could not be stored: {error}"
+                ))
+            })?);
+        }
+        Ok((messages, tools))
+    }
+
+    /// Resolve the parsed reply into the reference the log stores: written
     /// through the configured store when there is one, hashed in place otherwise.
-    fn raw_blob_for(&self, reply: &Reply) -> Result<BlobRef> {
-        let bytes = reply_bytes(reply);
+    fn parsed_reply_blob_for(&self, reply: &Reply, finish: &FinishReason) -> Result<BlobRef> {
+        let parsed = crate::response::ParsedReply {
+            text: reply.text.clone(),
+            reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
+            tool_calls: reply.calls(),
+            finish_reason: Some(finish.clone()),
+            usage: reply.usage,
+        };
+        let bytes = parsed.to_bytes();
         match &self.settings.blobs {
             Some(store) => store.write(&bytes).map_err(|error| {
                 Error::Other(format!("the model reply could not be stored: {error}"))
@@ -1406,6 +1473,11 @@ impl Session {
         let args = match parsed {
             Ok(args) => args,
             Err(note) => {
+                // The model's copy goes through the same rule a command's output
+                // does, because a resumed transcript is built by folding what was
+                // recorded: a note kept verbatim here and stripped there would
+                // make the next replayed request disagree with the bytes sent.
+                let content = tool_result_text(None, None, false, false, 0, &note);
                 self.finish_tool(
                     &call.call_id,
                     EventPayload::ToolFinished {
@@ -1423,7 +1495,7 @@ impl Session {
                         output_lines: 1,
                         binary: false,
                     },
-                    note,
+                    content,
                 );
                 return;
             }
@@ -1531,7 +1603,12 @@ impl Session {
                     output_lines: 1,
                     binary: false,
                 };
-                (payload, note)
+                // A shell error carries the path or command the shell refused, and
+                // a path can hold a carriage return or an escape sequence: the log
+                // keeps the note as it was made and the model's copy is stripped,
+                // which is what a fold of that record builds on a resume.
+                let content = tool_result_text(None, None, false, false, 0, &note);
+                (payload, content)
             }
         };
         self.finish_tool(&call_id, payload, content);
@@ -1699,6 +1776,17 @@ impl Session {
     }
 }
 
+/// The bytes a blob of a rewritten message list or tool list holds: the
+/// canonical JSON of the list, which `servo session inspect request` reads back
+/// into the same `Message` or `ToolDefinition` values.
+fn listed<T: serde::Serialize + ?Sized>(items: &T, what: &str) -> Result<Vec<u8>> {
+    serde_json::to_vec(items).map_err(|error| {
+        Error::Invalid(format!(
+            "the {what} a hook wrote are not serializable: {error}"
+        ))
+    })
+}
+
 /// `sha256:<hex>`, the blob reference shape the log stores.
 pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
@@ -1860,18 +1948,6 @@ fn finish_of(reply: &Reply) -> FinishReason {
         .finish
         .clone()
         .unwrap_or_else(|| FinishReason::new(FinishReason::STOP))
-}
-
-/// The reply as the provider sent it, serialized: one blob per reply, so a
-/// transcript can be rebuilt without storing the text twice.
-fn reply_bytes(reply: &Reply) -> Vec<u8> {
-    let raw = serde_json::json!({
-        "text": reply.text,
-        "tool_calls": reply.calls(),
-        "finish_reason": reply.finish.as_ref().map(FinishReason::as_str),
-        "usage": reply.usage,
-    });
-    serde_json::to_vec(&raw).unwrap_or_default()
 }
 
 /// The broadcast view of one delta, or `None` for a delta that carries no content
@@ -2979,7 +3055,10 @@ mod tests {
         session.settings.blobs = Some(Arc::new(FailingBlobs));
 
         let error = session
-            .raw_blob_for(&super::Reply::default())
+            .parsed_reply_blob_for(
+                &super::Reply::default(),
+                &FinishReason::new(FinishReason::STOP),
+            )
             .expect_err("the store failed");
         assert!(
             error

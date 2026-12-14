@@ -1488,6 +1488,8 @@ mod tests {
             encoder_version: 2,
             model: "model-a".into(),
             message_ids: vec![MsgId::from("msg-1")],
+            messages_blob: None,
+            tools_blob: None,
             params: serde_json::Map::new(),
             system_prompt_sha256: sha(),
             body_sha256: sha(),

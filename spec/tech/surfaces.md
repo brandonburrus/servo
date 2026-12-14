@@ -29,7 +29,8 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo session resume [id]` | Resume the given session, or the latest one in the current directory, in the frontend |
 | `servo session fork <id> [--at <turn>]` | Planned: start an independent, resumable session from a completed turn without changing the source log |
 | `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
-| `servo session inspect request <session> <seq>` | Planned: reconstruct a request body and verify its hash. The current command parses but exits 2. |
+| `servo session inspect request <session> <seq>` | Re-encode the `model.request` at that `seq` from the recorded inputs, print the wire body and the recorded and recomputed `sha256`/byte counts once they agree, and exit 2 naming the failed check when they do not. Reads the session without its writer lock, so a session another process is running can be inspected. |
+| `servo session inspect response <session> <seq> [--json]` | Read the `model.response` at that `seq` and verify its stored parsed-reply blob against the event, then print its content and accounting (or the JSON report) explicitly stating parsed-reply fidelity and that provider wire bytes are not stored. Refuses unverified responses with no output and exits 2. Reads the session without its writer lock. |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and the commands, hook points, and prompt blocks it contributes; `ls` is the default sub-command |
 | `servo run [-r\|--resume[=ID]] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |

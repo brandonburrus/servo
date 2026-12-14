@@ -274,6 +274,20 @@ pub enum EventPayload {
         encoder_version: u32,
         model: String,
         message_ids: Vec<MsgId>,
+        /// The messages a `ModelRequest` hook left in the request, as the JSON
+        /// array of the canonical `Message` list, when the hook changed them.
+        ///
+        /// `message_ids` names the transcript the request was built from; a hook
+        /// that replaced that transcript leaves text only this blob holds, so the
+        /// record cites it the way it cites a rewritten prompt. Absent means the
+        /// transcript the ids cite is what was sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        messages_blob: Option<BlobRef>,
+        /// The tool list a hook left in the request, as the JSON array of the
+        /// `ToolDefinition` list, when the hook changed it. Absent means the
+        /// built-in `bash` schema.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tools_blob: Option<BlobRef>,
         params: Map<String, Value>,
         system_prompt_sha256: Sha256Hex,
         body_sha256: Sha256Hex,
@@ -327,6 +341,11 @@ pub enum EventPayload {
         finish_reason: FinishReason,
         usage: Usage,
         latency_ms: u64,
+        /// Legacy wire key for the blob holding Servo's parsed reply.
+        ///
+        /// The blob is Servo's decoded reply shape, not provider wire bytes;
+        /// the key stays `raw_blob` for compatibility with existing logs and
+        /// readers.
         raw_blob: BlobRef,
         interrupted: bool,
     },
