@@ -94,11 +94,22 @@ impl Composing {
     /// draw.
     fn arg(&self, key: &str) -> Option<String> {
         let quoted = format!("\"{key}\"");
-        let at = self.arguments.find(&quoted)?;
-        let rest = &self.arguments[at + quoted.len()..];
-        let rest = rest.trim_start().strip_prefix(':')?.trim_start();
-        let rest = rest.strip_prefix('"')?;
-        Some(unescape(rest))
+        let mut from = 0;
+        while let Some(offset) = self.arguments[from..].find(&quoted) {
+            let at = from + offset;
+            let rest = &self.arguments[at + quoted.len()..];
+            let rest = rest.trim_start();
+            // The key's own spelling can arrive first inside another argument's
+            // value: `{"description":"command","command":"ls"}` names `command`
+            // once as text and once as a key, and only the one followed by a colon
+            // is the key.
+            if let Some(after) = rest.strip_prefix(':') {
+                let rest = after.trim_start().strip_prefix('"')?;
+                return Some(unescape(rest));
+            }
+            from = at + quoted.len();
+        }
+        None
     }
 }
 
@@ -129,10 +140,38 @@ fn unescape(body: &str) -> String {
                     if hex.len() < 4 {
                         break;
                     }
-                    if let Ok(code) = u32::from_str_radix(&hex, 16)
-                        && let Some(decoded) = char::from_u32(code)
-                    {
+                    let Ok(code) = u32::from_str_radix(&hex, 16) else {
+                        continue;
+                    };
+                    if let Some(decoded) = char::from_u32(code) {
                         out.push(decoded);
+                        continue;
+                    }
+                    // A character past the basic plane is written as two escapes
+                    // that only mean anything together, and half of one is not the
+                    // character: an emoji in a filename would lose its first half
+                    // and leave a lone half drawn in its place.
+                    if !(0xd800..=0xdbff).contains(&code) {
+                        continue;
+                    }
+                    let mut rest = chars.clone();
+                    if rest.next() != Some('\\') || rest.next() != Some('u') {
+                        continue;
+                    }
+                    let low_hex: String = rest.by_ref().take(4).collect();
+                    if low_hex.len() < 4 {
+                        continue;
+                    }
+                    let Ok(low) = u32::from_str_radix(&low_hex, 16) else {
+                        continue;
+                    };
+                    if !(0xdc00..=0xdfff).contains(&low) {
+                        continue;
+                    }
+                    let combined = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
+                    if let Some(decoded) = char::from_u32(combined) {
+                        out.push(decoded);
+                        chars = rest;
                     }
                 }
                 // A trailing backslash is a byte that is still on its way.
@@ -218,6 +257,39 @@ mod tests {
         assert_eq!(open.description(), None);
         let blank = feed(&[r#"{"command":"ls","description":" "}"#]);
         assert_eq!(blank.description(), None);
+    }
+
+    /// A key's spelling can arrive first inside another argument's value, and the
+    /// second time it appears it is the key: a call whose description is the word
+    /// `command` would otherwise draw its description as the command it runs.
+    #[test]
+    fn a_key_named_inside_another_arguments_value_is_not_that_key() {
+        let mut composing = ComposingCall::new(0);
+        composing.merge(&fragment(
+            Some("bash"),
+            r#"{"description":"command","command":"ls"}"#,
+        ));
+        assert_eq!(composing.call.command().as_deref(), Some("ls"));
+        assert_eq!(composing.said().as_deref(), Some("command"));
+    }
+
+    /// A character past the basic plane is two escapes that only mean anything
+    /// together, and the model writes them one after the other: a filename with an
+    /// emoji in it would lose half the character and draw the broken half.
+    #[test]
+    fn a_character_outside_the_basic_plane_is_read_from_both_of_its_escapes() {
+        assert_eq!(
+            feed(&[r#"{"command":"ls \ud83d\ude80.txt"}"#])
+                .command()
+                .as_deref(),
+            Some("ls \u{1f680}.txt")
+        );
+        // Half of the pair is not the character, and drawing the half the model has
+        // said so far would put a box in the middle of a filename.
+        assert_eq!(
+            feed(&[r#"{"command":"ls \ud83d"#]).command().as_deref(),
+            Some("ls ")
+        );
     }
 
     #[test]

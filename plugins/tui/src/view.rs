@@ -735,6 +735,8 @@ struct Ink {
     accent: Style,
     alert: Style,
     warn: Style,
+    /// Whether the frame has no colour, which a command's own colours answer to.
+    plain: bool,
 }
 
 impl Ink {
@@ -749,6 +751,7 @@ impl Ink {
             accent: palette.style(Role::Accent),
             alert: palette.style(Role::Alert),
             warn: palette.style(Role::Warn),
+            plain: palette.plain(),
         }
     }
 }
@@ -1129,17 +1132,49 @@ fn heading(head: &str, clock: Option<String>, width: usize, ink: Ink) -> Line<'s
 fn thought_rows(reasoning: &str, width: usize, ink: Ink) -> Vec<Line<'static>> {
     let room = width.saturating_sub(MARK).max(1);
     let style = ink.dim.add_modifier(Modifier::ITALIC);
-    let mut rows: Vec<String> = reasoning
-        .lines()
-        .flat_map(|line| wrap(line, room))
-        .collect();
+    // Only the tail is read: this runs on every frame of a running turn, and a
+    // thought that runs to a thousand lines would be wrapped a thousand times a
+    // second to draw the last eight rows of it. A row holds at most `room` cells,
+    // so this many characters cannot fill fewer rows than the surface shows, and
+    // wrapping is per line, so what the kept rows say is unaffected.
+    let need = (THOUGHT_ROWS + 1).saturating_mul(room);
+    let mut tail: Vec<&str> = Vec::new();
+    let mut taken = 0usize;
+    let mut hidden = false;
+    for line in reasoning.lines().rev() {
+        if taken >= need {
+            hidden = true;
+            break;
+        }
+        // One line of a thought can be longer than the whole window needs, and the
+        // end of it is the end a reader is watching.
+        let width = cells(line);
+        if width > need {
+            let keep = line
+                .char_indices()
+                .rev()
+                .nth(need.min(width) - 1)
+                .map_or(line, |(at, _)| &line[at..]);
+            tail.push(keep);
+            hidden = true;
+            break;
+        }
+        taken = taken.saturating_add(width).saturating_add(1);
+        tail.push(line);
+    }
+    tail.reverse();
+    let mut rows: Vec<String> = tail.into_iter().flat_map(|line| wrap(line, room)).collect();
     // A fragment that ended on a line break, or a thought that just opened, leaves
     // rows with nothing on them; the blank ones between paragraphs stay, because
     // they are what keeps a long thought readable.
     while rows.last().is_some_and(|row| row.trim().is_empty()) {
         rows.pop();
     }
-    let cut = rows.len().saturating_sub(THOUGHT_ROWS);
+    let mut cut = rows.len().saturating_sub(THOUGHT_ROWS);
+    if cut == 0 && hidden {
+        // What is above was not read, so it is above the surface either way.
+        cut = rows.len().saturating_sub(THOUGHT_ROWS).max(1);
+    }
     let mut out = Vec::with_capacity(rows.len() - cut + 1);
     if cut > 0 {
         // The rows above are not on the screen, and a thought that starts mid
@@ -1572,7 +1607,7 @@ fn tool_lines(
     // drawn in the colour it asked for, and the text it left uncoloured stays the
     // surface's own quiet `DIM`. The painter runs over every line rather than the
     // rows on screen, because a colour outlives the line that set it.
-    let mut painter = ansi::Painter::new(ink.dim);
+    let mut painter = ansi::Painter::new(ink.dim, ink.plain);
     for (at, line) in lines.iter().enumerate() {
         let cells = painter.paint(line);
         if at < skipped {
@@ -3500,6 +3535,46 @@ mod tests {
         assert!(drawn.contains("step 20"), "{drawn}");
         assert!(drawn.contains('…'), "the cut says so: {drawn}");
         assert!(!drawn.contains("step 01"), "{drawn}");
+    }
+
+    /// A thought is re-wrapped on every frame of a running turn, so a long one is
+    /// read from its end: the rows the surface keeps are the rows the whole text
+    /// would have kept, and the wait for the next frame is the same size whether
+    /// the model has thought for nine rows or nine thousand.
+    #[test]
+    fn a_thought_that_runs_to_thousands_of_rows_draws_the_same_newest_ones() {
+        let long: String = (1..=5_000)
+            .map(|line| format!("step {line:04}\n"))
+            .collect();
+        let short: String = (4_993..=5_000)
+            .map(|line| format!("step {line:04}\n"))
+            .collect();
+        let drawn = |reasoning: &str| {
+            let blocks = vec![Block::Reply {
+                reasoning: reasoning.to_owned(),
+                text: String::new(),
+                running: true,
+                thought: Some(Duration::from_millis(4_000)),
+                thinking: true,
+            }];
+            let thinking = Status::Thinking;
+            drawn_at(&view(&blocks, &thinking), 60, 40)
+                .lines()
+                .filter(|row| {
+                    let row = row.trim_start();
+                    row.starts_with("step") || row.starts_with('…')
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let rows = drawn(&long);
+        assert!(
+            rows[1..].iter().any(|row| row.contains("step 5000")),
+            "{rows:?}"
+        );
+        assert!(rows[0].contains('…'), "the cut says so: {rows:?}");
+        // The rows the bound kept are the rows the whole text would have kept.
+        assert_eq!(rows[1..], drawn(&short), "{rows:?}");
     }
 
     /// The call the model is writing is on the transcript before the executor has

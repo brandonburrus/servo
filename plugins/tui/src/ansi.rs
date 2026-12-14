@@ -14,12 +14,6 @@
 
 use ratatui::style::{Color, Modifier, Style};
 
-/// The longest parameter list a sequence may carry before it is not a sequence.
-///
-/// A real one is `38;2;255;255;255` long, and the cap keeps a stray `\x1b[` from
-/// swallowing the rest of a line while it looks for an ending.
-const MOST_PARAMS: usize = 32;
-
 /// What a command has said about how its output is drawn so far.
 ///
 /// The state outlives a line: a program that sets a colour, prints ten lines and
@@ -30,12 +24,21 @@ pub(crate) struct Painter {
     /// returns to the surface's own weight rather than to the terminal's default.
     base: Style,
     style: Style,
+    /// Set for a surface that is not colour, which has to read the sequences it
+    /// cannot draw anyway: the words are the output there, and the colour is not.
+    plain: bool,
 }
 
 impl Painter {
-    /// A painter for text drawn in `base` until a sequence changes it.
-    pub(crate) fn new(base: Style) -> Self {
-        Self { base, style: base }
+    /// A painter for text drawn in `base` until a sequence changes it, or in `base`
+    /// alone when `plain`: a surface without colour keeps the weight a program asked
+    /// for and none of the hues it cannot show.
+    pub(crate) fn new(base: Style, plain: bool) -> Self {
+        Self {
+            base,
+            style: base,
+            plain,
+        }
     }
 
     /// `line` as characters and the style each is drawn in, with every sequence
@@ -47,6 +50,9 @@ impl Painter {
             match c {
                 '\u{1b}' => match chars.next() {
                     Some('[') => {
+                        // The whole parameter run, however long: a true-colour
+                        // pair is 33 bytes, and cutting it off parses the
+                        // background as a parameter that means something else.
                         let mut params = String::new();
                         for c in chars.by_ref() {
                             if ('\u{40}'..='\u{7e}').contains(&c) {
@@ -58,9 +64,7 @@ impl Painter {
                                 }
                                 break;
                             }
-                            if params.len() < MOST_PARAMS {
-                                params.push(c);
-                            }
+                            params.push(c);
                         }
                     }
                     // A string the terminal writes elsewhere — a window title, a
@@ -72,6 +76,16 @@ impl Painter {
                             }
                             if c == '\u{1b}' {
                                 chars.next();
+                                break;
+                            }
+                        }
+                    }
+                    // A sequence with intermediate bytes, which sit between the
+                    // escape and the byte that ends it: `ESC ( B` picks a character
+                    // set, and the whole four bytes are one thing.
+                    Some(c) if ('\u{20}'..='\u{2f}').contains(&c) => {
+                        for c in chars.by_ref() {
+                            if !('\u{20}'..='\u{2f}').contains(&c) {
                                 break;
                             }
                         }
@@ -136,6 +150,12 @@ impl Painter {
             }
             at += 1;
         }
+        if self.plain {
+            // The weight a program asked for still shows; the colour does not,
+            // because a plain surface has none to show it in.
+            self.style.fg = self.base.fg;
+            self.style.bg = self.base.bg;
+        }
     }
 
     fn foreground(&mut self, colour: Color) {
@@ -174,7 +194,7 @@ mod tests {
 
     #[test]
     fn text_with_no_sequences_is_drawn_in_the_base_style() {
-        let mut painter = Painter::new(base());
+        let mut painter = Painter::new(base(), false);
         let painted = painter.paint("plain text");
         assert_eq!(text(&painted), "plain text");
         assert!(painted.iter().all(|(_, style)| *style == base()));
@@ -184,7 +204,7 @@ mod tests {
     /// row.
     #[test]
     fn a_colour_is_drawn_rather_than_written() {
-        let mut painter = Painter::new(base());
+        let mut painter = Painter::new(base(), false);
         let painted = painter.paint("\u{1b}[32;1mok\u{1b}[0mfail");
         assert_eq!(text(&painted), "okfail");
         let green = painted[0].1;
@@ -201,7 +221,7 @@ mod tests {
     /// its own has to know what the lines before it said.
     #[test]
     fn a_colour_carries_from_one_line_to_the_next() {
-        let mut painter = Painter::new(base());
+        let mut painter = Painter::new(base(), false);
         let first = painter.paint("\u{1b}[31mred");
         let second = painter.paint("still red\u{1b}[m");
         let third = painter.paint("plain");
@@ -212,7 +232,7 @@ mod tests {
 
     #[test]
     fn a_256_colour_and_a_true_colour_are_read_whole() {
-        let mut painter = Painter::new(base());
+        let mut painter = Painter::new(base(), false);
         let indexed = painter.paint("\u{1b}[38;5;208morange\u{1b}[m");
         assert_eq!(indexed[0].1.fg, Some(Color::Indexed(208)));
         let rgb = painter.paint("\u{1b}[38;2;1;2;3mx\u{1b}[m");
@@ -224,16 +244,52 @@ mod tests {
     /// output, and drawing it is worse than dropping it.
     #[test]
     fn a_sequence_that_does_not_describe_text_is_dropped() {
-        let mut painter = Painter::new(base());
+        let mut painter = Painter::new(base(), false);
         let painted = painter.paint("\u{1b}[2K\u{1b}[1Akept");
         assert_eq!(text(&painted), "kept");
         assert_eq!(painted[0].1, base());
         assert_eq!(text(&painter.paint("cut\u{1b}[32")), "cut");
     }
 
+    /// A true-colour pair is 33 bytes, and it is one sequence: a cap on the run
+    /// would leave the background behind and read its `255` as an attribute.
+    #[test]
+    fn a_long_parameter_run_is_still_one_sequence() {
+        let mut painter = Painter::new(base(), false);
+        let painted = painter.paint("\u{1b}[38;2;255;255;255;48;2;255;255;255mx");
+        assert_eq!(text(&painted), "x");
+        let style = painted[0].1;
+        assert_eq!(style.fg, Some(Color::Rgb(255, 255, 255)));
+        assert_eq!(style.bg, Some(Color::Rgb(255, 255, 255)));
+    }
+
+    /// A character-set sequence has intermediate bytes between the escape and the
+    /// byte that ends it; all of it is one thing, and none of it is text.
+    #[test]
+    fn a_sequence_with_intermediate_bytes_goes_whole() {
+        let mut painter = Painter::new(base(), false);
+        assert_eq!(
+            text(&painter.paint("\u{1b}(B\u{1b}$(B\u{1b}#8kept")),
+            "kept"
+        );
+        assert_eq!(text(&painter.paint("cut\u{1b}(")), "cut");
+    }
+
+    /// A plain frame has no colour to draw in, so the hues a program set are
+    /// dropped and the weight it asked for is not.
+    #[test]
+    fn a_plain_frame_keeps_the_weight_and_not_the_colour() {
+        let mut painter = Painter::new(base(), true);
+        let painted = painter.paint("\u{1b}[1;32;41mok\u{1b}[0m");
+        let green = painted[0].1;
+        assert_eq!(green.fg, base().fg);
+        assert_eq!(green.bg, base().bg);
+        assert!(green.add_modifier.contains(Modifier::BOLD));
+    }
+
     #[test]
     fn a_carriage_return_is_not_a_character() {
-        let mut painter = Painter::new(base());
+        let mut painter = Painter::new(base(), false);
         assert_eq!(text(&painter.paint("one\rtwo")), "onetwo");
         assert_eq!(text(&painter.paint("tab\tkept")), "tab\tkept");
     }

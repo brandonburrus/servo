@@ -806,7 +806,6 @@ impl App {
                     }
                     None => self.push_block(Block::Tool(tool)),
                 }
-                self.composing.clear();
                 self.finish_reply();
                 true
             }
@@ -954,6 +953,7 @@ impl App {
                     hint: None,
                 });
                 let _ = call_id;
+                self.drop_composing();
                 self.finish_reply();
                 true
             }
@@ -985,6 +985,7 @@ impl App {
                 self.last = Some(reason);
                 if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
                     self.turn = None;
+                    self.drop_composing();
                     self.finish_reply();
                     self.turn_since = None;
                     self.turn_ms = None;
@@ -1104,36 +1105,38 @@ impl App {
         let said = call.said();
         let head = call.description();
         let slot = call.block;
-        let open = match (slot, &command) {
-            (None, Some(_)) => Some((
-                // The call has no id of its own until the fragment that carries
-                // one lands, and an empty id is one no real call can have.
-                call.call_id.clone().unwrap_or_else(|| CallId::new("")),
-                head,
-            )),
-            _ => None,
-        };
-        match (slot, command) {
-            (Some(slot), Some(command)) => {
+        // The model may say what it is about to do before it says how, and the
+        // sentence is the row's label either way, so it opens the row on its own:
+        // waiting for the command would keep the model's own words off the screen
+        // for exactly as long as they are the only thing it has said.
+        let opens = command.is_some() || said.is_some();
+        match slot {
+            Some(slot) => {
+                // Whatever arrived, the row already on screen says the same thing
+                // and no more: a call that described itself first gets its command
+                // here, and one that ran its command first gets its description.
                 self.mark(slot);
                 if let Some(Block::Tool(tool)) = self.blocks.get_mut(slot) {
-                    tool.command = command;
+                    if let Some(command) = command {
+                        tool.command = command;
+                    }
                     if let Some(said) = said {
                         tool.description = said;
                     }
                 }
                 true
             }
-            (None, Some(command)) => {
-                let (call_id, description) =
-                    open.unwrap_or_else(|| (CallId::new(""), String::new()));
+            None if opens => {
+                // The call has no id of its own until the fragment that carries
+                // one lands, and an empty id is one no real call can have.
+                let call_id = call.call_id.clone().unwrap_or_else(|| CallId::new(""));
                 if let Some(writing) = self.composing.get_mut(at) {
                     writing.block = Some(self.blocks.len());
                 }
                 self.push_block(Block::Tool(Tool {
                     call_id,
-                    description,
-                    command,
+                    description: head,
+                    command: command.unwrap_or_default(),
                     output: String::new(),
                     state: ToolState::Composing,
                     exit: None,
@@ -1149,9 +1152,9 @@ impl App {
                 self.mark(self.blocks.len());
                 true
             }
-            // A call whose arguments say nothing about a command yet has nothing to
-            // draw, and a row with an empty command on it is noise in a transcript.
-            (None, None) | (Some(_), None) => false,
+            // A call whose arguments say nothing yet has nothing to draw, and a row
+            // with neither a command nor a sentence on it is noise in a transcript.
+            None => false,
         }
     }
 
@@ -1167,7 +1170,8 @@ impl App {
             .iter()
             .position(|call| call.call_id.as_ref() == Some(call_id));
         let at = named.or_else(|| self.composing.iter().position(|call| call.block.is_some()))?;
-        self.composing[at].block
+        let call = self.composing.remove(at);
+        call.block
     }
 
     /// Withdraw the calls that were being written and never started.
@@ -1194,9 +1198,12 @@ impl App {
     }
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
+    ///
+    /// A call it composed is not withdrawn here: the reply being complete is what
+    /// makes the call runnable, and the pre-tool hooks between the two can take a
+    /// moment. Only what the turn leaves behind is taken back.
     fn finish_reply(&mut self) {
         self.settle_thought();
-        self.drop_composing();
         if let Some(at) = self.reply {
             self.mark(at);
             if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
@@ -2520,6 +2527,62 @@ mod tests {
         let drawn = tools(&app);
         assert_eq!(drawn[0].description, "Runs the suite");
         assert_eq!(drawn[0].command, "cargo test", "the command is unchanged");
+    }
+
+    /// The sentence comes before the command as often as after it, and it is the
+    /// only thing the model has said for as long as it is the only thing it has
+    /// said: a row that waited for the command would keep the model's own words
+    /// off the screen through exactly the wait they explain.
+    #[test]
+    fn a_description_alone_opens_the_row_the_command_arrives_on() {
+        let mut app = app();
+        app.apply(fragment(
+            0,
+            Some("c1"),
+            r#"{"description": "Runs the suite"}"#,
+        ));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "the sentence is enough to draw the call");
+        assert_eq!(drawn[0].description, "Runs the suite");
+        assert_eq!(drawn[0].command, "", "the command has not been written yet");
+        app.apply(fragment(
+            0,
+            None,
+            r#"{"description": "Runs the suite","command": "cargo test"}"#,
+        ));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "the command lands on the row already open");
+        assert_eq!(drawn[0].command, "cargo test");
+        assert_eq!(drawn[0].description, "Runs the suite");
+    }
+
+    /// The reply is complete before the command starts, and the hooks between the
+    /// two can take a moment: the row under the reader's eye through that gap is
+    /// the one the call is about to run on, not a second one that says the same.
+    #[test]
+    fn a_composed_call_outlives_the_reply_and_is_taken_over_when_it_starts() {
+        let mut app = app();
+        app.apply(fragment(
+            0,
+            Some("c1"),
+            r#"{"command": "ls","description": "Lists"}"#,
+        ));
+        app.apply(event(reply_payload("Listing it.")));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "the finished reply keeps the call it wrote");
+        assert!(
+            drawn[0].state == ToolState::Composing,
+            "the call has not started yet"
+        );
+        app.apply(started("c1"));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "one call, one row");
+        assert!(drawn[0].state == ToolState::Running);
+        assert_eq!(drawn[0].command, "ls");
+        assert!(
+            app.composing.is_empty(),
+            "the call is no longer being written"
+        );
     }
 
     /// The real call takes the row the fragments opened rather than a second one,
