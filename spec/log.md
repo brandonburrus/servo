@@ -2,12 +2,11 @@
 
 ## 2026-12-13
 
-- `servo --version` (and `-V`) prints `servo 0.1.0 (abc1234, aarch64-apple-darwin)`
-  from a `cli/build.rs` that records the commit and the compiled-for triple at
-  build time, so the line costs nothing at run time and never consults config,
-  credentials, or the network (S372). The commit falls back to `unknown` when the
-  build has no Git history — a crates.io tarball does not — because a version
-  line that guessed would be worse than one that admits it. This is the one
+- `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)` from a
+  `cli/build.rs` that records the compiled-for triple at build time, so the line
+  costs nothing at run time and never consults config, credentials, or the
+  network (S372). The version comes first, with no program name in front of it,
+  so `servo --version | cut -d' ' -f1` is the version to compare. This is the one
   version string `/changelog` and `servo doctor` will report.
 
 - Prepared the crates for crates.io ([ADR-0010](adr/0010-publishable-crates.md)):
