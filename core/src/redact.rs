@@ -6,9 +6,16 @@ pub(crate) const REDACTED: &str = "[redacted]";
 pub(crate) const REDACTED_URL: &str = "[redacted-url]";
 
 /// Configured values and credential patterns stripped from free-form content.
-#[derive(Debug)]
 pub(crate) struct Redactions {
     values: Vec<String>,
+}
+
+impl std::fmt::Debug for Redactions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Redactions")
+            .field("values", &format_args!("<{} redacted>", self.values.len()))
+            .finish()
+    }
 }
 
 impl Default for Redactions {
@@ -248,6 +255,11 @@ fn named_credential(input: &str, start: usize) -> Option<(usize, usize)> {
     let lower: String = rest.chars().take(14).flat_map(char::to_lowercase).collect();
     let name = NAMES.iter().find(|name| lower.starts_with(**name))?;
     let mut value_start = start + name.len();
+    if let Some(ch) = input[value_start..].chars().next()
+        && matches!(ch, '"' | '\'')
+    {
+        value_start += ch.len_utf8();
+    }
     while value_start < input.len() {
         let ch = input[value_start..].chars().next()?;
         if ch == '=' || ch == ':' {
@@ -262,12 +274,19 @@ fn named_credential(input: &str, start: usize) -> Option<(usize, usize)> {
     }
     while value_start < input.len() {
         let ch = input[value_start..].chars().next()?;
-        if ch.is_whitespace() || matches!(ch, '"' | '\'') {
+        if ch.is_whitespace() {
             value_start += ch.len_utf8();
         } else {
             break;
         }
     }
+    let value_quote = match input[value_start..].chars().next() {
+        Some(quote @ ('"' | '\'')) => {
+            value_start += quote.len_utf8();
+            Some(quote)
+        }
+        _ => None,
+    };
     if *name == "authorization" {
         let scheme: String = input[value_start..]
             .chars()
@@ -300,16 +319,34 @@ fn named_credential(input: &str, start: usize) -> Option<(usize, usize)> {
         return None;
     }
     let mut value_end = value_start;
-    for ch in input[value_start..].chars() {
-        if ch.is_whitespace()
-            || matches!(
-                ch,
-                '"' | '\'' | ',' | ')' | ']' | '}' | '<' | '>' | '`' | '&'
-            )
-        {
-            break;
+    if let Some(quote) = value_quote {
+        while value_end < input.len() {
+            let ch = input[value_end..].chars().next()?;
+            if ch == '\\' {
+                value_end += ch.len_utf8();
+                if value_end < input.len() {
+                    let escaped = input[value_end..].chars().next()?;
+                    value_end += escaped.len_utf8();
+                }
+                continue;
+            }
+            if ch == quote {
+                break;
+            }
+            value_end += ch.len_utf8();
         }
-        value_end += ch.len_utf8();
+    } else {
+        for ch in input[value_start..].chars() {
+            if ch.is_whitespace()
+                || matches!(
+                    ch,
+                    '"' | '\'' | ',' | ')' | ']' | '}' | '<' | '>' | '`' | '&'
+                )
+            {
+                break;
+            }
+            value_end += ch.len_utf8();
+        }
     }
     (value_end > value_start).then_some((value_start, value_end))
 }
@@ -345,4 +382,67 @@ fn secret_token_end(input: &str, start: usize) -> Option<usize> {
         end += ch.len_utf8();
     }
     (end - start >= 8).then_some(end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_reports_only_the_value_count() {
+        let redactions = Redactions::from_values(vec![
+            "provider-key-value".to_owned(),
+            "header-secret".to_owned(),
+        ]);
+        let rendered = format!("{redactions:?}");
+        assert!(!rendered.contains("provider-key-value"));
+        assert!(!rendered.contains("header-secret"));
+        assert!(rendered.contains('2'));
+    }
+
+    #[test]
+    fn redacts_quoted_json_credentials() {
+        let redactions = Redactions::default();
+        assert_eq!(
+            redactions.sanitize(r#"{"password":"strawberry-747"}"#),
+            r#"{"password":"[redacted]"}"#
+        );
+        assert_eq!(
+            redactions.sanitize(r#"{"password": "strawberry-747"}"#),
+            r#"{"password": "[redacted]"}"#
+        );
+        assert_eq!(
+            redactions.sanitize(r#"{"api_key":"abc\"def\\ghi"}"#),
+            r#"{"api_key":"[redacted]"}"#
+        );
+        assert_eq!(
+            redactions.sanitize(r#"{"secret":"abc\\"}"#),
+            r#"{"secret":"[redacted]"}"#
+        );
+        assert_eq!(
+            redactions.sanitize("'access_token': 'token-value'"),
+            "'access_token': '[redacted]'"
+        );
+        assert_eq!(
+            redactions.sanitize(r#"{"authorization":"Bearer abcdef123"}"#),
+            r#"{"authorization":"Bearer [redacted]"}"#
+        );
+    }
+
+    #[test]
+    fn leaves_quoted_prose_and_unquoted_credentials_intact() {
+        let redactions = Redactions::default();
+        assert_eq!(
+            redactions.sanitize(r#""password" is a field name"#),
+            r#""password" is a field name"#
+        );
+        assert_eq!(
+            redactions.sanitize("the token in prose"),
+            "the token in prose"
+        );
+        assert_eq!(
+            redactions.sanitize("password=abc123"),
+            "password=[redacted]"
+        );
+    }
 }

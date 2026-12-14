@@ -14,11 +14,12 @@ use std::os::unix::fs::{
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
+use nix::errno::Errno;
 use nix::fcntl::{Flock, FlockArg};
 use servo_agent_sdk::{
-    ChildKind, ContentPart, EventPayload, HookPoint, ReapOutcome, SessionId, TurnReason,
+    ChildKind, ContentPart, EventPayload, HookPoint, ReapOutcome, SessionId, ToolCall, TurnReason,
 };
 
 use crate::clock::{local_date, next_local_midnight, rfc3339_millis};
@@ -36,6 +37,8 @@ const ACTIVE_LOG: &str = "servo.log";
 const LOCK_FILE: &str = ".servo.log.lock";
 const ARCHIVE_PREFIX: &str = "servo.log.";
 const KEPT_ARCHIVES: usize = 6;
+const LOCK_WAIT: Duration = Duration::from_millis(100);
+const LOCK_POLL: Duration = Duration::from_millis(1);
 
 impl std::fmt::Debug for Inner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -164,7 +167,7 @@ impl LocalLog {
             log: self.clone(),
             level,
             include_content,
-            redactions: Arc::new(Redactions::from_values(sensitive_values)),
+            redactions: Arc::new(Redactions::new(sensitive_values)),
         }
     }
 
@@ -282,8 +285,7 @@ impl LocalLog {
             .truncate(false);
         lock_options.mode(0o600);
         let lock_file = lock_options.open(&self.inner.lock)?;
-        let _lock = Flock::lock(lock_file, FlockArg::LockExclusive)
-            .map_err(|(_, error)| std::io::Error::from(error))?;
+        let _lock = lock_exclusive(lock_file)?;
 
         let now = (self.inner.now)();
         let today = local_date(now);
@@ -315,7 +317,15 @@ impl LocalLog {
         let mut options = OpenOptions::new();
         options.append(true).create(true).mode(0o600);
         let mut file = options.open(&self.inner.active)?;
-        let inode = file.metadata()?.ino();
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "local log active path is not a regular file",
+            ));
+        }
+        let inode = meta.ino();
         file.write_all(line.as_bytes())?;
         file.write_all(b"\n")?;
         file.flush()?;
@@ -383,7 +393,7 @@ impl LocalLogHandle {
     }
 
     /// Write one record for a committed event, if the level accepts it.
-    pub(crate) fn observe(&self, payload: &EventPayload) {
+    pub(crate) fn observe(&self, session: &SessionId, payload: &EventPayload) {
         if self.level == LogLevel::Off || self.log.is_failed() {
             return;
         }
@@ -393,6 +403,7 @@ impl LocalLogHandle {
         if !self.level.allows(level) {
             return;
         }
+        let fields = fields.with_session_id(session);
         let line = format!(
             "{} {} {} {}",
             rfc3339_millis((self.log.inner.now)()),
@@ -403,18 +414,21 @@ impl LocalLogHandle {
         let _ = self.log.append(line.trim_end());
     }
 
-    pub(crate) fn hook_started(&self, point: HookPoint, plugin: &str) {
+    pub(crate) fn hook_started(&self, session: &SessionId, point: HookPoint, plugin: &str) {
         if !self.level.allows(LogLevel::Debug) {
             return;
         }
         let fields = fields()
             .string("hook.point", point.as_str())
-            .string("plugin", plugin);
+            .string("plugin", plugin)
+            .string("session_id", session.as_str());
         self.emit(LogLevel::Debug, "hook.started", fields);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn hook_finished(
         &self,
+        session: &SessionId,
         point: HookPoint,
         plugin: &str,
         outcome: &str,
@@ -443,6 +457,7 @@ impl LocalLogHandle {
                 let _ = reason;
             }
         }
+        let fields = fields.string("session_id", session.as_str());
         self.emit(level, "hook.finished", fields);
     }
 
@@ -614,11 +629,18 @@ impl LocalLogHandle {
                     if let Some(reasoning) = reasoning {
                         fields = fields.string("reasoning", reasoning);
                     }
-                    if let Ok(calls) = serde_json::to_string(tool_calls) {
+                    if let Some(calls) = sanitize_tool_calls(tool_calls, &self.redactions) {
                         fields = fields.string("calls", &calls);
                     }
                 }
-                (LogLevel::Info, "model.response", fields)
+                let level = if finish_reason.as_str() == "error" {
+                    LogLevel::Error
+                } else if *interrupted {
+                    LogLevel::Warn
+                } else {
+                    LogLevel::Info
+                };
+                (level, "model.response", fields)
             }
             EventPayload::ModelError {
                 req_id,
@@ -702,7 +724,16 @@ impl LocalLogHandle {
                 if self.include_content {
                     fields = fields.string("output", output_inline);
                 }
-                (LogLevel::Info, "tool.finished", fields)
+                let level = if *timed_out
+                    || *interrupted
+                    || exit_code.is_none_or(|code| code != 0)
+                    || signal.is_some()
+                {
+                    LogLevel::Error
+                } else {
+                    LogLevel::Info
+                };
+                (level, "tool.finished", fields)
             }
             EventPayload::ToolVetoed {
                 call_id,
@@ -758,10 +789,14 @@ impl LocalLogHandle {
                     .opt_string("call_id", call_id.as_ref().map(|id| id.as_str()))
                     .string("invocation_id", invocation_id.as_str())
                     .string("name", name);
-                if self.include_content
-                    && let Ok(argv) = serde_json::to_string(argv)
-                {
-                    fields = fields.string("argv", &argv);
+                if self.include_content {
+                    let argv: Vec<String> = argv
+                        .iter()
+                        .map(|arg| self.redactions.sanitize(arg))
+                        .collect();
+                    if let Ok(argv) = serde_json::to_string(&argv) {
+                        fields = fields.string("argv", &argv);
+                    }
                 }
                 (LogLevel::Info, "command.invoked", fields)
             }
@@ -769,14 +804,21 @@ impl LocalLogHandle {
                 invocation_id,
                 exit_code,
                 duration_ms,
-            } => (
-                LogLevel::Info,
-                "command.finished",
-                fields()
-                    .string("invocation_id", invocation_id.as_str())
-                    .int("exit_code", i64::from(*exit_code))
-                    .uint("duration_ms", *duration_ms),
-            ),
+            } => {
+                let level = if *exit_code == 0 {
+                    LogLevel::Info
+                } else {
+                    LogLevel::Error
+                };
+                (
+                    level,
+                    "command.finished",
+                    fields()
+                        .string("invocation_id", invocation_id.as_str())
+                        .int("exit_code", i64::from(*exit_code))
+                        .uint("duration_ms", *duration_ms),
+                )
+            }
             EventPayload::CommandReaped {
                 pid,
                 outcome,
@@ -813,25 +855,99 @@ fn ensure_dir(path: &Path) -> std::io::Result<()> {
         .mode(0o700)
         .create(path)
     {
-        Ok(()) => {
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
-            Ok(())
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if !fs::metadata(path)?.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "local log directory path is not a directory",
+                ));
+            }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
+        Err(error) => return Err(error),
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+fn lock_exclusive(mut file: File) -> std::io::Result<Flock<File>> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        match Flock::lock(file, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => return Ok(lock),
+            Err((returned, error)) if error == Errno::EWOULDBLOCK => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "timed out waiting for the local log lock",
+                    ));
+                }
+                file = returned;
+                std::thread::sleep(LOCK_POLL.min(remaining));
+            }
+            Err((_, error)) => return Err(std::io::Error::from(error)),
+        }
     }
 }
 
 fn rotate(active: &Path, archive: &Path) -> std::io::Result<()> {
     if !archive.exists() {
+        let source = File::open(active)?;
+        source.set_permissions(fs::Permissions::from_mode(0o600))?;
+        drop(source);
         return fs::rename(active, archive);
     }
     let mut source = File::open(active)?;
+    source.set_permissions(fs::Permissions::from_mode(0o600))?;
     let mut target = OpenOptions::new().append(true).open(archive)?;
+    target.set_permissions(fs::Permissions::from_mode(0o600))?;
     std::io::copy(&mut source, &mut target)?;
     target.flush()?;
     drop(source);
+    drop(target);
     fs::remove_file(active)
+}
+
+fn sanitize_tool_calls(tool_calls: &[ToolCall], redactions: &Redactions) -> Option<String> {
+    let calls: Vec<serde_json::Value> = tool_calls
+        .iter()
+        .map(|call| {
+            let arguments_raw = match serde_json::from_str::<serde_json::Value>(&call.arguments_raw)
+            {
+                Ok(value) => sanitize_json_value(value, redactions).to_string(),
+                Err(_) => "[unparseable]".to_owned(),
+            };
+            serde_json::json!({
+                "call_id": redactions.sanitize(call.call_id.as_str()),
+                "name": redactions.sanitize(&call.name),
+                "arguments_raw": arguments_raw,
+            })
+        })
+        .collect();
+    serde_json::to_string(&calls).ok()
+}
+
+fn sanitize_json_value(value: serde_json::Value, redactions: &Redactions) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => serde_json::Value::String(redactions.sanitize(&text)),
+        serde_json::Value::Array(values) => serde_json::Value::Array(
+            values
+                .into_iter()
+                .map(|value| sanitize_json_value(value, redactions))
+                .collect(),
+        ),
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .map(|(key, value)| {
+                    (
+                        redactions.sanitize(&key),
+                        sanitize_json_value(value, redactions),
+                    )
+                })
+                .collect(),
+        ),
+        other => other,
+    }
 }
 
 fn valid_day(value: &str) -> bool {
@@ -891,6 +1007,14 @@ impl Fields {
         self.push(key, Value::Raw(value.to_string()))
     }
 
+    fn with_session_id(mut self, session: &SessionId) -> Self {
+        if !self.0.iter().any(|(key, _)| *key == "session_id") {
+            self.0
+                .push(("session_id", Value::String(session.as_str().to_owned())));
+        }
+        self
+    }
+
     fn render(&self, redactions: &Redactions) -> String {
         self.0
             .iter()
@@ -930,8 +1054,8 @@ mod tests {
     use super::*;
     use crate::config::LogLevel;
     use servo_agent_sdk::{
-        BlobRef, CallId, ContentPart, EventPayload, HookPoint, MsgId, ReapOutcome, ReqId,
-        SessionId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
+        BlobRef, CallId, ContentPart, EventPayload, HookPoint, InvocationId, MsgId, ReapOutcome,
+        ReqId, SessionId, Sha256Hex, StoppedBy, ToolCall, TurnId, TurnReason, Usage,
     };
     use std::sync::Mutex as StdMutex;
     use std::time::{Duration, UNIX_EPOCH};
@@ -977,6 +1101,10 @@ mod tests {
         (dir, clock, log, handle)
     }
 
+    fn session() -> SessionId {
+        SessionId::from("ses_test")
+    }
+
     fn warning(message: &str) -> EventPayload {
         EventPayload::Warning {
             code: "w".to_owned(),
@@ -1007,6 +1135,53 @@ mod tests {
             plugin: "guard".to_owned(),
             point: HookPoint::ToolBefore,
             message: "boom".to_owned(),
+        }
+    }
+
+    fn model_response(
+        tool_calls: Vec<ToolCall>,
+        finish_reason: &str,
+        interrupted: bool,
+    ) -> EventPayload {
+        EventPayload::ModelResponse {
+            req_id: ReqId::from("req_test"),
+            msg_id: MsgId::from("msg_test"),
+            text: String::new(),
+            tool_calls,
+            reasoning: None,
+            thought_ms: None,
+            finish_reason: servo_agent_sdk::FinishReason::new(finish_reason),
+            usage: Usage {
+                input_tokens: 1,
+                output_tokens: 1,
+                cached_tokens: None,
+            },
+            latency_ms: 5,
+            raw_blob: BlobRef::new("blob_test"),
+            interrupted,
+        }
+    }
+
+    fn tool_finished(
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        timed_out: bool,
+        interrupted: bool,
+    ) -> EventPayload {
+        EventPayload::ToolFinished {
+            call_id: CallId::from("call_1"),
+            exit_code,
+            signal,
+            timed_out,
+            interrupted,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 10,
+            output_inline: String::new(),
+            output_path: None,
+            output_bytes: 0,
+            output_lines: 0,
+            binary: false,
         }
     }
 
@@ -1041,10 +1216,10 @@ mod tests {
             ),
         ] {
             let (dir, _clock, _log, handle) = setup(level, false, 1_780_000_000);
-            handle.observe(&tool_started("list", "ls"));
-            handle.observe(&warning("slow"));
-            handle.observe(&stopped_reap());
-            handle.observe(&plugin_error());
+            handle.observe(&session(), &tool_started("list", "ls"));
+            handle.observe(&session(), &warning("slow"));
+            handle.observe(&session(), &stopped_reap());
+            handle.observe(&session(), &plugin_error());
             let records = lines(&dir);
             let names: Vec<&str> = records
                 .iter()
@@ -1057,9 +1232,10 @@ mod tests {
     #[test]
     fn off_writes_nothing_and_creates_no_directory() {
         let (dir, _clock, _log, handle) = setup(LogLevel::Off, true, 1_780_000_000);
-        handle.observe(&plugin_error());
-        handle.hook_started(HookPoint::ToolBefore, "guard");
+        handle.observe(&session(), &plugin_error());
+        handle.hook_started(&session(), HookPoint::ToolBefore, "guard");
         handle.hook_finished(
+            &session(),
             HookPoint::ToolBefore,
             "guard",
             "continue",
@@ -1080,11 +1256,14 @@ mod tests {
             handle.include_content(),
             vec![secret.to_owned()],
         );
-        handle.observe(&tool_started(
-            "quote \" backslash \\ newline \n tab \t bell \u{7}",
-            &format!("curl https://example.test/?key={secret}"),
-        ));
-        handle.observe(&warning("line one\nline two"));
+        handle.observe(
+            &session(),
+            &tool_started(
+                "quote \" backslash \\ newline \n tab \t bell \u{7}",
+                &format!("curl https://example.test/?key={secret}"),
+            ),
+        );
+        handle.observe(&session(), &warning("line one\nline two"));
         let lines = lines(&dir);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(
@@ -1129,16 +1308,22 @@ mod tests {
         let handle = handle
             .log
             .session(LogLevel::Debug, false, vec!["top-secret".to_owned()]);
-        handle.observe(&tool_started("sensitive description", "echo top-secret"));
-        handle.observe(&warning("sensitive warning"));
-        handle.observe(&EventPayload::TurnFinished {
-            turn_id: TurnId::from("turn_1"),
-            reason: TurnReason::Stopped,
-            stopped_by: Some(StoppedBy {
-                plugin: "guard".to_owned(),
-                reason: "because".to_owned(),
-            }),
-        });
+        handle.observe(
+            &session(),
+            &tool_started("sensitive description", "echo top-secret"),
+        );
+        handle.observe(&session(), &warning("sensitive warning"));
+        handle.observe(
+            &session(),
+            &EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn_1"),
+                reason: TurnReason::Stopped,
+                stopped_by: Some(StoppedBy {
+                    plugin: "guard".to_owned(),
+                    reason: "because".to_owned(),
+                }),
+            },
+        );
         let text = read_log(&dir);
         assert!(text.contains("tool.started"), "{text}");
         assert!(text.contains("plugin=\"guard\""), "{text}");
@@ -1159,16 +1344,22 @@ mod tests {
     #[test]
     fn transient_deltas_and_tool_output_are_ignored() {
         let (dir, _clock, _log, handle) = setup(LogLevel::Trace, true, 1_780_000_000);
-        handle.observe(&EventPayload::ModelDelta {
-            req_id: ReqId::from("req_1"),
-            reasoning: Some("think".to_owned()),
-            text: Some("hello".to_owned()),
-            tool_call_delta: None,
-        });
-        handle.observe(&EventPayload::ToolOutput {
-            call_id: CallId::from("call_1"),
-            data: "chunk".to_owned(),
-        });
+        handle.observe(
+            &session(),
+            &EventPayload::ModelDelta {
+                req_id: ReqId::from("req_1"),
+                reasoning: Some("think".to_owned()),
+                text: Some("hello".to_owned()),
+                tool_call_delta: None,
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::ToolOutput {
+                call_id: CallId::from("call_1"),
+                data: "chunk".to_owned(),
+            },
+        );
         assert!(!log_path(&dir).exists());
         assert!(lines(&dir).is_empty());
     }
@@ -1203,8 +1394,8 @@ mod tests {
                 text: "private prompt".to_owned(),
             }],
         };
-        handle.observe(&response);
-        handle.observe(&user);
+        handle.observe(&session(), &response);
+        handle.observe(&session(), &user);
         let text = read_log(&dir);
         assert!(text.contains("tool_call_count=1"), "{text}");
         assert!(text.contains("parts=1"), "{text}");
@@ -1220,8 +1411,8 @@ mod tests {
         }
 
         let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
-        handle.observe(&response);
-        handle.observe(&user);
+        handle.observe(&session(), &response);
+        handle.observe(&session(), &user);
         let text = read_log(&dir);
         assert!(text.contains("text=\"private answer\""), "{text}");
         assert!(text.contains("reasoning=\"private thought\""), "{text}");
@@ -1232,24 +1423,28 @@ mod tests {
     #[test]
     fn session_event_never_records_cwd_or_prompt_blobs() {
         let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
-        handle.observe(&EventPayload::SessionCreated {
-            schema_version: 1,
-            session_id: SessionId::from("ses_1"),
-            parent_id: None,
-            depth: 0,
-            cwd: "/private/workspace".to_owned(),
-            model: "gpt-5".to_owned(),
-            provider: "openai".to_owned(),
-            api: "openai".to_owned(),
-            executor: "local".to_owned(),
-            servo_version: "0.1.0".to_owned(),
-            plugins: Vec::new(),
-            system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
-            system_prompt_blob: BlobRef::new("blob_prompt"),
-        });
+        handle.observe(
+            &session(),
+            &EventPayload::SessionCreated {
+                schema_version: 1,
+                session_id: SessionId::from("ses_1"),
+                parent_id: None,
+                depth: 0,
+                cwd: "/private/workspace".to_owned(),
+                model: "gpt-5".to_owned(),
+                provider: "openai".to_owned(),
+                api: "openai".to_owned(),
+                executor: "local".to_owned(),
+                servo_version: "0.1.0".to_owned(),
+                plugins: Vec::new(),
+                system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
+                system_prompt_blob: BlobRef::new("blob_prompt"),
+            },
+        );
         let text = read_log(&dir);
         assert!(text.contains("session.created"), "{text}");
         assert!(text.contains("session_id=\"ses_1\""), "{text}");
+        assert_eq!(text.matches("session_id=").count(), 1, "{text}");
         assert!(!text.contains("/private/workspace"), "{text}");
         assert!(!text.contains("blob_prompt"), "{text}");
     }
@@ -1258,11 +1453,11 @@ mod tests {
     fn local_date_rotation_moves_the_active_file_to_an_archive() {
         let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
         let first_day = local_date((clock.0.lock().expect("clock")).to_owned());
-        handle.observe(&warning("first"));
+        handle.observe(&session(), &warning("first"));
         clock.advance(86_400);
         let second_day = local_date((clock.0.lock().expect("clock")).to_owned());
         assert_ne!(first_day, second_day);
-        handle.observe(&warning("second"));
+        handle.observe(&session(), &warning("second"));
         let archive = dir
             .path()
             .join("logs")
@@ -1285,14 +1480,14 @@ mod tests {
     fn rotation_appends_into_an_existing_archive_of_the_same_day() {
         let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
         let first_day = local_date((clock.0.lock().expect("clock")).to_owned());
-        handle.observe(&warning("one"));
+        handle.observe(&session(), &warning("one"));
         clock.advance(86_400);
         let archive = dir
             .path()
             .join("logs")
             .join(format!("servo.log.{first_day}"));
         fs::write(&archive, "earlier\n").expect("seed archive");
-        handle.observe(&warning("two"));
+        handle.observe(&session(), &warning("two"));
         let archived = fs::read_to_string(&archive).expect("archive");
         assert!(archived.starts_with("earlier\n"), "{archived:?}");
         assert!(
@@ -1319,7 +1514,7 @@ mod tests {
         let clock = FakeClock::new(1_780_000_000);
         let log = LocalLog::with_clock(dir.path(), clock.getter());
         let handle = log.session(LogLevel::Info, false, Vec::new());
-        handle.observe(&warning("now"));
+        handle.observe(&session(), &warning("now"));
         let mut archives: Vec<String> = fs::read_dir(&logs)
             .expect("read")
             .filter_map(Result::ok)
@@ -1352,7 +1547,7 @@ mod tests {
             before.next_rotation_at
         );
         assert!(before.next_rotation_at.contains('T'));
-        handle.observe(&warning("one"));
+        handle.observe(&session(), &warning("one"));
         let after = log.status();
         assert_eq!(after.size_bytes as usize, read_log(&dir).len());
     }
@@ -1361,7 +1556,7 @@ mod tests {
     fn directory_and_lock_are_private() {
         let (dir, _clock, log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
         assert!(log.initialize());
-        handle.observe(&warning("one"));
+        handle.observe(&session(), &warning("one"));
         let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
         assert_eq!(mode(&dir.path().join("logs")), 0o700);
         assert_eq!(
@@ -1400,7 +1595,7 @@ mod tests {
         let logs = dir.path().join("logs");
         fs::remove_dir_all(&logs).expect("rm logs");
         fs::write(&logs, "blocker").expect("block logs dir");
-        handle.observe(&warning("one"));
+        handle.observe(&session(), &warning("one"));
         assert!(logs.is_file(), "a file replaced the directory");
         assert_eq!(log.take_shutdown_warning(), Some(LOGGING_WARNING_MESSAGE));
         assert_eq!(log.take_shutdown_warning(), None);
@@ -1453,11 +1648,11 @@ mod tests {
         assert!(log.initialize());
         let active = dir.path().join("logs").join("servo.log");
         fs::create_dir_all(&active).expect("block active file");
-        handle.observe(&warning("one"));
+        handle.observe(&session(), &warning("one"));
         assert_eq!(log.take_shutdown_warning(), Some(LOGGING_WARNING_MESSAGE));
         assert_eq!(log.take_shutdown_warning(), None);
         assert_eq!(log.status().size_bytes, 0);
-        handle.observe(&warning("two"));
+        handle.observe(&session(), &warning("two"));
         assert_eq!(log.take_shutdown_warning(), None);
     }
 
@@ -1486,8 +1681,9 @@ mod tests {
     #[test]
     fn hook_spans_write_boundaries_and_gate_their_reason() {
         let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
-        handle.hook_started(HookPoint::ToolBefore, "guard");
+        handle.hook_started(&session(), HookPoint::ToolBefore, "guard");
         handle.hook_finished(
+            &session(),
             HookPoint::ToolBefore,
             "guard",
             "continue",
@@ -1495,6 +1691,7 @@ mod tests {
             Some("secret reason"),
         );
         handle.hook_finished(
+            &session(),
             HookPoint::ToolAfter,
             "guard",
             "panic",
@@ -1521,6 +1718,7 @@ mod tests {
 
         let (dir, _clock, _log, handle) = setup(LogLevel::Debug, true, 1_780_000_000);
         handle.hook_finished(
+            &session(),
             HookPoint::ToolBefore,
             "guard",
             "continue",
@@ -1530,5 +1728,307 @@ mod tests {
         let text = read_log(&dir);
         assert!(text.contains("reason=\"because\""), "{text}");
         assert!(!text.contains("failed=true"));
+    }
+
+    #[test]
+    fn every_event_and_hook_line_carries_the_session_id() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+        let first = SessionId::from("ses_first");
+        let second = SessionId::from("ses_second");
+        handle.observe(&first, &warning("one"));
+        handle.observe(&second, &warning("two"));
+        handle.hook_started(&first, HookPoint::ToolBefore, "guard");
+        handle.hook_finished(
+            &first,
+            HookPoint::ToolBefore,
+            "guard",
+            "continue",
+            false,
+            None,
+        );
+        let records = lines(&dir);
+        assert_eq!(records.len(), 4, "{records:?}");
+        assert!(
+            records[0].contains("session_id=\"ses_first\""),
+            "{records:?}"
+        );
+        assert!(
+            records[1].contains("session_id=\"ses_second\""),
+            "{records:?}"
+        );
+        assert!(
+            records[2].contains("session_id=\"ses_first\""),
+            "{records:?}"
+        );
+        assert!(
+            records[3].contains("session_id=\"ses_first\""),
+            "{records:?}"
+        );
+        assert!(
+            records
+                .iter()
+                .all(|line| line.matches("session_id=").count() == 1),
+            "{records:?}"
+        );
+    }
+
+    #[test]
+    fn tool_call_arguments_are_redacted_before_json_encoding() {
+        let secret = "quote\"slash\\secret";
+        let redactions = Redactions::new([secret]);
+        let arguments = serde_json::json!({
+            "outer": {
+                "inner": format!("before {secret} after"),
+                "count": 1,
+            },
+            "items": [format!("{secret}")],
+        });
+        let valid = ToolCall {
+            call_id: CallId::from("call_1"),
+            name: "bash".to_owned(),
+            arguments_raw: arguments.to_string(),
+        };
+        let malformed = ToolCall {
+            call_id: CallId::from("call_2"),
+            name: format!("tool-{secret}"),
+            arguments_raw: format!("not-json {{\"value\": \"{secret}\""),
+        };
+        let encoded = sanitize_tool_calls(&[valid, malformed], &redactions).expect("encoded");
+        assert!(!encoded.contains("secret"), "{encoded}");
+        assert!(!encoded.contains("quote\\\""), "{encoded}");
+        let parsed: serde_json::Value = serde_json::from_str(&encoded).expect("valid json");
+        let calls = parsed.as_array().expect("calls array");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0]["name"], "bash");
+        let inner: serde_json::Value = serde_json::from_str(
+            calls[0]["arguments_raw"]
+                .as_str()
+                .expect("arguments string"),
+        )
+        .expect("inner json");
+        assert_eq!(inner["outer"]["inner"], "before [redacted] after");
+        assert_eq!(inner["outer"]["count"], 1);
+        assert_eq!(inner["items"][0], "[redacted]");
+        assert_eq!(calls[1]["name"], "tool-[redacted]");
+        assert_eq!(
+            calls[1]["arguments_raw"]
+                .as_str()
+                .expect("fallback is a string"),
+            "[unparseable]"
+        );
+    }
+
+    #[test]
+    fn model_response_arguments_do_not_leak_escaped_secrets() {
+        let secret = "arg\"quote\\slash-secret";
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        let handle = handle
+            .log
+            .session(LogLevel::Info, true, vec![secret.to_owned()]);
+        let arguments = serde_json::json!({"nested": {"value": format!("x={secret}")}}).to_string();
+        let response = model_response(
+            vec![ToolCall {
+                call_id: CallId::from("call_1"),
+                name: "bash".to_owned(),
+                arguments_raw: arguments,
+            }],
+            "tool_calls",
+            false,
+        );
+        handle.observe(&session(), &response);
+        let text = read_log(&dir);
+        assert!(text.contains("calls="), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        assert!(!text.contains("slash"), "{text}");
+    }
+
+    #[test]
+    fn command_argv_is_redacted_before_json_encoding() {
+        let secret = "arg\"quote\\slash-secret";
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        let handle = handle
+            .log
+            .session(LogLevel::Info, true, vec![secret.to_owned()]);
+        handle.observe(
+            &session(),
+            &EventPayload::CommandInvoked {
+                call_id: Some(CallId::from("call_1")),
+                invocation_id: InvocationId::from("inv_1"),
+                name: "run".to_owned(),
+                argv: vec![
+                    "echo".to_owned(),
+                    format!("prefix={secret}"),
+                    "plain".to_owned(),
+                ],
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("argv="), "{text}");
+        assert!(text.contains("[redacted]"), "{text}");
+        assert!(!text.contains("secret"), "{text}");
+        assert!(!text.contains("slash"), "{text}");
+    }
+
+    #[test]
+    fn failure_responses_are_logged_at_error_or_warn() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Warn, false, 1_780_000_000);
+        let interrupted = model_response(Vec::new(), "stop", true);
+        let error = model_response(Vec::new(), "error", false);
+        handle.observe(&session(), &interrupted);
+        handle.observe(&session(), &error);
+        let records = lines(&dir);
+        assert_eq!(records.len(), 2, "{records:?}");
+        assert!(records[0].contains("WARN model.response"), "{records:?}");
+        assert!(records[1].contains("ERROR model.response"), "{records:?}");
+
+        let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
+        handle.observe(&session(), &interrupted);
+        handle.observe(&session(), &error);
+        let records = lines(&dir);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(records[0].contains("ERROR model.response"), "{records:?}");
+    }
+
+    #[test]
+    fn failed_tool_and_command_outcomes_are_logged_as_errors() {
+        let ok = tool_finished(Some(0), None, false, false);
+        let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
+        for payload in [
+            ok.clone(),
+            tool_finished(Some(1), None, false, false),
+            tool_finished(None, None, true, false),
+            tool_finished(None, Some(9), false, false),
+            tool_finished(None, None, false, true),
+        ] {
+            handle.observe(&session(), &payload);
+        }
+        let records = lines(&dir);
+        assert_eq!(records.len(), 4, "{records:?}");
+        assert!(
+            records
+                .iter()
+                .all(|line| line.contains("ERROR tool.finished")),
+            "{records:?}"
+        );
+
+        let (dir, _clock, _log, handle) = setup(LogLevel::Error, false, 1_780_000_000);
+        handle.observe(
+            &session(),
+            &EventPayload::CommandFinished {
+                invocation_id: InvocationId::from("inv_1"),
+                exit_code: 0,
+                duration_ms: 3,
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::CommandFinished {
+                invocation_id: InvocationId::from("inv_2"),
+                exit_code: 2,
+                duration_ms: 3,
+            },
+        );
+        let records = lines(&dir);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(records[0].contains("ERROR command.finished"), "{records:?}");
+        assert!(
+            records[0].contains("invocation_id=\"inv_2\""),
+            "{records:?}"
+        );
+
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        handle.observe(&session(), &ok);
+        handle.observe(
+            &session(),
+            &EventPayload::CommandFinished {
+                invocation_id: InvocationId::from("inv_3"),
+                exit_code: 0,
+                duration_ms: 3,
+            },
+        );
+        let records = lines(&dir);
+        assert_eq!(records.len(), 2, "{records:?}");
+        assert!(records[0].contains("INFO tool.finished"), "{records:?}");
+        assert!(records[1].contains("INFO command.finished"), "{records:?}");
+    }
+
+    #[test]
+    fn existing_directory_and_active_file_are_made_private() {
+        let (dir, clock, _log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        let logs = dir.path().join("logs");
+        fs::create_dir(&logs).expect("logs dir");
+        fs::set_permissions(&logs, fs::Permissions::from_mode(0o755)).expect("chmod logs");
+        let active = log_path(&dir);
+        fs::write(&active, "").expect("seed active");
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o644)).expect("chmod active");
+        fs::File::options()
+            .write(true)
+            .open(&active)
+            .expect("active")
+            .set_modified(clock.current())
+            .expect("mtime");
+        handle.observe(&session(), &warning("one"));
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&logs), 0o700);
+        assert_eq!(mode(&active), 0o600);
+        assert!(read_log(&dir).contains("warning"), "{}", read_log(&dir));
+    }
+
+    #[test]
+    fn rotation_hardens_active_and_existing_archive_permissions() {
+        let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+        let first_day = local_date(clock.current());
+        handle.observe(&session(), &warning("before"));
+        let active = log_path(&dir);
+        fs::set_permissions(&active, fs::Permissions::from_mode(0o644)).expect("chmod active");
+        clock.advance(86_400);
+        handle.observe(&session(), &warning("after"));
+        let archive = dir
+            .path()
+            .join("logs")
+            .join(format!("servo.log.{first_day}"));
+        let mode = |path: &Path| fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode(&archive), 0o600);
+        assert_eq!(mode(&active), 0o600);
+
+        let (dir, clock, _log, handle) = setup(LogLevel::Debug, false, 1_780_000_000);
+        let first_day = local_date(clock.current());
+        handle.observe(&session(), &warning("one"));
+        let archive = dir
+            .path()
+            .join("logs")
+            .join(format!("servo.log.{first_day}"));
+        fs::write(&archive, "earlier\n").expect("seed archive");
+        fs::set_permissions(&archive, fs::Permissions::from_mode(0o644)).expect("chmod archive");
+        clock.advance(86_400);
+        handle.observe(&session(), &warning("two"));
+        assert_eq!(mode(&archive), 0o600);
+        assert_eq!(mode(&log_path(&dir)), 0o600);
+        let archived = fs::read_to_string(&archive).expect("archive");
+        assert!(archived.contains("warning code=\"w\""), "{archived:?}");
+    }
+
+    #[test]
+    fn a_held_lock_fails_the_sink_without_blocking_and_warns_once() {
+        let (dir, _clock, log, handle) = setup(LogLevel::Info, true, 1_780_000_000);
+        assert!(log.initialize());
+        let lock_path = dir.path().join("logs").join(".servo.log.lock");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .expect("lock file");
+        let _held =
+            nix::fcntl::Flock::lock(file, nix::fcntl::FlockArg::LockExclusive).expect("hold lock");
+        let started = std::time::Instant::now();
+        handle.observe(&session(), &warning("blocked"));
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "lock wait must be bounded"
+        );
+        assert_eq!(log.take_shutdown_warning(), Some(LOGGING_WARNING_MESSAGE));
+        handle.observe(&session(), &warning("after"));
+        assert_eq!(log.take_shutdown_warning(), None);
+        assert!(!log_path(&dir).exists());
     }
 }

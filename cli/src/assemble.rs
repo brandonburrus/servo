@@ -385,7 +385,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         children.clone(),
         params.clone(),
         telemetry_cell,
-        logging_cell,
+        logging_cell.clone(),
     );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
@@ -479,6 +479,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         open.forget_reaped();
     }
 
+    logging_cell.acknowledge_warning();
     Ok(Built {
         session,
         fanout,
@@ -710,6 +711,58 @@ pub(crate) mod tests {
             .expect("the blob directory")
             .collect();
         assert_eq!(blobs.len(), 1, "the system prompt is stored with the log");
+    }
+
+    /// The warning from a failed log initialization survives a build that fails
+    /// after resolving it, so shutdown can still print it.
+    #[test]
+    fn a_failed_build_keeps_the_logging_warning_for_shutdown() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let mut prepared = prepared(dir.path());
+        let home = dir.path().join("home");
+        fs::write(&home, "blocker").expect("blocker");
+        prepared.home = Some(home);
+        prepared.config.sandbox.mode = "seatbelt".to_owned();
+        let logging = crate::logging::LoggingCell::new();
+        let failed = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            logging: logging.clone(),
+            ..request(&store, prepared, open)
+        })
+        .err()
+        .expect("this build has no next sandbox");
+        assert!(failed.message().contains("no executor"), "{failed}");
+        assert_eq!(
+            logging.take_pending_warning(),
+            Some(servo_agent_core::LOGGING_WARNING_MESSAGE),
+            "the dropped build must not consume the warning"
+        );
+        assert_eq!(logging.take_pending_warning(), None);
+    }
+
+    /// A successful build hands the missing-home warning to its frontend and
+    /// stops later resolves or shutdown from repeating it.
+    #[test]
+    fn a_successful_build_acknowledges_the_missing_home_warning() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let mut prepared = prepared(dir.path());
+        prepared.home = None;
+        let logging = crate::logging::LoggingCell::new();
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            logging: logging.clone(),
+            ..request(&store, prepared, open)
+        })
+        .expect("a session");
+        assert_eq!(
+            built.warnings,
+            vec![servo_agent_core::LOGGING_WARNING_MESSAGE.to_owned()]
+        );
+        assert_eq!(logging.take_pending_warning(), None);
     }
 
     /// A resume reads the log it locked through `scan`, and the events it commits

@@ -158,6 +158,7 @@ impl ChildSessions {
         );
         if let Some(warning) = logging_warning {
             eprintln!("warning: {warning}");
+            self.logging.acknowledge_warning();
         }
         // What the child is given comes before what it is told it has: its index is
         // rendered from the commands its socket will actually host.

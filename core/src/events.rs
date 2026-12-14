@@ -255,7 +255,7 @@ impl Emitter {
             if let Some(logging) = logging
                 && !is_logging_warning(&payload)
             {
-                logging.log.observe(&payload);
+                logging.log.observe(&logging.session, &payload);
             }
         }
         true
@@ -418,8 +418,10 @@ impl Emitter {
             None => (None, false),
         };
         let hook_log = logging.map(|attachment| {
-            attachment.log.hook_started(point, plugin);
-            (attachment.log, point, plugin.to_owned())
+            attachment
+                .log
+                .hook_started(&attachment.session, point, plugin);
+            (attachment.log, attachment.session, point, plugin.to_owned())
         });
         HookSpan {
             span,
@@ -493,7 +495,12 @@ impl Emitter {
 pub(crate) struct HookSpan {
     span: Option<crate::telemetry::SpanNode>,
     content: bool,
-    logging: Option<(LocalLogHandle, servo_agent_sdk::HookPoint, String)>,
+    logging: Option<(
+        LocalLogHandle,
+        servo_agent_sdk::SessionId,
+        servo_agent_sdk::HookPoint,
+        String,
+    )>,
 }
 
 impl HookSpan {
@@ -507,8 +514,8 @@ impl HookSpan {
 
     /// Finish the hook span with its outcome. `failed` marks the span error.
     pub(crate) fn finish(mut self, outcome: &'static str, failed: bool, reason: Option<&str>) {
-        if let Some((log, point, plugin)) = self.logging.take() {
-            log.hook_finished(point, &plugin, outcome, failed, reason);
+        if let Some((log, session, point, plugin)) = self.logging.take() {
+            log.hook_finished(&session, point, &plugin, outcome, failed, reason);
         }
         let Some(mut span) = self.span.take() else {
             return;
@@ -1846,6 +1853,8 @@ mod tests {
         emitter.commit(payload());
         let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
         assert!(text.contains("warning code=\"test\""), "{text}");
+        assert!(text.contains("session_id=\"ses_1\""), "{text}");
+        assert_eq!(text.matches("session_id=").count(), 1, "{text}");
         assert_eq!(recorder.events().len(), 1);
     }
 
@@ -1950,10 +1959,17 @@ mod tests {
         let text = std::fs::read_to_string(dir.path().join("logs").join("servo.log")).expect("log");
         assert_eq!(text.lines().count(), 2, "{text}");
         assert!(
-            text.contains("DEBUG hook.started hook.point=\"tool_before\" plugin=\"guard\""),
+            text.contains(
+                "DEBUG hook.started hook.point=\"tool_before\" plugin=\"guard\" session_id=\"ses_1\""
+            ),
             "{text}"
         );
-        assert!(text.contains("DEBUG hook.finished hook.point=\"tool_before\" plugin=\"guard\" outcome=\"continue\""), "{text}");
+        assert!(
+            text.contains(
+                "DEBUG hook.finished hook.point=\"tool_before\" plugin=\"guard\" outcome=\"continue\" session_id=\"ses_1\""
+            ),
+            "{text}"
+        );
         assert!(!text.contains("hidden"), "{text}");
     }
 
