@@ -224,6 +224,20 @@ tasks:
     cmds:
       - cargo run -p servo-agent -- {{.CLI_ARGS}}
 
+  benchmark:
+    desc: Build the musl binary and run the fixed benchmark subset (needs Docker and OPENAI_API_KEY)
+    preconditions:
+      - sh: command -v uv >/dev/null
+        msg: "uv is required: task setup"
+      - sh: command -v cargo-zigbuild >/dev/null
+        msg: "cargo-zigbuild is required: task setup"
+      - sh: test -n "${OPENAI_API_KEY:-}"
+        msg: "OPENAI_API_KEY is required"
+      - sh: docker info >/dev/null 2>&1
+        msg: "Docker must be installed and running"
+    cmds:
+      - task: evals:run
+
   evals:run:
     desc: Build the musl binary, then run the fixed eval subset
     cmds:

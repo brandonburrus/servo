@@ -44,12 +44,15 @@ headless-terminal
 
 ```sh
 task setup            # from the repo root: uv sync + toolchains
-OPENAI_API_KEY=... task evals:run
+OPENAI_API_KEY=... task benchmark
 ```
 
-`task evals:run` builds the musl binary and then runs `task evals:bench`. The
-default model is `openai/gpt-6.2-sol`; `SERVO_BIN`, `MODEL`, and `OUT` can be
-overridden. Alternatively, from this directory:
+`task benchmark` checks for `uv`, `cargo-zigbuild`, `OPENAI_API_KEY`, and a
+running Docker daemon, then builds the musl binary and runs `task evals:run`.
+`task evals:run` remains available and runs the same build-then-benchmark
+sequence without those preconditions. The default model is
+`openai/gpt-6.2-sol`; `SERVO_BIN`, `MODEL`, and `OUT` can be overridden.
+Alternatively, from this directory:
 
 ```sh
 OPENAI_API_KEY=... uv run python -m servo_bench run \
