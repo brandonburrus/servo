@@ -71,7 +71,7 @@ pub use session::{
     Turn,
 };
 pub use shell::{
-    DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
+    BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
     ShellError, ShellSettings, Stop, Truncation, command_env, result_header,
 };
 pub use store::{

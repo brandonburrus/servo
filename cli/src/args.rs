@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
+use servo_agent_core::BASH_ENV;
 use servo_agent_sdk::CommandLevel;
 
 use crate::style;
@@ -24,6 +25,59 @@ pub(crate) enum Command {
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
     Version,
+}
+
+/// Who is invoking this process, as far as the command line can tell.
+///
+/// The bash tool sets `SERVO_BASH` on every command it spawns, and the CLI reads
+/// it to hide and refuse interfaces meant for a person. It is an implicit
+/// guardrail, not a security boundary: a command can unset the variable before
+/// running `servo` again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// A person at a terminal or a script they started.
+    #[default]
+    Human,
+    /// A command spawned by servo's bash tool.
+    AgentBash,
+}
+
+impl Access {
+    /// Read the marker the bash tool set, if any.
+    pub(crate) fn from_env() -> Self {
+        Self::from_marker(std::env::var_os(BASH_ENV).as_deref())
+    }
+
+    /// The environment answer, kept separate so tests do not mutate the process.
+    fn from_marker(marker: Option<&std::ffi::OsStr>) -> Self {
+        match marker {
+            Some(_) => Self::AgentBash,
+            None => Self::Human,
+        }
+    }
+
+    /// The refusal for a command that is not available under this access.
+    ///
+    /// Checked before configuration, credentials, or a runtime are read, so an
+    /// agent reaching for an interactive surface gets an immediate error rather
+    /// than a failed startup.
+    pub(crate) fn denied(self, command: &Command) -> Option<Fail> {
+        if self != Self::AgentBash {
+            return None;
+        }
+        match command {
+            Command::Tui => Some(Fail::new(
+                "`servo` opens an interactive session, which is not available from a bash tool call",
+                "use `servo run <task>` for a headless task",
+            )),
+            Command::Session(SessionArgs::Resume { .. }) => Some(Fail::new(
+                "`servo session resume` opens the terminal frontend, which is not available from a \
+                 bash tool call",
+                "use `servo run --resume` to continue a session headlessly",
+            )),
+            _ => None,
+        }
+    }
 }
 
 /// `servo session`: what to do with stored sessions.
@@ -473,8 +527,8 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
 /// afford to read at any time, so it carries the command list and nothing else,
 /// and a command's options are paid for only when its own `--help` is asked for.
 /// Both are product surface, so every line is written out here and reviewed.
-pub(crate) fn help(topic: HelpTopic) -> &'static str {
-    match topic {
+pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
+    let text = match topic {
         HelpTopic::Root => ROOT_HELP,
         HelpTopic::Run => RUN_HELP,
         HelpTopic::Session => SESSION_HELP,
@@ -485,7 +539,33 @@ pub(crate) fn help(topic: HelpTopic) -> &'static str {
         HelpTopic::SessionInspectResponse => SESSION_INSPECT_RESPONSE_HELP,
         HelpTopic::Plugin => PLUGIN_HELP,
         HelpTopic::PluginLs => PLUGIN_LS_HELP,
+    };
+    match access {
+        Access::Human => text.to_owned(),
+        Access::AgentBash => match topic {
+            // The index stays a list of what this caller can actually invoke.
+            HelpTopic::Root => without_lines(text, &["(none)"]),
+            HelpTopic::Session => without_lines(text, &["resume [id]"]),
+            _ => text.to_owned(),
+        },
     }
+}
+
+/// A help page with the lines that begin with one of `prefixes` removed.
+///
+/// The text stays written out in one place; hiding is a filter over the reviewed
+/// page rather than a second copy that could drift.
+fn without_lines(text: &str, prefixes: &[&str]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if prefixes.iter().any(|prefix| trimmed.starts_with(prefix)) {
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
 }
 
 const ROOT_HELP: &str = "\
@@ -674,6 +754,74 @@ mod tests {
     }
 
     #[test]
+    fn the_bash_marker_is_read_from_its_presence() {
+        assert_eq!(Access::from_marker(None), Access::Human);
+        assert_eq!(
+            Access::from_marker(Some(std::ffi::OsStr::new("1"))),
+            Access::AgentBash
+        );
+        assert_eq!(
+            Access::from_marker(Some(std::ffi::OsStr::new(""))),
+            Access::AgentBash
+        );
+    }
+
+    #[test]
+    fn an_agent_bash_call_is_refused_the_interactive_surfaces() {
+        let access = Access::AgentBash;
+        for argv in [
+            &[][..],
+            &["session", "resume"][..],
+            &["session", "resume", "01ABC"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = access
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+        }
+        for argv in [
+            &["run", "task"][..],
+            &["session"][..],
+            &["session", "ls"][..],
+            &["session", "inspect", "--system-prompt"][..],
+            &["plugin"][..],
+            &["--version"][..],
+            &["--help"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            assert!(
+                access.denied(&command).is_none(),
+                "{argv:?} is still available"
+            );
+        }
+        assert!(
+            Access::Human.denied(&parse_args(&[]).unwrap()).is_none(),
+            "a person still opens the terminal"
+        );
+    }
+
+    #[test]
+    fn an_agent_bash_call_does_not_see_interactive_surfaces_in_help() {
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(!root.contains("(none)"), "{root}");
+        assert!(root.contains("run <task|->"), "{root}");
+        assert!(root.ends_with('\n'), "{root:?}");
+
+        let session = help(HelpTopic::Session, Access::AgentBash);
+        assert!(!session.contains("resume [id]"), "{session}");
+        assert!(session.contains("inspect <subject>"), "{session}");
+        assert!(session.ends_with('\n'), "{session:?}");
+
+        let human = help(HelpTopic::Session, Access::Human);
+        assert!(human.contains("resume [id]"), "{human}");
+    }
+
+    #[test]
     fn run_takes_a_task_and_its_flags_in_any_order() {
         let command = parse_args(&["run", "--json", "-m", "local/llama", "-q", "do it"]).unwrap();
         assert_eq!(
@@ -772,7 +920,7 @@ mod tests {
 
     #[test]
     fn the_index_names_the_version_flag() {
-        let index = help(HelpTopic::Root);
+        let index = help(HelpTopic::Root, Access::Human);
         assert!(index.contains("-V, --version"), "{index}");
         assert!(!index.contains("servo version"), "{index}");
     }
@@ -877,8 +1025,8 @@ mod tests {
             parse_args(&["help", "plugin", "ls"]).unwrap(),
             Command::Help(HelpTopic::PluginLs)
         );
-        assert!(help(HelpTopic::Root).contains("plugin <sub-command>"));
-        assert!(help(HelpTopic::PluginLs).contains("--json"));
+        assert!(help(HelpTopic::Root, Access::Human).contains("plugin <sub-command>"));
+        assert!(help(HelpTopic::PluginLs, Access::Human).contains("--json"));
     }
 
     #[test]
@@ -999,7 +1147,7 @@ mod tests {
 
     #[test]
     fn the_index_carries_no_command_options() {
-        let index = help(HelpTopic::Root);
+        let index = help(HelpTopic::Root, Access::Human);
         assert!(index.contains("Commands:"));
         for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
             assert!(!index.contains(flag), "root help mentions {flag}");
@@ -1009,7 +1157,7 @@ mod tests {
 
     #[test]
     fn a_command_help_lists_its_own_options_and_nothing_else() {
-        let run = help(HelpTopic::Run);
+        let run = help(HelpTopic::Run, Access::Human);
         assert!(run.starts_with("Usage: servo run"));
         for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
             assert!(run.contains(flag), "run help is missing {flag}");
@@ -1017,7 +1165,7 @@ mod tests {
         assert!(!run.contains("--all"), "run help borrowed a sessions flag");
         assert!(!run.contains("--cmd"), "run help still offers --cmd");
 
-        let session = help(HelpTopic::Session);
+        let session = help(HelpTopic::Session, Access::Human);
         assert!(session.starts_with("Usage: servo session"));
         for sub in ["ls", "resume", "inspect"] {
             assert!(session.contains(sub), "session help is missing {sub}");
@@ -1027,7 +1175,7 @@ mod tests {
             "the session index borrowed a ls flag"
         );
 
-        let ls = help(HelpTopic::SessionLs);
+        let ls = help(HelpTopic::SessionLs, Access::Human);
         assert!(ls.starts_with("Usage: servo session ls"));
         assert!(ls.contains("--all"));
         assert!(!ls.contains("--no-stream"));
@@ -1041,7 +1189,7 @@ mod tests {
             HelpTopic::SessionInspect,
             HelpTopic::SessionInspectRequest,
         ] {
-            let text = help(topic);
+            let text = help(topic, Access::Human);
             assert!(text.starts_with("Usage: servo"), "{topic:?} has no usage");
             assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
         }

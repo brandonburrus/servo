@@ -74,6 +74,14 @@ A command whose surface was disabled or is not implemented exits 2. For example,
 with the TUI disabled, `servo session resume` directs the user to headless
 resume. A missing feature and a typo must not look alike.
 
+When `SERVO_BASH` is set, the process was started by a command the agent's bash tool
+spawned. Interfaces meant for a person are hidden from help and refused immediately,
+before configuration or a surface is read: bare `servo` and `servo session resume`
+exit 2 with an `error:`/`hint:` pair, and the root and session help pages omit their
+rows. The marker is an implicit guardrail, not a security boundary: a command can
+unset the variable, and keeping an agent out of something it must not reach is the
+executor's job.
+
 ### Frontends
 
 A surface is chosen by id from the plugins the build links. `servo` asks for `tui`, and so does

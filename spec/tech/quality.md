@@ -72,6 +72,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 
 - **Execution:** `none` executes model-chosen commands with the user's permissions. This risk is documented here and in the README. The seatbelt executor becomes the default on macOS once shipped.
 - **Prompt injection:** repository content can steer the model. With `none` the mitigation is human oversight, not containment. The planned sandbox limits writes and network access independently of approval prompts.
+- **Agent command guardrail:** every command the bash tool spawns gets `SERVO_BASH=1` after the strip list is applied. When it is set, the CLI hides and refuses interfaces meant for a person — bare `servo` and `servo session resume` — before reading configuration or starting a surface. It is an implicit guardrail, not containment: a command can unset the variable, and a sandbox is what makes a boundary.
 - **Secrets:**
   - Provider keys come from the environment. OS keychain support is planned.
   - Keys are stripped from the bash env. Request records store a recipe and body fingerprint, not authorization headers.
