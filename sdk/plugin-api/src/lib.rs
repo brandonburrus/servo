@@ -35,7 +35,7 @@ pub use executor::{
     ExecChild, Executor, ExecutorInfo, ExitStatus, Reaped, Signal, SpawnSpec, Stdin,
 };
 pub use frontend::{
-    CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
+    CommandDoc, CommandLevel, Frontend, FrontendServices, FrontendStart, PickItem, SlashCommand,
 };
 pub use hooks::{
     BashCall, BashOutput, EndReason, Hook, HookEvent, HookOutcome, RegisteredHook, SessionCtx,

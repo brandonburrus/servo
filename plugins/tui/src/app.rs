@@ -5,7 +5,7 @@
 //! is [`crate::view`]'s business and the terminal is [`crate::terminal`]'s, so
 //! everything here can be tested without either.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_plugin_api::{CommandLevel, StreamItem, TurnOutcome};
 use servo_protocol::{
     CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
@@ -36,6 +36,13 @@ const TAIL: usize = 4096;
 /// the part a failure is in, and the read stops where a terminal stops being able
 /// to make use of it. The path the summary carries is the rest.
 const EXPAND: u64 = 64 * 1024;
+
+/// How many rows one notch of the wheel moves the transcript.
+///
+/// Two, not the scrollback's three: a transcript row is a wrapped line of a
+/// conversation rather than a line of output, so a notch is worth less of it and
+/// a reader who over-scrolls has further to walk back.
+const WHEEL: usize = 2;
 
 /// What kind of thing a note is, which is what its mark says.
 ///
@@ -136,20 +143,30 @@ pub(crate) enum Status {
     Idle,
     Thinking,
     Writing,
-    Running(String),
+    /// A command the model asked for is running. Which one is the transcript's
+    /// business: the block that started it is on the screen, and a row that named
+    /// it too would spend the cells the keys need on the same word twice.
+    Running,
     Retrying(u32),
     Stopping,
 }
 
 impl Status {
-    pub(crate) fn text(&self) -> String {
+    /// What the surface says it is doing, over the transcript.
+    ///
+    /// One word wherever one will do: the line carries a spinner beside it, and the
+    /// spinner is what makes it read as a surface at work rather than a label that
+    /// happens to be there. Idle has no word at all — a surface with nothing in
+    /// flight has nothing to report, and a name for that state would be a label
+    /// that is on the screen whether or not it is true.
+    pub(crate) fn activity(&self) -> Option<String> {
         match self {
-            Status::Idle => "ready".to_owned(),
-            Status::Thinking => "waiting for the model".to_owned(),
-            Status::Writing => "writing".to_owned(),
-            Status::Running(what) => format!("running {what}"),
-            Status::Retrying(attempt) => format!("retrying, attempt {attempt}"),
-            Status::Stopping => "stopping".to_owned(),
+            Status::Idle => None,
+            Status::Thinking => Some("thinking".to_owned()),
+            Status::Writing => Some("writing".to_owned()),
+            Status::Running => Some("running".to_owned()),
+            Status::Retrying(attempt) => Some(format!("retrying, attempt {attempt}")),
+            Status::Stopping => Some("stopping".to_owned()),
         }
     }
 
@@ -199,6 +216,24 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
+    /// How many rows of transcript the last draw showed.
+    ///
+    /// A page key moves by a page, and the draw is the only thing that knows how
+    /// tall one is. Zero until the first frame lands.
+    pub(crate) viewport: usize,
+    /// The command the last draw showed, which is the block `Ctrl+O` opens.
+    ///
+    /// The draw is the only thing that knows where a block sits on the screen, so
+    /// the target comes from it: a reader scrolled back to an earlier command is
+    /// looking at that one, and the newest block may be off the screen entirely.
+    pub(crate) command: Option<usize>,
+    /// Whether the log has committed anything, which is what a resume needs.
+    ///
+    /// The surface reads the log from its first event, so `session.created` is
+    /// the first thing it can see one of: a session that has none is one the
+    /// store discards when it closes, and a `resume` naming it would name a
+    /// directory that is already gone.
+    pub(crate) committed: bool,
     /// Turns sent that have not started yet, newest last.
     pub(crate) queued: Vec<String>,
     /// How much of each command the transcript shows before it is expanded.
@@ -262,6 +297,9 @@ impl App {
             status: Status::Idle,
             scroll: 0,
             follow: true,
+            viewport: 0,
+            command: None,
+            committed: false,
             queued: Vec::new(),
             commands: CommandLevel::default(),
             candidates: Vec::new(),
@@ -330,7 +368,59 @@ impl App {
     pub(crate) fn settle(&mut self, settled: crate::view::Settled) {
         self.scroll = settled.top;
         self.follow = settled.follow;
+        self.viewport = settled.height;
+        self.command = settled.command;
         self.dirty = self.blocks.len();
+    }
+
+    /// Move the transcript by `rows`, up when `up` is set.
+    ///
+    /// Down is clamped by the draw, which is the only thing that knows the
+    /// transcript's height: asking for a row past the end lands on the end, and
+    /// landing there is what starts the view following again.
+    fn scroll_by(&mut self, up: bool, rows: usize) {
+        if rows == 0 {
+            return;
+        }
+        if up {
+            self.follow = false;
+            self.scroll = self.scroll.saturating_sub(rows);
+        } else {
+            self.scroll = self.scroll.saturating_add(rows);
+        }
+    }
+
+    /// Half the rows the transcript last showed, and never none.
+    fn half(&self) -> usize {
+        (self.viewport / 2).max(1)
+    }
+
+    /// What the wheel does: two rows a notch, the same way the arrows' page keys
+    /// count from the row the reader is on.
+    pub(crate) fn wheel(&mut self, event: &MouseEvent) -> bool {
+        match event.kind {
+            MouseEventKind::ScrollUp => self.scroll_by(true, WHEEL),
+            MouseEventKind::ScrollDown => self.scroll_by(false, WHEEL),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The end of the reply being written, for the status row.
+    ///
+    /// A transcript scrolled away from the reply looks like a surface doing
+    /// nothing at all, so the row keeps the newest line the model sent whatever
+    /// row the reader is on. A reply that has streamed nothing yet has nothing to
+    /// show, and the status word alone says what is happening.
+    pub(crate) fn preview(&self) -> Option<&str> {
+        let at = self
+            .blocks
+            .iter()
+            .rposition(|block| matches!(block, Block::Reply { running: true, .. }))?;
+        let Block::Reply { text, .. } = &self.blocks[at] else {
+            return None;
+        };
+        text.lines().rev().find(|line| !line.trim().is_empty())
     }
 
     /// The warnings a resumed session brings with it, and the settled state the
@@ -388,18 +478,28 @@ impl App {
             // run's differs from the one the log recorded — that is what `-m` on a
             // resume does. Absent, the one already shown is right.
             EventPayload::SessionResumed {
-                model: Some(model), ..
+                model: Some(model),
+                provider,
+                ..
             } => {
-                self.model = model;
+                // The form the status row and `/model` both use: what config and
+                // `-m` call a model, so the two readouts never disagree.
+                self.model = provider
+                    .map_or_else(|| model.clone(), |provider| format!("{provider}/{model}"));
                 true
             }
             EventPayload::SessionResumed { model: None, .. } => false,
-            EventPayload::ModelChanged { model, .. } => {
-                self.model = model;
+            EventPayload::ModelChanged {
+                provider, model, ..
+            } => {
+                self.model = format!("{provider}/{model}");
                 true
             }
-            EventPayload::SessionCreated { model, .. } => {
-                self.model = model;
+            EventPayload::SessionCreated {
+                provider, model, ..
+            } => {
+                self.model = format!("{provider}/{model}");
+                self.committed = true;
                 false
             }
             EventPayload::UserMessage { content, .. } => {
@@ -474,7 +574,7 @@ impl App {
                 command,
                 ..
             } => {
-                self.status = Status::Running(description.clone());
+                self.status = Status::Running;
                 self.push_block(Block::Tool(Tool {
                     call_id,
                     description,
@@ -943,7 +1043,7 @@ impl App {
     /// log write that failed is latched, and the finish events of the turn it
     /// failed in never arrive. What they would have closed is still drawn as open
     /// — a reply with a cursor still on it, a command still counted as running —
-    /// so the status line would read ready over a transcript that says otherwise.
+    /// so the surface would have no word to say over a transcript that does.
     /// Nothing here claims a command succeeded: a block whose end was never
     /// reported shows as stopped, which is the one thing that is known.
     fn abandoned(&mut self) {
@@ -981,8 +1081,7 @@ impl App {
             return Action::None;
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = key.modifiers.contains(KeyModifiers::ALT);
-        self.route(key, ctrl, alt)
+        self.route(key, ctrl)
     }
 
     /// The list the field's line opens, read from the line rather than kept beside
@@ -1025,22 +1124,25 @@ impl App {
         }
     }
 
-    fn route(&mut self, key: KeyEvent, ctrl: bool, alt: bool) -> Action {
+    fn route(&mut self, key: KeyEvent, ctrl: bool) -> Action {
         // Whether the list answers this key is decided once, from the line: the
         // guards below cannot ask for the list themselves, and a list with
         // nothing to move through is not one that takes the keys of one.
         let open = self.list().is_some();
         let rows = self.list().is_some_and(|menu| !menu.rows.is_empty());
+        // Shift says the reader is moving the view rather than a pick, so a list
+        // standing over the field does not take those arrows from the transcript.
+        let shifted = key.modifiers.contains(KeyModifiers::SHIFT);
         match key.code {
             // The list is in front of the field, so it takes the keys that move
             // through it and the keys that take a row first. Escape comes before
             // the interrupt it would otherwise be: closing a list is not how a
             // turn is stopped.
-            KeyCode::Up if rows => {
+            KeyCode::Up if rows && !shifted => {
                 self.step(false);
                 Action::None
             }
-            KeyCode::Down if rows => {
+            KeyCode::Down if rows && !shifted => {
                 self.step(true);
                 Action::None
             }
@@ -1052,9 +1154,9 @@ impl App {
                 self.closed = Some(self.input.edits());
                 Action::None
             }
-            // Only an unmodified `Enter` takes a row. `Alt+Enter`, `Shift+Enter`
-            // and `Ctrl+Enter` mean what they mean everywhere else on this field —
-            // a newline, or a send — and a list standing open is not a reason for
+            // Only an unmodified `Enter` takes a row. `Shift+Enter` and
+            // `Ctrl+Enter` mean what they mean everywhere else on this field — a
+            // newline, or a send — and a list standing open is not a reason for
             // the keyboard to change under them.
             KeyCode::Enter if rows && key.modifiers.is_empty() => {
                 // An open list only ever stands over a name that is not whole —
@@ -1066,11 +1168,7 @@ impl App {
             }
             KeyCode::Char('c') if ctrl => self.interrupt(),
             KeyCode::Char('o') if ctrl => {
-                self.expand();
-                Action::None
-            }
-            KeyCode::Char('j') if ctrl => {
-                self.input.insert("\n");
+                self.toggle_output();
                 Action::None
             }
             KeyCode::Char('a') if ctrl => {
@@ -1081,9 +1179,27 @@ impl App {
                 self.input.line_end();
                 Action::None
             }
+            // A hand on the vim keys pages the transcript the same way the hand
+            // on the arrows does: `ctrl-f` and `ctrl-b` are a screen and
+            // `ctrl-d` and `ctrl-u` are half of one. `ctrl-u` emptied the field
+            // before this and the other three were unbound; a reader watching a
+            // turn run is reading, and a transcript that only scrolls once the
+            // draft is put down is one that cannot be read while writing.
+            // `ctrl-c` still throws a draft away when no turn is running.
+            KeyCode::Char('f') if ctrl => {
+                self.scroll_by(false, self.viewport.max(1));
+                Action::None
+            }
+            KeyCode::Char('b') if ctrl => {
+                self.scroll_by(true, self.viewport.max(1));
+                Action::None
+            }
+            KeyCode::Char('d') if ctrl => {
+                self.scroll_by(false, self.half());
+                Action::None
+            }
             KeyCode::Char('u') if ctrl => {
-                self.input.clear();
-                self.history.reset();
+                self.scroll_by(true, self.half());
                 Action::None
             }
             KeyCode::Char('w') if ctrl => {
@@ -1094,7 +1210,11 @@ impl App {
                 self.input.insert(&ch.to_string());
                 Action::None
             }
-            KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => {
+            // One key starts a new line: the shift-enter. `Alt+Enter` and `Ctrl+J`
+            // were newlines too and are not any more, and `Alt+Enter` reaches no
+            // arm at all rather than reaching the send below, so a mistyped
+            // modifier cannot hand a half-written line to the model.
+            KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => {
                 self.input.insert("\n");
                 Action::None
             }
@@ -1103,7 +1223,7 @@ impl App {
             // side of the pair rather than a second path, and `ctrl` is only
             // distinguishable on a terminal that reports the modifier.
             KeyCode::Enter if ctrl => self.submit(),
-            KeyCode::Enter => self.submit(),
+            KeyCode::Enter if key.modifiers.is_empty() => self.submit(),
             KeyCode::Backspace => {
                 self.input.backspace();
                 Action::None
@@ -1118,6 +1238,16 @@ impl App {
             }
             KeyCode::Right => {
                 self.input.right();
+                Action::None
+            }
+            // Scrolling, in the three steps a reader reaches for: a page for the
+            // whole screen, half of one for the arrow with a shift, and a single
+            // row for the same gesture with a control. Keys reach the transcript
+            // before the field's own arrows do, because a shift says the reader is
+            // moving the view rather than the caret.
+            KeyCode::Up | KeyCode::Down if key.modifiers.contains(KeyModifiers::SHIFT) => {
+                let up = key.code == KeyCode::Up;
+                self.scroll_by(up, if ctrl { 1 } else { self.half() });
                 Action::None
             }
             KeyCode::Home if ctrl => {
@@ -1161,12 +1291,11 @@ impl App {
                 // The draw leaves the row it settled on in `scroll`, so paging up
                 // counts from the row the reader is on: rows appended below do not
                 // move what they were reading.
-                self.follow = false;
-                self.scroll = self.scroll.saturating_sub(10);
+                self.scroll_by(true, self.viewport.max(1));
                 Action::None
             }
             KeyCode::PageDown => {
-                self.scroll = self.scroll.saturating_add(10);
+                self.scroll_by(false, self.viewport.max(1));
                 Action::None
             }
             KeyCode::Esc if self.status.busy() => self.interrupt(),
@@ -1199,23 +1328,37 @@ impl App {
         Action::None
     }
 
-    /// Open every command block.
-    fn expand(&mut self) {
-        self.mark(0);
-        for block in &mut self.blocks {
-            let Block::Tool(tool) = block else { continue };
-            tool.expanded = true;
-            if !tool.output_whole
-                && let Some(path) = &tool.output_path
-                && let Some((more, read_whole)) = read_tail(path, EXPAND)
-            {
-                tool.output = more;
-                tool.output_whole = read_whole;
-            }
+    /// Open or close the command the transcript is showing.
+    ///
+    /// One block, not every block: opening the whole session's output at once
+    /// scrolled away the turn the reader was looking at. Which block is the one
+    /// the last draw showed, so a reader who scrolled back to an earlier command
+    /// opens that one rather than a newer block off the screen; with no command on
+    /// screen there is nothing to open. The block that opens reads the end of its
+    /// capture, which is the part a failure is in.
+    fn toggle_output(&mut self) {
+        let Some(at) = self
+            .command
+            .filter(|&at| matches!(self.blocks.get(at), Some(Block::Tool(_))))
+        else {
+            return;
+        };
+        self.mark(at);
+        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
+            return;
+        };
+        tool.expanded = !tool.expanded;
+        if tool.expanded
+            && !tool.output_whole
+            && let Some(path) = &tool.output_path
+            && let Some((more, read_whole)) = read_tail(path, EXPAND)
+        {
+            tool.output = more;
+            tool.output_whole = read_whole;
         }
     }
 
-    /// Close every command block.
+    /// Close every command block, which is what escape does.
     fn collapse(&mut self) {
         self.mark(0);
         for block in &mut self.blocks {
@@ -1388,7 +1531,8 @@ fn boundary(text: &str, at: usize) -> usize {
 mod tests {
     use super::*;
     use servo_protocol::{
-        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, Sha256Hex, StoppedBy, TurnId,
+        BlobRef, ErrorKind, Event, FinishReason, MsgId, ReqId, SessionId, Sha256Hex, StoppedBy,
+        TurnId,
     };
     fn app() -> App {
         App::new("a/model".to_owned(), History::at(None))
@@ -1546,7 +1690,7 @@ mod tests {
     }
 
     /// A log write that failed is latched, so the turn's finish events never
-    /// arrive. The status line reads ready on the session's word, and the
+    /// arrive. The surface takes the session's word for it, and the
     /// transcript has to agree: a reply with a cursor still on it or a command
     /// still marked running would contradict it, and nothing may read as a
     /// success the surface was never told about.
@@ -1746,6 +1890,8 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 0,
             follow: true,
+            height: 0,
+            command: None,
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -1829,6 +1975,8 @@ mod tests {
             app.settle(crate::view::Settled {
                 top: 0,
                 follow: true,
+                height: 0,
+                command: None,
             });
             let built = app.blocks.len();
             add(app);
@@ -1865,7 +2013,7 @@ mod tests {
         let mut app = app();
         app.apply(started("c1"));
         app.apply(finished("c1", Some(0), ""));
-        assert_eq!(app.status.text(), "waiting for the model");
+        assert_eq!(app.status.activity().as_deref(), Some("thinking"));
     }
 
     #[test]
@@ -1920,6 +2068,26 @@ mod tests {
         let action = app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT));
         assert!(action == Action::None, "the line is not sent");
         assert_eq!(app.input.text(), "first\n");
+    }
+
+    /// The newline is the shift-enter and nothing else: the alt-enter that used
+    /// to start one reaches no arm and so neither opens a line nor sends the one
+    /// being written, and the ctrl-j that did the same is unbound.
+    #[test]
+    fn neither_alt_enter_nor_ctrl_j_starts_a_new_line() {
+        let mut app = app();
+        app.input.insert("first");
+        let keys = [
+            KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
+            KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL),
+        ];
+        for key in keys {
+            assert!(
+                app.key(key) == Action::None,
+                "a removed newline key neither sends nor does anything else"
+            );
+            assert_eq!(app.input.text(), "first", "the line is left as it was");
+        }
     }
 
     #[test]
@@ -1977,6 +2145,8 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 30,
             follow: false,
+            height: 0,
+            command: None,
         });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -1987,9 +2157,66 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 0,
             follow: true,
+            height: 0,
+            command: None,
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
+    }
+
+    /// The vim keys are the arrow gestures under another name: a screen for the
+    /// pair a hand pages with and half of one for the pair it nudges with, so a
+    /// reader who came up on vim does not have to learn a second set here.
+    #[test]
+    fn the_vim_keys_page_the_transcript_by_the_steps_the_arrows_use() {
+        let mut app = app();
+        app.settle(crate::view::Settled {
+            top: 100,
+            follow: false,
+            height: 20,
+            command: None,
+        });
+        let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+        app.key(key('u'));
+        assert_eq!(app.scroll, 90, "ctrl-u is half a screen up");
+        app.key(key('d'));
+        assert_eq!(app.scroll, 100, "ctrl-d is half a screen down");
+        app.key(key('f'));
+        assert_eq!(app.scroll, 120, "ctrl-f is a screen down");
+        app.key(key('b'));
+        assert_eq!(app.scroll, 100, "ctrl-b is a screen up");
+        assert!(!app.follow, "a reader who paged up is not following");
+    }
+
+    /// A draft is what the reader is writing while the turn they are reading
+    /// runs, so the key that pages up must leave it in the field.
+    #[test]
+    fn paging_up_leaves_the_draft_in_the_field() {
+        let mut app = app();
+        app.input.insert("and then the budget");
+        app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.input.text(), "and then the budget");
+    }
+
+    #[test]
+    fn a_wheel_notch_moves_two_rows() {
+        let mut app = app();
+        app.settle(crate::view::Settled {
+            top: 10,
+            follow: false,
+            height: 20,
+            command: None,
+        });
+        let notch = |kind| MouseEvent {
+            kind,
+            column: 0,
+            row: 0,
+            modifiers: KeyModifiers::NONE,
+        };
+        assert!(app.wheel(&notch(MouseEventKind::ScrollDown)));
+        assert_eq!(app.scroll, 12, "a notch down is two rows");
+        assert!(app.wheel(&notch(MouseEventKind::ScrollUp)));
+        assert_eq!(app.scroll, 10, "a notch up is two rows");
     }
 
     /// The attempt that failed is not part of the reply: a retry starts empty
@@ -2017,6 +2244,8 @@ mod tests {
         app.settle(crate::view::Settled {
             top: 0,
             follow: true,
+            height: 0,
+            command: None,
         });
         app.apply(delta("the new reply"));
         assert_eq!(
@@ -2071,7 +2300,10 @@ mod tests {
         std::fs::write(&path, &body).expect("the capture is written");
         let mut app = app();
         app.apply(started("c1"));
-        app.expand();
+        // The draw is what says which command the screen holds, and this test
+        // calls the toggle without one.
+        app.command = Some(0);
+        app.toggle_output();
         app.apply(event(EventPayload::ToolFinished {
             call_id: call("c1"),
             exit_code: Some(0),
@@ -2122,7 +2354,8 @@ mod tests {
             output_lines: 1,
             binary: false,
         }));
-        app.expand();
+        app.command = Some(0);
+        app.toggle_output();
         let tool = &tools(&app)[0];
         std::fs::remove_file(&path).ok();
         assert!(tool.expanded);
@@ -2385,6 +2618,47 @@ last line\n",
         );
     }
 
+    /// A shifted arrow scrolls the transcript even while a list stands open.
+    ///
+    /// The list takes the plain arrows because the pick moves with them, but a
+    /// shift is the reader asking for the view, and a list over the field is not a
+    /// reason for the transcript to stop answering.
+    #[test]
+    fn a_list_standing_open_does_not_take_the_shifted_arrows() {
+        let mut app = app();
+        app.candidates = ["help", "model", "new"]
+            .iter()
+            .map(|name| Candidate {
+                name: (*name).to_owned(),
+                summary: String::new(),
+                aliases: Vec::new(),
+            })
+            .collect();
+        app.settle(crate::view::Settled {
+            top: 40,
+            follow: false,
+            height: 20,
+            command: None,
+        });
+        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        assert_eq!(app.list().map(|menu| menu.picked), Some(0));
+
+        app.key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
+        assert_eq!(
+            app.list().map(|menu| menu.picked),
+            Some(0),
+            "the pick stays where it was"
+        );
+        assert_eq!(app.scroll, 30, "the half page went to the transcript");
+
+        app.key(KeyEvent::new(
+            KeyCode::Up,
+            KeyModifiers::SHIFT | KeyModifiers::CONTROL,
+        ));
+        assert_eq!(app.scroll, 29, "and a control with it is one row");
+        assert_eq!(app.list().map(|menu| menu.picked), Some(0));
+    }
+
     /// `Enter` on a command named by another spelling runs it.
     ///
     /// A line spelling any of a command's names is a whole command already, so
@@ -2630,19 +2904,7 @@ last line\n",
             "one ",
             "ctrl-w takes the word behind the cursor"
         );
-        ctrl(&mut app, 'u');
-        assert_eq!(app.input.text(), "", "ctrl-u throws the line away");
-        assert_eq!(app.input.cursor(), 0);
-
-        chars(&mut app, "one two");
-        ctrl(&mut app, 'a');
-        ctrl(&mut app, 'j');
-        assert_eq!(
-            app.input.text(),
-            "\none two",
-            "ctrl-j is the break a prompt is written across lines with"
-        );
-        assert_eq!(app.input.cursor(), 1, "the cursor stays after the break");
+        assert_eq!(app.input.cursor(), 4);
     }
 
     /// Delete takes the character after the cursor, the arrows move it, and home
@@ -2717,9 +2979,14 @@ last line\n",
         assert!(!app.follow, "paging up stops following the newest row");
         assert_eq!(app.scroll, 0, "there is nothing above the first row");
 
-        app.scroll = 25;
+        app.settle(crate::view::Settled {
+            top: 25,
+            follow: false,
+            height: 10,
+            command: None,
+        });
         key(&mut app, KeyCode::PageUp);
-        assert_eq!(app.scroll, 15, "a page is ten rows");
+        assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
         key(&mut app, KeyCode::PageDown);
         assert_eq!(app.scroll, 25);
         key(&mut app, KeyCode::PageDown);
@@ -2752,7 +3019,11 @@ last line\n",
 
         app.status = Status::Thinking;
         assert_eq!(app.interrupt(), Action::Interrupt);
-        assert_eq!(app.status.text(), "stopping", "the turn is on its way out");
+        assert_eq!(
+            app.status.activity().as_deref(),
+            Some("stopping"),
+            "the turn is on its way out"
+        );
 
         app.status = Status::Idle;
         app.history.push("cargo test").ok();
@@ -2770,8 +3041,10 @@ last line\n",
         );
     }
 
-    /// `ctrl-o` opens every command it can, reading the rest of each one's
-    /// output from the file the log kept, and escape closes them again.
+    /// `ctrl-o` opens the command the eye is on, reading the rest of its output
+    /// from the file the log kept, and escape closes it again. One block, not
+    /// every block: opening the whole session's output at once scrolled away the
+    /// turn the reader was looking at.
     #[test]
     fn a_command_is_opened_in_full_and_closed_again() {
         let path = std::env::temp_dir().join(format!("servo-tui-expand-{}", std::process::id()));
@@ -2789,7 +3062,7 @@ last line\n",
             output_path,
             output_whole,
             binary: false,
-            expanded: true,
+            expanded: false,
             phase: 0,
         };
         let mut app = app();
@@ -2797,25 +3070,40 @@ last line\n",
             Block::Tool(tool("read", false, Some(path.display().to_string()))),
             Block::Tool(tool("whole", true, None)),
         ];
-        app.collapse();
         assert!(
             tools(&app).iter().all(|tool| !tool.expanded),
             "every command starts closed"
         );
         assert_eq!(app.blocks.len(), 2, "closing a command drops no block");
 
+        // The draw says the newest command is the one on screen.
+        app.command = Some(1);
         ctrl(&mut app, 'o');
         let opened = tools(&app);
-        assert!(opened.iter().all(|tool| tool.expanded), "both are opened");
+        assert!(
+            opened[1].expanded,
+            "the newest command is the one the eye is on"
+        );
+        assert!(!opened[0].expanded, "the one before it is left as it was");
+        assert_eq!(
+            opened[1].output, "line one…",
+            "one with no file keeps what it has"
+        );
+
+        app.collapse();
+        app.blocks = vec![Block::Tool(tool(
+            "read",
+            false,
+            Some(path.display().to_string()),
+        ))];
+        app.command = Some(0);
+        ctrl(&mut app, 'o');
+        let opened = tools(&app);
         assert_eq!(
             opened[0].output, "line one\nline two\nline three\n",
             "the rest of the output is read back from the log"
         );
         assert!(opened[0].output_whole, "a whole output says so");
-        assert_eq!(
-            opened[1].output, "line one…",
-            "one with no file keeps what it has"
-        );
 
         key(&mut app, KeyCode::Esc);
         assert!(
@@ -2824,5 +3112,69 @@ last line\n",
         );
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A session that committed nothing is one the store takes away as it closes,
+    /// so the parting line is the one thing it must not print: a `resume` naming a
+    /// directory that is already gone is a dead end, not a pointer.
+    #[test]
+    fn a_surface_that_sent_nothing_has_nothing_to_resume() {
+        let mut app = app();
+        assert!(
+            !app.committed,
+            "a session that has not been written is not one"
+        );
+
+        app.apply(event(EventPayload::SessionCreated {
+            schema_version: 1,
+            session_id: SessionId::from("s1".to_owned()),
+            parent_id: None,
+            depth: 0,
+            cwd: "/tmp".to_owned(),
+            model: "gpt-5".to_owned(),
+            provider: "openai".to_owned(),
+            api: "chat-completions".to_owned(),
+            executor: "host".to_owned(),
+            servo_version: "0.1.0".to_owned(),
+            plugins: Vec::new(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+        }));
+        assert!(
+            app.committed,
+            "the first thing a session commits is what a resume finds"
+        );
+    }
+
+    #[test]
+    fn ctrl_o_opens_the_command_the_transcript_is_showing() {
+        let tool = |id: &str| Tool {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            command: "ls".to_owned(),
+            output: "line one…".to_owned(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_path: None,
+            output_whole: false,
+            binary: false,
+            expanded: false,
+            phase: 0,
+        };
+        let mut app = app();
+        app.blocks = vec![Block::Tool(tool("old")), Block::Tool(tool("new"))];
+
+        // The reader scrolled back to the older command, which is what the
+        // draw last said the transcript holds.
+        app.command = Some(0);
+        ctrl(&mut app, 'o');
+        let opened = tools(&app);
+        assert!(opened[0].expanded, "the one on screen opens");
+        assert!(
+            !opened[1].expanded,
+            "the newest is left alone while it is off screen"
+        );
     }
 }

@@ -263,6 +263,9 @@ impl Prepared {
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.outputs_dir = session.map(servo_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_core::OpenSession::run_dir);
+        // `$SESSION` is the directory those two live in: a result names a spilled
+        // file through it, so the model reads `$SESSION/outputs/bash-1.txt`.
+        settings.session_dir = session.map(|open| open.dir().to_path_buf());
         // What a plugin command needs to be reachable from inside a `bash` call:
         // the shim directory's place on `PATH`, the socket, and its token.
         settings.extra_env.extend(extra_env.iter().cloned());

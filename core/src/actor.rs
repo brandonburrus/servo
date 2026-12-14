@@ -175,6 +175,13 @@ impl SessionHandle for Driven {
         self.hosted.depth()
     }
 
+    fn model(&self) -> String {
+        // The hosted handle shares the session's selector, so a switch reaches
+        // this without the mailbox: a frontend asks the model before a turn, and
+        // a question that waited behind a running turn would answer too late.
+        self.hosted.model()
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
     }
@@ -1862,11 +1869,10 @@ mod tests {
             assert_eq!(driven.session.id().as_str(), provider.id());
             assert_eq!(driven.session.depth(), 0, "a driven session is not a child");
             let snapshot = driven.session.snapshot().await.expect("a snapshot");
-            let info = snapshot.session.expect("the session the log opened with");
-            assert_eq!(
-                info.provider,
-                provider.id(),
-                "the snapshot is the log of the session the handle drives"
+            assert!(
+                snapshot.session.is_none(),
+                "a session that has not spoken has no record on disk yet, and the \
+                 snapshot is the log"
             );
             assert!(
                 snapshot.messages.is_empty(),

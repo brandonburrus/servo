@@ -18,8 +18,8 @@ use futures::StreamExt;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_plugin_api::{
-    CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle, SessionManager,
-    SlashCommand, StreamItem,
+    CommandDoc, CommandLevel, Error, FrontendServices, PickItem, Result, SessionHandle,
+    SessionManager, SlashCommand, StreamItem,
 };
 
 use crate::app::{App, Block};
@@ -101,6 +101,8 @@ impl Shared {
         let mut settled = view::Settled {
             top: app.scroll,
             follow: app.follow,
+            height: app.viewport,
+            command: app.command,
         };
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
@@ -391,22 +393,8 @@ impl FrontendServices for Shared {
         Ok(())
     }
 
-    fn slash_commands(&self) -> Vec<(String, String)> {
+    fn slash_docs(&self) -> Vec<CommandDoc> {
         listed(&self.commands)
-    }
-
-    fn slash_aliases(&self) -> Vec<(String, Vec<String>)> {
-        self.commands
-            .iter()
-            .map(|command| {
-                let aliases = command
-                    .aliases()
-                    .iter()
-                    .map(|alias| (*alias).to_owned())
-                    .collect();
-                (command.name().to_owned(), aliases)
-            })
-            .collect()
     }
 
     fn quit(&self) {
@@ -448,15 +436,25 @@ fn adopted(mut app: App, commands: &[Arc<dyn SlashCommand>], level: CommandLevel
     app
 }
 
-/// The rows `/help` lists, from the commands the build registered.
+/// The commands `/help` reads, from the commands the build registered.
 ///
-/// One row per command, under the name it is typed by. An alias is a spelling of a
-/// command and not a second one, so it belongs on that command's row rather than as
-/// a peer: see [`crate::commands::listing`], which is where it is named.
-pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<(String, String)> {
+/// One entry per command, under the name it is typed by. An alias is a spelling of
+/// a command and not a second one, so it belongs on that command's entry rather
+/// than as a peer: see [`crate::commands::listing`], which is where it is named.
+pub(crate) fn listed(commands: &[Arc<dyn SlashCommand>]) -> Vec<CommandDoc> {
     commands
         .iter()
-        .map(|command| (command.name().to_owned(), command.summary().to_owned()))
+        .map(|command| CommandDoc {
+            name: command.name().to_owned(),
+            usage: command.usage().to_owned(),
+            summary: command.summary().to_owned(),
+            details: command.details().to_owned(),
+            aliases: command
+                .aliases()
+                .iter()
+                .map(|alias| (*alias).to_owned())
+                .collect(),
+        })
         .collect()
 }
 
@@ -578,8 +576,10 @@ pub(crate) fn terminal_error(error: io::Error) -> Error {
 /// Whether a key is the one that submits an answer.
 ///
 /// A modified Enter is how a prompt that takes more than a line says one: the
-/// prompt a turn is typed in inserts a newline on shift-enter and alt-enter, so
-/// the answer gets the same keys and only a plain Enter ends it.
+/// prompt a turn is typed in inserts a newline on shift-enter, so the answer
+/// gets the same key and only a plain (or ctrl-) Enter ends it. An alt-enter is
+/// neither — it is not a newline in the prompt, and here it falls through to the
+/// field, where nothing answers it.
 fn submits(key: &KeyEvent) -> bool {
     key.code == KeyCode::Enter
         && !key
@@ -612,7 +612,7 @@ mod tests {
         assert!(!typed(&Input::FocusGained));
     }
 
-    /// An answer is submitted on a plain Enter: the modified Enter that inserts a
+    /// An answer is submitted on a plain Enter: the shift-enter that inserts a
     /// newline in a turn's prompt is a newline in an answer too, so a command
     /// asking for several lines is not handed half of one.
     #[test]
@@ -625,7 +625,7 @@ mod tests {
         ] {
             assert!(
                 !submits(&KeyEvent::new(KeyCode::Enter, modifiers)),
-                "{modifiers:?} is a newline, not an answer"
+                "{modifiers:?} does not submit the answer"
             );
         }
         assert!(!submits(&KeyEvent::new(

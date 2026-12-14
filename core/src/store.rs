@@ -11,7 +11,7 @@
 //!   dropped                # bytes a torn tail cost, and where it began, until a resume records them
 //!   reaped                 # what a resume found running in run/, until it records it
 //!   blobs/<sha256>         # content-addressed payloads
-//!   outputs/<call_id>.txt  # full bash output the log truncated
+//!   outputs/bash-<n>.txt   # full bash output the log truncated
 //! ```
 //!
 //! Two rules shape everything here. The log is authoritative, so `meta.json` is
@@ -329,10 +329,12 @@ impl SessionStore {
             servo_version: new.servo_version,
         };
 
+        let discard = Discard::made(dir.clone());
         Ok(OpenSession {
             dir,
             meta: Arc::new(Mutex::new(meta)),
             log: Some(StoredLog::default()),
+            _discard: discard,
             _lock: lock,
         })
     }
@@ -647,6 +649,7 @@ impl LockedDir {
                 dir: self.dir,
                 meta: Arc::new(Mutex::new(meta)),
                 log: None,
+                _discard: Discard::kept(),
                 _lock: self._lock,
             }),
             _ => scan(&self.id, self.dir, self._lock),
@@ -659,14 +662,75 @@ impl LockedDir {
 /// [`SessionStore::open_locked`] hands back one that describes the session but
 /// has not read its log; [`OpenSession::scan`] finishes the job. Every other
 /// constructor returns one that is already complete.
+///
+/// Dropping the handle of a session that never committed anything leaves nothing
+/// behind: see [`Discard`].
 #[derive(Debug)]
 pub struct OpenSession {
     dir: PathBuf,
     meta: Arc<Mutex<SessionMeta>>,
     /// The log as `open` found it, or `None` between `open_locked` and `scan`.
     log: Option<StoredLog>,
+    /// Takes the directory with the handle when the session never started.
+    _discard: Discard,
     /// Dropped last: the lock is released after everything else is gone.
     _lock: Flock<File>,
+}
+
+/// Removes a session's directory when its handle goes and nothing was ever
+/// committed to it.
+///
+/// A directory is made before its first event, so a session that is opened and
+/// closed without a message would otherwise leave a lock, a `bin/`, and the
+/// system prompt blob behind for a session no listing shows and no resume
+/// accepts. Nothing is removed once the log holds a committed event: from then
+/// on the session is real, whatever happens to the handle.
+///
+/// Only a directory this process made is taken back. A session that was already
+/// there is one to recover, not one to delete: its blobs and captured outputs are
+/// still there after a log that would not read, and the directory that gave them
+/// up is the only place a recovery can find them.
+///
+/// It is a field of its own rather than a [`Drop`] on [`OpenSession`] because
+/// [`OpenSession::scan`] hands the directory and the lock to a new handle, and a
+/// type that owns a `Drop` cannot be taken apart. It is declared before the lock
+/// so it runs while the lock is still held, which is the same on both Unix
+/// filesystems servo runs on: unlinking a locked file leaves the lock with this
+/// process, and no other process can be inside a directory whose lock it could
+/// not take.
+#[derive(Debug)]
+struct Discard {
+    /// The directory, when this process made it and may take it back.
+    dir: Option<PathBuf>,
+}
+
+impl Discard {
+    /// A directory this process has just made for a session nobody has used.
+    fn made(dir: PathBuf) -> Self {
+        Self { dir: Some(dir) }
+    }
+
+    /// A directory that was already there: a session resumed, or one re-read.
+    ///
+    /// Whatever it holds is the session's, not this process's: a log that
+    /// would not read is a session to recover, and taking its directory would
+    /// take the blobs and captured outputs a recovery needs.
+    const fn kept() -> Self {
+        Self { dir: None }
+    }
+}
+
+impl Drop for Discard {
+    fn drop(&mut self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
+        // A directory that cannot even be read is left alone: it says nothing
+        // about the session, and this is not a place that can report a failure.
+        if matches!(has_committed_event(dir), Ok(false)) {
+            fs::remove_dir_all(dir).ok();
+        }
+    }
 }
 
 impl OpenSession {
@@ -811,7 +875,7 @@ impl OpenSession {
         fs::read(&path).map_err(|error| StoreError::io(&path, error))
     }
 
-    /// Where full command output goes: `outputs/<call_id>.txt`.
+    /// Where full command output goes: `outputs/bash-<n>.txt`.
     #[must_use]
     pub fn outputs_dir(&self) -> PathBuf {
         self.dir.join(OUTPUTS_DIR)
@@ -1098,6 +1162,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
             events,
             dropped_bytes,
         }),
+        _discard: Discard::kept(),
         _lock: lock,
     })
 }
@@ -1631,6 +1696,16 @@ mod tests {
         (home, store)
     }
 
+    /// A session directory with no handle on it: what a process killed before
+    /// its first turn leaves behind, and what `create` no longer leaves — a
+    /// handle that commits nothing takes its directory with it when it closes.
+    fn leftover(store: &SessionStore) -> (SessionId, PathBuf) {
+        let id = crate::id::new_session_id();
+        let dir = store.dir(&id).expect("a session path");
+        fs::create_dir_all(&dir).expect("a session directory");
+        (id, dir)
+    }
+
     fn new_session(cwd: &str) -> NewSession {
         NewSession {
             cwd: cwd.to_owned(),
@@ -1702,9 +1777,7 @@ mod tests {
     #[test]
     fn a_prefix_names_the_one_session_it_starts() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        drop(open);
+        let (id, _dir) = leftover(&store);
         let prefix = &id.as_str()[..8];
         assert_eq!(store.resolve(prefix).expect("one match"), id);
     }
@@ -1741,14 +1814,60 @@ mod tests {
             Err(StoreError::NothingToResume(_))
         ));
 
-        // Resume refuses it, and refuses it without writing anything.
+        // Closing it leaves nothing behind: no directory to list, nothing to
+        // resume, and no debris for `session ls` to explain away later.
         drop(open);
+        assert!(!dir.exists());
+        assert!(matches!(store.open(&id), Err(StoreError::NotFound(_))));
+
+        // A directory a killed process left with no log at all is the same
+        // thing, and resume says so instead of reporting it as missing.
+        let (id, dir) = leftover(&store);
         match store.open(&id) {
             Err(StoreError::NotInitialized(not_initialized)) => assert_eq!(not_initialized, id),
             other => panic!("expected NotInitialized, got {other:?}"),
         }
+        assert!(store.list(None).expect("list").entries.is_empty());
         assert!(!dir.join(META_FILE).exists());
-        assert!(!dir.join(EVENTS_FILE).exists());
+    }
+
+    /// A session a resume opened and could not read is one to recover, not one
+    /// to delete: the log is what is missing, and the blobs and captured outputs
+    /// beside it are still there to be found.
+    #[test]
+    fn a_session_a_resume_opened_survives_a_log_that_will_not_read() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        drop(open);
+
+        // What a capture leaves: the log is gone, what it referred to is not.
+        let kept = dir.join("captured.txt");
+        fs::write(&kept, b"the output").expect("a captured file");
+        fs::remove_file(dir.join(EVENTS_FILE)).expect("lose the log");
+
+        // The index is enough to describe the session, so this handle comes back
+        // with the directory already there — the one a discard must not take.
+        let session = store
+            .open_locked(&id)
+            .expect("the cached index describes the session");
+        assert_eq!(session.dir(), dir.as_path());
+        drop(session);
+        assert!(kept.exists(), "an existing session kept its files");
+
+        // The scan is where the missing log surfaces, and the handle that found
+        // it takes nothing with it either.
+        let locked = store.lock_only(&id).expect("the lock comes back");
+        let scanned = locked.into_session().and_then(OpenSession::scan);
+        assert!(
+            matches!(scanned, Err(StoreError::NotInitialized(_))),
+            "{scanned:?}"
+        );
+        assert!(kept.exists(), "the failure took no directory");
     }
 
     #[test]
@@ -1836,10 +1955,7 @@ mod tests {
     #[test]
     fn a_torn_final_line_is_dropped_and_counted() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work"), user(2, "hello")]);
         let torn = br#"{"seq":3,"ts":"2026-12-09T10:00:02.000Z","type":"user.mess"#;
@@ -1859,10 +1975,7 @@ mod tests {
     #[test]
     fn a_truncated_tail_is_recorded_in_the_session_directory() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work")]);
         let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
@@ -1911,10 +2024,7 @@ mod tests {
     #[test]
     fn drops_from_two_opens_add_up_without_double_counting() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work")]);
         append(&dir, &good);
@@ -1945,10 +2055,7 @@ mod tests {
     #[test]
     fn a_truncated_tail_leaves_a_total_and_no_identity_behind() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work")]);
         let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
@@ -1977,10 +2084,7 @@ mod tests {
     #[test]
     fn a_scan_retried_after_its_record_does_not_count_the_same_tail_twice() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work")]);
         let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
@@ -2022,10 +2126,7 @@ mod tests {
     #[test]
     fn a_second_tear_of_the_same_length_at_the_same_offset_still_counts() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         // Two different torn writes that are the same 26 bytes long: after the
         // first is truncated, the second lands at the same offset with the same
@@ -2060,10 +2161,7 @@ mod tests {
     #[test]
     fn a_stale_tail_identity_does_not_hide_the_tear_it_would_name() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work")]);
         append(&dir, &good);
@@ -2098,10 +2196,7 @@ mod tests {
     #[test]
     fn a_legacy_dropped_record_counts_its_own_total_and_the_tail_it_finds() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let good = jsonl(&[created(&id, "/work")]);
         let torn = br#"{"seq":2,"ts":"2026-12-09T10:00:01.000Z","type":"user.mess"#;
@@ -2123,10 +2218,7 @@ mod tests {
     #[test]
     fn a_corrupt_dropped_record_reads_as_nothing_dropped() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         append(&dir, &jsonl(&[created(&id, "/work")]));
         fs::write(dir.join(DROPPED_FILE), "not a count\n").expect("corrupt record");
@@ -2145,10 +2237,7 @@ mod tests {
     #[test]
     fn an_parsable_prefix_at_eof_is_dropped_too() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         // A whole event with no newline: the write that finished early.
         let line = jsonl(&[created(&id, "/work")]);
@@ -2164,10 +2253,7 @@ mod tests {
     #[test]
     fn a_log_cut_at_any_byte_keeps_only_the_whole_events_before_it() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let events = [created(&id, "/work"), user(2, "hello"), user(3, "again")];
         let log = jsonl(&events);
@@ -2198,10 +2284,7 @@ mod tests {
     #[test]
     fn a_listing_leaves_a_torn_log_alone() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         // A session whose log ends mid-line, which is what a listing sees when
         // a process died before its first index write. It holds no lock, so the
@@ -2236,19 +2319,13 @@ mod tests {
     fn a_listing_skips_a_session_it_cannot_read() {
         let (_home, store) = store();
 
-        let good = store.create(new_session("/work")).expect("create");
-        let good_id = good.meta().id.clone();
-        let good_dir = good.dir().to_path_buf();
-        drop(good);
+        let (good_id, good_dir) = leftover(&store);
         append(
             &good_dir,
             &jsonl(&[created(&good_id, "/work"), user(2, "the readable one")]),
         );
 
-        let broken = store.create(new_session("/work")).expect("create");
-        let broken_id = broken.meta().id.clone();
-        let broken_dir = broken.dir().to_path_buf();
-        drop(broken);
+        let (broken_id, broken_dir) = leftover(&store);
         // A complete line no reader understands, with no cache to read instead:
         // the one shape a listing has to read and cannot.
         append(&broken_dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
@@ -2287,9 +2364,7 @@ mod tests {
     #[test]
     fn resuming_refuses_to_hide_a_session_it_cannot_read() {
         let (_home, store) = store();
-        let broken = store.create(new_session("/work")).expect("create");
-        let dir = broken.dir().to_path_buf();
-        drop(broken);
+        let (_broken, dir) = leftover(&store);
         append(&dir, b"{\"seq\":1,\"type\":\"not.an.event\"}\n");
 
         // Nothing readable is here, and the one candidate is the broken one:
@@ -2303,9 +2378,7 @@ mod tests {
     #[test]
     fn a_session_with_no_log_is_not_reported_as_skipped() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (_id, dir) = leftover(&store);
 
         // No log at all: a directory made before its first event.
         let listed = store.list(None).expect("list");
@@ -2385,10 +2458,7 @@ mod tests {
     #[test]
     fn a_lost_index_is_rebuilt_from_the_log() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         append(
             &dir,
@@ -2412,10 +2482,7 @@ mod tests {
     #[test]
     fn a_title_is_the_first_line_trimmed_and_shortened() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         let long = format!("  {}  \nmore", "x".repeat(80));
         append(&dir, &jsonl(&[created(&id, "/work"), user(2, &long)]));
@@ -2430,9 +2497,7 @@ mod tests {
     #[test]
     fn listing_puts_recent_activity_first_and_filters_by_directory() {
         let (_home, store) = store();
-        let here = store.create(new_session("/here")).expect("create");
-        let here_id = here.meta().id.clone();
-        let dir = here.dir().to_path_buf();
+        let (here_id, dir) = leftover(&store);
 
         // A second session with a cached entry that is newer than its log, and
         // a first one whose entry only exists in its log: the listing sorts by
@@ -2444,7 +2509,6 @@ mod tests {
             .update_meta(|meta| meta.updated_at = "2026-12-09T12:00:00.000Z".to_owned())
             .expect("update");
         drop(there);
-        drop(here);
 
         append(
             &dir,
@@ -2567,8 +2631,10 @@ mod tests {
         unreadable
             .update_meta(|meta| meta.updated_at = "2026-12-09T11:00:00.000Z".to_owned())
             .expect("index");
-        drop(unreadable);
+        // Planted while the handle is open, because a handle that closes on a
+        // directory with no committed event takes the directory with it.
         fs::create_dir(dir.join(EVENTS_FILE)).expect("a directory in the log's place");
+        drop(unreadable);
         assert!(has_committed_event(&dir).expect("stat the log"));
 
         let (latest, skipped) = store.latest_in("/work").expect("latest");
@@ -2752,10 +2818,7 @@ mod tests {
     #[test]
     fn a_complete_unparsable_record_is_corruption_not_a_torn_tail() {
         let (_home, store) = store();
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        let dir = open.dir().to_path_buf();
-        drop(open);
+        let (id, dir) = leftover(&store);
 
         // A complete line no reader understands, with valid history after it.
         let before = jsonl(&[created(&id, "/work")]);
@@ -3135,9 +3198,7 @@ mod tests {
             other => panic!("expected NotFound, got {other:?}"),
         }
 
-        let open = store.create(new_session("/work")).expect("create");
-        let id = open.meta().id.clone();
-        drop(open);
+        let (id, _dir) = leftover(&store);
         let prefix = &id.as_str()[..8];
         assert_eq!(
             store
@@ -3281,10 +3342,7 @@ mod tests {
             (TurnReason::Error, SessionStatus::Error),
         ] {
             let (_home, store) = store();
-            let open = store.create(new_session("/work")).expect("create");
-            let id = open.meta().id.clone();
-            let dir = open.dir().to_path_buf();
-            drop(open);
+            let (id, dir) = leftover(&store);
 
             append(
                 &dir,

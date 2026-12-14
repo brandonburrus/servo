@@ -2,7 +2,13 @@
 source: plugins/tui/src/view.rs
 expression: "drawn_at(&view, 60, 24)"
 ---
-~/src/servo  ⤷ agents/tui-visual-design    1.2k in · 340 out
+~/src/servo ⤷ agents/tui-visual-design     1.2k in · 340 out
+
+ ◆ /resume
+
+
+
+
 ╭ Resume which session? ───────────────────────────────────╮
 │ fix the flaky retry budget           01JQ7ZK4X…6C8D0F4GH │
 │ port the sandbox to bwrap            01JQ61R8N…2C4E6G8JM │
@@ -15,14 +21,8 @@ expression: "drawn_at(&view, 60, 24)"
 
 
 
-
-
-
-
-
-
 ╭──────────────────────────────────────────────────────────╮
 │ run the tests                                          → │
 ╰──────────────────────────────────────────────────────────╯
 
-claude-sonnet-5     Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5            j+k move  Enter choose  Esc close

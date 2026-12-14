@@ -190,11 +190,7 @@ impl Interactive {
         // needs: the title belongs to the session, not to the directory `servo`
         // was typed in.
         let info = info_of(&**session).await;
-        let model = info
-            .as_ref()
-            .map(|info| info.model.clone())
-            .or_else(|| start.model.clone())
-            .unwrap_or_default();
+        let model = asked(&**session, start.model.as_deref());
 
         // The view is rebuilt from the committed events, because the transcript
         // says what was said but not how each command ended or where its output
@@ -335,6 +331,12 @@ impl Interactive {
                             shared.app().input.insert(&text);
                             dirty = true;
                         }
+                        // The wheel moves the transcript, and only that: a click
+                        // is not a thing this surface has a target for.
+                        Some(Input::Mouse(mouse)) => {
+                            shared.app().wheel(&mouse);
+                            dirty = true;
+                        }
                         // A different size is a different transcript: the terminal
                         // keeps nothing and the next draw lays it out again.
                         Some(Input::Resize(_, _)) => dirty = true,
@@ -437,6 +439,13 @@ impl Interactive {
             .close(Arc::clone(session), end_reason(reason))
             .await
             .err();
+        // Closing can write the record the run was waiting on: a send followed
+        // straight by `/quit` reaches the close before the surface has folded
+        // `session.created`, and a run that kept a session has to say where it is.
+        for item in drain(&mut stream) {
+            shared.app().apply(item);
+        }
+        let committed = shared.app().committed;
         // The terminal is the user's again before anything is said, because what is
         // said is printed under the surface rather than into it: a diagnostic printed
         // while the alternate screen is up is drawn over and then wiped by the drop.
@@ -444,7 +453,7 @@ impl Interactive {
         if let Some(error) = &failure {
             eprintln!("{}", notice::error(error));
         }
-        Ok(finish(&id, reason, closed.as_ref()))
+        Ok(finish(&id, committed, reason, closed.as_ref()))
     }
 }
 
@@ -455,7 +464,7 @@ impl Interactive {
 /// starting, so it is said and counted rather than raised: an error out of here
 /// reads as a surface that never appeared, and drops the resume line that is the
 /// only pointer to what the session did keep.
-fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
+fn finish(id: &SessionId, committed: bool, reason: TurnReason, closed: Option<&Error>) -> u8 {
     if let Some(error) = closed {
         eprintln!(
             "{}",
@@ -466,7 +475,12 @@ fn finish(id: &SessionId, reason: TurnReason, closed: Option<&Error>) -> u8 {
             notice::hint("check that the session directory is writable, then run it again")
         );
     }
-    eprintln!("{}", notice::resume(id));
+    // A session that committed nothing is one the store discards as it closes, so
+    // the command that would bring it back names a directory that is already gone:
+    // a parting line that cannot be followed is worse than none.
+    if committed {
+        eprintln!("{}", notice::resume(id));
+    }
     match closed {
         Some(_) => exit_code(reason).max(1),
         None => exit_code(reason),
@@ -534,6 +548,14 @@ async fn slash(
     if let Some(said) = caught(&name, command.run(args, shared, Arc::clone(session))).await {
         shared.app().failed(said, None);
     }
+    // A command can be the thing that changed the model, and the session is asked
+    // rather than the log: a switch made before the first turn commits no
+    // `model.changed`, and the row and `/model` must not disagree with the model
+    // the next turn will ask. A handle that cannot say leaves what is shown alone.
+    let model = asked(&**session, None);
+    if !model.is_empty() {
+        shared.app().model = model;
+    }
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
@@ -579,10 +601,7 @@ async fn switch(
     manager: &dyn SessionManager,
 ) -> Result<EventStream> {
     let info = info_of(&*next).await;
-    let model = info
-        .as_ref()
-        .map(|info| info.model.clone())
-        .unwrap_or_default();
+    let model = asked(&*next, None);
     let mut stream = next.subscribe(Some(0)).await?;
     // Taken off the app being replaced rather than loaded: a prompt typed into
     // this session and not yet written to the file is recall the person keeps,
@@ -688,11 +707,25 @@ fn drain(stream: &mut EventStream) -> Vec<StreamItem> {
     items
 }
 
-/// The model a session is on, when it says.
 /// What the session's log says about the session itself: its model, and the
 /// workspace it runs in.
 async fn info_of(session: &dyn SessionHandle) -> Option<SessionInfo> {
     session.snapshot().await.ok()?.session
+}
+
+/// The model a session would ask, for the row that shows it.
+///
+/// The session answers for itself rather than the log: a session that has been
+/// opened and has not sent a turn has committed no `session.created`, and the
+/// model it is about to run with is exactly what a person opening that session
+/// wants to see. A handle that cannot say falls back to the one the command line
+/// named, and to nothing when neither knows.
+fn asked(session: &dyn SessionHandle, named: Option<&str>) -> String {
+    let said = session.model();
+    match said.is_empty() {
+        true => named.unwrap_or_default().to_owned(),
+        false => said,
+    }
 }
 
 /// The turn the surface exits on: the last one it saw, or the one it left running.
@@ -913,23 +946,53 @@ mod tests {
         );
     }
 
+    /// The row that shows the model reads the session's own answer, which exists
+    /// before any turn is committed: a session that has sent none has no
+    /// `session.created` in its log, and the model it would use is still a fact.
+    /// A handle that cannot answer falls back to the one the command line named.
+    #[test]
+    fn the_model_a_session_would_ask_outlives_its_empty_log() {
+        let fresh = Finished::ended_with(None, None, "anthropic/claude-sonnet-5");
+        assert_eq!(
+            asked(&fresh, Some("gpt-5")),
+            "anthropic/claude-sonnet-5",
+            "the session's own answer beats the command line's"
+        );
+        let muted = Finished::ended(None, None);
+        assert_eq!(asked(&muted, Some("gpt-5")), "gpt-5");
+        assert_eq!(asked(&muted, None), "", "nothing is named by either");
+    }
+
     /// A session that answers about the last turn it ran and the last turn its log
     /// records, which a real session keeps in step until a write fails.
     struct Finished {
         outcome: Option<TurnReason>,
         logged: Option<TurnReason>,
+        /// The model it would ask, which no committed turn has named yet.
+        model: &'static str,
         /// What the log says the session itself is, when it says anything.
         info: Option<SessionInfo>,
     }
 
     impl Finished {
-        /// A session whose log records the last turn it ran and the one it ended.
-        fn ended(outcome: Option<TurnReason>, logged: Option<TurnReason>) -> Self {
+        /// A session whose log records the last turn it ran and the one it ended,
+        /// and whose own answer about its model is `model`.
+        fn ended_with(
+            outcome: Option<TurnReason>,
+            logged: Option<TurnReason>,
+            model: &'static str,
+        ) -> Self {
             Self {
                 outcome,
                 logged,
+                model,
                 info: None,
             }
+        }
+
+        /// A session whose log records the last turn it ran and the one it ended.
+        fn ended(outcome: Option<TurnReason>, logged: Option<TurnReason>) -> Self {
+            Self::ended_with(outcome, logged, "")
         }
 
         /// A session whose log says what it is on and where it runs.
@@ -979,6 +1042,10 @@ mod tests {
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
             Err(Error::Other("this session streams nothing".into()))
+        }
+
+        fn model(&self) -> String {
+            self.model.to_owned()
         }
 
         async fn snapshot(&self) -> Result<SessionSnapshot> {
@@ -1093,14 +1160,14 @@ mod tests {
     fn a_close_that_failed_fails_the_run_rather_than_the_start() {
         let id = SessionId::from("s1".to_owned());
         let failed = servo_plugin_api::Error::Other("the log is not writable".to_owned());
-        assert_eq!(finish(&id, TurnReason::Completed, Some(&failed)), 1);
+        assert_eq!(finish(&id, true, TurnReason::Completed, Some(&failed)), 1);
         assert_eq!(
-            finish(&id, TurnReason::Completed, None),
+            finish(&id, true, TurnReason::Completed, None),
             0,
             "a session that closed cleanly exits clean"
         );
         assert_eq!(
-            finish(&id, TurnReason::Interrupted, Some(&failed)),
+            finish(&id, true, TurnReason::Interrupted, Some(&failed)),
             3,
             "the turn's own reason still decides the code when it says more"
         );
@@ -1144,7 +1211,7 @@ mod tests {
             })
             .await
             .as_deref(),
-            Some("invalid: the name is empty"),
+            Some("Invalid: the name is empty"),
             "the kind of failure is part of what it says"
         );
     }

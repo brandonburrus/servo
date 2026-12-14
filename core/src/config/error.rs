@@ -79,12 +79,12 @@ impl ConfigError {
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("error: ")?;
+        f.write_str("Error: ")?;
         if let Some(source) = &self.source {
             write!(f, "{source} ")?;
         }
         writeln!(f, "{}", self.problem)?;
-        write!(f, "hint: {}", self.hint)
+        write!(f, "Hint: {}", self.hint)
     }
 }
 
@@ -103,15 +103,15 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "error: /repo/.servo.json sets providers.openai.base_url, which only user config may set\n\
-             hint: move it to ~/.servo/config.json or set SERVO_BASE_URL"
+            "Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set\n\
+             Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL"
         );
     }
 
     #[test]
     fn a_sourceless_error_opens_with_the_problem() {
         let error = ConfigError::global("model is not set", "pass -m");
-        assert_eq!(error.to_string(), "error: model is not set\nhint: pass -m");
+        assert_eq!(error.to_string(), "Error: model is not set\nHint: pass -m");
         assert_eq!(error.source(), None);
     }
 

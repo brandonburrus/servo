@@ -31,8 +31,6 @@ pub enum Role {
     Dim,
     /// Metadata fainter than [`Role::Dim`]: a separator, a count.
     Faint,
-    /// Punctuation and rules: the dot between two names, a table's lines.
-    Rule,
     /// The accent: `$`, the spinner, inline code.
     Accent,
     /// Your own words: the `◆` in front of a turn.
@@ -59,7 +57,6 @@ struct Tones {
     prose: Color,
     dim: Color,
     faint: Color,
-    rule: Color,
     accent: Color,
     user: Color,
     queued: Color,
@@ -76,7 +73,6 @@ const DARK: Tones = Tones {
     prose: Color::Rgb(0xe8, 0xe8, 0xe8),
     dim: Color::Rgb(0xba, 0xba, 0xba),
     faint: Color::Rgb(0x75, 0x75, 0x75),
-    rule: Color::Rgb(0xdd, 0xdd, 0xdd),
     accent: Color::Rgb(0x49, 0xc0, 0xb6),
     user: Color::Rgb(0x82, 0xcb, 0x4d),
     queued: Color::Rgb(0xff, 0x8c, 0x00),
@@ -95,13 +91,11 @@ const DARK: Tones = Tones {
 /// `#201d26` does not read on `#fdf6e3`.
 ///
 /// The two greens and the orange are the brief's; the rest are the dark tones
-/// mixed toward the paper until each holds 4.5:1 against it. `rule` is lighter
-/// still, because a rule is a line and not a letter.
+/// mixed toward the paper until each holds 4.5:1 against it.
 const PAPER: Tones = Tones {
     prose: Color::Rgb(0x20, 0x1d, 0x26),
     dim: Color::Rgb(0x5f, 0x5a, 0x66),
     faint: Color::Rgb(0x6f, 0x6a, 0x63),
-    rule: Color::Rgb(0xb3, 0xab, 0x96),
     accent: Color::Rgb(0x17, 0x75, 0x6c),
     user: Color::Rgb(0x2f, 0x6e, 0x1c),
     queued: Color::Rgb(0xa8, 0x47, 0x00),
@@ -230,7 +224,6 @@ impl Palette {
             Role::Prose => tones.prose,
             Role::Dim => tones.dim,
             Role::Faint => tones.faint,
-            Role::Rule => tones.rule,
             Role::Accent => tones.accent,
             Role::User => tones.user,
             Role::Queued => tones.queued,
@@ -252,7 +245,6 @@ impl Palette {
             Role::Prose => Color::White,
             Role::Dim => Color::Gray,
             Role::Faint => Color::DarkGray,
-            Role::Rule => Color::Gray,
             Role::Accent => Color::Cyan,
             Role::User => Color::Green,
             Role::Queued => Color::Yellow,
@@ -302,11 +294,10 @@ impl Default for Palette {
 mod tests {
     use super::*;
 
-    const ROLES: [Role; 13] = [
+    const ROLES: [Role; 12] = [
         Role::Prose,
         Role::Dim,
         Role::Faint,
-        Role::Rule,
         Role::Accent,
         Role::User,
         Role::Queued,
@@ -462,7 +453,6 @@ mod tests {
             (Role::Prose, "\x1b[97m"),
             (Role::Dim, "\x1b[37m"),
             (Role::Faint, "\x1b[90m"),
-            (Role::Rule, "\x1b[37m"),
             (Role::Accent, "\x1b[36m"),
             (Role::User, "\x1b[32m"),
             (Role::Queued, "\x1b[33m"),

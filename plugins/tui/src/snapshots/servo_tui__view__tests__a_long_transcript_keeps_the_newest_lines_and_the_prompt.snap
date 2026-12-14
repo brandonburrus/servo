@@ -2,15 +2,15 @@
 source: plugins/tui/src/view.rs
 expression: "drawn(&view, 12)"
 ---
-~/src/servo  ⤷ agents/tui-visual-design        1.2k in · 340 out
-  ⋯ 76 earlier rows
-
+~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
+  ⋯ 77 earlier rows
  ◆ question 39
 
  ◆ question 40
+
 
 ╭──────────────────────────────────────────────────────────────╮
 │                                                            → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5         Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5               Shift+Enter newline  Ctrl+O output

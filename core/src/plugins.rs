@@ -345,14 +345,14 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
         let mut spellings = vec![canonical];
         spellings.extend(command.aliases().iter().copied());
         for spelling in spellings {
-            if !CommandSpec::is_valid_name(spelling) {
+            if !CommandSpec::is_valid_spelling(spelling) {
                 return Err(PluginError::new(
                     format!(
                         "the `{}` plugin installs a slash command spelled `/{spelling}`, which \
                          cannot be typed as one",
                         registered.plugin()
                     ),
-                    "a slash command name is lower case letters, digits, and hyphens, between 2 \
+                    "a slash command name is lower case letters, digits, and hyphens, between 1 \
                      and 32 characters, and starts with a letter",
                 ));
             }
@@ -1329,18 +1329,23 @@ mod tests {
     }
 
     #[test]
-    fn a_name_is_held_to_the_length_a_command_name_can_have() {
+    fn a_name_is_held_to_the_length_a_slash_can_carry() {
         let short = arced(vec![TestPlugin::new("core").with_slash("model", &["m"])]);
-        let error = PluginSet::load(&short, &settings("{}"), &[]).unwrap_err();
-        assert!(
-            error.problem().contains("cannot be typed as one"),
-            "{error}"
-        );
+        PluginSet::load(&short, &settings("{}"), &[]).expect("`/m` is a spelling `/model` carries");
 
         let long = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
         assert_eq!(long.chars().count(), 32);
         let fits = arced(vec![TestPlugin::new("core").with_slash(long, &[])]);
         PluginSet::load(&fits, &settings("{}"), &[]).expect("32 characters is a name");
+
+        let too_long = arced(vec![
+            TestPlugin::new("core").with_slash("mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", &[]),
+        ]);
+        let error = PluginSet::load(&too_long, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error.problem().contains("cannot be typed as one"),
+            "{error}"
+        );
     }
 
     #[test]

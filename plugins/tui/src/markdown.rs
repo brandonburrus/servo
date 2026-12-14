@@ -23,18 +23,20 @@ use unicode_width::UnicodeWidthChar;
 /// How deeply an indent nests before a line has no room left to say anything.
 const MAX_INDENT: usize = 12;
 
+/// The cells between the widest cell of a column and the one after it.
+const CELL_GUTTER: usize = 2;
+
 /// The roles a reply's furniture is drawn in, resolved once for the frame.
 ///
-/// A reply has chrome of its own — a heading, a bullet, a table's delimiter, a
+/// A reply has chrome of its own — a heading, a bullet, a table's columns, a
 /// link's target, the accent an inline quote gets — and every piece of it is one
 /// of the surface's roles rather than a colour picked here. Passing the resolved
 /// styles in keeps this module testable without a terminal: what a reply looks
-/// like is a function of its text and these five styles.
+/// like is a function of its text and these styles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Chrome {
     pub dim: Style,
     pub faint: Style,
-    pub rule: Style,
     pub accent: Style,
     pub heading: Style,
     /// Whether the frame has no colour at all, so a snippet keeps its shapes and
@@ -51,7 +53,6 @@ impl Chrome {
         Self {
             dim: palette.style(Role::Dim),
             faint: palette.style(Role::Faint),
-            rule: palette.style(Role::Rule),
             accent: palette.style(Role::Accent),
             heading: palette.style(Role::Heading),
             plain: palette.plain(),
@@ -66,13 +67,20 @@ struct Logical {
     spans: Vec<Span<'static>>,
     /// Whether the line is code, which wraps its cells rather than its words.
     literal: bool,
+    /// Where a row after the first starts, when the line is a table's.
+    ///
+    /// A table's cells are already placed, so a row too wide for the terminal
+    /// breaks inside its last cell: the rest of it belongs under that cell, not
+    /// under the table's first column. `None` continues at the indent, which is
+    /// what prose and code do.
+    hangs: Option<usize>,
 }
 
 /// A reply as lines that fit in `width` cells.
 ///
 /// The chrome is the surface's chrome: a heading, a bullet, a link target, a
-/// table's delimiter and inline code each take one of the five roles in
-/// [`Chrome`], and nothing here picks a colour of its own.
+/// table's columns and inline code each take one of the roles in [`Chrome`], and
+/// nothing here picks a colour of its own.
 pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
     let width = width.max(1);
     wrap(logical(text, chrome), width)
@@ -94,9 +102,17 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
     let mut code_text = String::new();
     let mut heading: Option<HeadingLevel> = None;
     let mut link: Option<String> = None;
-    // How many cells of the current table row have been drawn.
+    // How many cells of the current table row have been drawn, and whether any of
+    // them said anything: a row of empty cells is how a table says it has no
+    // headers, and a row with nothing in it is not drawn as a row of rules.
     let mut cells = 0usize;
     let mut header = false;
+    let mut said = false;
+    // The rows of the table being drawn, and where each of them put its cell
+    // gaps. A gap is one space while the rows are collected and is widened when
+    // the table ends, because only then is the widest cell of a column known.
+    let mut rows: Vec<TableRow> = Vec::new();
+    let mut gaps: Vec<(usize, usize)> = Vec::new();
 
     for event in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES) {
         match event {
@@ -157,20 +173,26 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                 Tag::Table(_) => {
                     out.blank();
                     cells = 0;
+                    rows.clear();
                 }
                 Tag::TableHead => {
                     cells = 0;
                     header = true;
+                    said = false;
+                    gaps.clear();
                 }
                 Tag::TableRow => {
                     cells = 0;
                     header = false;
+                    said = false;
+                    gaps.clear();
                 }
                 Tag::TableCell => {
                     // A cell boundary is the separator a table row needs: without
                     // one the cells of a row would read as one run of text.
                     if cells > 0 {
-                        out.push(" │ ", chrome.rule);
+                        let reached = out.reached();
+                        gaps.push((out.cell_gap(), reached));
                     }
                     cells += 1;
                 }
@@ -210,12 +232,28 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                     out.blank();
                 }
                 // A row is a line, so the cells of the next one start their own.
+                // A row whose cells were all empty says nothing, and the gaps
+                // between its columns would be the only thing on it.
                 TagEnd::TableHead | TagEnd::TableRow => {
                     header = false;
-                    out.break_line();
+                    match said {
+                        true => {
+                            out.break_line();
+                            rows.push(TableRow {
+                                line: out.last_line(),
+                                gaps: std::mem::take(&mut gaps),
+                            });
+                        }
+                        false => {
+                            gaps.clear();
+                            out.discard_line();
+                        }
+                    }
                 }
                 TagEnd::Table => {
                     out.break_line();
+                    out.align(&rows);
+                    rows.clear();
                     out.blank();
                 }
                 TagEnd::Link => {
@@ -244,16 +282,32 @@ fn logical(text: &str, chrome: Chrome) -> Vec<Logical> {
                 // A table's header row is one word per column and has no other
                 // way to say it is the header: the delimiter under it is the
                 // same delimiter every row has.
-                None => out.push(
-                    &text,
-                    if header {
-                        inline.add_modifier(Modifier::BOLD)
-                    } else {
-                        inline
-                    },
-                ),
+                None => {
+                    said |= !text.trim().is_empty();
+                    out.push(
+                        &text,
+                        if header {
+                            inline.add_modifier(Modifier::BOLD)
+                        } else {
+                            inline
+                        },
+                    );
+                }
             },
-            Event::Code(code) => out.push(&code, chrome.accent),
+            Event::Code(code) => {
+                said |= !code.trim().is_empty();
+                match usage(&code) {
+                    // The name is what is typed, so it is the accent the surface
+                    // marks what to type in; the arguments after it are what the
+                    // name takes rather than something to type literally, so they
+                    // take the machinery's dim tone instead of a second accent.
+                    Some((name, args)) => {
+                        out.push(name, chrome.accent);
+                        out.push(&format!(" [{args}]"), chrome.dim);
+                    }
+                    None => out.push(&code, chrome.accent),
+                }
+            }
             Event::SoftBreak => out.push(" ", Style::new()),
             Event::HardBreak => out.continue_line(),
             Event::Rule => {
@@ -293,6 +347,19 @@ fn ended(emphases: &mut Vec<Modifier>, modifier: Modifier) {
     if let Some(at) = emphases.iter().rposition(|open| *open == modifier) {
         emphases.remove(at);
     }
+}
+
+/// Where an inline code span's name ends and its arguments begin.
+///
+/// A name carries its arguments the way `/help` spells them — a space and a
+/// bracketed placeholder, `` `/resume [session-id]` `` — and the two do not read
+/// the same way: the name is what is typed, the placeholder stands for what comes
+/// after it. Only a trailing bracket is a placeholder, so `` `arr[0]` `` and
+/// `` `grep [a-z] out` `` keep their accent whole.
+fn usage(code: &str) -> Option<(&str, &str)> {
+    let (name, args) = code.split_once(" [")?;
+    let args = args.strip_suffix(']')?;
+    (!name.is_empty() && !args.is_empty()).then_some((name, args))
 }
 
 /// The style a heading level is drawn in.
@@ -366,6 +433,35 @@ fn syntaxes() -> &'static SyntaxSet {
     SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
 }
 
+/// One drawn row of a table, and where it put its cell gaps.
+///
+/// The gaps are recorded rather than written because a gap's width is not known
+/// until the table has been read: the column after it starts where the widest
+/// cell of the column before it ended.
+struct TableRow {
+    /// The line of [`Lines::out`] this row was drawn as.
+    line: usize,
+    /// Each gap's span within that line, and the width the cells before it
+    /// reached.
+    gaps: Vec<(usize, usize)>,
+}
+
+impl TableRow {
+    /// How wide each cell is, read back off the one-space gaps the row was
+    /// collected with: each gap said how far the cells before it had reached, so
+    /// the cell before a gap is what the line grew between that gap and the one
+    /// before it.
+    fn widths(&self) -> Vec<usize> {
+        let mut widths = Vec::with_capacity(self.gaps.len());
+        let mut reached = 0;
+        for &(_, at) in &self.gaps {
+            widths.push(at.saturating_sub(reached));
+            reached = at + 1;
+        }
+        widths
+    }
+}
+
 /// The line being built, and the lines already finished.
 #[derive(Default)]
 struct Lines {
@@ -394,6 +490,75 @@ impl Lines {
         self.last_blank = false;
     }
 
+    /// The gap between two cells, drawn as one space until the table's widest
+    /// row is known, which is what the space is widened to.
+    fn cell_gap(&mut self) -> usize {
+        self.push(" ", Style::new());
+        self.spans.len() - 1
+    }
+
+    /// The cells the open line has reached, which is where the next gap opens.
+    fn reached(&self) -> usize {
+        width_of(self.spans.iter().map(|span| span.content.as_ref()))
+    }
+
+    /// Which line was finished last, so a row can be found again.
+    fn last_line(&self) -> usize {
+        self.out.len().saturating_sub(1)
+    }
+
+    /// Widen the gaps of a table's rows so its columns line up.
+    ///
+    /// Every gap was one space while the rows were being collected. Column by
+    /// column, the widest row says where the next column starts, and each row's
+    /// gap before that column grows to reach it. A row the terminal has to break
+    /// still breaks, and it goes on under the cell it broke in, so the columns
+    /// keep their reading through the wrap as well as before it.
+    fn align(&mut self, rows: &[TableRow]) {
+        let columns = rows.iter().map(|row| row.gaps.len()).max().unwrap_or(0);
+        if columns == 0 {
+            return;
+        }
+        // Every row's cells first, because a column's start depends on the widths
+        // of the cells before it rather than on how far into the line a row's gaps
+        // reached: the gaps of the earlier columns are widened as this goes, so a
+        // row measured again in place would report a position no other row shares.
+        let widths: Vec<Vec<usize>> = rows.iter().map(TableRow::widths).collect();
+        let mut starts = vec![0usize];
+        for column in 0..columns {
+            let widest = widths
+                .iter()
+                .filter_map(|row| row.get(column))
+                .copied()
+                .max()
+                .unwrap_or(0);
+            starts.push(starts[column] + widest + CELL_GUTTER);
+        }
+        for (row, widths) in rows.iter().zip(&widths) {
+            let mut reached = 0;
+            for (column, &(span, _)) in row.gaps.iter().enumerate() {
+                let Some(&start) = starts.get(column + 1) else {
+                    continue;
+                };
+                let Some(gap) = self
+                    .out
+                    .get_mut(row.line)
+                    .and_then(|line| line.spans.get_mut(span))
+                else {
+                    continue;
+                };
+                reached += widths.get(column).copied().unwrap_or(0);
+                gap.content = " ".repeat(start.saturating_sub(reached)).into();
+                reached = start;
+            }
+            // A row too wide for the terminal breaks inside its cells, and what
+            // is left of it belongs under the cell it broke in: the last one.
+            if let Some(line) = self.out.get_mut(row.line) {
+                line.hangs = starts.get(row.gaps.len()).copied();
+            }
+        }
+    }
+
     /// A line of highlighted code, kept even when it is blank.
     ///
     /// A blank line inside Markdown is spacing; a blank line inside code is one of
@@ -419,6 +584,14 @@ impl Lines {
         self.indent = indent;
     }
 
+    /// Forget what was collected for the current line, which is what a row of a
+    /// table with nothing in it leaves behind.
+    fn discard_line(&mut self) {
+        self.spans.clear();
+        self.indent = 0;
+        self.open = false;
+    }
+
     fn break_line(&mut self) {
         if !self.open {
             return;
@@ -442,6 +615,7 @@ impl Lines {
             indent: self.indent.min(MAX_INDENT),
             spans: std::mem::take(&mut self.spans),
             literal,
+            hangs: None,
         });
         self.last_blank = false;
         self.indent = 0;
@@ -455,6 +629,7 @@ impl Lines {
                 indent: 0,
                 spans: Vec::new(),
                 literal: false,
+                hangs: None,
             });
             self.last_blank = true;
         }
@@ -487,6 +662,7 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
                 indent: 0,
                 spans: Vec::new(),
                 literal: false,
+                hangs: None,
             });
             continue;
         }
@@ -494,7 +670,14 @@ fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
         // with nothing but spaces in it is a row nobody can read: the indent
         // gives way, and the nesting it lost is still the marker's.
         let indent_at = line.indent.min(width.saturating_sub(1));
-        let mut row = Row::new(&mut out, indent_at, line.indent, width, line.literal);
+        let mut row = Row::new(
+            &mut out,
+            indent_at,
+            line.indent,
+            line.hangs,
+            width,
+            line.literal,
+        );
         // The spaces after a word are the gap to the next one, drawn only where
         // there is a next one on the row: spaces left at the end of a row are
         // not a gap, and spaces carried to the start of one push the text off it.
@@ -624,6 +807,11 @@ struct Row<'a> {
     current: Vec<Span<'static>>,
     indent: String,
     line_indent: usize,
+    /// Where a row after the first starts, which is the indent unless the line
+    /// said otherwise: a table's continuation stays in the column it broke in.
+    hang: usize,
+    /// The width the rows are being broken at, so a hang narrows the room.
+    width: usize,
     /// Cells on this row beside the indent.
     used: usize,
     /// Cells a row has beside its indent.
@@ -638,6 +826,7 @@ impl Row<'_> {
         out: &mut Vec<Logical>,
         indent_at: usize,
         line_indent: usize,
+        hangs: Option<usize>,
         width: usize,
         literal: bool,
     ) -> Row<'_> {
@@ -646,27 +835,40 @@ impl Row<'_> {
         if !indent.is_empty() {
             current.push(Span::raw(indent.clone()));
         }
+        // A hang is where a table's column starts, and a table wider than the
+        // terminal puts its last column past the edge: a row broken there would
+        // have room for one cell at a time. A line whose column the window does
+        // not hold goes on where its own lines do instead.
+        let hang = match hangs {
+            Some(at) if at + 1 < width => at,
+            _ => line_indent,
+        };
         Row {
             out,
             current,
             indent,
             line_indent,
+            hang: hang.min(width.saturating_sub(1)),
+            width,
             used: 0,
             room: width - indent_at,
             literal,
         }
     }
 
-    /// Start the next row where this one started, so the indent is repeated
-    /// rather than lost.
+    /// Start the next row where the line said its rows go on, which is where
+    /// this one started unless the line named a column.
     fn break_row(&mut self) {
         self.out.push(Logical {
-            indent: self.line_indent,
+            indent: self.hang.min(MAX_INDENT),
             spans: std::mem::take(&mut self.current),
             literal: self.literal,
+            hangs: None,
         });
+        self.indent = " ".repeat(self.hang);
         self.current.push(Span::raw(self.indent.clone()));
         self.used = 0;
+        self.room = self.width - self.hang;
     }
 
     /// Fill this row with `span`'s cells, keeping every one of them.
@@ -701,6 +903,7 @@ impl Row<'_> {
             indent: self.line_indent,
             spans: self.current,
             literal: self.literal,
+            hangs: None,
         }
     }
 }
@@ -956,6 +1159,7 @@ mod tests {
                 indent: MAX_INDENT,
                 spans: vec![Span::raw("a b")],
                 literal: false,
+                hangs: None,
             }],
             10,
         );
@@ -972,12 +1176,15 @@ mod tests {
         }
     }
 
-    /// A table's cells need a boundary between them and its rows a line of their
+    /// A table's cells need a gap between them and its rows a line of their
     /// own, or the cells of a row read as one run of text.
+    ///
+    /// The gap is the column's: the second column starts at the same cell on
+    /// every row, which is the whole of what a table says that prose does not.
     #[test]
     fn a_table_keeps_its_rows_and_its_cells_apart() {
-        let lines = text(&render("| a | b |\n| - | - |\n| 1 | 2 |\n", 80));
-        assert_eq!(lines, ["a │ b", "1 │ 2"]);
+        let lines = text(&render("| a | b |\n| - | - |\n| 1 | two |\n", 80));
+        assert_eq!(lines, ["a  b", "1  two"]);
     }
 
     /// A tight nested list breaks where each item starts and indents the first
@@ -1014,6 +1221,33 @@ mod tests {
 
     fn hue(role: Role) -> Option<Color> {
         palette().style(role).fg
+    }
+
+    /// What an inline code span takes after its name is dim: the name is typed,
+    /// the placeholder stands for what is typed after it, so only the name is
+    /// the accent.
+    #[test]
+    fn an_arguments_placeholder_is_dim_where_the_name_is_the_accent() {
+        let lines = render("`/resume [session-id]`", 80);
+        let said: String = lines
+            .iter()
+            .flat_map(|line| line.spans.iter())
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert_eq!(said, "/resume [session-id]");
+        assert_eq!(span_of(&lines, "/resume").style.fg, hue(Role::Accent));
+        assert_eq!(
+            span_of(&lines, "[session-id]").style.fg,
+            hue(Role::Dim),
+            "the placeholder is machinery rather than something to type"
+        );
+        // Code that is not a name and a placeholder keeps its accent whole.
+        for code in ["arr[0]", "grep [a-z] out"] {
+            let lines = render(&format!("`{code}`"), 80);
+            for span in lines.iter().flat_map(|line| line.spans.iter()) {
+                assert_eq!(span.style.fg, hue(Role::Accent), "{}", span.content);
+            }
+        }
     }
 
     /// A reply's furniture is the surface's furniture: every piece of chrome
@@ -1127,12 +1361,22 @@ mod tests {
         assert!(!section.add_modifier.contains(Modifier::UNDERLINED));
     }
 
-    /// The delimiter is the only thing separating two cells, and the header is
-    /// the only row that has no other way of saying it is the header.
+    /// A table can say it has no headers: GFM wants a header row, so the row is
+    /// written as empty cells, and drawing it would leave a row of gaps above a
+    /// table that is all body.
     #[test]
-    fn a_table_divides_its_cells_in_the_rule_hue_and_bolds_the_header() {
-        let lines = render("| name | cost |\n| - | - |\n| one | two |\n", 80);
-        assert_eq!(span_of(&lines, "│").style.fg, hue(Role::Rule));
+    fn a_table_with_an_empty_header_draws_no_header_row() {
+        let lines = render("| | |\n| - | - |\n| `/help` | say what |\n", 80);
+        let said = text(&lines);
+        assert_eq!(said, ["/help  say what"], "{said:?}");
+    }
+
+    /// The gap is the only thing separating two cells, and the header is the
+    /// only row that has no other way of saying it is the header.
+    #[test]
+    fn a_table_aligns_its_columns_and_bolds_the_header() {
+        let lines = render("| name | cost |\n| - | - |\n| a | two |\n", 80);
+        assert_eq!(text(&lines), ["name  cost", "a     two"]);
         assert!(
             span_of(&lines, "name")
                 .style
@@ -1140,10 +1384,82 @@ mod tests {
                 .contains(Modifier::BOLD)
         );
         assert!(
-            !span_of(&lines, "one")
+            !span_of(&lines, "a")
                 .style
                 .add_modifier
                 .contains(Modifier::BOLD)
+        );
+    }
+
+    /// Every column starts where the widest row of the columns before it ends, so
+    /// a cell is measured from its own row rather than from how far the row had
+    /// reached: a third column whose row narrows in the middle still lines up with
+    /// the third column of a row that widens there.
+    #[test]
+    fn a_table_lines_up_a_column_after_a_cell_that_changed_width() {
+        let lines = render(
+            "| a | b | c |\n| - | - | - |\n| aaaa | b | c |\n| a | bbbb | c |\n",
+            80,
+        );
+        assert_eq!(
+            text(&lines),
+            ["a     b     c", "aaaa  b     c", "a     bbbb  c"]
+        );
+    }
+
+    /// A row too wide for the terminal breaks, and what is left of it goes on
+    /// under the cell it broke in: a summary wraps in its own column instead of
+    /// running back under the names, which is the shape `/help` is drawn in.
+    #[test]
+    fn a_table_row_that_wraps_goes_on_under_the_cell_it_broke_in() {
+        let lines = render(
+            "| command | description |\n| - | - |\n| `/new` | Start a new session |\n| `/resume` | Resume a session, the list of which is drawn beside it |\n",
+            30,
+        );
+        let rows = text(&lines);
+        let summary = rows[0].find("description").expect("a header row");
+        assert_eq!(summary, 9, "the columns line up: {rows:?}");
+        assert_eq!(
+            rows[3..].to_vec(),
+            [
+                format!("{}list of which is", " ".repeat(summary)),
+                format!("{}drawn beside it", " ".repeat(summary)),
+            ],
+            "{rows:?}"
+        );
+    }
+
+    /// A table wider than the terminal puts its last column past the edge, and a
+    /// row broken there would have room for one cell at a time. A line whose
+    /// column the window does not hold goes on where its own lines do; one whose
+    /// column it does hold still hangs under that column.
+    #[test]
+    fn a_table_column_past_the_edge_wraps_at_the_margin() {
+        let table = "| command | description |\n| - | - |\n| `/a-command-with-a-long-name` | Start a session |\n";
+        // The second column starts at 29 of the 30 cells, so a row broken there
+        // would be one cell wide from then on.
+        let rows = text(&render(table, 30));
+        assert_eq!(
+            rows,
+            [
+                "command",
+                "description",
+                "/a-command-with-a-long-name",
+                "Start a session",
+            ],
+            "{rows:?}"
+        );
+        // Two more cells of room and the column is inside the window, so the row
+        // that breaks goes on under the cell it broke in.
+        let rows = text(&render(table, 40));
+        assert_eq!(
+            rows,
+            [
+                format!("command{}description", " ".repeat(22)),
+                "/a-command-with-a-long-name  Start a".to_owned(),
+                format!("{}session", " ".repeat(29)),
+            ],
+            "{rows:?}"
         );
     }
 }

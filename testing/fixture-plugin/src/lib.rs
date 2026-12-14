@@ -211,8 +211,8 @@ mod tests {
     use std::task::{Context, Poll};
 
     use servo_plugin_api::{
-        API_VERSION, Contributions, CreateOpts, EndReason, Error, EventStream, ListFilter,
-        ModelInfo, PickItem, ResumeOpts, SessionManager, Spawned, TurnOutcome,
+        API_VERSION, CommandDoc, Contributions, CreateOpts, EndReason, Error, EventStream,
+        ListFilter, ModelInfo, PickItem, ResumeOpts, SessionManager, Spawned, TurnOutcome,
     };
 
     use super::*;
@@ -501,7 +501,7 @@ mod tests {
             Ok(())
         }
 
-        fn slash_commands(&self) -> Vec<(String, String)> {
+        fn slash_docs(&self) -> Vec<CommandDoc> {
             Vec::new()
         }
 

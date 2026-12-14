@@ -23,7 +23,7 @@ use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 /// How long the surface has to reach a state before the test calls it stuck.
 /// The corner of the status row that is there as soon as the surface has drawn, and
 /// stays there: what a test waits for when it means "the surface is up".
-const SETTLED: &str = "Ctrl+C stop";
+const SETTLED: &str = "Shift+Enter newline";
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -159,6 +159,18 @@ impl Surface {
                 }
             }
         }
+    }
+
+    /// Everything the surface printed, read out after it has exited.
+    ///
+    /// A pty hands over its last bytes before it closes, so a test that reads once
+    /// the process is gone takes what is still in the reader rather than whatever
+    /// happened to arrive first.
+    fn printed(&mut self) -> String {
+        while let Ok(chunk) = self.seen.recv_timeout(Duration::from_millis(200)) {
+            self.screen.feed(&chunk);
+        }
+        self.screen.text()
     }
 
     /// Wait for the process to exit and say what it exited with.
@@ -298,6 +310,30 @@ fn a_resume_typed_in_another_project_reads_the_settings_of_its_own() {
     );
 }
 
+/// A send followed straight by a quit reaches the close before the surface has
+/// folded the record the send wrote. A run that keeps a session has to name it:
+/// the resume line is the only pointer to the log, and the log is the way back.
+#[test]
+fn a_quit_straight_after_a_send_names_the_session_it_kept() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    // Both lines in one write, so the quit is behind the send in the same batch
+    // and the turn it started is still running when the surface closes. Quitting
+    // on a running turn is an interruption, which is the status the surface owes.
+    surface.type_at("say hello\r/quit\r");
+    assert_eq!(surface.wait_for_exit(), 3);
+
+    let kept = only_session(scratch.path());
+    let printed = surface.printed();
+    assert!(
+        printed.contains(&format!("Resume with: servo session resume {kept}")),
+        "the run kept session {kept} and never said so; it printed:\n{printed}"
+    );
+}
+
 #[test]
 fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
@@ -318,7 +354,7 @@ fn a_typed_line_gets_a_streamed_reply_and_ctrl_c_leaves() {
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);
-    surface.wait_for("resume with: servo session resume ");
+    surface.wait_for("Resume with: servo session resume ");
 }
 
 #[test]
@@ -333,7 +369,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
     // which is what says it is in flight: the surface has no idle word for it.
     surface.wait_for("\u{25c6} ask something slow");
     // The queue key is the status row's word for a turn still running. Waiting on
-    // a key hint that is up either way — `Ctrl+C stop` is — returns before the
+    // a key hint that is up either way — `Ctrl+O output` is — returns before the
     // turn has even started, which measures typing a key and not stopping one.
     surface.wait_for("Ctrl+Enter");
 
@@ -384,7 +420,9 @@ fn help_lists_the_commands_this_build_has() {
     surface.type_at("/help\r");
     surface.wait_for("/model");
     surface.wait_for("/fixture-thing");
-    surface.wait_for("not sent to the model");
+    // The alias suffix is the table's second column, so waiting on it waits for
+    // the listing itself rather than for a name the completion list also shows.
+    surface.wait_for("alias:");
     assert_eq!(mock.received(), 0, "help is answered by the surface");
 
     // `/exit` is the other name `/quit` answers to.
@@ -414,7 +452,7 @@ fn a_switched_surface_still_completes() {
     surface.wait_for(SETTLED);
     // The first Enter finishes the name, the second runs it.
     surface.type_at("/he\r\r");
-    surface.wait_for("it is not sent to the model");
+    surface.wait_for("alias:");
 
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 0);

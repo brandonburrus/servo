@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 use servo_core::EventSink;
 use servo_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
-    Hosting, LockedDir, ModelSelector, OpenSession, Session, SessionSettings, SessionStore,
-    StoreError,
+    Hosting, Identity, LockedDir, ModelSelector, OpenSession, Session, SessionSettings,
+    SessionStore, StoreError,
 };
 use servo_plugin_api::{Reaped, RegisteredCommand, SessionHandle};
 use servo_protocol::SessionId;
@@ -361,12 +361,17 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
     let selector = ModelSelector::new(prepared.config.model_selector());
+    // Made before the session is, and installed on it below: a child spawned
+    // before the session's first turn writes the session's identity through this
+    // rather than committing a link that comes before the record it belongs to.
+    let identity = Identity::pending();
     let hosted_handle: Arc<dyn SessionHandle> = CurrentSession::handle(
         Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
             // What this session hosts and the model it asks: every child of it
             // inherits both, and the child's filter can only narrow the first.
             .with_commands(hosted)
-            .with_model(selector.clone()),
+            .with_model(selector.clone())
+            .with_identity(identity.clone()),
         host,
         emitter.clone(),
         children.clone(),
@@ -435,6 +440,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
     session.share_model(&selector);
+    session.share_identity(&identity);
     // `Session::resume` is where the interrupted results and `command.reaped`
     // are committed. A log failure there means the outcomes are still not
     // recorded, so the file stays for the next resume to apply; a commit that
@@ -601,18 +607,48 @@ pub(crate) mod tests {
         }
     }
 
+    /// The `session.created` record, written the way the session writes it when
+    /// it is first used: nothing else in a log can be read without it.
+    fn created(id: &SessionId) -> servo_protocol::EventPayload {
+        servo_protocol::EventPayload::SessionCreated {
+            schema_version: servo_core::SCHEMA_VERSION,
+            session_id: id.clone(),
+            parent_id: None,
+            depth: 0,
+            cwd: "/work".to_owned(),
+            model: "gpt-5".to_owned(),
+            provider: "openai".to_owned(),
+            api: "chat-completions".to_owned(),
+            executor: "local".to_owned(),
+            servo_version: "0.1.0".to_owned(),
+            plugins: Vec::new(),
+            system_prompt_sha256: servo_protocol::Sha256Hex::new("00"),
+            system_prompt_blob: servo_protocol::BlobRef::new("sha256:00"),
+        }
+    }
+
     /// A session that has already run, so a resume has a log to pick up.
+    ///
+    /// The session is built the way a surface builds it and then commits its
+    /// `session.created`: a session is only named on disk once it holds a
+    /// message, so the record the resume reads is written here the way the first
+    /// turn writes it.
     fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
         let store = SessionStore::new(dir.join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let log = Arc::clone(&open);
         let built = build(request(&store, prepared(dir), open)).expect("a session");
         let id = built.session.id().clone();
         drop(built);
+        servo_core::Emitter::new(log.sink(Arc::new(DiscardEvents))).commit(created(&id));
+        drop(log);
         (store, id)
     }
 
-    /// A fresh session gets a log with its first event and a stored prompt, which
-    /// is what makes the record it commits resolvable afterwards.
+    /// A fresh session gets a stored prompt but no log: a session that has not
+    /// said anything yet is not on disk, so nothing lists it and nothing resume
+    /// finds it, and the `session.created` its first message commits is what
+    /// brings it into being.
     #[test]
     fn a_fresh_session_is_built_with_its_prompt_stored() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -634,10 +670,10 @@ pub(crate) mod tests {
         );
         assert!(built.shadowed.is_empty(), "{:?}", built.shadowed);
 
-        let log = fs::read_to_string(open.dir().join(servo_core::EVENTS_FILE)).expect("the log");
-        assert!(log.contains("session.created"), "{log}");
-        // The record names the workspace the session runs in, not the store's.
-        assert!(log.contains(&workspace), "{log}");
+        assert!(
+            !open.dir().join(servo_core::EVENTS_FILE).exists(),
+            "a session with no message in it has no log"
+        );
         let blobs: Vec<_> = fs::read_dir(open.dir().join(servo_core::BLOBS_DIR))
             .expect("the blob directory")
             .collect();
@@ -900,7 +936,7 @@ pub(crate) mod tests {
             let refused: Error = missing(error).into();
             // The spelling `refused` in the headless frontend compares against, so
             // a resume of an empty workspace is not reported as some failure.
-            assert_eq!(refused.to_string(), format!("invalid: {NO_SESSION}"));
+            assert_eq!(refused.to_string(), format!("Invalid: {NO_SESSION}"));
         }
     }
 

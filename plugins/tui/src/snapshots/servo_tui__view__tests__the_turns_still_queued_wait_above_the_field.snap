@@ -2,11 +2,11 @@
 source: plugins/tui/src/view.rs
 expression: drawn
 ---
-~/src/servo  ⤷ agents/tui-visual-design                        1.2k in · 340 out
+~/src/servo ⤷ agents/tui-visual-design                         1.2k in · 340 out
 
  ◆ run the tests
 
- ∘ Two of them fail.
+ ● Two of them fail.
 
 
 
@@ -25,4 +25,4 @@ Queued Messages
 │ run the tests                                                              → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                         Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5                               Shift+Enter newline  Ctrl+O output

@@ -15,8 +15,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
-    Emitter, Hosting, ModelSelector, NewSession, PluginSet, RetryPolicy, Session, SessionSettings,
-    SessionStore, commands_from, granted_from,
+    Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, RetryPolicy, Session,
+    SessionSettings, SessionStore, commands_from, granted_from,
 };
 use servo_plugin_api::{
     ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
@@ -156,6 +156,9 @@ impl ChildSessions {
         // Shared with the session below: a grandchild started after a model switch
         // inherits the model this child asks now.
         let selector = ModelSelector::new(prepared.config.model_selector());
+        // Made before the session is, and installed on it below: a child this
+        // child starts before its first turn ends writes its identity first.
+        let identity = Identity::pending();
         let dispatcher = if commands.is_empty() {
             None
         } else {
@@ -164,7 +167,8 @@ impl ChildSessions {
             let handle: Arc<dyn SessionHandle> = CurrentSession::handle(
                 Hosting::new(id.clone(), request.depth, &dir)
                     .with_commands(hosted)
-                    .with_model(selector.clone()),
+                    .with_model(selector.clone())
+                    .with_identity(identity.clone()),
                 host,
                 emitter.clone(),
                 self.children.clone(),
@@ -208,6 +212,7 @@ impl ChildSessions {
         };
         let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
         session.share_model(&selector);
+        session.share_identity(&identity);
         Ok(session)
     }
 }

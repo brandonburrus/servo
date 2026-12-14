@@ -5,10 +5,16 @@
 //! its rows from the shared list, so the row a person is on is marked the way the
 //! command list marks one — the fill and a brighter left edge, and nothing else.
 //!
-//! The box sits in the transcript's own band: under the title, above the field.
-//! The rows the surface's chrome needs are not the box's, so a long list scrolls
-//! through a window instead of covering the field it was asked from. A box that
-//! covers the field it was asked from is the bug this layout exists to prevent.
+//! The box sits in the middle of the transcript's own band: under the title, above
+//! the field. The rows the surface's chrome needs are not the box's, so a long list
+//! scrolls through a window instead of covering the field it was asked from. A box
+//! that covers the field it was asked from is the bug this layout exists to prevent.
+//!
+//! Centred rather than hung from the top of the band, because a box is the surface
+//! stopping to ask something and not the first line of the conversation: drawn on
+//! the top row it reads as a block of the transcript that happened to arrive, and a
+//! reader who has scrolled up would find the question somewhere they were not
+//! looking.
 //!
 //! Held by the app, not by the command: the loop draws on a tick whether or not a
 //! command is waiting, and the box has to be in the frame either way.
@@ -162,8 +168,9 @@ fn needed(row: &PickItem) -> usize {
 /// The box's own rect inside `area`, which is the transcript's band: what the box
 /// may cover, and all it may cover.
 ///
-/// It hangs from the top of the band rather than floating in the middle of it: a
-/// list is read downwards, so its rows start where the transcript starts.
+/// It floats in the middle of the band in both directions: a list is something the
+/// surface stopped to ask, so it is centred in the room it was given rather than
+/// pinned to an edge of it, wherever in the transcript the reader had scrolled to.
 pub(crate) fn boxed(area: Rect, picker: &Picker) -> Rect {
     let room = picker.visible().len() + 2;
     let widest = picker
@@ -177,7 +184,7 @@ pub(crate) fn boxed(area: Rect, picker: &Picker) -> Rect {
     let height = (room as u16).min(area.height).max(area.height.min(3));
     Rect {
         x: area.x + area.width.saturating_sub(width) / 2,
-        y: area.y,
+        y: area.y + area.height.saturating_sub(height) / 2,
         width,
         height,
     }
@@ -380,6 +387,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The box is centred in the band it covers rather than hung from its top: the
+    /// same list in a tall band sits halfway down it, and a band too short for the
+    /// box is filled by it and centred as far as there is room to centre.
+    #[test]
+    fn the_box_is_centred_in_the_band_it_covers() {
+        let open = Picker::new("Resume which session?", sessions(3), 10);
+        let drawn = boxed(Rect::new(10, 4, 80, 30), &open);
+        assert_eq!(drawn.width, 80, "a list this wide takes the band's width");
+        assert_eq!(drawn.height, 5, "three rows between two edges");
+        assert_eq!(drawn.y, 4 + (30 - 5) / 2, "halfway down the band");
+        assert_eq!(drawn.x, 10);
+        let short = boxed(Rect::new(0, 2, 40, 3), &open);
+        assert_eq!(short.y, 2, "a band with no room to spare starts at its own");
+        assert_eq!(short.height, 3);
     }
 
     /// A frame shorter than the room the terminal last reported draws a pulled-up

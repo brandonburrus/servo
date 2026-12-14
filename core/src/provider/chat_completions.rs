@@ -1845,7 +1845,7 @@ mod tests {
         // The status alone does not say which URL was asked for, and a 404 is
         // almost always the URL.
         let shown = error.to_string();
-        assert!(shown.starts_with("http 404: "), "{shown}");
+        assert!(shown.starts_with("HTTP 404: "), "{shown}");
         assert!(shown.contains("/chat/completions"), "{shown}");
         assert!(shown.contains("Not Found"), "{shown}");
         assert!(
@@ -1916,7 +1916,7 @@ mod tests {
             .expect_err("an unset variable has no key");
         assert_eq!(
             error.to_string(),
-            "invalid: SERVO_TEST_KEY_THAT_IS_NOT_SET is set to the key's variable but not to a value"
+            "Invalid: SERVO_TEST_KEY_THAT_IS_NOT_SET is set to the key's variable but not to a value"
         );
 
         endpoint.api_key_env = "PATH".to_owned();

@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_plugin_api::{
@@ -158,6 +158,155 @@ impl Default for Ids {
     }
 }
 
+/// The record that names a session, and the latch that says it is written.
+///
+/// A session is a session because it holds a message, so `session.created` goes
+/// in when it is first used rather than when it is opened. Two things can use it:
+/// the session's own first turn, and a command spawning a child — and the second
+/// reaches it from a handle, which cannot see the session it belongs to. The
+/// record and the latch live here so that whichever gets there first writes it
+/// and the other finds it written: a log whose first record is `child.spawned`
+/// is a log no fold can read.
+#[derive(Clone, Debug)]
+pub struct Identity {
+    state: Arc<IdentityState>,
+}
+
+#[derive(Debug)]
+struct IdentityState {
+    /// What `session.created` says, once the session this belongs to exists.
+    ///
+    /// Changed rather than set once, because a model switch before the first
+    /// turn is part of what the session is: the record says what it was opened
+    /// with until the switch rewrites it, and nothing reads it but a commit.
+    record: Mutex<Option<EventPayload>>,
+    /// Whether that record is in the log: committed, or already there because
+    /// this session was resumed rather than opened.
+    written: AtomicBool,
+    /// Held across the write of the record, and by anything that would change it.
+    ///
+    /// Whether the record is in the log, what a commit of it says, and a switch
+    /// that has to fold into it are one decision. A commit that let go of the
+    /// record between reading it and writing it would let a second owner append
+    /// to a log that does not name the session yet, and a switch that ran between
+    /// a commit's read and its write would be in neither the record nor a
+    /// `model.changed`. The record's own mutex cannot be this lock: the write
+    /// runs under it, and a sink that reads the record would deadlock.
+    settling: Mutex<()>,
+}
+
+impl Identity {
+    /// A record no session has been opened under, for a handle that is built
+    /// before the session it starts children for.
+    ///
+    /// Nothing is written until the session seals it with `Session::share_identity`,
+    /// and until then a child cannot be linked to it: a handle that is never given
+    /// a session reports that rather than logging a link nothing names.
+    #[must_use]
+    pub fn pending() -> Self {
+        Self {
+            state: Arc::new(IdentityState {
+                record: Mutex::new(None),
+                written: AtomicBool::new(false),
+                settling: Mutex::new(()),
+            }),
+        }
+    }
+
+    /// An identity the log already has, for a caller that has no record to write.
+    ///
+    /// A test handle stands in for a session whose first turn has already run;
+    /// anything it spawns is linked to a session the log already names.
+    #[must_use]
+    pub fn created() -> Self {
+        Self {
+            state: Arc::new(IdentityState {
+                record: Mutex::new(None),
+                written: AtomicBool::new(true),
+                settling: Mutex::new(()),
+            }),
+        }
+    }
+
+    fn of(record: EventPayload, written: bool) -> Self {
+        Self {
+            state: Arc::new(IdentityState {
+                record: Mutex::new(Some(record)),
+                written: AtomicBool::new(written),
+                settling: Mutex::new(()),
+            }),
+        }
+    }
+
+    /// Say what `session.created` will be.
+    ///
+    /// The session rewrites this when something it describes changes before the
+    /// record is written, so the handle it shares with a command sees the same
+    /// answer the session would have written itself.
+    fn seal(&self, record: EventPayload) {
+        *self
+            .state
+            .record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(record);
+    }
+
+    fn mark_written(&self) {
+        self.state.written.store(true, Ordering::SeqCst);
+    }
+
+    /// Take the lock that decides what the record says and whether it is written.
+    ///
+    /// Whoever holds it owns both answers until it is dropped: a commit of the
+    /// record and a switch that has to fold into it cannot interleave, so the
+    /// switch ends up either in the record or in the `model.changed` after it.
+    fn settling(&self) -> MutexGuard<'_, ()> {
+        self.state
+            .settling
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Whether the log holds the session's identity.
+    #[must_use]
+    pub fn written(&self) -> bool {
+        self.state.written.load(Ordering::SeqCst)
+    }
+
+    /// Commit `session.created`, unless one of this session's owners already has,
+    /// and say whether the log names the session.
+    ///
+    /// One owner writes it and the others wait for that write to land: a second
+    /// record would be as unreadable as none, and an owner that claimed the latch
+    /// before its write was in the log would let its own records in ahead of it.
+    /// `false` means nobody has sealed a record yet, which is the answer a handle
+    /// gives when the session it belongs to has not been opened.
+    pub fn ensure_created(&self, emitter: &Emitter) -> bool {
+        if self.written() {
+            return true;
+        }
+        let _settling = self.settling();
+        // A second owner waits here rather than reading a half-settled identity:
+        // the latch it would have found true is published only once the record is
+        // in the log, so finding it true now means finding the log written.
+        if self.written() {
+            return true;
+        }
+        let record = self
+            .state
+            .record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(record) = record else {
+            return false;
+        };
+        emitter.commit(record);
+        self.mark_written();
+        true
+    }
+}
+
 /// One running conversation.
 ///
 /// Every message it sends, and every result it gets back, is in the event log;
@@ -177,6 +326,12 @@ pub struct Session {
     logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
+    /// The record that names this session, and the latch that says it is written.
+    ///
+    /// Shared with the handle a command spawns children through, because a child
+    /// can be started before this session's first turn: whichever of the two
+    /// speaks first writes it, and the other finds it written.
+    identity: Identity,
     /// Whether `session.start` has been asked. A session that is opened and never
     /// used never announces itself, so its hooks set nothing up.
     announced: bool,
@@ -223,7 +378,7 @@ impl fmt::Debug for Session {
 }
 
 impl Session {
-    /// Open a session and commit its `session.created`.
+    /// Open a session, and commit its `session.created` when it is first used.
     pub fn start(
         settings: SessionSettings,
         prompt: Prompt,
@@ -232,21 +387,7 @@ impl Session {
         emitter: Emitter,
     ) -> Self {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
-        emitter.commit(EventPayload::SessionCreated {
-            schema_version: SCHEMA_VERSION,
-            session_id: settings.session_id.clone(),
-            parent_id: settings.parent_id.clone(),
-            depth: settings.depth,
-            cwd: settings.cwd.clone(),
-            model: settings.model.clone(),
-            provider: settings.provider.clone(),
-            api: settings.api.clone(),
-            executor: settings.executor.clone(),
-            servo_version: settings.servo_version.clone(),
-            plugins: settings.plugins.clone(),
-            system_prompt_sha256: prompt_sha256.clone(),
-            system_prompt_blob: blob_ref(&prompt_sha256),
-        });
+        let identity = Identity::of(identity_of(&settings, &prompt_sha256), false);
         Self {
             hooks: chain_for(&settings, emitter.clone()),
             settings,
@@ -257,6 +398,7 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
+            identity,
             announced: false,
             ended: false,
             selector: None,
@@ -352,6 +494,7 @@ impl Session {
             .collect();
         let snapshot = fold(repaired);
 
+        let identity = Identity::of(identity_of(&settings, &prompt_sha256), true);
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
             settings,
@@ -362,6 +505,7 @@ impl Session {
             emitter,
             transcript: Vec::new(),
             logged: Vec::new(),
+            identity,
             announced: false,
             ended: false,
             selector: None,
@@ -452,6 +596,10 @@ impl Session {
     /// cannot be written leaves the session on the model it was using, because
     /// otherwise a resume would come back on the old one and the switch would be
     /// undone without saying so.
+    ///
+    /// A session that has not started yet records nothing: picking a model before
+    /// saying anything is not a reason to bring a session into being, and the
+    /// `session.created` the first message commits names the model it chose.
     pub fn set_model(&mut self, spec: &str) -> Result<ModelChoice> {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
@@ -460,18 +608,30 @@ impl Session {
         if choice == self.model_choice() {
             return Ok(choice);
         }
-        self.emitter.commit(EventPayload::ModelChanged {
-            provider: choice.provider.clone(),
-            model: choice.model.clone(),
-            api: choice.api.clone(),
-        });
-        if let Some(error) = self.emitter.failure() {
-            return Err(store_error(error));
+        // The check and the seal are one critical section with a commit of the
+        // record: a commit landing between them would write the old model and
+        // nothing would say the session switched, so this waits for it and then
+        // writes the switch, or seals into a record the commit has not taken yet.
+        let identity = self.identity.clone();
+        let _settling = identity.settling();
+        if self.identity.written() {
+            self.emitter.commit(EventPayload::ModelChanged {
+                provider: choice.provider.clone(),
+                model: choice.model.clone(),
+                api: choice.api.clone(),
+            });
+            if let Some(error) = self.emitter.failure() {
+                return Err(store_error(error));
+            }
         }
         self.settings.model = choice.model.clone();
         self.settings.provider = choice.provider.clone();
         self.settings.api = choice.api.clone();
         self.provider = provider;
+        // A switch before the first turn is part of what this session is, so the
+        // record waiting to be written says the model it was switched to.
+        self.identity
+            .seal(identity_of(&self.settings, &self.prompt_sha256));
         if let Some(selector) = &self.selector {
             selector.set(self.model_selector());
         }
@@ -546,6 +706,7 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.ensure_created();
         self.announce_start().await;
         let outcome = self.run_turn(turn_id, input, cancel).await;
         if let Some(error) = self.emitter.failure() {
@@ -558,6 +719,48 @@ impl Session {
     #[must_use]
     pub fn ids(&self) -> Ids {
         self.ids.clone()
+    }
+
+    /// Commit `session.created`, once, before anything else is recorded.
+    ///
+    /// A session is a session because it holds a message, not because a process
+    /// opened it, so its identity is written when it is first used rather than
+    /// when it is opened ([the spec says the same](../spec/tech/agent-loop.md)).
+    /// Until then nothing names it on disk: `meta.json` appears with this record,
+    /// a listing has no reason to show it, and a resume finds nothing to resume.
+    ///
+    /// It goes in ahead of the `session.start` hooks, because a hook may commit
+    /// and a log whose first record is not its identity is a log no fold can read.
+    /// The latch is in `Identity` rather than here because a command can spawn a
+    /// child before this session's first turn, and that path reaches the same
+    /// record through the handle.
+    fn ensure_created(&self) {
+        self.identity.ensure_created(&self.emitter);
+    }
+
+    /// The record that names this session, for a handle that starts children from it.
+    #[must_use]
+    pub fn identity(&self) -> Identity {
+        self.identity.clone()
+    }
+
+    /// Share this session's identity with a handle that can spawn a child from it.
+    ///
+    /// A handle is built before the session it belongs to, so it holds a pending
+    /// identity until it is given this one: a command that spawns a child before
+    /// the first turn writes the session's record, and the first turn then finds
+    /// it written rather than writing a second.
+    pub fn share_identity(&mut self, identity: &Identity) {
+        let own = self.identity.clone();
+        let _settling = identity.settling();
+        identity.seal(identity_of(&self.settings, &self.prompt_sha256));
+        // Everything a commit raised from here on sees is settled: either the
+        // record it is about to write says this session, or the handle it reads
+        // finds the record already in the log.
+        if own.written() {
+            identity.mark_written();
+        }
+        self.identity = identity.clone();
     }
 
     /// Ask the `session.start` hooks, once, before the first turn.
@@ -1464,6 +1667,28 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
     BlobRef::new(format!("sha256:{hash}"))
 }
 
+/// What `session.created` says about a session.
+///
+/// Built from the settings rather than from the session, so the handle a command
+/// spawns through can write it before the session's first turn.
+pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex) -> EventPayload {
+    EventPayload::SessionCreated {
+        schema_version: SCHEMA_VERSION,
+        session_id: settings.session_id.clone(),
+        parent_id: settings.parent_id.clone(),
+        depth: settings.depth,
+        cwd: settings.cwd.clone(),
+        model: settings.model.clone(),
+        provider: settings.provider.clone(),
+        api: settings.api.clone(),
+        executor: settings.executor.clone(),
+        servo_version: settings.servo_version.clone(),
+        plugins: settings.plugins.clone(),
+        system_prompt_sha256: prompt_sha256.clone(),
+        system_prompt_blob: blob_ref(prompt_sha256),
+    }
+}
+
 /// The session's hooks, bound to the session they run in.
 ///
 /// The chain is built once, before the first hook can run, so a point that is never
@@ -1861,8 +2086,14 @@ mod tests {
     }
 
     fn session(cwd: &Path) -> Session {
+        started(settings(cwd), cwd, Arc::new(DiscardEvents))
+    }
+
+    /// A session over a sink the test chose, which is how a test holds a write
+    /// open while something else reaches for the same record.
+    fn started(set: SessionSettings, cwd: &Path, sink: Arc<dyn crate::EventSink>) -> Session {
         Session::start(
-            settings(cwd),
+            set,
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_plugin_api::Contributions::default(),
@@ -1871,7 +2102,7 @@ mod tests {
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
-            Emitter::new(Arc::new(DiscardEvents)),
+            Emitter::new(sink),
         )
     }
 
@@ -1941,11 +2172,12 @@ mod tests {
     }
 
     /// The frontend rendered whatever the sink said, so the session has to be
-    /// able to name the write failure that stopped the record.
-    #[test]
-    fn the_first_sink_failure_is_readable_from_the_session() {
+    /// able to name the write failure that stopped the record. Opening a session
+    /// writes nothing, so the failure comes from what it is first asked to do.
+    #[tokio::test]
+    async fn the_first_sink_failure_is_readable_from_the_session() {
         let cwd = std::env::temp_dir();
-        let session = Session::start(
+        let mut session = Session::start(
             settings(&cwd),
             crate::prompt::render(
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
@@ -1957,6 +2189,13 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(FailingSink)),
         );
+        assert!(
+            session.log_failure().is_none(),
+            "an opened session wrote to its log"
+        );
+
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
 
         let failure = session.log_failure().expect("the sink failed");
         assert_eq!(failure.kind(), std::io::ErrorKind::StorageFull);
@@ -1993,8 +2232,8 @@ mod tests {
 
     /// The switch is a committed event, so the log says which model produced which
     /// turn, and the session asks the new one from the next turn on.
-    #[test]
-    fn a_model_switch_is_committed_and_used_from_the_next_turn() {
+    #[tokio::test]
+    async fn a_model_switch_is_committed_and_used_from_the_next_turn() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut set = settings(&cwd);
@@ -2014,6 +2253,10 @@ mod tests {
             Emitter::new(Arc::new(keeps.clone())),
         );
 
+        // Only a session that started can record a switch, so it starts first.
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
+
         let choice = session
             .set_model("beta/other")
             .expect("the switch resolves");
@@ -2029,6 +2272,243 @@ mod tests {
             ),
             "{last:?}"
         );
+    }
+
+    /// A switch made before the first message is not lost and not recorded
+    /// twice: the identity the first message writes carries the model it chose.
+    #[tokio::test]
+    async fn a_switch_before_the_first_message_is_what_the_identity_records() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_plugin_api::Contributions::default(),
+                &[],
+                SOFT_BUDGET_TOKENS,
+            ),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+
+        session
+            .set_model("beta/other")
+            .expect("the switch resolves");
+        assert!(
+            keeps.events().is_empty(),
+            "an unstarted session recorded a switch"
+        );
+
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
+
+        match &committed(&keeps)[0].payload {
+            servo_protocol::EventPayload::SessionCreated {
+                provider, model, ..
+            } => {
+                assert_eq!(provider, "beta");
+                assert_eq!(model, "other");
+            }
+            other => panic!("expected the identity first, got {other:?}"),
+        }
+        assert!(
+            committed_of(&keeps, |payload| matches!(
+                payload,
+                servo_protocol::EventPayload::ModelChanged { .. }
+            ))
+            .is_empty(),
+            "the identity already says which model the session is on"
+        );
+    }
+
+    /// A sink that holds the first write it is handed until the test lets it go,
+    /// keeping every write in the order the log would have them.
+    ///
+    /// The first write is always the session's record, because nothing else can
+    /// be committed before it, so holding it open is holding the record settling.
+    struct HeldFirst {
+        payloads: Mutex<Vec<servo_protocol::EventPayload>>,
+        entered: std::sync::mpsc::Sender<()>,
+        held: Mutex<std::sync::mpsc::Receiver<()>>,
+        started: std::sync::atomic::AtomicBool,
+    }
+
+    impl HeldFirst {
+        fn new() -> (
+            Arc<Self>,
+            std::sync::mpsc::Receiver<()>,
+            std::sync::mpsc::Sender<()>,
+        ) {
+            let (entered, entered_rx) = std::sync::mpsc::channel();
+            let (release, held) = std::sync::mpsc::channel();
+            let log = Arc::new(Self {
+                payloads: Mutex::new(Vec::new()),
+                entered,
+                held: Mutex::new(held),
+                started: std::sync::atomic::AtomicBool::new(false),
+            });
+            (log, entered_rx, release)
+        }
+
+        fn payloads(&self) -> Vec<servo_protocol::EventPayload> {
+            self.payloads
+                .lock()
+                .expect("the test does not poison its own lock")
+                .clone()
+        }
+    }
+
+    impl crate::EventSink for HeldFirst {
+        fn write(&self, event: servo_protocol::Event) -> std::io::Result<()> {
+            if !self.started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                let _ = self.entered.send(());
+                if let Ok(held) = self.held.lock() {
+                    let _ = held.recv();
+                }
+            }
+            self.payloads
+                .lock()
+                .expect("the test does not poison its own lock")
+                .push(event.payload);
+            Ok(())
+        }
+    }
+
+    /// The first turn writes the record from the session and a spawn writes it
+    /// from the handle a command holds. Whichever gets there first settles the
+    /// record, and the other waits for that write to land before appending:
+    /// a log whose first record is a child is a log no fold can read.
+    #[test]
+    fn an_owner_that_did_not_write_the_record_waits_for_the_one_that_did() {
+        let cwd = std::env::temp_dir();
+        let (log, entered, release) = HeldFirst::new();
+        let session = started(settings(&cwd), &cwd, log.clone());
+        let identity = session.identity();
+
+        let first = {
+            let identity = identity.clone();
+            let emitter = Emitter::new(log.clone());
+            std::thread::spawn(move || identity.ensure_created(&emitter))
+        };
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the first owner reached the log");
+
+        let (done, done_rx) = std::sync::mpsc::channel();
+        let second = {
+            let identity = identity.clone();
+            let emitter = Emitter::new(log.clone());
+            std::thread::spawn(move || {
+                let named = identity.ensure_created(&emitter);
+                // What spawning a child commits the moment it is told the log
+                // names the session.
+                if named {
+                    emitter.commit(servo_protocol::EventPayload::ChildSpawned {
+                        child_id: "sess_child".into(),
+                        kind: servo_protocol::ChildKind::Child,
+                        spec: serde_json::json!({}),
+                    });
+                }
+                let _ = done.send(());
+                named
+            })
+        };
+
+        assert!(
+            done_rx
+                .recv_timeout(std::time::Duration::from_millis(250))
+                .is_err(),
+            "a second owner answered while the record was still being written"
+        );
+        release
+            .send(())
+            .expect("the first owner is holding the write");
+        assert!(first.join().expect("the first owner finished"), "not named");
+        assert!(
+            second.join().expect("the second owner finished"),
+            "not named"
+        );
+
+        let payloads = log.payloads();
+        assert_eq!(payloads.len(), 2, "{payloads:?}");
+        assert!(
+            matches!(
+                payloads.first(),
+                Some(servo_protocol::EventPayload::SessionCreated { .. })
+            ),
+            "the identity is not the first record: {payloads:?}"
+        );
+        assert!(
+            matches!(
+                payloads.get(1),
+                Some(servo_protocol::EventPayload::ChildSpawned { .. })
+            ),
+            "the child went in ahead of the session it belongs to: {payloads:?}"
+        );
+    }
+
+    /// A switch made while the record is being written cannot precede it: it
+    /// either lands in the record the commit has not read yet, or follows it as
+    /// `model.changed`. A switch that slipped between the two would leave a log
+    /// on the old model with nothing saying the session switched.
+    #[test]
+    fn a_switch_made_while_the_record_is_written_lands_after_it() {
+        let cwd = std::env::temp_dir();
+        let (log, entered, release) = HeldFirst::new();
+        let mut set = settings(&cwd);
+        set.providers = Some(Arc::new(AnyModel {
+            refuse: "nobody/none",
+        }));
+        let mut session = started(set, &cwd, log.clone());
+        let identity = session.identity();
+
+        let written = {
+            let identity = identity.clone();
+            let emitter = Emitter::new(log.clone());
+            std::thread::spawn(move || identity.ensure_created(&emitter))
+        };
+        entered
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the record reached the log");
+
+        // The switch waits for the write in flight, so the release has to come
+        // from a thread that is not waiting for it.
+        let releasing = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let _ = release.send(());
+        });
+
+        let choice = session
+            .set_model("beta/other")
+            .expect("the switch resolves");
+        assert_eq!(choice.model, "other");
+        releasing.join().expect("the releaser finished");
+        assert!(written.join().expect("the record was written"), "not named");
+
+        let payloads = log.payloads();
+        match payloads.first() {
+            Some(servo_protocol::EventPayload::SessionCreated {
+                provider, model, ..
+            }) => {
+                assert_eq!((provider.as_str(), model.as_str()), ("test", "test"));
+            }
+            other => panic!("expected the identity first, got {other:?}"),
+        }
+        assert!(
+            matches!(
+                payloads.get(1),
+                Some(servo_protocol::EventPayload::ModelChanged { provider, model, .. })
+                    if provider == "beta" && model == "other"
+            ),
+            "the switch is not recorded after the record it waited for: {payloads:?}"
+        );
+        assert_eq!(session.model_selector(), "beta/other");
     }
 
     /// A provider that answers every request with one word and keeps what it was
@@ -2272,8 +2752,8 @@ mod tests {
 
     /// A switch the log could not record is not a switch: a resume would come
     /// back on the old model and say nothing about the one that was asked for.
-    #[test]
-    fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
+    #[tokio::test]
+    async fn a_switch_the_log_could_not_record_leaves_the_model_alone() {
         let cwd = std::env::temp_dir();
         let mut set = settings(&cwd);
         set.providers = Some(Arc::new(AnyModel {
@@ -2291,6 +2771,8 @@ mod tests {
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
             Emitter::new(Arc::new(FailingSink)),
         );
+        let cancel = CancellationToken::new();
+        let _ = session.send("hello", &cancel).await;
 
         let error = session
             .set_model("beta/other")

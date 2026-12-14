@@ -1,6 +1,6 @@
 //! The color of the lines a run says on its way out.
 //!
-//! `error:` is red and `hint:` is dim, so a failure reads as one block and the
+//! `Error:` is red and `Hint:` is dim, so a failure reads as one block and the
 //! fix steps back behind the problem. A command a reader is meant to type takes
 //! the accent tone, the same cyan the surface gives a `$`. Color is decided once,
 //! from the stream every one of these lines goes to: a pipe, `NO_COLOR`, or a
@@ -16,20 +16,20 @@ const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
-/// The problem line: `error:` and the text, red on a terminal that takes color.
+/// The problem line: `Error:` and the text, red on a terminal that takes color.
 pub(crate) fn error(text: impl Display) -> String {
-    line("error: ", RED, &text)
+    line("Error: ", RED, &text)
 }
 
-/// The fix line: `hint:` and the text, dim on a terminal that takes color.
+/// The fix line: `Hint:` and the text, dim on a terminal that takes color.
 pub(crate) fn hint(text: impl Display) -> String {
-    line("hint: ", DIM, &text)
+    line("Hint: ", DIM, &text)
 }
 
-/// The line that names where the session went: `resume with:` and the command to
+/// The line that names where the session went: `Resume with:` and the command to
 /// type, the command in the accent.
 pub(crate) fn resume(id: impl Display) -> String {
-    naming("resume with: ", format_args!("servo session resume {id}"))
+    naming("Resume with: ", format_args!("servo session resume {id}"))
 }
 
 /// A line that ends by naming a command to type: the prose stays plain and the
@@ -88,10 +88,10 @@ mod tests {
     #[test]
     fn a_line_is_the_label_and_the_text() {
         assert_eq!(
-            render("error: ", RED, &"no model", false),
-            "error: no model"
+            render("Error: ", RED, &"no model", false),
+            "Error: no model"
         );
-        assert_eq!(render("hint: ", DIM, &"pass -m", false), "hint: pass -m");
+        assert_eq!(render("Hint: ", DIM, &"pass -m", false), "Hint: pass -m");
     }
 
     /// The command takes the accent and the words around it do not, so the line
@@ -100,12 +100,12 @@ mod tests {
     /// command rather than dimmer than it.
     #[test]
     fn a_line_that_names_a_command_marks_the_command_only() {
-        let plain = render_naming("resume with: ", &"servo session resume 01H", false);
-        assert_eq!(plain, "resume with: servo session resume 01H");
-        let styled = render_naming("resume with: ", &"servo session resume 01H", true);
+        let plain = render_naming("Resume with: ", &"servo session resume 01H", false);
+        assert_eq!(plain, "Resume with: servo session resume 01H");
+        let styled = render_naming("Resume with: ", &"servo session resume 01H", true);
         assert_eq!(
             styled,
-            "resume with: \x1b[36mservo session resume 01H\x1b[0m"
+            "Resume with: \x1b[36mservo session resume 01H\x1b[0m"
         );
         let stripped: String = styled
             .chars()
@@ -129,12 +129,12 @@ mod tests {
     #[test]
     fn color_wraps_the_whole_line_and_resets_after_it() {
         assert_eq!(
-            render("error: ", RED, &"no model", true),
-            "\x1b[31merror: no model\x1b[0m"
+            render("Error: ", RED, &"no model", true),
+            "\x1b[31mError: no model\x1b[0m"
         );
         assert_eq!(
-            render("hint: ", DIM, &"pass -m", true),
-            "\x1b[2mhint: pass -m\x1b[0m"
+            render("Hint: ", DIM, &"pass -m", true),
+            "\x1b[2mHint: pass -m\x1b[0m"
         );
     }
 }

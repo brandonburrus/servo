@@ -140,29 +140,29 @@ pub(crate) fn ls(all: bool, json: bool) -> Result<u8, Fail> {
 
 /// The listing as a table, header included: an empty one still says what the
 /// columns are.
+///
+/// The id is the last column and not the first: a row is read for what the
+/// session is — when it was last used, what it is doing, where it runs, what it
+/// was about — and a ULID is a fixed 26 cells of noise ahead of all of that. It
+/// stays on the row because the id is what `resume` takes, and the end of a line
+/// is where a handle nobody reads unprompted belongs.
 fn table(metas: &[SessionMeta], all: bool) -> String {
-    let mut headers = vec![
-        "ID".to_owned(),
-        "LAST-ACTIVITY".to_owned(),
-        "STATUS".to_owned(),
-    ];
+    let mut headers = vec!["LAST-ACTIVITY".to_owned(), "STATUS".to_owned()];
     if all {
         headers.push("DIR".to_owned());
     }
     headers.push("TITLE".to_owned());
+    headers.push("ID".to_owned());
 
     let rows: Vec<Vec<String>> = metas
         .iter()
         .map(|meta| {
-            let mut row = vec![
-                meta.id.to_string(),
-                stamp(&meta.updated_at),
-                status_text(meta.status).to_owned(),
-            ];
+            let mut row = vec![stamp(&meta.updated_at), status_text(meta.status).to_owned()];
             if all {
                 row.push(meta.cwd.clone());
             }
             row.push(meta.title.clone().unwrap_or_default());
+            row.push(meta.id.to_string());
             row
         })
         .collect();
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn a_listing_names_its_columns_when_it_is_empty() {
         let text = table(&[], false);
-        assert_eq!(text, "ID  LAST-ACTIVITY  STATUS  TITLE\n");
+        assert_eq!(text, "LAST-ACTIVITY  STATUS  TITLE  ID\n");
     }
 
     #[test]
@@ -266,9 +266,9 @@ mod tests {
         );
         assert_eq!(
             text,
-            "ID  LAST-ACTIVITY     STATUS  TITLE\n\
-             b   2026-01-02 03:04  idle    do the thing\n\
-             a   2026-01-01 00:00  idle\n"
+            "LAST-ACTIVITY     STATUS  TITLE         ID\n\
+             2026-01-02 03:04  idle    do the thing  b\n\
+             2026-01-01 00:00  idle                  a\n"
         );
     }
 
@@ -305,8 +305,8 @@ mod tests {
         );
         assert_eq!(
             text,
-            "ID  LAST-ACTIVITY     STATUS  TITLE\n\
-             a   2026-01-01 00:00  idle    \\u{1b}[2J\\u{a}\\u{9}\\u{9b}\n"
+            "LAST-ACTIVITY     STATUS  TITLE                      ID\n\
+             2026-01-01 00:00  idle    \\u{1b}[2J\\u{a}\\u{9}\\u{9b}  a\n"
         );
         assert!(
             !text.lines().any(|line| line.chars().any(char::is_control)),
@@ -327,9 +327,9 @@ mod tests {
         let text = table(&[escaped, plain], true);
         assert_eq!(
             text,
-            "ID  LAST-ACTIVITY     STATUS  DIR     TITLE\n\
-             a   2026-01-01 00:00  idle    \\u{9b}  first\n\
-             b   2026-01-01 00:00  idle    xxxxxx  second\n"
+            "LAST-ACTIVITY     STATUS  DIR     TITLE   ID\n\
+             2026-01-01 00:00  idle    \\u{9b}  first   a\n\
+             2026-01-01 00:00  idle    xxxxxx  second  b\n"
         );
         assert!(
             !text.lines().any(|line| line.chars().any(char::is_control)),
@@ -391,10 +391,10 @@ mod tests {
 
         assert_eq!(
             table(&listed, false),
-            "ID           LAST-ACTIVITY     STATUS       TITLE\n\
-             active       2026-01-01 00:00  active\n\
-             interrupted  2026-01-01 00:00  interrupted\n\
-             error        2026-01-01 00:00  error\n"
+            "LAST-ACTIVITY     STATUS       TITLE  ID\n\
+             2026-01-01 00:00  active              active\n\
+             2026-01-01 00:00  interrupted         interrupted\n\
+             2026-01-01 00:00  error               error\n"
         );
     }
 

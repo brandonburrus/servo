@@ -2,11 +2,11 @@
 source: plugins/tui/src/view.rs
 expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 ---
-~/src/servo  ⤷ agents/tui-visual-design        1.2k in · 340 out
+~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
 
  ◆ run the tests
 
- ∘ Running them now.
+ ● Running them now.
 
      cargo test --quiet
 
@@ -21,4 +21,4 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 │ run the tests                                              → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5         Enter steer  Ctrl+J newline  Ctrl+C stop
+claude-sonnet-5               Shift+Enter newline  Ctrl+O output

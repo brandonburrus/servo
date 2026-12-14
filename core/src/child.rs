@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
-use crate::session::Session;
+use crate::session::{Identity, Session};
 
 /// What a host needs to know to build a session for a plugin.
 #[derive(Debug)]
@@ -297,6 +297,10 @@ pub struct Hosting {
     /// The model it asks, as `provider/model`, with the session's own copy so a
     /// child started after a switch inherits the new one.
     model: ModelSelector,
+    /// The record that names this session, shared with the session itself so a
+    /// child spawned before the first turn writes it rather than leaving a log
+    /// whose first record is `child.spawned`.
+    identity: Identity,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -372,6 +376,7 @@ impl Hosting {
             cwd: cwd.into(),
             commands: Vec::new(),
             model: ModelSelector::new(""),
+            identity: Identity::pending(),
         }
     }
 
@@ -389,6 +394,17 @@ impl Hosting {
     #[must_use]
     pub fn with_model(mut self, model: impl Into<ModelSelector>) -> Self {
         self.model = model.into();
+        self
+    }
+
+    /// The same session, sharing `identity`.
+    ///
+    /// The session that owns it installs the same one with `Session::share_identity`,
+    /// so a child spawned before its first turn still leaves a log that starts
+    /// with the session's identity.
+    #[must_use]
+    pub fn with_identity(mut self, identity: Identity) -> Self {
+        self.identity = identity;
         self
     }
 }
@@ -421,6 +437,10 @@ impl SessionHandle for CurrentSession {
 
     fn depth(&self) -> u8 {
         self.lineage.hosting.depth
+    }
+
+    fn model(&self) -> String {
+        self.lineage.hosting.model().get()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -497,6 +517,10 @@ impl SessionHandle for ChildSession {
 
     fn depth(&self) -> u8 {
         self.lineage.hosting.depth
+    }
+
+    fn model(&self) -> String {
+        self.lineage.hosting.model().get()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -582,6 +606,20 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
         )));
     }
 
+    // A session that has never been used still has to be named before anything is
+    // recorded against it: this command runs inside it, so spawning a child is a
+    // use of it, and a fold cannot read a link that comes before the record it
+    // belongs to. Writing it here is also what a session opened and spawned from
+    // without a turn of its own gets. A handle whose session has not been opened
+    // yet has no record to write, and a child is refused rather than linked to a
+    // session nothing names.
+    if !lineage.hosting.identity.ensure_created(&lineage.emitter) {
+        return Err(Error::Invalid(format!(
+            "session {} is still opening and cannot be named yet: no child was started",
+            lineage.hosting.id
+        )));
+    }
+
     // Cloned so the host keeps its own reference: the child's handle needs one too.
     let host = lineage.host.clone();
     let hosting = &lineage.hosting;
@@ -602,6 +640,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     let cwd = PathBuf::from(session.cwd());
     let commands = session.commands().to_vec();
     let model = session.shared_model();
+    let identity = session.identity();
     // The child's handle commits to the child's log, so a grandchild is recorded
     // by the session that started it and not by this one.
     let emitter = session.emitter().clone();
@@ -662,6 +701,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     // commands its own filter left it, which its children inherit.
                     commands,
                     model,
+                    identity,
                 },
                 host,
                 emitter,
@@ -917,8 +957,8 @@ mod tests {
         commands_json, end_reason, granted_from, spec_json, turn,
     };
     use crate::{
-        DiscardEvents, Emitter, EventSink, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
-        Shell, ShellSettings,
+        DiscardEvents, Emitter, EventSink, Identity, LocalExecutor, RetryPolicy,
+        SOFT_BUDGET_TOKENS, Session, Shell, ShellSettings,
     };
 
     /// Answers every turn with the text of the last thing it was asked, so a test
@@ -1090,9 +1130,18 @@ mod tests {
         hooks: Vec<servo_plugin_api::RegisteredHook>,
         sink: std::sync::Arc<dyn crate::EventSink>,
     ) -> Session {
+        session_named("sess_child", cwd, hooks, sink)
+    }
+
+    fn session_named(
+        id: &str,
+        cwd: &Path,
+        hooks: Vec<servo_plugin_api::RegisteredHook>,
+        sink: std::sync::Arc<dyn crate::EventSink>,
+    ) -> Session {
         Session::start(
             crate::SessionSettings {
-                session_id: "sess_child".into(),
+                session_id: id.into(),
                 parent_id: None,
                 depth: 0,
                 cwd: cwd.display().to_string(),
@@ -1145,7 +1194,7 @@ mod tests {
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
         });
         let handle = CurrentSession::handle(
-            Hosting::new("sess_parent".into(), depth, cwd),
+            Hosting::new("sess_parent".into(), depth, cwd).with_identity(Identity::created()),
             host.clone(),
             Emitter::new(std::sync::Arc::new(DiscardEvents)),
             children.clone(),
@@ -1293,7 +1342,7 @@ mod tests {
         });
         let record = std::sync::Arc::new(Record::default());
         let handle = CurrentSession::handle(
-            Hosting::new("sess_parent".into(), 0, &dir),
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
             host,
             Emitter::new(record.clone()),
             Children::new(),
@@ -1317,6 +1366,92 @@ mod tests {
             other => panic!("expected child.spawned, got {other:?}"),
         }
         drop(spawned);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A session that spawns before its first turn is still named first.
+    ///
+    /// A command runs inside a session, so starting a child from one is a use of
+    /// it: the log says what the session is before it says what it started, which
+    /// is what a fold needs to read either record.
+    #[tokio::test]
+    async fn a_session_that_spawns_before_its_first_turn_is_named_first() {
+        let dir = tempdir("child-identity");
+        let record = std::sync::Arc::new(Record::default());
+        let mut session = session_named("sess_parent", &dir, Vec::new(), record.clone());
+        let identity = Identity::pending();
+        session.share_identity(&identity);
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(identity),
+            std::sync::Arc::new(Host {
+                cwd: dir.clone(),
+                asked: Mutex::new(Vec::new()),
+                ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+            }),
+            session.emitter().clone(),
+            Children::new(),
+        );
+        let spawned = handle
+            .spawn(servo_plugin_api::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+        let payloads = record.payloads();
+        assert!(
+            matches!(
+                payloads.first(),
+                Some(EventPayload::SessionCreated { session_id, .. })
+                    if session_id.as_str() == "sess_parent"
+            ),
+            "{payloads:?}"
+        );
+        assert!(
+            payloads
+                .iter()
+                .any(|payload| matches!(payload, EventPayload::ChildSpawned { .. })),
+            "{payloads:?}"
+        );
+        // The turn that follows finds the record written, rather than writing a
+        // second one: two identities are as unreadable as none.
+        let cancel = CancellationToken::new();
+        session.send("hello", &cancel).await.expect("the turn runs");
+        let created = record
+            .payloads()
+            .iter()
+            .filter(|payload| matches!(payload, EventPayload::SessionCreated { .. }))
+            .count();
+        assert_eq!(created, 1);
+        drop(spawned);
+        drop(session);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A handle whose session has not been opened cannot link a child to it.
+    ///
+    /// Nothing names the session yet, so a `child.spawned` written here would land
+    /// in a log no fold can read. The child is refused instead, and the refusal
+    /// leaves no record and no child behind.
+    #[tokio::test]
+    async fn a_child_is_refused_while_the_session_is_still_opening() {
+        let dir = tempdir("child-unopened");
+        let host = std::sync::Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+        });
+        let record = std::sync::Arc::new(Record::default());
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::pending()),
+            std::sync::Arc::clone(&host) as std::sync::Arc<dyn ChildHost>,
+            Emitter::new(record.clone()),
+            Children::new(),
+        );
+        let err = handle
+            .spawn(servo_plugin_api::ChildSpec::new("go"))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("still opening"), "{err}");
+        assert!(record.payloads().is_empty(), "nothing was written");
+        assert!(host.asked.lock().unwrap().is_empty(), "nothing was built");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1568,7 +1703,7 @@ mod tests {
             ended: std::sync::Arc::new(Mutex::new(Vec::new())),
         });
         let handle = CurrentSession::handle(
-            Hosting::new("sess_parent".into(), 0, &dir),
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
             std::sync::Arc::clone(&host) as std::sync::Arc<dyn ChildHost>,
             Emitter::new(std::sync::Arc::new(Refuses)),
             Children::new(),
@@ -1597,7 +1732,7 @@ mod tests {
         let dir = tempdir("child-lost-end");
         let children = Children::new();
         let handle = CurrentSession::handle(
-            Hosting::new("sess_parent".into(), 0, &dir),
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
             std::sync::Arc::new(LostEnd(dir.clone())),
             Emitter::new(std::sync::Arc::new(DiscardEvents)),
             children.clone(),
@@ -1788,7 +1923,7 @@ mod tests {
     /// concrete handle rather than only the trait object a session hands out.
     fn lineage(cwd: &Path) -> Lineage {
         Lineage {
-            hosting: Hosting::new("sess_parent".into(), 1, cwd),
+            hosting: Hosting::new("sess_parent".into(), 1, cwd).with_identity(Identity::created()),
             host: std::sync::Arc::new(Host {
                 cwd: cwd.to_path_buf(),
                 asked: Mutex::new(Vec::new()),
@@ -1961,7 +2096,7 @@ mod tests {
             children: children.clone(),
         });
         let handle = CurrentSession::handle(
-            Hosting::new("sess_parent".into(), 0, &dir),
+            Hosting::new("sess_parent".into(), 0, &dir).with_identity(Identity::created()),
             host,
             Emitter::new(std::sync::Arc::new(DiscardEvents)),
             children,
