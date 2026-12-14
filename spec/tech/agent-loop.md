@@ -77,9 +77,11 @@ on user input:
     req = ModelRequest{ system_prompt, messages, tools:[bash], params }
     hooks.model_request(&mut req)  -> Continue | Stop(reason)
     wire = provider.encode(req); emit model.request{hash, recipe}
-    resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted)
+    resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted;
+      a delta is text, a reasoning step, or a tool call being written — a surface
+      draws all three so a turn that has produced nothing yet is still moving)
     hooks.model_response(&resp)     (read-only, before the reply is committed)
-    emit model.response{text, tool_calls, usage, raw_blob}
+    emit model.response{text, reasoning?, tool_calls, usage, raw_blob}
     (a reply that breaks off commits the text it did produce, then fails the turn)
     if resp.tool_calls is empty: emit turn.finished(completed); return
     for call in resp.tool_calls (sequential, in order):

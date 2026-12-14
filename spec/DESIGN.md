@@ -365,8 +365,12 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   as an outline of the turn's mark, which is a state the reply is not in.
 - **The thought sits above the body**, as one `DIM` italic line with no indent of
   its own: `Thought for 1.5s`, naming the measured window between submit and the
-  first thing the turn produced. It is a duration and only a duration — no
-  reasoning text reaches the surface, so the line never implies thought content.
+  first thing the turn produced. What the model thought is drawn under it while
+  the turn runs — `DIM` italic, in the body's column, newest rows kept and a cut
+  marked with `…` — and folds away with the line when the turn ends, so the
+  transcript keeps the record of a turn and not the working it took (`S396`). A
+  stream that carries no reasoning draws nothing there, so the line is never a
+  slot implying words that did not arrive.
   Under a hundred milliseconds it is not drawn at all, and one blank row
   separates the thought from the body so the two never read as one paragraph.
 - **It is the turn's state, not a command's.** A command block keeps its own
@@ -523,6 +527,12 @@ inferred from the words, and the two never trade places.
   parentheses; `■ stopped` in `DIM`.
 - **Running:** the spinner in `ACCENT` and the word `running` in `DIM` — the mark
   is the only thing on the row that is coloured.
+- **Composing:** the call as the model is still writing it — `·` in `DIM`, its
+  description, and nothing else: no word, no command row, no output row. A call
+  that has not arrived is not a command that failed to run, and the words it
+  arrived with may still change. The started call takes over the row it was
+  written on, so a command appears where the reader was already looking rather
+  than a gap resolving somewhere else.
 - **Command:** `↳` and the command in `DIM`, one row, cut rather than wrapped so
   a flag never moves to a row where it reads as a different command. A line that
   comes down and turns away is the same gesture the title row's `⤷` makes, one
@@ -559,22 +569,31 @@ inferred from the words, and the two never trade places.
   one.
 - **The readout is the transcript's last row.** What the surface is doing sits
   under the block it is doing it to, at `ACCENT` for the spinner and `DIM` for
-  the word: `thinking`, `writing`, `running`, `stopping`, with
-  `retrying, attempt N` in `WARN`. **The spinner is the point.** A word is a
-  label that happens to be there; a word that is also turning is a surface at
-  work, and it is the only thing that tells a person watching a turn which has
-  produced nothing yet that nothing is wrong. It is there while there is
-  something to say and gone when there is not — idle has no word, because `ready`
-  was a row of chrome spent saying nothing — and it stays whatever row the
-  reader has scrolled to, because a transcript scrolled away from a live reply
-  looks exactly like a surface doing nothing. The word stays coarse because the
-  stream is coarse: it carries deltas and command outcomes, so anything finer
+  the word: `thinking`, `working`, `executing`, `stopping`, with
+  `retrying, attempt N` in `WARN`. The word names what the model is doing rather
+  than who is waiting: `thinking` while it reasons, `working` while it writes,
+  `executing` while a command it called is out, so a long thought and a long
+  command are different sentences on the same row. Beside the word, the phase's
+  measured duration at `DIM` (`12s`), which is the one thing on the surface that
+  moves while a model that is thinking emits nothing at all. **The spinner is the
+  point.** A word is a label that happens to be there; a word that is also
+  turning is a surface at work, and it is the only thing that tells a person
+  watching a turn which has produced nothing yet that nothing is wrong. It is
+  there while there is something to say and gone when there is not — idle has no
+  word, because `ready` was a row of chrome spent saying nothing — and it stays
+  whatever row the reader has scrolled to, because a transcript scrolled away
+  from a live reply looks exactly like a surface doing nothing. The word stays as
+  coarse as the stream: it carries deltas and command outcomes, so anything finer
   would be invented.
 - **Status row:** the name of the model on the left at `PROSE`, the keys on the
   right. The model leads because it is the one thing on the surface the reader
   cannot infer, and it is never spent on a hint: the row gives up its keys from
   the front first, so the last one left is the way out of a turn that will not
-  stop. The name is clipped only when the row cannot hold it either.
+  stop. Beside the name, the turn's own measured duration at `DIM`: the readout
+  clocks the phase a reader is waiting in and the status row clocks the turn it
+  belongs to, so a turn that has spent four minutes across six commands is one
+  number rather than six. The name is clipped only when the row cannot hold it
+  either.
 - **The right side is `control_hints`, and it is chosen by focus.** Up to three
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   model by the group gap. They are read from what the surface is currently
@@ -596,9 +615,12 @@ inferred from the words, and the two never trade places.
 - **The preview is an excerpt, not a sentence.** While a reply is being written,
   the last non-empty line of it rides after the model at `DIM`, flattened to one
   row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
-  whole line. It is a reminder of what the model just said, not the place it is
-  read — the readout says the surface is at work and the transcript says at what
-  — so it is the first piece of the left side to go.
+  whole line. A round that has written a call and no words yet previews the
+  command that call is composing instead, because a call being written is the
+  most recent thing the model said and there is otherwise nothing to show. It is
+  a reminder of what the model just said, not the place it is read — the readout
+  says the surface is at work and the transcript says at what — so it is the
+  first piece of the left side to go.
 - **Degradation:** a row that does not fit drops a whole group — position from
   the outside in, whole hints, whole names — rather than clipping mid-word. Both
   chrome rows keep their left and shed their right from the front, so a narrowed
