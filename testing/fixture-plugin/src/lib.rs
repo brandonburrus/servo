@@ -1,7 +1,7 @@
 //! A plugin that exists to be installed by the tests.
 //!
 //! The reference plugin used to ship as `plugins/hello`, which meant every build
-//! carried a plugin no product used. This one is behind the `servo-cli`
+//! carried a plugin no product used. This one is behind the `servo-agent`
 //! `fixtures` feature instead: the end-to-end suite installs it so a hosted
 //! command can be invoked for real, and no released binary does.
 //!

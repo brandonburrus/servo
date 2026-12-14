@@ -1,7 +1,7 @@
 //! Loading the build's plugins: validate them, honor `plugin.<id>`, freeze them.
 //!
 //! The order is the static list order. A build's plugins are listed once in
-//! `servo-cli`, and making that list the load order means the set a session runs
+//! `servo-agent`, and making that list the load order means the set a session runs
 //! with is a function of the build rather than of iteration order somewhere.
 //! `Manifest::priority` orders contributions against each other inside the prompt
 //! and chains hooks; it never reorders plugins.

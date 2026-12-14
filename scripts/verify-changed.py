@@ -35,7 +35,7 @@ GLOBAL_FILES = (
 )
 
 # Crates whose change means the real binary the end-to-end suite drives changed.
-E2E_TRIGGERS = {"servo-cli", "servo-e2e"}
+E2E_TRIGGERS = {"servo-agent", "servo-e2e"}
 
 
 def run(command: list[str], root: Path, *, capture: bool = False) -> str:
@@ -147,7 +147,7 @@ def main() -> int:
     global_change, direct = select(root, paths, dirs, manifests)
     selected = with_dependents(direct, dependents)
     # The end-to-end suite drives the real binary, so it only earns its build when
-    # the binary or the suite itself changed. A core edit reaches `servo-cli` as a
+    # the binary or the suite itself changed. A core edit reaches `servo-agent` as a
     # reverse dependency, but CI is where that coupling gets exercised.
     run_e2e = bool(direct & E2E_TRIGGERS)
 
@@ -167,7 +167,7 @@ def main() -> int:
                     ["cargo", "nextest", "run", *packages, "--no-fail-fast", "--no-tests=pass"]
                 )
             if run_e2e:
-                commands.append(["cargo", "build", "-p", "servo-cli", "--features", "fixtures"])
+                commands.append(["cargo", "build", "-p", "servo-agent", "--features", "fixtures"])
                 commands.append(
                     ["cargo", "nextest", "run", "-p", "servo-e2e", "--no-fail-fast", "--no-tests=pass"]
                 )

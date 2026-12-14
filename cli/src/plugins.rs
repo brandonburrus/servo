@@ -1,9 +1,9 @@
 //! The plugins this build installs, in the order they register.
 //!
-//! This list is the composition root: `servo-core` knows how to load plugins but
-//! not which ones a surface links, and the desktop surface will never link
-//! `servo-agent-tui`. Adding a plugin is a line here, gated by a feature if it is not
-//! part of the default build.
+//! This list is the composition root: `servo-agent-core` knows how to load plugins
+//! but not which ones a surface links, and the desktop surface will never link
+//! `servo-agent-tui`. Adding a plugin is a line here, gated by a feature if it is
+//! not part of the default build.
 //!
 //! The order is the load order, so contributions that do not care about
 //! `Manifest::priority` still arrive in one predictable order.
@@ -30,13 +30,25 @@ pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
-        Arc::new(CorePlugin),
-        Arc::new(Headless),
-        servo_agent_tui::plugin(),
-    ];
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Headless)];
+    plugins.extend(tui());
     plugins.extend(fixtures());
     plugins
+}
+
+/// The terminal frontend, when this build has the `tui` feature.
+///
+/// The default build has it. A build configured without it still starts: what it
+/// loses is the surface, not the session, and the headless surface is still there
+/// to run a turn.
+#[cfg(feature = "tui")]
+fn tui() -> Vec<Arc<dyn Plugin>> {
+    vec![servo_agent_tui::plugin()]
+}
+
+#[cfg(not(feature = "tui"))]
+fn tui() -> Vec<Arc<dyn Plugin>> {
+    Vec::new()
 }
 
 /// The test-only plugin, when this build has the `fixtures` feature.

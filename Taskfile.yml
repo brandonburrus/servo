@@ -84,13 +84,13 @@ tasks:
           shadows rustup on PATH, put ~/.cargo/bin first and retry.
     cmds:
       - for: { var: MUSL_TARGETS }
-        cmd: cargo zigbuild --release -p servo-cli --target {{.ITEM}}
+        cmd: cargo zigbuild --release -p servo-agent --target {{.ITEM}}
 
   test:
     desc: Run all tests
     cmds:
       - task: test:unit
-      - cargo build -p servo-cli --features fixtures
+      - cargo build -p servo-agent --features fixtures
       - cargo nextest run -p servo-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
 
@@ -99,7 +99,7 @@ tasks:
     cmds:
       # `servo-e2e` reads a binary that `cargo nextest` does not build for it, and
       # the suite needs the `fixtures` plugin. Running it in the same invocation
-      # would rebuild `servo-cli` without the feature and take the binary the
+      # would rebuild `servo-agent` without the feature and take the binary the
       # scenarios drive away underneath them, so it runs on its own.
       - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-e2e)'
 
@@ -122,7 +122,7 @@ tasks:
       # The suite drives the real binary, and selecting one package does not
       # build another package's binary. `fixtures` installs the test-only plugin
       # the hosted-command scenarios invoke; no other target turns it on.
-      - cargo build -p servo-cli --features fixtures
+      - cargo build -p servo-agent --features fixtures
       - cargo nextest run -p servo-e2e --no-tests=pass
 
   coverage:run:
@@ -219,7 +219,7 @@ tasks:
   run:
     desc: 'Run the servo binary (task run -- --help)'
     cmds:
-      - cargo run -p servo-cli -- {{.CLI_ARGS}}
+      - cargo run -p servo-agent -- {{.CLI_ARGS}}
 
   evals:run:
     desc: Build the musl binary, then run the fixed eval subset
