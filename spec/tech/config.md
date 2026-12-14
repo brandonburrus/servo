@@ -39,6 +39,10 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
     "github": {
       "base_url": "https://models.github.ai/inference",
       "api_key_env": "GITHUB_TOKEN"
+    },
+    "local": {
+      "base_url": "http://127.0.0.1:8080/v1",
+      "api_key_secret": "team/local"
     }
   },
   "sandbox": { "mode": "none" },
@@ -83,7 +87,7 @@ error saying no plugin in this build is named `jobs`. The setting arrives with
 background jobs (`F33`).
 
 - **Providers are named endpoints.** `providers.<name>` holds:
-  - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
+  - `base_url` and a key source: where requests go and where the key comes from. `api_key_env` names an environment variable. `api_key_secret` names a logical secret in the `secrets` plugin's OS keychain store, normally `provider/<name>`; setting both `api_key_env` and `api_key_secret` on one provider is an error because the source is ambiguous. `SERVO_API_KEY_ENV` overrides either source for the resolved provider.
   - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
   - `extra_body`: merged into every request body (for example, reasoning params).
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
@@ -115,9 +119,9 @@ background jobs (`F33`).
     exported; credentials are never exported, even then. Config is reloaded for each
     session create or resume, so opt-in and `include_content` follow that session's
     config while the process's one exporter, queue, and failure latch stay shared.
-- **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
+- **Required, no defaults:** `model` and the resolved provider's `base_url`, plus a usable key. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics.
 - **User-only keys:** a project `.servo.json` may not set:
-  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, or `providers.*.headers`
   - anything under `sandbox`
   - `plugin.*.disabled`
   - `bash.env_strip`
@@ -136,6 +140,7 @@ background jobs (`F33`).
   that assign what each row segment shows — is **not yet available**: the rows are
   drawn at their defaults and the schema rejects the block until the rows are
   built to read it.
+- **Disabled secrets plugin:** with `plugin.secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), and no redaction hooks. Telemetry's credential sanitizer remains independent and still applies to traces.
 - Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Planned keys such as `pricing` are rejected with a hint until the code that reads them ships.
 - **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
 

@@ -51,6 +51,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
 | `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin behind `servo-agent`'s `fixtures` feature |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests |
@@ -96,6 +97,11 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 
 ## Conventions
 
+- **Agent access rule.** Commands that would cause the agent trouble (for
+  example, interactive surfaces) or that would expose sensitive information must
+  be hidden from agent help and refused for agent bash-tool calls (`SERVO_BASH`).
+  Sensitive command output must be redacted before the model sees it.
+  `SERVO_BASH` is an implicit guardrail, not the security boundary.
 - Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or

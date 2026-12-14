@@ -81,10 +81,12 @@ impl Registry {
     pub fn executor(&mut self, e: Arc<dyn Executor>);
     pub fn context_policy(&mut self, c: Arc<dyn ContextPolicy>);
     pub fn frontend(&mut self, f: Arc<dyn Frontend>);
+    pub fn secret_store(&mut self, s: Arc<dyn SecretStore>);
+    pub fn redactor(&mut self, r: Arc<dyn Redactor>);
 }
 ```
 
-**Built now:** `command`, `hook`, `prompt`, `slash_command`, and `frontend`, plus `with_priority`, `plugin_id`, and `into_contributions`. The other methods shown are planned: `external_command` (a separate executable), `provider`, `executor`, and `context_policy`.
+**Built now:** `command`, `hook`, `prompt`, `slash_command`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. The other methods shown are planned: `external_command` (a separate executable), `provider`, `executor`, and `context_policy`.
 
 **Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. Frontend IDs share a separate namespace. Each surface is a command rather than a flag or config key: bare `servo` and `servo session resume` request `tui`, `servo app` requests the desktop surface, and `servo web` requests the web surface. A `--frontend` option and a config key were both rejected, because a surface that does not exist is then a parse error instead of a runtime refusal. Frontend IDs reuse the command-name shape, because a surface is named on a command line and one vocabulary for what can be named is easier to hold. Slash spellings are not held to it: a spelling is only ever typed after a `/` and never resolved on `PATH`, so it has no reason to be shaped like a program. Its shape is the character set a person can type — lower case letters, digits, and hyphens, 1-32 characters, starting with a letter — which is why `q` is not a command name but `/q` is a spelling `/quit` carries. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
 
@@ -222,6 +224,20 @@ pub trait Frontend: Send + Sync + 'static {
     async fn run(&self, mgr: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
 }
 
+pub trait SecretStore: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    fn get(&self, name: &str) -> Result<Option<SecretValue>>;
+    fn set(&self, name: &str, value: &SecretValue) -> Result<()>;
+    fn remove(&self, name: &str) -> Result<bool>;
+    fn list(&self) -> Result<Vec<String>>;             // sorted logical names
+}
+
+pub trait Redactor: Send + Sync + 'static {
+    fn id(&self) -> &str;
+    /// Replace secret occurrences; `known` is the store's current values.
+    fn redact(&self, text: &str, known: &[String]) -> Redaction;  // text + count only
+}
+
 pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,      // None: start a new session
     pub model: Option<String>,             // resolved the way `run -m` resolves it
@@ -229,6 +245,7 @@ pub struct FrontendStart {
 }
 ```
 
+- **Secret store and redactor:** at most one enabled plugin may contribute each; a second is a startup error naming both plugins. The host treats values as opaque through `SecretValue` (redacted `Debug`, explicit `expose_secret`, no `Display`/`Serialize`). With `plugin.secrets.disabled: true` or the plugin absent, its contributions are skipped: no keychain storage or retrieval, no `api_key_secret`/default keychain provider resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations, and no redaction hooks. Telemetry's credential sanitizer remains independent and still applies to traces; `SERVO_BASH` remains an implicit guardrail, not containment, and the real boundary is the executor/sandbox (`F35`, keychain access controls). Redaction hooks use existing points (`UserMessage`, `ModelRequest`, `ToolAfter`) and never include a value, prefix, or surrounding line in diagnostics; only the `[redacted]` marker and count appear.
 - **Prompt contributions** are rendered once per session (tech spec A5). A block is tagged `<plugin>.<id>`, and that tag is how the budget breakdown names it. The base prompt and the command index are core contributions, so they appear as `core.base` and `core.index`.
 - **Order is `order()`, then `Manifest::priority`, then plugin list order.** The index is a core contribution at order 100, so a plugin block below it renders between the base prompt and the index, and one above it renders before the closing line. Within order 100 the index sorts at `i32::MAX` priority, so a plugin that also asks for 100 renders above it rather than between the heading and its own lines. Ties keep static list order, which is the order the plugins were registered in. The closing line always renders last: it is attributed to `core.base` and no order can get a block under it.
 - **The index is built from the registered commands**, one line per command `- <name>: <summary>`, ordered by `Manifest::priority` ascending and then by name. The host collapses whitespace in a summary, so a summary may be wrapped in the source and still be one index line. A block that renders nothing leaves no separator behind.
@@ -361,6 +378,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `headless` (not disableable) | servo-agent | `headless` frontend |
 | `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
+| `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
 | `seatbelt` | servo-plugin-seatbelt | `seatbelt` executor, escalation `ToolAfter` hook |
 | `agents-md` | servo-plugin-agents-md | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
