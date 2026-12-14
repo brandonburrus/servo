@@ -14,8 +14,17 @@ pub(crate) struct Context {
     pub api: String,
     /// The configured prefix, before the dialect's own path.
     pub base_url: String,
-    /// The variable the key is read from.
-    pub api_key_env: String,
+    /// Where the key is read from: a variable or a keychain secret name.
+    pub key: KeyHint,
+}
+
+/// Where a provider's key comes from, as a hint names it.
+#[derive(Clone, Debug)]
+pub(crate) enum KeyHint {
+    /// An environment variable.
+    Env(String),
+    /// A keychain secret; `default` is the implicit `provider/<name>` source.
+    Secret { name: String, default: bool },
 }
 
 impl Context {
@@ -29,10 +38,21 @@ impl Context {
 pub(crate) fn model_error(kind: &str, status: Option<u16>, context: &Context) -> Option<String> {
     let key = context.key();
     let hint = match (kind, status) {
-        ("http_status", Some(401 | 403)) => format!(
-            "`{}api_key_env` names `${}`: check that it is set in this shell and holds a current key",
-            key, context.api_key_env
-        ),
+        ("http_status", Some(401 | 403)) => match &context.key {
+            KeyHint::Env(variable) => format!(
+                "`{key}api_key_env` names `${variable}`: check that it is set in this shell and holds a current key"
+            ),
+            KeyHint::Secret { name, default } => {
+                let setting = if *default {
+                    format!("`{key}api_key_secret` defaults to the keychain secret `{name}`")
+                } else {
+                    format!("`{key}api_key_secret` names the keychain secret `{name}`")
+                };
+                format!(
+                    "{setting}: check it exists and is current, or store it with `servo secret set {name}`"
+                )
+            }
+        },
         ("http_status", Some(404 | 405)) => format!(
             "`{}base_url` is `{}`: it has to end where the endpoint's own `/chat/completions` begins",
             key, context.base_url
@@ -72,7 +92,7 @@ mod tests {
             provider: "gw".to_owned(),
             api: "chat-completions".to_owned(),
             base_url: "https://gw.example/openai/v1".to_owned(),
-            api_key_env: "GW_API_KEY".to_owned(),
+            key: KeyHint::Env("GW_API_KEY".to_owned()),
         }
     }
 
@@ -93,6 +113,27 @@ mod tests {
         assert!(hint.contains("$GW_API_KEY"), "{hint}");
         assert!(hint.contains("providers.gw.api_key_env"), "{hint}");
         assert!(!hint.contains("sk-"), "{hint}");
+    }
+
+    #[test]
+    fn a_rejected_keychain_key_names_the_secret_and_the_command() {
+        let mut context = context();
+        context.key = KeyHint::Secret {
+            name: "provider/gw".to_owned(),
+            default: true,
+        };
+        let hint = model_error("http_status", Some(401), &context).expect("a hint");
+        assert!(hint.contains("providers.gw.api_key_secret"), "{hint}");
+        assert!(hint.contains("provider/gw"), "{hint}");
+        assert!(hint.contains("servo secret set provider/gw"), "{hint}");
+
+        context.key = KeyHint::Secret {
+            name: "team/gw".to_owned(),
+            default: false,
+        };
+        let hint = model_error("http_status", Some(403), &context).expect("a hint");
+        assert!(hint.contains("team/gw"), "{hint}");
+        assert!(hint.contains("servo secret set team/gw"), "{hint}");
     }
 
     #[test]

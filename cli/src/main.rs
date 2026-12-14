@@ -16,6 +16,7 @@ mod inspect;
 mod manager;
 mod plugins;
 mod run;
+mod secrets;
 mod sessions;
 mod shim;
 mod sink;
@@ -93,6 +94,10 @@ fn main() -> ExitCode {
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
         ),
+        Command::Secret(secret_args) => match secrets::run(secret_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),

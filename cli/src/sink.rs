@@ -652,7 +652,7 @@ mod tests {
             provider: "test".to_owned(),
             api: "chat".to_owned(),
             base_url: String::new(),
-            api_key_env: "TEST_KEY".to_owned(),
+            key: crate::hint::KeyHint::Env("TEST_KEY".to_owned()),
         }
     }
 

@@ -315,7 +315,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         telemetry: telemetry_cell,
     } = request;
     let mut warnings = Vec::new();
-    let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
+    let sensitive = prepared.sensitive_values();
     let (telemetry, telemetry_warning) =
         telemetry_cell.resolve(&prepared.config.telemetry, &sensitive);
     warnings.extend(telemetry_warning);
@@ -543,7 +543,7 @@ pub(crate) mod tests {
     use serde_json::json;
     use servo_agent_core::StoreError;
     use servo_agent_core::{
-        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load,
+        DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load, resolve_key,
     };
     use servo_agent_sdk::Error;
     use servo_agent_sdk::SessionId;
@@ -589,11 +589,16 @@ pub(crate) mod tests {
         let config = load(&sources, None).expect("a usable config");
         let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
             .expect("the required plugins");
+        let store = plugins.secret_store();
+        let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
+            .expect("the test key resolves");
         Prepared {
             config,
             cwd: dir.to_path_buf(),
             plugins,
             env: sources.env,
+            store,
+            key,
         }
     }
 

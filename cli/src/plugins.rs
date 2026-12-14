@@ -30,7 +30,11 @@ pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Headless)];
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
+        Arc::new(CorePlugin),
+        Arc::new(Headless),
+        servo_agent_plugin_secrets::plugin(),
+    ];
     plugins.extend(tui());
     plugins.extend(fixtures());
     plugins

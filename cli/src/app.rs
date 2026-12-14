@@ -6,16 +6,19 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use std::sync::Arc;
+
 use servo_agent_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
-    DEFAULT_SANDBOX_MODE, IndexEntry, LocalExecutor, PluginError, PluginSet, Prompt, Shell,
-    ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render, render_with,
-    today,
+    DEFAULT_SANDBOX_MODE, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, Prompt,
+    Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
+    render_with, resolve_key, today,
 };
 use servo_agent_sdk::CommandLevel;
-use servo_agent_sdk::PromptEnv;
+use servo_agent_sdk::{Error as SdkError, PromptEnv, SecretStore, SecretValue};
 
 use crate::args::Fail;
+use crate::hint;
 use crate::plugins;
 
 /// Everything a surface needs before it makes a session.
@@ -30,6 +33,11 @@ pub(crate) struct Prepared {
     /// session started is resolved against the same one, so the keys and the
     /// endpoint overrides a switch sees are the ones startup saw.
     pub env: BTreeMap<String, String>,
+    /// The secret store the `secrets` plugin registered, when it is enabled.
+    pub store: Option<Arc<dyn SecretStore>>,
+    /// The selected provider's key, already resolved so a missing key fails
+    /// before a session exists. `SecretValue` keeps `Debug` safe.
+    pub key: SecretValue,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -41,6 +49,8 @@ impl std::fmt::Debug for Prepared {
             .field("cwd", &self.cwd)
             .field("plugins", &self.plugins)
             .field("env", &format_args!("<{} variables>", self.env.len()))
+            .field("store", &self.store.as_ref().map(|store| store.id()))
+            .field("key", &self.key)
             .finish()
     }
 }
@@ -85,11 +95,15 @@ fn prepare_from(
     let config = load_with(&sources, selected).map_err(fail_from)?;
     let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
         .map_err(fail_plugin)?;
+    let store = plugins.secret_store();
+    let key = resolve_key(&config.endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
     Ok(Prepared {
         config,
         cwd: sources.cwd,
         plugins,
         env: sources.env,
+        store,
+        key,
     })
 }
 
@@ -216,10 +230,11 @@ impl Prepared {
 
     /// The models a session may switch to, resolved against this config.
     pub(crate) fn providers(&self) -> ConfiguredProviders {
-        ConfiguredProviders::new(self.config.clone(), self.env.clone())
+        ConfiguredProviders::new(self.config.clone(), self.env.clone(), self.store.clone())
     }
 
-    /// The provider the resolved endpoint names.
+    /// The provider the resolved endpoint names, using the key resolved at
+    /// startup so a switch and startup read the same source.
     pub(crate) fn provider(&self) -> Result<ChatCompletions, Fail> {
         let api = &self.config.endpoint.api;
         if !AVAILABLE_APIS.contains(&api.as_str()) {
@@ -228,17 +243,49 @@ impl Prepared {
                 format!("the apis in this build are: {}", AVAILABLE_APIS.join(", ")),
             ));
         }
-        ChatCompletions::from_endpoint(&self.config.endpoint, &self.config.model.id).map_err(
-            |error| {
-                Fail::new(
-                    format!("the provider could not be set up: {error}"),
-                    format!(
-                        "check `providers.{}.api_key_env` and the variable it names",
-                        self.config.model.provider
-                    ),
-                )
-            },
+        ChatCompletions::with_key(
+            &self.config.endpoint,
+            &self.config.model.id,
+            self.key.expose_secret(),
         )
+        .map_err(|error| {
+            Fail::new(
+                format!("the provider could not be set up: {error}"),
+                "check the provider's endpoint configuration",
+            )
+        })
+    }
+
+    /// Values that must not reach a trace or a diagnostic: configured
+    /// endpoints, headers, keys from the environment, and the resolved key.
+    pub(crate) fn sensitive_values(&self) -> Vec<String> {
+        self.config
+            .sensitive_values_with_secrets(&self.env, &[self.key.expose_secret().to_owned()])
+    }
+
+    /// The hint context for a model endpoint failure on the selected provider.
+    pub(crate) fn hint_context(&self) -> hint::Context {
+        let provider = self.config.model.provider.clone();
+        let key = match &self.config.endpoint.key {
+            KeySource::Env(name) => hint::KeyHint::Env(name.clone()),
+            KeySource::Secret(name) => {
+                let default = self
+                    .config
+                    .providers
+                    .get(&provider)
+                    .is_some_and(|configured| configured.api_key_secret.is_none());
+                hint::KeyHint::Secret {
+                    name: name.clone(),
+                    default,
+                }
+            }
+        };
+        hint::Context {
+            provider,
+            api: self.config.endpoint.api.clone(),
+            base_url: self.config.endpoint.base_url.clone(),
+            key,
+        }
     }
 
     /// The executor `sandbox.mode` names, and a shell over it.
@@ -310,6 +357,16 @@ pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
 
 fn fail_plugin(error: PluginError) -> Fail {
     Fail::new(error.problem(), error.hint())
+}
+
+fn fail_key(error: SdkError) -> Fail {
+    match error {
+        SdkError::Secret { problem, hint } => Fail::new(problem, hint),
+        other => Fail::new(
+            format!("the provider key could not be resolved: {other}"),
+            "check the provider configuration and that the `secrets` plugin is enabled",
+        ),
+    }
 }
 
 fn fail_from(error: ConfigError) -> Fail {
@@ -413,6 +470,61 @@ mod tests {
 
         assert!(!printed.contains("sk-test"), "{printed}");
         assert!(printed.contains("variables"), "{printed}");
+    }
+
+    #[test]
+    fn a_keychain_backed_key_stays_out_of_debug_and_is_marked_sensitive() {
+        let (_dir, mut prepared) = configured(&[]);
+        prepared.config.endpoint.key = KeySource::Secret("provider/openai".to_owned());
+        prepared.key = SecretValue::new("sk-keychain-secret");
+
+        let printed = format!("{prepared:?}");
+        assert!(!printed.contains("sk-keychain-secret"), "{printed}");
+        assert!(printed.contains("<redacted>"), "{printed}");
+        assert!(
+            prepared
+                .sensitive_values()
+                .iter()
+                .any(|value| value == "sk-keychain-secret")
+        );
+
+        let context = prepared.hint_context();
+        match context.key {
+            hint::KeyHint::Secret { name, default } => {
+                assert_eq!(name, "provider/openai");
+                assert!(
+                    default,
+                    "the implicit default secret should be named as one"
+                );
+            }
+            other => panic!("expected a secret hint, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_explicit_secret_name_is_not_reported_as_the_default() {
+        let (_dir, mut prepared) = configured(&[]);
+        prepared
+            .config
+            .providers
+            .get_mut("openai")
+            .expect("the provider exists")
+            .api_key_secret = Some("team/openai".to_owned());
+        prepared
+            .config
+            .providers
+            .get_mut("openai")
+            .expect("the provider exists")
+            .api_key_env = None;
+        prepared.config.endpoint.key = KeySource::Secret("team/openai".to_owned());
+
+        match prepared.hint_context().key {
+            hint::KeyHint::Secret { name, default } => {
+                assert_eq!(name, "team/openai");
+                assert!(!default);
+            }
+            other => panic!("expected a secret hint, got {other:?}"),
+        }
     }
 
     #[test]
@@ -677,11 +789,16 @@ mod tests {
     fn a_provider_whose_key_is_missing_names_the_variable_to_set() {
         let (_dir, mut prepared) = configured(&[]);
         // Nothing in a test environment sets this one, so the key is missing.
-        prepared.config.endpoint.api_key_env = "SERVO_TEST_KEY_NOBODY_SETS".to_owned();
-        let fail = prepared.provider().expect_err("the key is not there");
+        prepared.config.endpoint.key = KeySource::Env("SERVO_TEST_KEY_NOBODY_SETS".to_owned());
+        let fail = resolve_key(&prepared.config.endpoint, &prepared.env, None)
+            .expect_err("the key is not there");
         assert!(
-            fail.message()
-                .contains("check `providers.openai.api_key_env`"),
+            fail.to_string().contains("SERVO_TEST_KEY_NOBODY_SETS"),
+            "{fail}"
+        );
+        let fail = fail_key(fail);
+        assert!(
+            fail.message().contains("SERVO_TEST_KEY_NOBODY_SETS"),
             "{}",
             fail.message()
         );

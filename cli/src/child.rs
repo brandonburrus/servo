@@ -139,7 +139,7 @@ impl ChildSessions {
                 .map_err(sessions::fail)?,
         );
         let id = open.meta().id;
-        let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
+        let sensitive = prepared.sensitive_values();
         let (telemetry, telemetry_warning) = self
             .telemetry
             .resolve(&prepared.config.telemetry, &sensitive);
