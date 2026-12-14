@@ -80,9 +80,9 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |
 | `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len` |
-| `model.delta` | no | `req_id`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
+| `model.delta` | no | `req_id`, `reasoning?`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
-| `model.response` | yes | `req_id`, `msg_id`, `text`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
+| `model.response` | yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
 | `model.error` | yes | `req_id`, `error_kind`, `status?`, `message` |
 | `tool.started` | yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
 | `tool.output` | no | `call_id`, `data` (text chunk) |
@@ -103,6 +103,13 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 `ContentPart` is `{"type":"text","text":…}`. The image form
 `{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.
 
+A `model.delta` carries exactly one kind — `text`, `reasoning`, or
+`tool_call_delta` — so a reader never guesses whether a fragment is a thought or
+an answer. `thought_ms` is the measured wait from the request to the first
+`reasoning` delta, and both it and `reasoning` are absent when the reply carried
+none rather than present and empty, so a provider that never reasons encodes and
+logs exactly as it did before.
+
 ### Fold to messages
 
 The default view (`core.identity` policy) builds the request messages in log order:
@@ -110,7 +117,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | Event | Message |
 |---|---|
 | `user.message` | `{role:"user", content}` |
-| `model.response` | `{role:"assistant", content: text, tool_calls}`. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
+| `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}`. Reasoning is carried only when the reply had some, so a resume draws the thought the live turn drew and the next request can echo it back. Tool calls are dropped when `interrupted` and the call never got a `tool.started`, in which case the synthesized result covers it. |
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |

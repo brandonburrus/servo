@@ -103,8 +103,11 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 - Feature work has a deliverable ID in `spec/ROADMAP.md` before it reaches
   `main`. If it is outside the Terminal MVP milestone, say so in the PR
   description.
-- Update the spec in the same change as the code when behavior moves. The spec is
-  the source of truth, not a historical record.
+- Update the spec in the same change that makes it false, whether or not the
+  behavior moved: a new field, a corrected cause, a changed limit, or an
+  implemented slice invalidates lines elsewhere in the bundle too. The spec is
+  the source of truth, not a historical record, so a stale line is fixed where it
+  is found rather than left for the change that owns it.
 - Resolve spec drift (spec vs code, or spec vs spec) directly and immediately when
   you find it. If the correct resolution is unclear, stop and raise it with the
   owner before continuing.

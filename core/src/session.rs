@@ -1214,20 +1214,47 @@ impl Session {
 
                 *partial.lock().expect("the reply slot is only locked here") = Reply::default();
                 let started = Instant::now();
+                let mut thinking: Option<Instant> = None;
+                let mut thought_ms = None;
                 let mut stream = provider.send(wire, cancel).await?;
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
                     let delta = delta?;
                     if let Some(event) = delta_event(&req_id, &delta) {
                         emitter.transient(event);
                     }
-                    partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .apply(delta);
+                    // Measured as the window the model spent reasoning, not as the
+                    // wait before it started: a surface counting a thought it is
+                    // watching and a log reporting one that already passed are the
+                    // same clock, and the window is the number a reader wants.
+                    match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
+                        (None, true) => thinking = Some(Instant::now()),
+                        (Some(since), false) if thought_ms.is_none() => {
+                            thought_ms = Some(since.elapsed().as_millis() as u64);
+                        }
+                        _ => {}
+                    }
+                    let mut shared = partial.lock().expect("the reply slot is only locked here");
+                    shared.apply(delta);
+                    // The window is closed on the shared reply as soon as it ends,
+                    // not copied out of these locals on success alone: a stream that
+                    // is interrupted or fails still has a thought that was measured,
+                    // and the surface has already drawn it counting.
+                    shared.thought_ms = thought_ms;
                 }
+                // A reply that streamed nothing but thoughts never left the window,
+                // so the window is closed here instead, and on the shared reply as
+                // well: a stream that ends without a reason is a failure the caller
+                // reports, and it still took the time it took to think.
+                let thought_ms =
+                    thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
+                partial
+                    .lock()
+                    .expect("the reply slot is only locked here")
+                    .thought_ms = thought_ms;
                 let reply = Reply {
                     req_id: req_id.clone(),
                     latency_ms: started.elapsed().as_millis() as u64,
+                    thought_ms,
                     ..partial
                         .lock()
                         .expect("the reply slot is only locked here")
@@ -1329,11 +1356,13 @@ impl Session {
         self.emitter.commit(EventPayload::ModelResponse {
             req_id: reply.req_id,
             msg_id: msg_id.clone(),
+            reasoning: (!reply.reasoning.is_empty()).then(|| reply.reasoning.clone()),
             text: reply.text.clone(),
             tool_calls: calls.clone(),
             finish_reason: finish,
             usage: reply.usage,
             latency_ms: reply.latency_ms,
+            thought_ms: reply.thought_ms,
             raw_blob,
             interrupted,
         });
@@ -1342,6 +1371,7 @@ impl Session {
             Message::Assistant {
                 content: reply.text,
                 tool_calls: calls,
+                reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
             },
         ));
         self.announcing = None;
@@ -1364,11 +1394,12 @@ impl Session {
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
-        let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw);
+        let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
+            .map_err(|error| format!("invalid arguments: {error}"))
+            .and_then(described);
         let args = match parsed {
             Ok(args) => args,
-            Err(error) => {
-                let note = format!("invalid arguments: {error}");
+            Err(note) => {
                 self.finish_tool(
                     &call.call_id,
                     EventPayload::ToolFinished {
@@ -1689,6 +1720,25 @@ pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex)
     }
 }
 
+/// A call's arguments, refused unless it said what it is doing.
+///
+/// `description` is the schema's first requirement, so a call that omits the key
+/// never parses. The key is not the requirement, though: `""` and `"   "` parse,
+/// and a block headlined with a blank line is the same missing label with a
+/// different cause. The schema says the person reads this instead of the command,
+/// so a call without one is refused here, where it is still the model's to fix,
+/// rather than run under a label nobody wrote.
+fn described(args: BashArgs) -> std::result::Result<BashArgs, String> {
+    match args.description.trim().is_empty() {
+        true => Err(
+            "invalid arguments: `description` is required and was empty; say what the \
+                    command does in one plain sentence and call again"
+                .to_owned(),
+        ),
+        false => Ok(args),
+    }
+}
+
 /// The session's hooks, bound to the session they run in.
 ///
 /// The chain is built once, before the first hook can run, so a point that is never
@@ -1837,14 +1887,16 @@ impl OutputTap for LiveTap<'_> {
 }
 
 fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
-    let (text, tool_call_delta) = match delta {
-        ModelDelta::Text { text } => (Some(text.clone()), None),
+    let (reasoning, text, tool_call_delta) = match delta {
+        ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
+        ModelDelta::Text { text } => (None, Some(text.clone()), None),
         ModelDelta::ToolCall {
             index,
             id,
             name,
             arguments,
         } => (
+            None,
             None,
             Some(ToolCallDelta {
                 index: *index,
@@ -1857,6 +1909,7 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     };
     Some(EventPayload::ModelDelta {
         req_id: req_id.clone(),
+        reasoning,
         text,
         tool_call_delta,
     })
@@ -1900,22 +1953,30 @@ fn store_error(error: SinkError) -> Error {
 #[derive(Clone, Debug)]
 struct Reply {
     req_id: ReqId,
+    /// What the model thought before it said anything, in the order it arrived.
+    reasoning: String,
     text: String,
     calls: BTreeMap<u32, PartialCall>,
     finish: Option<FinishReason>,
     usage: Usage,
     latency_ms: u64,
+    /// How long it reasoned before it produced anything. Measured once, at the
+    /// first thought, so the number says what the wait was rather than what the
+    /// whole round cost.
+    thought_ms: Option<u64>,
 }
 
 impl Default for Reply {
     fn default() -> Self {
         Self {
             req_id: ReqId::from("req_unknown"),
+            reasoning: String::new(),
             text: String::new(),
             calls: BTreeMap::new(),
             finish: None,
             usage: Usage::default(),
             latency_ms: 0,
+            thought_ms: None,
         }
     }
 }
@@ -1930,6 +1991,7 @@ struct PartialCall {
 impl Reply {
     fn apply(&mut self, delta: ModelDelta) {
         match delta {
+            ModelDelta::Reasoning { text } => self.reasoning.push_str(&text),
             ModelDelta::Text { text } => self.text.push_str(&text),
             ModelDelta::ToolCall {
                 index,
@@ -3044,6 +3106,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: vec![call()],
+                reasoning: None,
             },
         ));
         session.transcript.push((
@@ -3058,6 +3121,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: vec![call()],
+                reasoning: None,
             },
         ));
 
@@ -3780,6 +3844,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: calls,
+                reasoning: None,
             },
         ));
 
@@ -3877,6 +3942,55 @@ mod tests {
                     ))]
                 });
             Ok(Box::pin(futures::stream::iter(next)))
+        }
+    }
+
+    /// A provider that takes its time, so a test can tell the stretch a reply spent
+    /// reasoning from the silence before it started. Each entry is how long the
+    /// model was quiet before it said that piece.
+    struct Paced {
+        script: Mutex<std::collections::VecDeque<(std::time::Duration, super::Result<ModelDelta>)>>,
+    }
+
+    impl Paced {
+        fn new(script: Vec<(std::time::Duration, super::Result<ModelDelta>)>) -> Arc<Self> {
+            Arc::new(Self {
+                script: Mutex::new(script.into()),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl Provider for Paced {
+        fn id(&self) -> &str {
+            "paced"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let script =
+                std::mem::take(&mut *self.script.lock().expect("no test poisons the lock"));
+            Ok(Box::pin(futures::stream::unfold(
+                script.into_iter(),
+                |mut rest| async move {
+                    let (quiet, delta) = rest.next()?;
+                    tokio::time::sleep(quiet).await;
+                    Some((delta, rest))
+                },
+            )))
         }
     }
 
@@ -4078,6 +4192,126 @@ mod tests {
         );
     }
 
+    /// A thought is part of the reply: it is recorded with it, and it is sent back
+    /// with the turn it belonged to. A thinking-mode endpoint rejects a tool
+    /// continuation that drops it, so the echo is what keeps the next round legal.
+    #[tokio::test]
+    async fn what_the_model_thought_is_recorded_and_sent_back_with_its_turn() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut first = vec![Ok(ModelDelta::Reasoning {
+            text: "look first".to_owned(),
+        })];
+        first.extend(running("printf 'ran'"));
+        let provider = Plays::new([first, saying("done", FinishReason::STOP)]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session
+            .send("do it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
+        });
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            reasoning,
+            thought_ms,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply: {replies:?}");
+        };
+        assert_eq!(reasoning.as_deref(), Some("look first"));
+        assert!(
+            thought_ms.is_some(),
+            "the wait before the thought is timed: {thought_ms:?}"
+        );
+        let thought = session
+            .transcript
+            .iter()
+            .find_map(|(_, message)| message.reasoning().map(str::to_owned));
+        assert_eq!(
+            thought.as_deref(),
+            Some("look first"),
+            "the transcript keeps the thought the log has"
+        );
+
+        let asked = provider.asked();
+        let echoed = asked[1].messages.iter().find_map(|message| match message {
+            Message::Assistant { reasoning, .. } => reasoning.clone(),
+            _ => None,
+        });
+        assert_eq!(
+            echoed.as_deref(),
+            Some("look first"),
+            "the turn that thought goes back with what it thought"
+        );
+    }
+
+    /// A thought is timed across its own window: from the first thing the model
+    /// thought to the first thing it said afterwards. The silence before the first
+    /// token is the model reading the request, and counting it named the wrong
+    /// stretch of the turn — the surface counts the thought it is watching, so the
+    /// log has to count the same window.
+    #[tokio::test]
+    async fn a_thought_is_timed_across_the_window_it_spans() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Paced::new(vec![
+            // Longer than any window below, so a clock that started at the request
+            // cannot land inside the range the assertion allows.
+            (
+                std::time::Duration::from_millis(220),
+                Ok(ModelDelta::Reasoning {
+                    text: "look first".to_owned(),
+                }),
+            ),
+            (
+                std::time::Duration::from_millis(60),
+                Ok(ModelDelta::Reasoning {
+                    text: " then look again".to_owned(),
+                }),
+            ),
+            (
+                std::time::Duration::from_millis(0),
+                Ok(ModelDelta::Text {
+                    text: "done".to_owned(),
+                }),
+            ),
+            (
+                std::time::Duration::from_millis(0),
+                finishing(FinishReason::STOP),
+            ),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("do it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, |payload| {
+            matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
+        });
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            reasoning,
+            thought_ms,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply: {replies:?}");
+        };
+        assert_eq!(
+            reasoning.as_deref(),
+            Some("look first then look again"),
+            "the reply keeps both pieces of the thought"
+        );
+        let thought = thought_ms.expect("the thought is timed");
+        assert!(
+            (40..170).contains(&thought),
+            "the thought's window, not the 220ms the model was quiet before it: {thought}ms"
+        );
+    }
+
     /// A call whose arguments are not the shape `bash` takes can never run, and
     /// still owes the model exactly one result: the parse failure, verbatim.
     #[tokio::test]
@@ -4117,6 +4351,55 @@ mod tests {
                 servo_agent_sdk::EventPayload::ToolStarted { .. }
             )),
             "a call that never parsed never ran"
+        );
+        assert_eq!(
+            provider.asked().len(),
+            2,
+            "the model is told what went wrong and asked again"
+        );
+    }
+
+    /// A call that leaves `description` blank is a call with no label, and the
+    /// label is the part of the call a person reads. The key is required, so an
+    /// omitted one never parses; a blank one parses, and is refused here rather
+    /// than run under a head nobody wrote.
+    #[tokio::test]
+    async fn a_call_that_does_not_say_what_it_does_does_not_run() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some(r#"{"command":"ls","description":"   "}"#.to_owned()),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("sorry", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider.clone());
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("a call that never ran is not a failed turn");
+
+        let results = committed_of(&keeps, on_result);
+        let [servo_agent_sdk::EventPayload::ToolFinished { output_inline, .. }] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert!(
+            output_inline.contains("`description` is required"),
+            "the model is told which argument is missing: {output_inline}"
+        );
+        assert!(
+            committed(&keeps).iter().all(|event| !matches!(
+                event.payload,
+                servo_agent_sdk::EventPayload::ToolStarted { .. }
+            )),
+            "a call with no description never ran"
         );
         assert_eq!(
             provider.asked().len(),

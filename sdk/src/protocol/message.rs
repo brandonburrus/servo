@@ -43,6 +43,18 @@ pub enum Message {
         content: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tool_calls: Vec<ToolCall>,
+        /// What the model thought before it said this, when the provider streams
+        /// its reasoning.
+        ///
+        /// It is part of the message rather than of the event log alone because a
+        /// tools request has to carry it back: an endpoint that reasons before it
+        /// calls a tool expects the reasoning of every earlier turn in the
+        /// request and rejects the call without it, and a tool result is the
+        /// continuation of one turn's reasoning rather than the start of another.
+        /// The encoder decides whether its own endpoint wants it, so a provider
+        /// that never reasons is never sent a field it did not produce.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning: Option<String>,
     },
     Tool {
         tool_call_id: CallId,
@@ -63,6 +75,17 @@ impl Message {
         Self::Assistant {
             content: text.into(),
             tool_calls: Vec::new(),
+            reasoning: None,
+        }
+    }
+
+    /// What the model thought before this message, when its provider streams
+    /// reasoning.
+    #[must_use]
+    pub fn reasoning(&self) -> Option<&str> {
+        match self {
+            Self::Assistant { reasoning, .. } => reasoning.as_deref(),
+            Self::User { .. } | Self::Tool { .. } => None,
         }
     }
 
@@ -167,10 +190,17 @@ impl std::fmt::Debug for WireRequest {
 }
 
 /// One piece of a model reply, streamed. A non-streaming reply yields a single
-/// `Text`, one `ToolCall` per call, then `Finish`.
+/// `Text`, one `ToolCall` per call, then `Finish`, with a `Reasoning` ahead of
+/// the text when the provider reasoned first.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ModelDelta {
+    /// What the model is thinking before it answers. It is its own kind rather
+    /// than text so a surface can tell a thought from an answer without reading
+    /// it, and so a turn's answer is what the transcript's text is.
+    Reasoning {
+        text: String,
+    },
     Text {
         text: String,
     },
@@ -202,6 +232,7 @@ mod tests {
                 name: "bash".to_owned(),
                 arguments_raw: r#"{"command":"ls"}"#.to_owned(),
             }],
+            reasoning: None,
         };
         let json = serde_json::to_value(&message).unwrap();
         assert_eq!(
@@ -287,5 +318,37 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
+    }
+
+    #[test]
+    fn reasoning_delta_is_its_own_kind() {
+        let delta = ModelDelta::Reasoning {
+            text: "weighing it".to_owned(),
+        };
+        let json = serde_json::to_value(&delta).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({ "type": "reasoning", "text": "weighing it" })
+        );
+        assert_eq!(serde_json::from_value::<ModelDelta>(json).unwrap(), delta);
+    }
+
+    /// A thought is recorded on the message it preceded, and a message without
+    /// one keeps the bytes it had.
+    #[test]
+    fn assistant_reasoning_round_trips_and_is_omitted_when_absent() {
+        let thought = Message::Assistant {
+            content: "done".to_owned(),
+            tool_calls: Vec::new(),
+            reasoning: Some("weighing it".to_owned()),
+        };
+        let json = serde_json::to_value(&thought).unwrap();
+        assert_eq!(json["reasoning"], "weighing it");
+        assert_eq!(serde_json::from_value::<Message>(json).unwrap(), thought);
+
+        let plain = serde_json::to_value(Message::assistant("done")).unwrap();
+        assert!(plain.get("reasoning").is_none());
+        assert_eq!(Message::assistant("done").reasoning(), None);
+        assert_eq!(thought.reasoning(), Some("weighing it"));
     }
 }

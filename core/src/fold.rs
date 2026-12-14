@@ -25,6 +25,11 @@ pub fn tool_result_text(
     duration_ms: u64,
     output: &str,
 ) -> String {
+    // The model reads the words a command wrote, not the terminal's instructions
+    // about how to draw them: a coloured test run would otherwise be tokens spent
+    // on a colour no model can see. The surface keeps them, because it can.
+    let output = servo_agent_sdk::without_escapes(output);
+    let output = output.as_ref();
     if interrupted {
         // The interrupt line says why there is no exit code; whatever the command
         // produced before it stopped still has to reach the model, which is how a
@@ -125,6 +130,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             }
             EventPayload::ModelResponse {
                 msg_id,
+                reasoning,
                 text,
                 tool_calls,
                 interrupted,
@@ -143,6 +149,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 snapshot.messages.push(Message::Assistant {
                     content: text,
                     tool_calls,
+                    reasoning,
                 });
             }
             EventPayload::ToolFinished {
@@ -277,11 +284,13 @@ mod tests {
         EventPayload::ModelResponse {
             req_id: ReqId::from(req_id),
             msg_id: MsgId::from(msg_id),
+            reasoning: None,
             text: text.to_owned(),
             tool_calls,
             finish_reason: FinishReason::new(FinishReason::STOP),
             usage: Usage::default(),
             latency_ms: 5,
+            thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted,
         }
@@ -348,6 +357,7 @@ mod tests {
             Message::Assistant {
                 content: "checking".to_owned(),
                 tool_calls: vec![call("call_1")],
+                reasoning: None,
             }
         );
         assert_eq!(
@@ -408,6 +418,7 @@ mod tests {
             Message::Assistant {
                 content: String::new(),
                 tool_calls: vec![call("call_1")],
+                reasoning: None,
             }
         );
         assert_eq!(
@@ -491,6 +502,23 @@ mod tests {
         assert_eq!(
             tool_result_text(Some(-1), None, true, false, 0, ""),
             "exit=-1 timeout 0.0s"
+        );
+    }
+
+    /// The terminal's instructions about how to draw a command's words are not
+    /// words, and the model pays for every one of them: a coloured test run
+    /// reaches it as the run, with no colour in it.
+    #[test]
+    fn a_tool_result_reaches_the_model_without_the_terminal_sequences() {
+        let coloured = "\u{1b}[32;1mok\u{1b}[0m plain\n";
+        assert_eq!(
+            tool_result_text(Some(0), None, false, false, 400, coloured),
+            "exit=0 0.4s\nok plain\n"
+        );
+        assert_eq!(
+            tool_result_text(None, None, false, false, 0, coloured),
+            "ok plain\n",
+            "a call with no exit has no header to strip escapes out of either"
         );
     }
 

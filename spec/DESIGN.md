@@ -216,17 +216,36 @@ Nothing is ever larger than one cell tall.
 - **Key caps** (`PROSE`) are brighter than the verb they introduce (`DIM`):
   `Ctrl+Enter queue` reads as a key and a job.
 
+### Case
+
+- **Every word the surface writes about itself starts with a capital.** The
+  readout's `Thinking`, `Working`, `Executing` and `Stopping`, a retry's
+  `Retrying, attempt 2`, a reply's `Thinking…` and `Thought for 1.5s`, a
+  command's `Running` and `Stopped`, a picker's group heading, a hint's verb.
+  These are the surface speaking in its own voice, and its voice is the one that
+  makes a command's answer a sentence — a label that is a fragment is still the
+  start of a sentence, so it starts like one. The rule is the same rule one
+  order down from "what a command says is a sentence": case has to be a
+  property of the speaker rather than of each label, or `thinking` and
+  `Thought for 1.5s` sit on the same screen reading as different kinds of thing.
+- **What was copied rather than written keeps its own case.** A model's prose, a
+  command's output, a path, a branch name, a slug, the text in the field, and a
+  key cap (`Ctrl+O`) are quoted, not said, so the surface does not edit them.
+  `servo run`'s stream is the same surface on a different screen and takes the
+  same rule.
+
 ## Layout
 
 Rows, top to bottom, each at a fixed height except the transcript and the dock:
 
 ```
 title row          1 row   the directory, then `⤷` and the branch
-transcript         min 3   turns, replies, command blocks — the band is full-width,
+transcript         min 5   turns, replies, command blocks — the band is full-width,
                            with what the surface is doing on its last row
 dock               0+      queued turns, while there are any
 completion list    0+      rows the field opens upward into
-field              2-5     rounded frame, caret, send control
+field              2-5+    rounded frame, caret, send control
+blank              1       the field's frame needs air under it, not air over it
 status row         1       the model, then the keys
 ```
 
@@ -268,6 +287,7 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | `↳` | the command that was run |
 | `◜◝◞◟` | a command is running, and the surface is at work on its last row |
 | `●` | a reply that has settled — the wedge come to rest |
+| `◌` | a thought — the head row of the model's reasoning, in `DIM` |
 | `━` on `─` | the turn is running — the wide sweep |
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
@@ -363,14 +383,44 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   size — so the gutter's marks read as two ends of the same conversation rather
   than a big mark for you and a small one for the model. A hollow mark would read
   as an outline of the turn's mark, which is a state the reply is not in.
-- **The thought sits above the body**, as one `DIM` italic line with no indent of
-  its own: `Thought for 1.5s`, naming the measured window between submit and the
-  first thing the turn produced. It is a duration and only a duration — no
-  reasoning text reaches the surface, so the line never implies thought content.
-  Under a hundred milliseconds it is not drawn at all, and one blank row
-  separates the thought from the body so the two never read as one paragraph.
+- **The thought sits above the body**, as one `DIM` italic line behind its own
+  `◌` (DOTTED CIRCLE, U+25CC) in `DIM`, in the column the turn's `◆` and the
+  reply's `●` occupy. A thought is a block the way a turn and a reply are, so it
+  takes a mark of its own: an outline where the turn and the reply are solid, the
+  model working towards an answer rather than having one. The line itself only
+  says what the turn can already know. While a window is open the heading is
+  `Thinking…` and the clock runs against the row's right end, because a thought
+  that has not stopped cannot yet say what it will have cost: `Thought for 1.5s`
+  over rows that are still arriving gave a finished answer to a question nobody
+  had stopped asking. The first thing the model sends that is not a thought — the
+  answer's first word, or the first fragment of a call — closes the window,
+  because from that point the model is no longer thinking and a clock still
+  counting would bill the answer to the thought. From there the heading settles
+  to `Thought for 1.5s`, the window it measured, with the clock stopped where it
+  was, so the two forms never read as one state (`S396`, `S430`).
+  **A turn may think more than once.** The model thinks, answers, and thinks
+  again over the answer it just gave; each stretch of reasoning is its own
+  window, so the second stretch reopens the live form and restarts its clock
+  rather than inheriting the number the first one closed with. The row reports
+  the window it is in, which for a replay of the turn is the first one — the
+  live surface is the only place the later stretches are visible, and that is
+  the surface the reader is watching. What decides the form is the window, not
+  how much reasoning there is, because the two states can hold the same number:
+  a reply that has already said something and is thinking again is live, and a
+  row that read its state out of the reasoning alone reported a finished thought
+  over the next one arriving. What the model thought is drawn under the heading
+  while the turn runs — `DIM` italic, in the body's column, newest rows kept and
+  a cut marked with `…` — and folds away with the heading when the turn ends, so
+  the transcript keeps the record of a turn and not the working it took.
+  A stream that carries no reasoning draws nothing there, so the line is never a
+  slot implying words that did not arrive.
+  A settled thought under a hundred milliseconds is not drawn at all, and one
+  blank row separates it from the body so the two never read as one paragraph.
+  A heading that is still running takes no blank row: the heading and the rows
+  beneath it are one thing that has not finished arriving.
 - **It is the turn's state, not a command's.** A command block keeps its own
-  narrow `◜` and its own wording (`running`).
+  narrow `◜` and its own clock, because a command's time is the command's and a
+  turn's time is the readout's.
 
 ### A failure
 
@@ -507,22 +557,41 @@ inferred from the words, and the two never trade places.
 
 ### Command block
 
-- **Every mark shares one column.** `$` and `↳` sit in the cell the turn's `◆`
-  and the reply's `●` sit in, and their bodies start in the cell after it, so no
-  block on the surface hangs off the left edge and the transcript has one edge
-  rather than one per block type. The mark column is one constant and every
-  block derives its inset from it, so a fourth block type cannot drift. The
-  `$`, the turn's `◆` and the reply's `●` are the same role in one column, so a
-  reader learns the mark's tone once; `↳` stays `DIM` because it is a
-  continuation of the `$` line rather than a mark of its own.
+- **Every mark shares one column.** `$` and `↳` sit in the cell the turn's `◆`,
+  the reply's `●` and the thought's `◌` sit in, and their bodies start in the
+  cell after it, so no block on the surface hangs off the left edge and the
+  transcript has one edge rather than one per block type. The mark column is one
+  constant and every block derives its inset from it, so a fifth block type
+  cannot drift. The `$`, the turn's `◆`, the reply's `●` and the thought's `◌`
+  are the same role in one column, so a reader learns the mark's tone once; `↳`
+  stays `DIM` because it is a continuation of the `$` line rather than a mark of
+  its own.
 - **Description:** `$` in `ACCENT`, the description in `PROSE`, wrapping under
   the body column with the `$` on its first row only.
 - **Status on the right edge:** one row if it fits beside a one-row description,
   otherwise its own row. `✓ 1.4s` with the `✓` in the mark's green and the
   duration in `DIM`; `✗ (exit 101)` with the `✗` in `ALERT` and the code in
   parentheses; `■ stopped` in `DIM`.
-- **Running:** the spinner in `ACCENT` and the word `running` in `DIM` — the mark
-  is the only thing on the row that is coloured.
+- **Running:** the spinner in `ACCENT` and, against the row's right end, what the
+  call has cost so far in `DIM` — `◜ 1.4s`, the same field and the same column a
+  settled call reports, so a command's row reads one number before and after the
+  answer comes. The mark is the only thing on the row that is coloured.
+- **Composing:** the call as the model is still writing it — the same turning
+  spinner in `ACCENT`, its description, and nothing else: no clock, no command
+  row, no output row. **The description is the model's own sentence from the
+  first fragment that carries it**, because the row's job is to say what is
+  being done and the call has already said it; until that fragment lands the row
+  says `Writing a command`, which is true of a call being written and says
+  nothing about the tool. The tool's name is never the head of the row: `bash`
+  names the plumbing, not the work, and a row headlined with it is a row with no
+  description — the shape a reader read as a call that forgot to say what it
+  does. The row is on screen for the whole wait, which is the
+  longest silence in a turn, so a mark that stood still in it was the surface
+  saying nothing was happening; and it takes no clock because the model is
+  writing the call rather than running it. The started call takes over the row it
+  was written on, so a command appears where the reader was already looking
+  rather than a gap resolving somewhere else. A call that has not arrived is not
+  a command that failed to run, and the words it arrived with may still change.
 - **Command:** `↳` and the command in `DIM`, one row, cut rather than wrapped so
   a flag never moves to a row where it reads as a different command. A line that
   comes down and turns away is the same gesture the title row's `⤷` makes, one
@@ -531,7 +600,14 @@ inferred from the words, and the two never trade places.
 - **Output:** starts in the body's column — the column every mark's words start
   in, `$` and `↳` included — so what a command printed and what a command is
   read as one block with one left edge. `DIM`, last four rows with `… N more lines`,
-  and shown in full when expanded. **The capture is never named on the surface.**
+  and shown in full when expanded. **A command's own colours are drawn as
+  colours.** Output is written for a terminal and arrives with the sequences that
+  colour it, and the surface is the terminal they were written for: `\x1b[32;1m`
+  is the green bold it asks for, spent on the words it wraps rather than drawn as
+  the six glyphs of its own spelling. What the command left uncoloured keeps
+  `DIM`, so the colour is the command's emphasis inside the surface's quiet, and
+  a program that colours nothing is drawn exactly as it was before. The model is
+  shown the words and none of the sequences. **The capture is never named on the surface.**
   The block keeps the path so an expanded one can read the file back, and draws
   the output rather than a row saying where it went: a path in the middle of a
   row is chrome that spends the summary's cells, and it names the file rather
@@ -559,22 +635,39 @@ inferred from the words, and the two never trade places.
   one.
 - **The readout is the transcript's last row.** What the surface is doing sits
   under the block it is doing it to, at `ACCENT` for the spinner and `DIM` for
-  the word: `thinking`, `writing`, `running`, `stopping`, with
-  `retrying, attempt N` in `WARN`. **The spinner is the point.** A word is a
-  label that happens to be there; a word that is also turning is a surface at
-  work, and it is the only thing that tells a person watching a turn which has
-  produced nothing yet that nothing is wrong. It is there while there is
-  something to say and gone when there is not — idle has no word, because `ready`
-  was a row of chrome spent saying nothing — and it stays whatever row the
-  reader has scrolled to, because a transcript scrolled away from a live reply
-  looks exactly like a surface doing nothing. The word stays coarse because the
-  stream is coarse: it carries deltas and command outcomes, so anything finer
-  would be invented.
+  the word: `Thinking`, `Working`, `Executing`, `Stopping`, with
+  `Retrying, attempt N` in `WARN`. The word names what the model is doing rather
+  than who is waiting: `Thinking` while it reasons, `Working` while it writes,
+  `Executing` while a command it called is out, so a long thought and a long
+  command are different sentences on the same row. Against the row's right end,
+  at `DIM`, the turn's own measured duration (`4m 12s`): one number for the turn
+  rather than one per phase, because a turn that spent four minutes across six
+  commands was four minutes long however it was spent, and it is the one thing on
+  the surface that moves while a model that is thinking emits nothing at all. The
+  clock lives on this row and not beside the model on the status row, because the
+  row that says what is happening is the row that should say how long it has been
+  happening, and a number in the corner of the surface is a number nobody reads.
+  Both sides end in a column, so the word and its clock are one reading rather
+  than two facts in two places. **The spinner is the
+  point.** A word is a label that happens to be there; a word that is also
+  turning is a surface at work, and it is the only thing that tells a person
+  watching a turn which has produced nothing yet that nothing is wrong. It is
+  there while there is something to say and gone when there is not — idle has no
+  word, because `ready` was a row of chrome spent saying nothing — and it stays
+  whatever row the reader has scrolled to, because a transcript scrolled away
+  from a live reply looks exactly like a surface doing nothing. The word stays as
+  coarse as the stream: it carries deltas and command outcomes, so anything finer
+  would be invented. It sits directly against the field's frame with no blank row
+  between them: the readout is already a row of air, and a second one pushed the
+  surface's own answer away from the place it is typed.
 - **Status row:** the name of the model on the left at `PROSE`, the keys on the
   right. The model leads because it is the one thing on the surface the reader
   cannot infer, and it is never spent on a hint: the row gives up its keys from
   the front first, so the last one left is the way out of a turn that will not
-  stop. The name is clipped only when the row cannot hold it either.
+  stop. The row carries no clock: the turn's duration belongs on the readout,
+  where the eye already is while it waits, and a second one here was the same
+  number said twice in two corners. The name is clipped only when the row cannot
+  hold it either.
 - **The right side is `control_hints`, and it is chosen by focus.** Up to three
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
   model by the group gap. They are read from what the surface is currently
@@ -596,9 +689,12 @@ inferred from the words, and the two never trade places.
 - **The preview is an excerpt, not a sentence.** While a reply is being written,
   the last non-empty line of it rides after the model at `DIM`, flattened to one
   row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
-  whole line. It is a reminder of what the model just said, not the place it is
-  read — the readout says the surface is at work and the transcript says at what
-  — so it is the first piece of the left side to go.
+  whole line. A round that has written a call and no words yet previews the
+  command that call is composing instead, because a call being written is the
+  most recent thing the model said and there is otherwise nothing to show. It is
+  a reminder of what the model just said, not the place it is read — the readout
+  says the surface is at work and the transcript says at what — so it is the
+  first piece of the left side to go.
 - **Degradation:** a row that does not fit drops a whole group — position from
   the outside in, whole hints, whole names — rather than clipping mid-word. Both
   chrome rows keep their left and shed their right from the front, so a narrowed
@@ -689,7 +785,7 @@ keyword survives as a terminal attribute. `storage.type` is not split from
 - **Don't** use `❯`, `▸` or `▌`, or any box drawing outside the field.
 - **Don't** colour a word. Hue on this surface belongs to marks — the turn's
   `◆`, the settled `●`, a command's `$`, the title row's `⤷` — and to
-  states; never to the branch name, the word `running`, or a command's own text.
+  states; never to the branch name, a state word, or a command's own text.
 - **Don't** emit an escape sequence on a stream that is not a terminal, and do not
   write a hue straight to stdout in `cli/`.
 - **Don't** hand-edit a `.snap` file; snapshots land through `cargo insta`.

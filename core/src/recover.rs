@@ -350,6 +350,7 @@ mod tests {
         EventPayload::ModelResponse {
             req_id: ReqId::from(req_id),
             msg_id: MsgId::from(msg_id),
+            reasoning: None,
             text: String::new(),
             tool_calls: calls
                 .iter()
@@ -362,6 +363,7 @@ mod tests {
             finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
             usage: Usage::default(),
             latency_ms: 5,
+            thought_ms: None,
             raw_blob: BlobRef::new("sha256:raw"),
             interrupted: false,
         }

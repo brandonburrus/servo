@@ -50,7 +50,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 |---|---|---|---|
 | Model endpoint errors/rate limits | HTTP status, connect error | Retry with backoff (Providers). The UI shows the attempt and delay. | After 6 attempts: `model.error`, turn ends with an error, input preserved |
 | Mid-stream disconnect | Stream error | The text that arrived is committed as `model.response`, then the turn ends with an error | Rerun the task |
-| Malformed tool call | JSON parse or schema failure | Tool result `invalid arguments: …` | The model retries itself |
+| Malformed tool call | JSON parse, schema, or a required value that is blank | Tool result `invalid arguments: …`, never a started call | The model retries itself |
 | Command hangs | `timeout` | SIGINT, 2s, SIGKILL on the process group | Persistent shell reset and the model told (A3) |
 | Backgrounded child holds pipes | The bash process exited but pipes are still open | Drain for 100ms, then return | The child keeps running. The model is advised to use `job`. |
 | Huge or binary output | Size or byte classification | Truncate or replace, save the full output | Model reads the file if needed |

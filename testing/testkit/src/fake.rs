@@ -474,11 +474,13 @@ impl FakeSession {
                 self.commit(EventPayload::ModelResponse {
                     req_id: ReqId::from(format!("req-{}", turn.id.as_str())),
                     msg_id: MsgId::from(format!("msg-{}", turn.id.as_str())),
+                    reasoning: None,
                     text: turn.reply.clone(),
                     tool_calls: Vec::new(),
                     finish_reason: FinishReason::new(FinishReason::STOP),
                     usage: Usage::default(),
                     latency_ms: 0,
+                    thought_ms: None,
                     raw_blob: BlobRef::new(""),
                     interrupted: false,
                 });
