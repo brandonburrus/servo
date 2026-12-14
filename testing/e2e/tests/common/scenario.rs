@@ -82,6 +82,8 @@ pub struct Assert {
     /// presence-only assertion cannot state: that a prompt stopped listing a
     /// command, or stopped carrying a block.
     pub body_not: Option<String>,
+    /// The exact `Authorization` header the request must carry.
+    pub authorization: Option<String>,
 }
 
 /// One call the assistant asks for.
@@ -200,6 +202,10 @@ pub struct Expect {
     /// the last process exited. A command outlives the process that started it,
     /// so a file still being appended to is a command nothing stopped.
     pub quiet: Option<String>,
+    /// Text no file under `.servo/sessions` may contain, so a secret that was
+    /// redacted on the wire cannot still sit in the session log.
+    #[serde(default)]
+    pub session_log_absent: Vec<String>,
 }
 
 /// What one process must have done.
@@ -219,6 +225,10 @@ pub struct ProcessExpect {
     /// streamed reply from one the run held back to the end.
     #[serde(default)]
     pub stdout_absent: Vec<String>,
+    /// Text the process's stderr must not contain, so diagnostics cannot leak
+    /// a value that did not reach stdout.
+    #[serde(default)]
+    pub stderr_absent: Vec<String>,
 }
 
 /// One event the log must carry.

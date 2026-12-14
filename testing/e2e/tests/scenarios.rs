@@ -129,3 +129,28 @@ fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
 fn an_unreachable_telemetry_collector_warns_and_the_run_completes() {
     common::run("telemetry-unreachable");
 }
+
+#[test]
+fn a_provider_key_is_stored_listed_read_used_and_removed() {
+    common::run("secrets-provider");
+}
+
+#[test]
+fn a_provider_uses_the_secret_name_its_config_names() {
+    common::run("secrets-override");
+}
+
+#[test]
+fn a_secret_in_command_output_is_redacted_and_agent_access_is_refused() {
+    common::run("secrets-redaction");
+}
+
+#[test]
+fn disabling_the_secrets_plugin_removes_its_store_and_says_so() {
+    common::run("secrets-disabled");
+}
+
+#[test]
+fn listing_plugins_and_rendering_the_prompt_need_no_provider_credential() {
+    common::run("secrets-unconfigured");
+}
