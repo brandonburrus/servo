@@ -1181,19 +1181,24 @@ impl App {
     /// transcript where no such command ran is a claim about the workspace that is
     /// not true.
     fn drop_composing(&mut self) {
-        for call in std::mem::take(&mut self.composing) {
-            let Some(at) = call.block else {
-                continue;
-            };
-            if matches!(self.blocks.get(at), Some(Block::Tool(tool)) if tool.state == ToolState::Composing)
-            {
-                self.blocks.remove(at);
-                // Every row below the one that went is a row higher now.
-                self.reply = self
-                    .reply
-                    .map(|reply| if reply > at { reply - 1 } else { reply });
-                self.mark(at);
-            }
+        let mut going: Vec<usize> = std::mem::take(&mut self.composing)
+            .into_iter()
+            .filter_map(|call| call.block)
+            .filter(|at| {
+                matches!(self.blocks.get(*at), Some(Block::Tool(tool)) if tool.state == ToolState::Composing)
+            })
+            .collect();
+        // Highest first: taking one row out moves every row below it up, so a
+        // saved index only still names its own block while nothing beneath has
+        // gone yet.
+        going.sort_unstable_by(|a, b| b.cmp(a));
+        for at in going {
+            self.blocks.remove(at);
+            // Every row below the one that went is a row higher now.
+            self.reply = self
+                .reply
+                .map(|reply| if reply > at { reply - 1 } else { reply });
+            self.mark(at);
         }
     }
 
@@ -2582,6 +2587,27 @@ mod tests {
         assert!(
             app.composing.is_empty(),
             "the call is no longer being written"
+        );
+    }
+
+    /// Two calls written and never started take two rows back, and the one below
+    /// has moved up by the time the one above is gone: a row that stayed behind
+    /// would say a command ran in a turn where none did.
+    #[test]
+    fn two_composed_calls_that_never_start_are_both_taken_back() {
+        let mut app = app();
+        app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        app.apply(fragment(1, Some("c2"), r#"{"command": "pwd"}"#));
+        assert_eq!(tools(&app).len(), 2, "a row each, while they are written");
+        app.apply(event(EventPayload::TurnFinished {
+            turn_id: TurnId::from("t1".to_owned()),
+            reason: TurnReason::Completed,
+            stopped_by: None,
+        }));
+        assert_eq!(
+            tools(&app).len(),
+            0,
+            "neither command ran, so neither row stands"
         );
     }
 
