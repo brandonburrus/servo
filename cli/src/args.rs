@@ -55,6 +55,7 @@ pub(crate) enum HelpTopic {
     SessionResume,
     SessionInspect,
     SessionInspectRequest,
+    SessionInspectResponse,
     Plugin,
     PluginLs,
 }
@@ -101,11 +102,21 @@ pub(crate) enum Task {
     Stdin,
 }
 
-/// The two `session inspect` forms.
+/// The three `session inspect` forms.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum InspectArgs {
-    SystemPrompt { json: bool },
-    Request { session: String, seq: u64 },
+    SystemPrompt {
+        json: bool,
+    },
+    Request {
+        session: String,
+        seq: u64,
+    },
+    Response {
+        session: String,
+        seq: u64,
+        json: bool,
+    },
 }
 
 /// A usage error, rendered the way every other servo error is.
@@ -374,7 +385,7 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Err(Fail::new(
             "`session inspect` needs a subject",
-            "the subjects are `--system-prompt` and `request`; see `servo session inspect --help`",
+            "the subjects are `--system-prompt`, `request`, and `response`; see `servo session inspect --help`",
         ));
     };
     match arg {
@@ -398,12 +409,27 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             let subject = value
                 .into_string()
                 .map_err(|_| Fail::new("an inspect subject has to be text", "try `request`"))?;
-            if subject != "request" {
-                return Err(Fail::new(
-                    format!("`session inspect {subject}` is not a subject"),
-                    "the subjects are `--system-prompt` and `request`",
-                ));
-            }
+            let response = match subject.as_str() {
+                "request" => false,
+                "response" => true,
+                _ => {
+                    return Err(Fail::new(
+                        format!("`session inspect {subject}` is not a subject"),
+                        "the subjects are `--system-prompt`, `request`, and `response`",
+                    ));
+                }
+            };
+            let topic = if response {
+                HelpTopic::SessionInspectResponse
+            } else {
+                HelpTopic::SessionInspectRequest
+            };
+            let event = if response {
+                "model.response"
+            } else {
+                "model.request"
+            };
+            let mut json = false;
             let mut positionals = Vec::new();
             while let Some(arg) = parser.next()? {
                 match arg {
@@ -413,27 +439,29 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                             "see `servo session inspect --help`",
                         )
                     })?),
-                    Short('h') | Long("help") => {
-                        return Ok(Command::Help(HelpTopic::SessionInspectRequest));
-                    }
+                    Long("json") if response => json = true,
+                    Short('h') | Long("help") => return Ok(Command::Help(topic)),
                     other => return Err(other.unexpected().into()),
                 }
             }
             let [session, seq] = <[String; 2]>::try_from(positionals).map_err(|_| {
                 Fail::new(
-                    "`session inspect request` takes a session and a seq",
+                    format!("`session inspect {subject}` takes a session and a seq"),
                     "both come from `servo session ls --json`",
                 )
             })?;
             let seq = seq.parse().map_err(|_| {
                 Fail::new(
                     format!("`{seq}` is not an event number"),
-                    "it is the `seq` of a `model.request` event",
+                    format!("it is the `seq` of a `{event}` event"),
                 )
             })?;
-            Ok(Command::Session(SessionArgs::Inspect(
-                InspectArgs::Request { session, seq },
-            )))
+            let inspect = if response {
+                InspectArgs::Response { session, seq, json }
+            } else {
+                InspectArgs::Request { session, seq }
+            };
+            Ok(Command::Session(SessionArgs::Inspect(inspect)))
         }
         other => Err(other.unexpected().into()),
     }
@@ -454,6 +482,7 @@ pub(crate) fn help(topic: HelpTopic) -> &'static str {
         HelpTopic::SessionResume => SESSION_RESUME_HELP,
         HelpTopic::SessionInspect => SESSION_INSPECT_HELP,
         HelpTopic::SessionInspectRequest => SESSION_INSPECT_REQUEST_HELP,
+        HelpTopic::SessionInspectResponse => SESSION_INSPECT_RESPONSE_HELP,
         HelpTopic::Plugin => PLUGIN_HELP,
         HelpTopic::PluginLs => PLUGIN_LS_HELP,
     }
@@ -509,7 +538,7 @@ Work with stored sessions. Without a sub-command, list them.
 Sub-commands:
   ls [options]       List sessions, newest first
   resume [id]        Resume a session in the terminal, keeping its transcript
-  inspect <subject>  Show the system prompt, or re-encode a request
+  inspect <subject>  Show the system prompt, re-encode a request, or show a response
 ";
 
 const SESSION_LS_HELP: &str = "\
@@ -536,6 +565,8 @@ Subjects:
   --system-prompt [--json]  The rendered prompt, its tool schema, and the size of
                             each contribution
   request <session> <seq>   Re-encode a stored request and check its hash
+  response <session> <seq> [--json]
+                            Read a stored response and check its parsed reply
 ";
 
 const SESSION_INSPECT_REQUEST_HELP: &str = "\
@@ -546,6 +577,23 @@ Re-encode one stored request and compare the bytes with the recorded hash.
 Arguments:
   <session>    A session id, as `servo session ls` prints it
   <seq>        The `seq` of that session's `model.request` event
+";
+
+const SESSION_INSPECT_RESPONSE_HELP: &str = "\
+Usage: servo session inspect response <session> <seq> [--json]
+
+Read the parsed reply recorded by a `model.response` event and verify its blob.
+
+The stored bytes are Servo's parsed reply, not provider wire bytes; raw wire
+bytes and SSE frames are not stored. Verification succeeds only when the blob
+hashes to the name the event cites and matches every field of the event.
+
+Arguments:
+  <session>    A session id, as `servo session ls` prints it
+  <seq>        The `seq` of that session's `model.response` event
+
+Options:
+  --json    Print one JSON report
 ";
 
 const PLUGIN_HELP: &str = "\
@@ -589,6 +637,7 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Session, "resume") => HelpTopic::SessionResume,
             (HelpTopic::Session, "inspect") => HelpTopic::SessionInspect,
             (HelpTopic::SessionInspect, "request") => HelpTopic::SessionInspectRequest,
+            (HelpTopic::SessionInspect, "response") => HelpTopic::SessionInspectResponse,
             (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
             (_, other) => {
                 return Err(Fail::new(
@@ -921,6 +970,10 @@ mod tests {
             parse_args(&["session", "inspect", "request", "--help"]).unwrap(),
             Command::Help(HelpTopic::SessionInspectRequest)
         );
+        assert_eq!(
+            parse_args(&["session", "inspect", "response", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionInspectResponse)
+        );
     }
 
     #[test]
@@ -1140,6 +1193,47 @@ mod tests {
     }
 
     #[test]
+    fn inspect_response_takes_a_session_seq_and_json_flag() {
+        assert_eq!(
+            parse_args(&["session", "inspect", "response", "01ABC", "12"]).unwrap(),
+            Command::Session(SessionArgs::Inspect(InspectArgs::Response {
+                session: "01ABC".to_owned(),
+                seq: 12,
+                json: false,
+            }))
+        );
+        assert_eq!(
+            parse_args(&["session", "inspect", "response", "01ABC", "12", "--json"]).unwrap(),
+            Command::Session(SessionArgs::Inspect(InspectArgs::Response {
+                session: "01ABC".to_owned(),
+                seq: 12,
+                json: true,
+            }))
+        );
+    }
+
+    #[test]
+    fn inspect_response_refuses_a_non_numeric_seq_and_wrong_arity() {
+        let error = parse_args(&["session", "inspect", "response", "01ABC", "later"]).unwrap_err();
+        assert!(
+            error.problem.contains("not an event number"),
+            "{}",
+            error.problem
+        );
+
+        let error = parse_args(&["session", "inspect", "response", "01ABC"]).unwrap_err();
+        assert!(
+            error.problem.contains("takes a session"),
+            "{}",
+            error.problem
+        );
+
+        let error =
+            parse_args(&["session", "inspect", "response", "01ABC", "12", "-q"]).unwrap_err();
+        assert!(error.problem.contains("-q"), "{}", error.problem);
+    }
+
+    #[test]
     fn the_session_help_of_each_sub_command_is_reachable() {
         assert_eq!(
             parse_args(&["session", "--help"]).unwrap(),
@@ -1164,6 +1258,10 @@ mod tests {
         assert_eq!(
             parse_args(&["session", "inspect", "request", "--help"]).unwrap(),
             Command::Help(HelpTopic::SessionInspectRequest)
+        );
+        assert_eq!(
+            parse_args(&["session", "inspect", "response", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SessionInspectResponse)
         );
         assert_eq!(
             parse_args(&["plugin", "ls", "--help"]).unwrap(),

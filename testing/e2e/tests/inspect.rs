@@ -206,3 +206,123 @@ fn a_running_sessions_request_is_inspected_without_waiting_for_its_writer() {
     let _ = writer.wait();
     assert!(mock.failures().is_empty(), "{:?}", mock.failures());
 }
+
+/// What the log recorded for the first `model.response`: its `seq` and blob.
+#[derive(Debug)]
+struct RecordedResponse {
+    seq: u64,
+    raw_blob: String,
+}
+
+fn first_response(path: &Path) -> RecordedResponse {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let log = std::fs::read_to_string(path).unwrap_or_default();
+        if let Some(recorded) = log.lines().find_map(|line| {
+            let event: serde_json::Value = serde_json::from_str(line).ok()?;
+            if event["type"] != "model.response" {
+                return None;
+            }
+            Some(RecordedResponse {
+                seq: event["seq"].as_u64()?,
+                raw_blob: event["raw_blob"].as_str()?.to_owned(),
+            })
+        }) {
+            return recorded;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{} never recorded a `model.response`; it holds {log:?}",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn a_stored_response_is_inspected_and_its_parsed_reply_verified() {
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let mock = Mock::start(vec![Reply {
+        assert: Assert::default(),
+        text: Some("the stored answer".to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    }]);
+
+    let run = harness::command(scratch.path(), &mock.base_url())
+        .args(["run", "--json", "answer once"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("the turn runs");
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "stderr was {:?}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+
+    let session = only_session(scratch.path());
+    let id = session
+        .file_name()
+        .expect("a directory has a name")
+        .to_string_lossy()
+        .into_owned();
+    let recorded = first_response(&session.join("events.jsonl"));
+    assert!(recorded.raw_blob.starts_with("sha256:"), "{recorded:?}");
+
+    let inspected = harness::command(scratch.path(), &mock.base_url())
+        .args([
+            "session",
+            "inspect",
+            "response",
+            &id,
+            &recorded.seq.to_string(),
+        ])
+        .output()
+        .expect("the inspection runs");
+    let stdout = String::from_utf8_lossy(&inspected.stdout);
+    let stderr = String::from_utf8_lossy(&inspected.stderr);
+    assert_eq!(inspected.status.code(), Some(0), "stderr was {stderr:?}");
+    assert!(stderr.is_empty(), "{stderr:?}");
+    assert!(stdout.starts_with("the stored answer\n"), "{stdout}");
+    assert!(
+        stdout.contains("fidelity:  parsed reply (provider wire bytes are not stored)"),
+        "{stdout}"
+    );
+    assert!(stdout.contains(&recorded.raw_blob), "{stdout}");
+    assert!(stdout.contains("verified"), "{stdout}");
+    assert!(
+        stdout.contains("finish:    stop (not interrupted)"),
+        "{stdout}"
+    );
+
+    let json = harness::command(scratch.path(), &mock.base_url())
+        .args([
+            "session",
+            "inspect",
+            "response",
+            &id,
+            &recorded.seq.to_string(),
+            "--json",
+        ])
+        .output()
+        .expect("the JSON inspection runs");
+    assert_eq!(json.status.code(), Some(0), "{:?}", json.stderr);
+    assert!(json.stderr.is_empty(), "{:?}", json.stderr);
+    let report: serde_json::Value =
+        serde_json::from_slice(&json.stdout).expect("the report is JSON");
+    assert_eq!(report["session"], id);
+    assert_eq!(report["seq"], recorded.seq);
+    assert_eq!(report["fidelity"], "parsed_reply");
+    assert_eq!(report["raw_wire_bytes"], false);
+    assert_eq!(report["blob"]["ref"], recorded.raw_blob);
+    assert_eq!(report["blob"]["verified"], true);
+    assert_eq!(report["response"]["text"], "the stored answer");
+    assert_eq!(report["response"]["reasoning"], serde_json::Value::Null);
+    assert_eq!(report["response"]["tool_calls"], serde_json::json!([]));
+    assert_eq!(report["response"]["finish_reason"], "stop");
+    assert_eq!(report["response"]["interrupted"], false);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+}

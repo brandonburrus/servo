@@ -68,6 +68,12 @@ fn main() -> ExitCode {
                 Err(fail) => usage(fail),
             }
         }
+        Command::Session(SessionArgs::Inspect(InspectArgs::Response { session, seq, json })) => {
+            match inspect::response(&session, seq, json) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
         Command::Tui => surface(
             "tui",
             started(None),

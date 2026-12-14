@@ -98,7 +98,7 @@ These criteria describe intended behavior, not implementation status. Use the
 - Independent test: after a scripted session, the stored log reproduces each request exactly as sent, verifiable against a fingerprint recorded at send time; with tracing enabled, a local trace collector receives a trace with session, turn, model call, and command spans.
 - Description: the exact model traffic is recorded; traces can be exported.
 - Acceptance criteria:
-  - Each request to the model can be reproduced byte-for-byte from the session log, and each parsed reply is stored alongside the request that produced it. Whether the original provider wire bytes are also kept is an open question, so nothing may claim the stored reply is the raw wire response.
+  - Each request to the model can be reproduced byte-for-byte from the session log, and each parsed reply is stored alongside the request that produced it. The stored reply is Servo's parsed reply, not the original provider wire bytes; raw wire bytes and SSE frames are not stored, and no surface claims otherwise.
   - Credentials never appear in logs or traces.
   - Traces are off by default and turned on by setting an endpoint in configuration.
   - Message contents are excluded from traces unless explicitly enabled.

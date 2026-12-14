@@ -56,14 +56,33 @@ pub(crate) fn render(mut headers: Vec<String>, mut rows: Vec<Vec<String>>) -> St
 /// covers everything that matters here — C0 (`\u{0}`–`\u{1f}`, which is where a
 /// newline and a tab live), DEL (`\u{7f}`) and the C1 range (`\u{80}`–`\u{9f}`).
 ///
-/// A table cell is the first caller; `session inspect request` is the other, for
-/// the fields its report takes from the log and for a refusal's own text. The
+/// A table cell is the first caller; `session inspect` is the other, for the
+/// fields its reports take from the log and for a refusal's own text. The
 /// verified request body is the one thing that is printed verbatim: it is the
 /// bytes that were hashed, so it is not the CLI's to re-spell.
 pub(crate) fn printable(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch.is_control() {
+            let _ = write!(escaped, "\\u{{{:x}}}", ch as u32);
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
+}
+
+/// The same escape, except that line breaks survive.
+///
+/// A reply's text and reasoning are multi-line prose, so `\n` stays a newline;
+/// every other control character — `\r` included — is spelled, because a lone
+/// carriage return can still rewrite the line it starts on.
+pub(crate) fn printable_lines(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch == '\n' {
+            escaped.push(ch);
+        } else if ch.is_control() {
             let _ = write!(escaped, "\\u{{{:x}}}", ch as u32);
         } else {
             escaped.push(ch);

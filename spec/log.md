@@ -18,7 +18,6 @@
   agree and the next request replays. The [sessions](tech/sessions.md),
   [protocols](tech/protocols.md), and [agent loop](tech/agent-loop.md) specs state
   each of those contracts.
-
 - Implemented stored-request replay (`F22`, `S57`–`S59`):
   `servo session inspect request <session> <seq>` reads the committed
   `model.request`, rebuilds the request from the recorded inputs (prompt from the
@@ -39,6 +38,24 @@
   spec](tech/sessions.md), [surfaces](tech/surfaces.md), and
   [inspectability requirements](product/requirements.md#inspectability) carry the
   contract.
+
+- Implemented full response inspection (`F84`, `S222`–`S223`):
+  `servo session inspect response <session> <seq> [--json]` reads the committed
+  `model.response` without the writer lock, requires a valid `sha256:` blob
+  reference, verifies the blob hash and parsed-reply parse, and reconciles text,
+  reasoning, tool calls, finish reason, and usage against the event before
+  printing anything. The report states parsed-reply fidelity explicitly and that
+  provider wire bytes are not stored; `raw_blob` remains the legacy wire key for
+  the parsed reply. New parsed-reply blobs record reasoning when present and the
+  effective finish reason, while verification keeps compatibility with older
+  blobs and interrupted replies whose stored finish was null. Malformed, missing,
+  altered, mismatched, or non-response targets are refused with a two-line
+  failure and no output. The lookup lives in `servo-agent-core`, the CLI only
+  resolves the session and renders text or JSON, and end-to-end coverage inspects
+  a stored response from a real `servo run`. The [sessions spec](tech/sessions.md),
+  [surfaces](tech/surfaces.md), [protocols](tech/protocols.md), and
+  [inspectability requirements](product/requirements.md#inspectability) carry the
+  contract, and the response-fidelity open question is resolved and removed.
 
 ## 2026-12-13
 
