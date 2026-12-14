@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{DEFAULT_API, Endpoint};
 
 /// Bumped whenever the bytes `encode` produces would change.
-const ENCODER_VERSION: u32 = 3;
+pub(crate) const ENCODER_VERSION: u32 = 3;
 
 /// How long a whole non-streaming reply may take before the request is abandoned.
 ///
@@ -136,6 +136,63 @@ impl ChatCompletions {
     }
 }
 
+/// The body the dialect sends for `req`, from the two things the endpoint adds to
+/// every request: the model id on the wire and `extra_body`.
+///
+/// Separate from [`ChatCompletions`] because encoding needs neither a client nor a
+/// key: `servo session inspect request` re-encodes a stored request with this, and a
+/// path that reads a log must not have to reach an endpoint to do it.
+pub(crate) fn encode_body(
+    model: &str,
+    extra_body: &Map<String, Value>,
+    req: &ModelRequest,
+) -> Result<WireRequest> {
+    let mut body = extra_body.clone();
+    // `params` is the request's own knobs, so they win over what the endpoint
+    // configures for every request; the fixed keys below win over both
+    // because the encoder, not the config, decides the dialect's shape.
+    for (key, value) in &req.params {
+        body.insert(key.clone(), value.clone());
+    }
+    body.insert("model".to_owned(), Value::String(model.to_owned()));
+    body.insert("messages".to_owned(), Value::Array(wire_messages(req)?));
+    // Streaming is the default, because it is what lets a turn show text while
+    // the model is still writing it. `params` may turn it off: `--no-stream` is
+    // a per-run choice, and the request is where a per-run choice lands.
+    let stream = req
+        .params
+        .get("stream")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    body.insert("stream".to_owned(), Value::Bool(stream));
+    if stream {
+        // Usage comes in a final chunk with no choices, and only when asked
+        // for. A streamed reply without it would lose the token counts the
+        // status line and the evals both read.
+        body.insert(
+            "stream_options".to_owned(),
+            json!({ "include_usage": true }),
+        );
+    } else {
+        body.remove("stream_options");
+    }
+    if !req.tools.is_empty() {
+        let tools = req
+            .tools
+            .iter()
+            .map(|tool| {
+                serde_json::to_value(tool).map_err(|error| {
+                    Error::Invalid(format!("the tool definition is not serializable: {error}"))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        body.insert("tools".to_owned(), Value::Array(tools));
+    }
+    let body = serde_json::to_vec(&Value::Object(body))
+        .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
+    Ok(WireRequest { body })
+}
+
 #[async_trait]
 impl Provider for ChatCompletions {
     fn id(&self) -> &str {
@@ -147,50 +204,7 @@ impl Provider for ChatCompletions {
     }
 
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest> {
-        let mut body = self.extra_body.clone();
-        // `params` is the request's own knobs, so they win over what the endpoint
-        // configures for every request; the fixed keys below win over both
-        // because the encoder, not the config, decides the dialect's shape.
-        for (key, value) in &req.params {
-            body.insert(key.clone(), value.clone());
-        }
-        body.insert("model".to_owned(), Value::String(self.model.clone()));
-        body.insert("messages".to_owned(), Value::Array(wire_messages(req)?));
-        // Streaming is the default, because it is what lets a turn show text while
-        // the model is still writing it. `params` may turn it off: `--no-stream` is
-        // a per-run choice, and the request is where a per-run choice lands.
-        let stream = req
-            .params
-            .get("stream")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        body.insert("stream".to_owned(), Value::Bool(stream));
-        if stream {
-            // Usage comes in a final chunk with no choices, and only when asked
-            // for. A streamed reply without it would lose the token counts the
-            // status line and the evals both read.
-            body.insert(
-                "stream_options".to_owned(),
-                json!({ "include_usage": true }),
-            );
-        } else {
-            body.remove("stream_options");
-        }
-        if !req.tools.is_empty() {
-            let tools = req
-                .tools
-                .iter()
-                .map(|tool| {
-                    serde_json::to_value(tool).map_err(|error| {
-                        Error::Invalid(format!("the tool definition is not serializable: {error}"))
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            body.insert("tools".to_owned(), Value::Array(tools));
-        }
-        let body = serde_json::to_vec(&Value::Object(body))
-            .map_err(|error| Error::Invalid(format!("the request body is not json: {error}")))?;
-        Ok(WireRequest { body })
+        encode_body(&self.model, &self.extra_body, req)
     }
 
     async fn send(

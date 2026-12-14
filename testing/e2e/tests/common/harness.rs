@@ -174,7 +174,10 @@ fn status(status: &std::process::ExitStatus) -> i32 {
 }
 
 /// The command every action runs, which is the real binary in this workspace.
-fn command(cwd: &Path, base_url: &str) -> Command {
+///
+/// Public so a test that drives two processes at once — one writing a session
+/// while another inspects it — starts both the way a scenario does.
+pub fn command(cwd: &Path, base_url: &str) -> Command {
     let mut command = Command::new(binary());
     command
         .current_dir(cwd)

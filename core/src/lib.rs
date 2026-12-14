@@ -26,6 +26,8 @@ mod plugins;
 mod prompt;
 mod provider;
 mod recover;
+mod replay;
+mod response;
 mod retry;
 mod session;
 mod shell;
@@ -58,6 +60,8 @@ pub use prompt::{
 };
 pub use provider::{ChatCompletions, ConfiguredProviders};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
+pub use replay::{Replay, ReplayError, replay};
+pub use response::{ResponseError, StoredReply, response};
 pub use retry::{RetryNotice, RetryPolicy, attempt_with_retry, error_kind};
 pub use servo_agent_sdk::{ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord};
 pub use session::{

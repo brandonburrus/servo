@@ -208,13 +208,13 @@ land independently when their dependencies are ready.
   - [x] **F21 — Prompt inspection** (M1) ([CLI report](../cli/src/inspect.rs))
     - [x] **S55** — `servo session inspect --system-prompt [--json]` renders the prompt, command index, and tool schema without a configured model.
     - [x] **S56** — Report per-contribution sizes, budget estimates, and warnings in text and JSON.
-  - [ ] **F22 — Stored-request replay** (M2) (after `F15`)
-    - [ ] **S57** — Implement `servo session inspect request <session> <seq>`. Resolve the session and `model.request` event, replay the recorded inputs, and compare the bytes with the original body hash. Only parsing and help exist today.
-    - [ ] **S58** — Inspect a committed request from a session another process owns without taking its writer lock.
-    - [ ] **S59** — Report a missing blob, incompatible encoder, non-request event, or hash mismatch rather than presenting an unverified body as exact.
-  - [ ] **F84 — Full response inspection** (M2) (after `F15`)
-    - [ ] **S222** — Settle original-wire versus parsed-reply fidelity with the [inspectability requirements](product/requirements.md#inspectability) without weakening credential redaction.
-    - [ ] **S223** — Make the full response available locally for inspection and state its fidelity; distinguish the existing parsed-reply blob from raw wire bytes.
+  - [x] **F22 — Stored-request replay** (M2) (after `F15`)
+    - [x] **S57** — Implement `servo session inspect request <session> <seq>`. Resolve the session and `model.request` event, replay the recorded inputs, and compare the bytes with the original body hash.
+    - [x] **S58** — Inspect a committed request from a session another process owns without taking its writer lock.
+    - [x] **S59** — Report a missing blob, incompatible encoder, non-request event, or hash mismatch rather than presenting an unverified body as exact.
+  - [x] **F84 — Full response inspection** (M2) (after `F15`)
+    - [x] **S222** — Settle original-wire versus parsed-reply fidelity with the [inspectability requirements](product/requirements.md#inspectability) without weakening credential redaction.
+    - [x] **S223** — Make the full response available locally for inspection and state its fidelity; distinguish the existing parsed-reply blob from raw wire bytes.
   - [ ] **F23 — Session library** (M5) (after `F19`, `F37`)
     - [ ] **S60** — `servo session export <id> [--out FILE]` writes a read-only transcript without changing its source session, and `servo session search <query>` searches within a workspace; both ship as `/session export [--out FILE]` and `/session search <query>` in the TUI.
     - [ ] **S61** — `servo session rename <name>` and `servo session archive|unarchive` ship with `/rename` and `/session archive|unarchive`; archived sessions stay on disk and are hidden from default listings, and both surfaces report where the session went and how to bring it back.

@@ -18,7 +18,6 @@ Only items the owner explicitly deferred or the interview left as assumptions to
 
 - **Desktop app details** (canvas and extension interfaces): deferred to desktop design, because they depend on how the plugin interface holds up.
 - **WASM plugins**: deferred; reconsider only if out-of-process plugins prove too slow or too hard to distribute.
-- **Response fidelity and redaction:** decide whether full response inspection needs original provider wire bytes; it must not weaken the prohibition on logging credentials.
 - **Assumption to test: frontier minimalism transfers to Servo.** FreeHand's results may depend on details of its prompt and context handling. Cheapest test: compare the eval baseline with FreeHand on the same 10 tasks and model.
 - **Assumption to test: parity fits in plugins.** Subagents, `/btw`, canvases, and workflows are assumed buildable on the extension points. Cheapest test: write the subagent and `/btw` plugins and count any loop changes they need.
 - **Assumption to test: the owner will switch.** Cheapest test: the habitual-use metric.

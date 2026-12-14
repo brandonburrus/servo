@@ -83,20 +83,27 @@ fn absolute_home(home: &Path) -> io::Result<PathBuf> {
 
 /// A store failure as a person reads it.
 pub(crate) fn fail(error: StoreError) -> Fail {
-    let hint = match &error {
+    Fail::new(error.to_string(), hint(&error))
+}
+
+/// The fix a store failure suggests, for a caller that is reporting the same
+/// failure under a name of its own — `session inspect request` replaying a record
+/// the store could not read.
+pub(crate) fn hint(error: &StoreError) -> &'static str {
+    match error {
         StoreError::SessionLocked { .. } => {
             "wait for that process to finish, or resume another session"
         }
         StoreError::NotFound(_) => "`servo session ls` shows what is stored",
         StoreError::InvalidId(_) => "session ids come from `servo session ls`",
+        StoreError::InvalidBlob(_) => "a blob is named by the sha256 of its own bytes",
         StoreError::NotInitialized(_) => "start a new session instead of resuming this one",
         StoreError::NothingToResume(_) => "start one without `--resume`",
         StoreError::Ambiguous { .. } => "type more of the id to name one session",
         StoreError::Corrupt { .. } | StoreError::Io { .. } => {
             "check that the session directory is readable"
         }
-    };
-    Fail::new(error.to_string(), hint)
+    }
 }
 
 /// The one line a session that had to be passed over costs.
