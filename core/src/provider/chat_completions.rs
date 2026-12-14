@@ -44,6 +44,11 @@ const ERROR_BODY_BYTES: usize = 1_024;
 /// broken. A stream that never sends a blank line is not a stream.
 const MAX_EVENT_BYTES: usize = 1 << 20;
 
+/// The id a deprecated `function_call` reply is given: the older shape carries
+/// none, and the loop pairs a result with its call by occurrence rather than by
+/// parsing the id, so one stable id is enough.
+const LEGACY_CALL_ID: &str = "call_legacy_0";
+
 /// The built-in encoder for OpenAI-compatible endpoints.
 ///
 /// The key is captured once, when the provider is built, and never printed: this
@@ -267,6 +272,17 @@ async fn read_body(response: reqwest::Response, cancel: &CancellationToken) -> R
     }
 }
 
+/// Which of the two call spellings a streamed reply is using.
+///
+/// The shapes are one call written two ways. A reply that mixed them would
+/// otherwise be assembled twice, so the first shape that carries a call decides
+/// and the other is read past.
+#[derive(Clone, Copy)]
+enum CallShape {
+    Modern,
+    Legacy,
+}
+
 /// One streamed reply, decoded a chunk at a time.
 ///
 /// The final delta is held back until the stream ends: a streamed reply says
@@ -292,6 +308,8 @@ struct Events {
     /// names an index. A request for several answers streams them interleaved,
     /// and merging them into one reply would mix two answers together.
     choice: Option<u32>,
+    /// The call shape this reply has committed to, once a chunk carries one.
+    shape: Option<CallShape>,
     /// Set until the first bytes of the stream have been looked at for a
     /// byte-order mark. A mark left in front of the first field name is a field
     /// name, so the event it opens is dropped as unread.
@@ -318,6 +336,7 @@ impl Events {
             finished: false,
             failed: false,
             choice: None,
+            shape: None,
             pristine: true,
         }
     }
@@ -465,32 +484,72 @@ impl Events {
             return;
         }
         for choice in chunk.choices {
-            let index = choice.index.unwrap_or(0);
+            let ChunkChoice {
+                index,
+                delta,
+                finish_reason,
+            } = choice;
+            let index = index.unwrap_or(0);
             if *self.choice.get_or_insert(index) != index {
                 continue;
             }
+            let ChunkDelta {
+                reasoning_content,
+                content,
+                tool_calls,
+                function_call,
+            } = delta;
             // Thought comes before words, and only thinking-mode endpoints send
             // it at all: an endpoint that does not reason leaves the field absent.
-            if let Some(thought) = choice.delta.reasoning_content.filter(|t| !t.is_empty()) {
+            if let Some(thought) = reasoning_content.filter(|t| !t.is_empty()) {
                 self.ready
                     .push_back(Ok(ModelDelta::Reasoning { text: thought }));
             }
-            if let Some(text) = choice.delta.content.filter(|text| !text.is_empty()) {
+            if let Some(text) = content.filter(|text| !text.is_empty()) {
                 self.ready.push_back(Ok(ModelDelta::Text { text }));
             }
-            for (position, call) in choice.delta.tool_calls.into_iter().enumerate() {
-                let index = call
-                    .index
-                    .unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX));
-                self.ready.push_back(Ok(ModelDelta::ToolCall {
-                    index,
-                    id: call.id.map(CallId::new),
-                    name: call.function.as_ref().and_then(|f| f.name.clone()),
-                    arguments: call.function.and_then(|f| f.arguments),
-                }));
+            let carries_modern = !tool_calls.is_empty();
+            let carries_legacy = function_call.as_ref().is_some_and(carries_call);
+            if carries_modern || carries_legacy {
+                // The first shape that carries a call owns the reply: a chunk of
+                // the other spelling later in the same stream is read past, so
+                // one call is not drawn or run twice.
+                let shape = *self.shape.get_or_insert(if carries_modern {
+                    CallShape::Modern
+                } else {
+                    CallShape::Legacy
+                });
+                match shape {
+                    CallShape::Modern => {
+                        for (position, call) in tool_calls.into_iter().enumerate() {
+                            let index = call
+                                .index
+                                .unwrap_or_else(|| u32::try_from(position).unwrap_or(u32::MAX));
+                            self.ready.push_back(Ok(ModelDelta::ToolCall {
+                                index,
+                                id: call.id.map(CallId::new),
+                                name: call.function.as_ref().and_then(|f| f.name.clone()),
+                                arguments: call.function.and_then(|f| f.arguments),
+                            }));
+                        }
+                    }
+                    CallShape::Legacy => {
+                        if let Some(call) = function_call.filter(carries_call) {
+                            // The older shape has no id. Mint one when the name
+                            // arrives, the way the modern shape sends its id once;
+                            // the argument chunks after it carry no id.
+                            self.ready.push_back(Ok(ModelDelta::ToolCall {
+                                index: 0,
+                                id: call.name.as_ref().map(|_| CallId::new(LEGACY_CALL_ID)),
+                                name: call.name,
+                                arguments: call.arguments,
+                            }));
+                        }
+                    }
+                }
             }
-            if choice.finish_reason.is_some() {
-                self.ending.finish_reason = choice.finish_reason;
+            if finish_reason.is_some() {
+                self.ending.finish_reason = finish_reason;
             }
         }
         // The chunk that carries usage carries no choices, so this is read after
@@ -509,14 +568,10 @@ impl Events {
             return;
         }
         self.finished = true;
-        let finish_reason = self
-            .ending
-            .finish_reason
-            .take()
-            .unwrap_or_else(|| FinishReason::STOP.to_owned());
+        let finish_reason = canonical_finish(self.ending.finish_reason.take());
         let usage = self.ending.usage.take().map(WireUsage::into_usage);
         self.ready.push_back(Ok(ModelDelta::Finish {
-            finish_reason: FinishReason::new(finish_reason),
+            finish_reason,
             usage: usage.unwrap_or_default(),
         }));
     }
@@ -598,6 +653,21 @@ fn data_of(event: &[u8]) -> Option<String> {
 
 fn cancelled() -> Error {
     Error::Other("request cancelled".to_owned())
+}
+
+/// The deprecated spelling of the ending that means the model made a call.
+const FUNCTION_CALL_FINISH: &str = "function_call";
+
+/// Translate the one deprecated ending into servo's vocabulary. Every other
+/// reason is passed through as the endpoint wrote it, because the set is open.
+fn canonical_finish(reason: Option<String>) -> FinishReason {
+    match reason {
+        None => FinishReason::new(FinishReason::STOP),
+        Some(reason) if reason == FUNCTION_CALL_FINISH => {
+            FinishReason::new(FinishReason::TOOL_CALLS)
+        }
+        Some(reason) => FinishReason::new(reason),
+    }
 }
 
 /// Map a transport failure onto the kind the retry wrapper understands.
@@ -745,6 +815,7 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     if let Some(text) = choice.message.content.filter(|text| !text.is_empty()) {
         deltas.push(ModelDelta::Text { text });
     }
+    let has_modern_calls = !choice.message.tool_calls.is_empty();
     for (index, call) in choice.message.tool_calls.into_iter().enumerate() {
         deltas.push(ModelDelta::ToolCall {
             index: u32::try_from(index).unwrap_or(u32::MAX),
@@ -753,12 +824,19 @@ fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
             arguments: Some(call.function.arguments),
         });
     }
+    // The older single-call shape is the same call under another spelling. The
+    // modern one wins when a reply somehow carries both, so one message cannot
+    // become two calls.
+    if !has_modern_calls && let Some(call) = choice.message.function_call {
+        deltas.push(ModelDelta::ToolCall {
+            index: 0,
+            id: Some(CallId::new(LEGACY_CALL_ID)),
+            name: Some(call.name),
+            arguments: Some(call.arguments.unwrap_or_default()),
+        });
+    }
     deltas.push(ModelDelta::Finish {
-        finish_reason: FinishReason::new(
-            choice
-                .finish_reason
-                .unwrap_or_else(|| FinishReason::STOP.to_owned()),
-        ),
+        finish_reason: canonical_finish(choice.finish_reason),
         usage: envelope
             .usage
             .map(WireUsage::into_usage)
@@ -792,6 +870,9 @@ struct WireMessage {
     reasoning_content: Option<String>,
     #[serde(default)]
     tool_calls: Vec<WireCall>,
+    /// The deprecated single-call spelling. Read when `tool_calls` is empty.
+    #[serde(default)]
+    function_call: Option<WireFunctionCall>,
 }
 
 #[derive(Deserialize)]
@@ -805,6 +886,15 @@ struct WireFunction {
     name: String,
     #[serde(default)]
     arguments: String,
+}
+
+/// The deprecated `function_call` object: one call, no id, and an argument
+/// string that some implementations omit when the function takes none.
+#[derive(Deserialize)]
+struct WireFunctionCall {
+    name: String,
+    #[serde(default)]
+    arguments: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -839,6 +929,9 @@ struct ChunkDelta {
     content: Option<String>,
     #[serde(default)]
     tool_calls: Vec<ChunkCall>,
+    /// The deprecated single-call spelling, streamed a fragment at a time.
+    #[serde(default)]
+    function_call: Option<ChunkFunction>,
 }
 
 /// A tool call the model is still writing.
@@ -862,6 +955,16 @@ struct ChunkFunction {
     name: Option<String>,
     #[serde(default)]
     arguments: Option<String>,
+}
+
+/// Whether a deprecated `function_call` chunk carries any part of a call. A
+/// gateway that sends `{}` in every chunk is not asking for one.
+fn carries_call(call: &ChunkFunction) -> bool {
+    call.name.as_deref().is_some_and(|name| !name.is_empty())
+        || call
+            .arguments
+            .as_deref()
+            .is_some_and(|arguments| !arguments.is_empty())
 }
 
 #[derive(Deserialize)]
@@ -1100,6 +1203,99 @@ mod tests {
             }
         );
         assert_eq!(deltas.len(), 3);
+    }
+
+    /// An endpoint older than `tool_calls` sends one `function_call` and says so
+    /// in the ending. It is the same call, so the loop must execute it rather
+    /// than end the turn with an unexecuted one.
+    #[test]
+    fn the_deprecated_function_call_decodes_as_one_call() {
+        let reply = br#"{"choices":[{"message":{"role":"assistant","content":"working",
+            "function_call":{"name":"bash","arguments":"{\"command\":\"ls\"}"}},
+            "finish_reason":"function_call"}],
+            "usage":{"prompt_tokens":5,"completion_tokens":2}}"#;
+        let deltas = decode_body(reply).expect("decodes");
+        assert_eq!(
+            deltas,
+            vec![
+                ModelDelta::Text {
+                    text: "working".into()
+                },
+                ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::new(LEGACY_CALL_ID)),
+                    name: Some("bash".into()),
+                    arguments: Some(r#"{"command":"ls"}"#.into()),
+                },
+                ModelDelta::Finish {
+                    finish_reason: FinishReason::new(FinishReason::TOOL_CALLS),
+                    usage: Usage {
+                        input_tokens: 5,
+                        output_tokens: 2,
+                        cached_tokens: None,
+                    },
+                },
+            ]
+        );
+    }
+
+    /// The old shape can omit the arguments of a function that takes none. The
+    /// call still decodes, and the loop's argument parse is what tells the model
+    /// what was missing.
+    #[test]
+    fn a_function_call_without_arguments_still_decodes_the_call() {
+        let reply = br#"{"choices":[{"message":{"function_call":{"name":"bash"}}}]}"#;
+        let deltas = decode_body(reply).expect("decodes");
+        assert_eq!(
+            deltas[0],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::new(LEGACY_CALL_ID)),
+                name: Some("bash".into()),
+                arguments: Some(String::new()),
+            }
+        );
+    }
+
+    /// A function call with no function to call is not a call.
+    #[test]
+    fn a_function_call_without_a_name_is_a_decode_error() {
+        let reply = br#"{"choices":[{"message":{"function_call":{"arguments":"{}"}}}]}"#;
+        assert!(matches!(decode_body(reply), Err(Error::Decode(_))));
+    }
+
+    /// An endpoint that carries both spellings is still one reply with one call.
+    #[test]
+    fn the_modern_tool_calls_shape_wins_when_a_reply_carries_both() {
+        let reply = br#"{"choices":[{"message":{"content":"",
+            "tool_calls":[{"id":"call_1","type":"function",
+            "function":{"name":"bash","arguments":"{\"command\":\"new\"}"}}],
+            "function_call":{"name":"bash","arguments":"{\"command\":\"old\"}"}},
+            "finish_reason":"tool_calls"}]}"#;
+        let deltas = decode_body(reply).expect("decodes");
+        let calls: Vec<_> = deltas
+            .iter()
+            .filter(|delta| matches!(delta, ModelDelta::ToolCall { .. }))
+            .collect();
+        assert_eq!(calls.len(), 1, "{deltas:?}");
+        assert!(matches!(
+            calls[0],
+            ModelDelta::ToolCall { id: Some(id), arguments: Some(arguments), .. }
+                if id.as_str() == "call_1" && arguments.as_str() == r#"{"command":"new"}"#
+        ));
+    }
+
+    /// The vocabulary is open for a reason: an ending servo does not know is
+    /// recorded as the endpoint wrote it.
+    #[test]
+    fn an_unknown_ending_is_recorded_as_the_endpoint_wrote_it() {
+        let reply = br#"{"choices":[{"message":{"content":""},"finish_reason":"content_filter"}]}"#;
+        let deltas = decode_body(reply).expect("decodes");
+        assert!(matches!(
+            &deltas[0],
+            ModelDelta::Finish { finish_reason, .. }
+                if finish_reason.as_str() == "content_filter"
+        ));
     }
 
     #[test]
@@ -1535,6 +1731,106 @@ mod tests {
                     && usage.output_tokens == 4),
             "{:?}",
             deltas[3]
+        );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_streamed_function_call_arrives_in_pieces_and_ends_as_a_tool_call() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"function_call":{"name":"bash","arguments":""}}}]}"#,
+            r#"{"choices":[{"delta":{"function_call":{"arguments":"{\"command\":"}}}]}"#,
+            r#"{"choices":[{"delta":{"function_call":{"arguments":"\"ls\"}"}}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"function_call"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3}}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(deltas.len(), 4, "{deltas:?}");
+        assert_eq!(
+            deltas[0],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::new(LEGACY_CALL_ID)),
+                name: Some("bash".into()),
+                arguments: Some(String::new()),
+            }
+        );
+        assert_eq!(
+            deltas[1],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: None,
+                name: None,
+                arguments: Some("{\"command\":".into()),
+            }
+        );
+        assert_eq!(
+            deltas[2],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: None,
+                name: None,
+                arguments: Some("\"ls\"}".into()),
+            }
+        );
+        assert!(
+            matches!(&deltas[3], ModelDelta::Finish { finish_reason, usage }
+                if finish_reason.as_str() == "tool_calls"
+                    && usage.input_tokens == 7
+                    && usage.output_tokens == 3),
+            "{:?}",
+            deltas[3]
+        );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_carries_both_shapes_runs_one_call() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"bash","arguments":"{\"command\":\"new\"}"}}]}}]}"#,
+            r#"{"choices":[{"delta":{"function_call":{"name":"bash","arguments":"{\"command\":\"old\"}"}}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        let calls: Vec<_> = deltas
+            .iter()
+            .filter(|delta| matches!(delta, ModelDelta::ToolCall { .. }))
+            .collect();
+        assert_eq!(calls.len(), 1, "{deltas:?}");
+        assert!(matches!(
+            calls[0],
+            ModelDelta::ToolCall { id: Some(id), arguments: Some(arguments), .. }
+                if id.as_str() == "call_1" && arguments.as_str() == r#"{"command":"new"}"#
+        ));
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn an_empty_function_call_chunk_is_not_a_call() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"function_call":{}}}]}"#,
+            r#"{"choices":[{"delta":{"content":"hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(
+            deltas,
+            vec![
+                ModelDelta::Text { text: "hi".into() },
+                ModelDelta::Finish {
+                    finish_reason: FinishReason::new(FinishReason::STOP),
+                    usage: Usage::default(),
+                },
+            ]
         );
         server.await.expect("the server finishes");
     }
