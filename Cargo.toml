@@ -23,7 +23,7 @@ publish = false
 servo-agent-core = { path = "core" }
 servo-agent-sdk = { path = "sdk" }
 servo-testkit = { path = "testing/testkit" }
-servo-tui = { path = "plugins/tui" }
+servo-agent-tui = { path = "plugins/tui" }
 servo-fixture-plugin = { path = "testing/fixture-plugin" }
 
 # Only the crates below are third-party so far. Everything else the harness

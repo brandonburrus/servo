@@ -2,7 +2,7 @@
 //!
 //! This list is the composition root: `servo-core` knows how to load plugins but
 //! not which ones a surface links, and the desktop surface will never link
-//! `servo-tui`. Adding a plugin is a line here, gated by a feature if it is not
+//! `servo-agent-tui`. Adding a plugin is a line here, gated by a feature if it is not
 //! part of the default build.
 //!
 //! The order is the load order, so contributions that do not care about
@@ -33,7 +33,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     let mut plugins: Vec<Arc<dyn Plugin>> = vec![
         Arc::new(CorePlugin),
         Arc::new(Headless),
-        servo_tui::plugin(),
+        servo_agent_tui::plugin(),
     ];
     plugins.extend(fixtures());
     plugins

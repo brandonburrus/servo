@@ -525,7 +525,7 @@ impl Frames {
         }
         let frame = self.frame(render);
         tracing::debug!(
-            target: "servo_tui",
+            target: "servo_agent_tui",
             frame = frame.count,
             render_us = frame.render.as_micros() as u64,
             since_start_us = frame.since_start.as_micros() as u64,

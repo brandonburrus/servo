@@ -447,7 +447,7 @@ mod tests {
     fn temporary() -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "servo-tui-history-{}-{}",
+            "servo-agent-tui-history-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

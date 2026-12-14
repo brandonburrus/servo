@@ -1,5 +1,5 @@
 [package]
-name = "servo-tui"
+name = "servo-agent-tui"
 description = "The terminal frontend plugin"
 version.workspace = true
 edition.workspace = true

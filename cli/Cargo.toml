@@ -22,7 +22,7 @@ fixtures = ["dep:servo-fixture-plugin"]
 servo-agent-core.workspace = true
 servo-fixture-plugin = { workspace = true, optional = true }
 servo-agent-sdk.workspace = true
-servo-tui.workspace = true
+servo-agent-tui.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 lexopt.workspace = true

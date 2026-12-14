@@ -21,7 +21,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 pub(crate) const TRACE: &str = "SERVO_TUI_TRACE";
 
 /// The target this surface's frames are written under.
-pub(crate) const TARGET: &str = "servo_tui";
+pub(crate) const TARGET: &str = "servo_agent_tui";
 
 /// Send this run's timings to the file the environment names, if it names one.
 ///
@@ -105,7 +105,7 @@ mod tests {
     /// has to be a line in it — and the first one has to carry cold start.
     #[test]
     fn a_named_file_gets_the_frames_the_surface_drew() {
-        let path = std::env::temp_dir().join(format!("servo-tui-trace-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("servo-agent-tui-trace-{}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         install_at(&path);
         let mut frames = crate::surface::Frames::new();
