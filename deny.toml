@@ -14,6 +14,13 @@ ignore = [
   # advisory is unmaintained-only (no vulnerability, no safe upgrade); the
   # deserialized data is the crate's own assets, not untrusted input.
   "RUSTSEC-2025-0141",
+  # `zbus-secret-service-keyring-store` (the pure-Rust Secret Service backend
+  # for the `secrets` plugin) pins zbus 5, whose split-out crates were merged
+  # into zbus 6 and flagged unmaintained-only. No safe upgrade exists until the
+  # store migrates; there is no vulnerability fix in these advisories.
+  "RUSTSEC-2026-0370",
+  "RUSTSEC-2026-0371",
+  "RUSTSEC-2026-0372",
 ]
 
 [bans]

@@ -31,6 +31,7 @@ mod manifest;
 mod plugin;
 mod prompt;
 mod provider;
+mod secrets;
 mod session;
 
 pub mod palette;
@@ -55,11 +56,12 @@ pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
     Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredFrontend, RegisteredPrompt,
-    RegisteredSlashCommand, Registry,
+    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry,
 };
 pub use prompt::PromptContribution;
 pub use protocol::*;
 pub use provider::Provider;
+pub use secrets::{Redaction, Redactor, SecretStore, SecretValue};
 pub use session::{
     ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, SessionHandle, Spawned,
     StreamItem, TurnOutcome,

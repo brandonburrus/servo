@@ -1,0 +1,115 @@
+//! The secrets seam: storing values a plugin should not put in config, and
+//! redacting secrets before the model sees them.
+//!
+//! Storage is a contribution, not a core dependency: a build without the
+//! secrets plugin still runs, and only a provider or command that needs a
+//! stored value notices it is missing. Redaction is a contribution too, so a
+//! host that never links one sees content unchanged.
+
+use std::fmt;
+
+use crate::Result;
+
+/// A secret value.
+///
+/// The wrapper exists so a value cannot be printed by accident: `Debug` is
+/// redacted, there is no `Display` or `Serialize`, and reading the value takes
+/// the explicit [`expose_secret`](SecretValue::expose_secret) call.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    /// Wrap a value.
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// The value itself.
+    #[must_use]
+    pub fn expose_secret(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
+/// Text with occurrences of secrets replaced, and how many were replaced.
+///
+/// Holds only the rewritten text and a count. It never carries the matched
+/// value, its prefix, or the line around it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Redaction {
+    /// The text after redaction.
+    pub text: String,
+    /// How many matches were replaced.
+    pub count: usize,
+}
+
+impl Redaction {
+    /// The unchanged text, with nothing matched.
+    #[must_use]
+    pub fn unchanged(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            count: 0,
+        }
+    }
+}
+
+/// A place named secrets are kept.
+///
+/// A plugin contributes one through [`Registry::secret_store`](crate::Registry::secret_store).
+/// Names are logical names without a storage-specific prefix; the store owns
+/// how they map to its backend. The host treats values as opaque.
+pub trait SecretStore: Send + Sync + 'static {
+    /// Stable identifier for this store, for diagnostics and listings.
+    fn id(&self) -> &str;
+
+    /// The value stored under `name`, or `None` when there is no such entry.
+    fn get(&self, name: &str) -> Result<Option<SecretValue>>;
+
+    /// Store `value` under `name`, replacing any existing entry.
+    fn set(&self, name: &str, value: &SecretValue) -> Result<()>;
+
+    /// Remove `name`, returning whether an entry existed.
+    fn remove(&self, name: &str) -> Result<bool>;
+
+    /// Every logical name this store holds, sorted.
+    fn list(&self) -> Result<Vec<String>>;
+}
+
+/// A plugin that scrubs secrets from text before the model sees it.
+///
+/// `known` is the values the host's store currently holds, for exact matching
+/// in addition to whatever formats the redactor recognizes on its own.
+pub trait Redactor: Send + Sync + 'static {
+    /// Stable identifier for this redactor, for diagnostics.
+    fn id(&self) -> &str;
+
+    /// Replace secret occurrences in `text`, reporting only the count.
+    fn redact(&self, text: &str, known: &[String]) -> Redaction;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_value_never_prints_itself() {
+        let value = SecretValue::new("sk-secret-value");
+        assert_eq!(format!("{value:?}"), "<redacted>");
+        assert_eq!(value.expose_secret(), "sk-secret-value");
+    }
+
+    #[test]
+    fn an_empty_redaction_is_unchanged() {
+        let redaction = Redaction::unchanged("hello");
+        assert_eq!(redaction.text, "hello");
+        assert_eq!(redaction.count, 0);
+    }
+}

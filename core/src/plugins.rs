@@ -17,8 +17,8 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, RegisteredCommand,
-    RegisteredHook, Registry, Result,
+    API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, Redactor,
+    RegisteredCommand, RegisteredHook, Registry, Result, SecretStore,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -153,6 +153,8 @@ impl PluginSet {
         check_command_names(&contributions)?;
         check_frontends(&contributions)?;
         check_slash_commands(&contributions)?;
+        check_secret_stores(&contributions)?;
+        check_redactors(&contributions)?;
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
 
@@ -207,6 +209,24 @@ impl PluginSet {
     #[must_use]
     pub fn contributions(&self) -> &Contributions {
         &self.contributions
+    }
+
+    /// The secret store the enabled plugins contributed, when one did.
+    #[must_use]
+    pub fn secret_store(&self) -> Option<Arc<dyn SecretStore>> {
+        self.contributions
+            .secret_stores()
+            .first()
+            .map(|registered| Arc::clone(&registered.store_arc()))
+    }
+
+    /// The redactor the enabled plugins contributed, when one did.
+    #[must_use]
+    pub fn redactor(&self) -> Option<Arc<dyn Redactor>> {
+        self.contributions
+            .redactors()
+            .first()
+            .map(|registered| Arc::clone(&registered.redactor_arc()))
     }
 
     /// Things that are worth saying but not worth refusing to start over.
@@ -368,6 +388,42 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
             }
             seen.push((spelling.to_owned(), registered.plugin()));
         }
+    }
+    Ok(())
+}
+
+/// Two plugins cannot contribute one secret store.
+fn check_secret_stores(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Option<&str> = None;
+    for registered in contributions.secret_stores() {
+        if let Some(first) = seen {
+            return Err(PluginError::new(
+                format!(
+                    "the `{first}` and `{}` plugins both install a secret store",
+                    registered.plugin()
+                ),
+                "a host has one place secrets live; remove one of the plugins",
+            ));
+        }
+        seen = Some(registered.plugin());
+    }
+    Ok(())
+}
+
+/// Two plugins cannot contribute one redactor.
+fn check_redactors(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Option<&str> = None;
+    for registered in contributions.redactors() {
+        if let Some(first) = seen {
+            return Err(PluginError::new(
+                format!(
+                    "the `{first}` and `{}` plugins both install a redactor",
+                    registered.plugin()
+                ),
+                "a host has one redaction policy; remove one of the plugins",
+            ));
+        }
+        seen = Some(registered.plugin());
     }
     Ok(())
 }
@@ -658,7 +714,8 @@ mod tests {
     use servo_agent_sdk::PromptEnv;
     use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
-        Invocation, PromptContribution, SessionHandle, SessionManager, SlashCommand,
+        Invocation, PromptContribution, Redaction, Redactor, SecretStore, SecretValue,
+        SessionHandle, SessionManager, SlashCommand,
     };
 
     use super::*;
@@ -673,6 +730,8 @@ mod tests {
         commands: Vec<(&'static str, &'static str)>,
         frontends: Vec<&'static str>,
         slash: Vec<(&'static str, &'static [&'static str])>,
+        store: bool,
+        redactor: bool,
     }
 
     impl TestPlugin {
@@ -684,7 +743,19 @@ mod tests {
                 commands: Vec::new(),
                 frontends: Vec::new(),
                 slash: Vec::new(),
+                store: false,
+                redactor: false,
             }
+        }
+
+        fn with_store(mut self) -> Self {
+            self.store = true;
+            self
+        }
+
+        fn with_redactor(mut self) -> Self {
+            self.redactor = true;
+            self
         }
 
         fn with_frontend(mut self, id: &'static str) -> Self {
@@ -742,7 +813,49 @@ mod tests {
             for (name, aliases) in &self.slash {
                 registry.slash_command(Arc::new(Typed { name, aliases }));
             }
+            if self.store {
+                registry.secret_store(Arc::new(TestStore));
+            }
+            if self.redactor {
+                registry.redactor(Arc::new(TestRedactor));
+            }
             Ok(())
+        }
+    }
+
+    struct TestStore;
+
+    impl SecretStore for TestStore {
+        fn id(&self) -> &'static str {
+            "test-store"
+        }
+
+        fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+            Ok(None)
+        }
+
+        fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+            Ok(())
+        }
+
+        fn remove(&self, _: &str) -> Result<bool> {
+            Ok(false)
+        }
+
+        fn list(&self) -> Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+    }
+
+    struct TestRedactor;
+
+    impl Redactor for TestRedactor {
+        fn id(&self) -> &'static str {
+            "test-redactor"
+        }
+
+        fn redact(&self, text: &str, _: &[String]) -> Redaction {
+            Redaction::unchanged(text)
         }
     }
 
@@ -1284,6 +1397,52 @@ mod tests {
             "{error}"
         );
         PluginSet::load(&plugins, &settings("{}"), &[]).expect("no settings is the normal case");
+    }
+
+    #[test]
+    fn a_secret_store_and_redactor_are_exposed_from_the_enabled_set() {
+        let plugins = arced(vec![TestPlugin::new("core").with_store().with_redactor()]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[]).expect("loads");
+        assert_eq!(set.secret_store().expect("store").id(), "test-store");
+        assert_eq!(set.redactor().expect("redactor").id(), "test-redactor");
+    }
+
+    #[test]
+    fn two_plugins_cannot_install_one_secret_store() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_store(),
+            TestPlugin::new("jobs").with_store(),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error
+                .problem()
+                .contains("the `core` and `jobs` plugins both install a secret store"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn two_plugins_cannot_install_one_redactor() {
+        let plugins = arced(vec![
+            TestPlugin::new("core").with_redactor(),
+            TestPlugin::new("jobs").with_redactor(),
+        ]);
+        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        assert!(
+            error
+                .problem()
+                .contains("the `core` and `jobs` plugins both install a redactor"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_disabled_plugin_contributes_no_secret_store() {
+        let plugins = arced(vec![TestPlugin::new("core").with_store()]);
+        let set = PluginSet::load(&plugins, &settings(r#"{"core": {"disabled": true}}"#), &[])
+            .expect("loads without core");
+        assert!(set.secret_store().is_none());
     }
 
     #[test]

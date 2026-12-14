@@ -4,6 +4,7 @@ members = [
   "cli",
   "core",
   "plugins/jobs",
+  "plugins/secrets",
   "plugins/tui",
   "sdk",
   "testing/e2e",
@@ -25,6 +26,7 @@ servo-agent-sdk = { path = "sdk", version = "0.1.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.1.0" }
 servo-agent-tui = { path = "plugins/tui", version = "0.1.0" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.1.0" }
+servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.1.0" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).
@@ -36,6 +38,13 @@ servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.1.0
 # every implementation to pin a future itself, and the dispatcher and hooks add
 # enough async methods that the boxing belongs in one macro.
 async-trait = "0.1"
+# Keychain storage for the secrets plugin. `keyring-core` is the trait layer;
+# each platform links only its native store, and Linux uses the pure-Rust
+# Secret Service client so the binary needs no libdbus.
+keyring-core = "1"
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+windows-native-keyring-store = "1"
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
 axum = "0.8"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.
