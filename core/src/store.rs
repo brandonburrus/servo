@@ -329,7 +329,7 @@ impl SessionStore {
             servo_version: new.servo_version,
         };
 
-        let discard = Discard { dir: dir.clone() };
+        let discard = Discard::made(dir.clone());
         Ok(OpenSession {
             dir,
             meta: Arc::new(Mutex::new(meta)),
@@ -645,18 +645,13 @@ impl LockedDir {
     /// between the reconciliation this handle exists for and this read.
     pub fn into_session(self) -> Result<OpenSession, StoreError> {
         match read_meta(&self.dir) {
-            Ok(meta) if meta.id == self.id => {
-                let discard = Discard {
-                    dir: self.dir.clone(),
-                };
-                Ok(OpenSession {
-                    dir: self.dir,
-                    meta: Arc::new(Mutex::new(meta)),
-                    log: None,
-                    _discard: discard,
-                    _lock: self._lock,
-                })
-            }
+            Ok(meta) if meta.id == self.id => Ok(OpenSession {
+                dir: self.dir,
+                meta: Arc::new(Mutex::new(meta)),
+                log: None,
+                _discard: Discard::kept(),
+                _lock: self._lock,
+            }),
             _ => scan(&self.id, self.dir, self._lock),
         }
     }
@@ -691,6 +686,11 @@ pub struct OpenSession {
 /// accepts. Nothing is removed once the log holds a committed event: from then
 /// on the session is real, whatever happens to the handle.
 ///
+/// Only a directory this process made is taken back. A session that was already
+/// there is one to recover, not one to delete: its blobs and captured outputs are
+/// still there after a log that would not read, and the directory that gave them
+/// up is the only place a recovery can find them.
+///
 /// It is a field of its own rather than a [`Drop`] on [`OpenSession`] because
 /// [`OpenSession::scan`] hands the directory and the lock to a new handle, and a
 /// type that owns a `Drop` cannot be taken apart. It is declared before the lock
@@ -700,15 +700,35 @@ pub struct OpenSession {
 /// not take.
 #[derive(Debug)]
 struct Discard {
-    dir: PathBuf,
+    /// The directory, when this process made it and may take it back.
+    dir: Option<PathBuf>,
+}
+
+impl Discard {
+    /// A directory this process has just made for a session nobody has used.
+    fn made(dir: PathBuf) -> Self {
+        Self { dir: Some(dir) }
+    }
+
+    /// A directory that was already there: a session resumed, or one re-read.
+    ///
+    /// Whatever it holds is the session's, not this process's: a log that
+    /// would not read is a session to recover, and taking its directory would
+    /// take the blobs and captured outputs a recovery needs.
+    const fn kept() -> Self {
+        Self { dir: None }
+    }
 }
 
 impl Drop for Discard {
     fn drop(&mut self) {
+        let Some(dir) = &self.dir else {
+            return;
+        };
         // A directory that cannot even be read is left alone: it says nothing
         // about the session, and this is not a place that can report a failure.
-        if matches!(has_committed_event(&self.dir), Ok(false)) {
-            fs::remove_dir_all(&self.dir).ok();
+        if matches!(has_committed_event(dir), Ok(false)) {
+            fs::remove_dir_all(dir).ok();
         }
     }
 }
@@ -1135,7 +1155,6 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
         let _ = write_meta(&dir, &meta);
     }
 
-    let discard = Discard { dir: dir.clone() };
     Ok(OpenSession {
         dir,
         meta: Arc::new(Mutex::new(meta)),
@@ -1143,7 +1162,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
             events,
             dropped_bytes,
         }),
-        _discard: discard,
+        _discard: Discard::kept(),
         _lock: lock,
     })
 }
@@ -1810,6 +1829,45 @@ mod tests {
         }
         assert!(store.list(None).expect("list").entries.is_empty());
         assert!(!dir.join(META_FILE).exists());
+    }
+
+    /// A session a resume opened and could not read is one to recover, not one
+    /// to delete: the log is what is missing, and the blobs and captured outputs
+    /// beside it are still there to be found.
+    #[test]
+    fn a_session_a_resume_opened_survives_a_log_that_will_not_read() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = open.meta().id.clone();
+        let dir = open.dir().to_path_buf();
+        let events = open.sink(Arc::new(DiscardEvents));
+        events.write(created(&id, "/work")).expect("write");
+        drop(events);
+        drop(open);
+
+        // What a capture leaves: the log is gone, what it referred to is not.
+        let kept = dir.join("captured.txt");
+        fs::write(&kept, b"the output").expect("a captured file");
+        fs::remove_file(dir.join(EVENTS_FILE)).expect("lose the log");
+
+        // The index is enough to describe the session, so this handle comes back
+        // with the directory already there — the one a discard must not take.
+        let session = store
+            .open_locked(&id)
+            .expect("the cached index describes the session");
+        assert_eq!(session.dir(), dir.as_path());
+        drop(session);
+        assert!(kept.exists(), "an existing session kept its files");
+
+        // The scan is where the missing log surfaces, and the handle that found
+        // it takes nothing with it either.
+        let locked = store.lock_only(&id).expect("the lock comes back");
+        let scanned = locked.into_session().and_then(OpenSession::scan);
+        assert!(
+            matches!(scanned, Err(StoreError::NotInitialized(_))),
+            "{scanned:?}"
+        );
+        assert!(kept.exists(), "the failure took no directory");
     }
 
     #[test]
