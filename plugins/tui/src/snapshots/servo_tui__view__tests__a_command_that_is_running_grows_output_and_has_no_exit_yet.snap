@@ -1,13 +1,13 @@
 ---
 source: plugins/tui/src/view.rs
-expression: "drawn(&view(&blocks, &Status::Running), 12)"
+expression: "drawn(&view(&blocks, &Status::Executing), 12)"
 ---
 ~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
 
  $ run the tests                                       ◜ running
  ↳ cargo test
 
- ◜ running
+ ◜ executing
 
 ╭──────────────────────────────────────────────────────────────╮
 │ run the tests                                        queue → │

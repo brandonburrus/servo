@@ -9,6 +9,7 @@
 
 mod app;
 mod commands;
+mod compose;
 mod frontend;
 mod history;
 mod input;

@@ -8,11 +8,13 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_plugin_api::{CommandLevel, StreamItem, TurnOutcome};
 use servo_protocol::{
-    CallId, ContentPart, Event, EventPayload, ReapOutcome, TurnId, TurnReason, Usage,
+    CallId, ContentPart, Event, EventPayload, ReapOutcome, ToolCallDelta, TurnId, TurnReason, Usage,
 };
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use crate::compose::ComposingCall;
 use crate::history::History;
 use crate::input::Input;
 use crate::menu::{Candidate, Menu};
@@ -71,16 +73,18 @@ pub(crate) enum Block {
         /// failure printed under it.
         ran: bool,
     },
-    /// What the model said, whether it is still being said, and how long it took
-    /// to start saying it.
+    /// What the model thought, what it said, whether it is still saying it, and
+    /// how long it took to start on either.
     ///
-    /// The wait is what the surface can measure on its own — from the turn being
-    /// accepted to the first word of the reply — and it is all the reply knows
-    /// about the time before the first word. There is no reasoning stream to put
-    /// under it, so the number is reported and the body it would sit above is a
-    /// slot waiting for one.
+    /// The wait is measured from the turn being accepted to the first thing the
+    /// model sent — a thought or a word, whichever came first — so the row that
+    /// reports it reports the same wait for a model that reasons aloud and one
+    /// that does not.
     Reply {
         text: String,
+        /// The reasoning the model streamed, which is drawn under the thought row
+        /// while the turn is still in flight and folded away once it is not.
+        reasoning: String,
         running: bool,
         thought: Option<Duration>,
     },
@@ -132,6 +136,10 @@ pub(crate) struct Tool {
 /// How a command ended.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolState {
+    /// The model is still writing the call, so there is nothing to run yet. A
+    /// call in this state is a candidate for being started, not a command, and a
+    /// round that ends without starting it leaves nothing behind.
+    Composing,
     Running,
     Ok,
     Failed,
@@ -139,14 +147,23 @@ pub(crate) enum ToolState {
 }
 
 /// What the session is doing, in one phrase.
+///
+/// The words are the three things that actually take time, and each is said only
+/// while it is true. A turn that has streamed nothing is `working`: something was
+/// asked for and nothing has come back, and a word for that is all the surface
+/// can honestly claim. `thinking` is reasoning and nothing else, and `executing`
+/// is a call being written or a command being run — the label used to cover all
+/// of it with `thinking`, so a round that was waiting on a command said the one
+/// thing that was not happening.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Status {
     Idle,
+    Working,
     Thinking,
-    Writing,
-    /// A command the model asked for is running. Which one is the transcript's
-    /// business: the block that started it is on the screen, and a row that named
-    /// it too would spend the cells the keys need on the same word twice.
-    Running,
+    /// A call is being composed or a command it asked for is running. Which one
+    /// is the transcript's business: the block is on the screen, and a row that
+    /// named it too would spend the cells the keys need on the same word twice.
+    Executing,
     Retrying(u32),
     Stopping,
 }
@@ -162,9 +179,9 @@ impl Status {
     pub(crate) fn activity(&self) -> Option<String> {
         match self {
             Status::Idle => None,
+            Status::Working => Some("working".to_owned()),
             Status::Thinking => Some("thinking".to_owned()),
-            Status::Writing => Some("writing".to_owned()),
-            Status::Running => Some("running".to_owned()),
+            Status::Executing => Some("executing".to_owned()),
             Status::Retrying(attempt) => Some(format!("retrying, attempt {attempt}")),
             Status::Stopping => Some("stopping".to_owned()),
         }
@@ -280,6 +297,25 @@ pub(crate) struct App {
     /// reply's `Thought for` is measured from. Taken by the first delta that
     /// follows it, and nothing measures it if no word ever comes.
     wait: Option<Instant>,
+    /// The calls of the round in flight, as the model writes them.
+    ///
+    /// Kept beside the transcript because the fragments are not events the log
+    /// keeps: a call that is never started is a call that never happened, so the
+    /// only record of it is the row it is being drawn on.
+    composing: Vec<ComposingCall>,
+    /// When the turn in flight started, which is what its total counts from.
+    turn_since: Option<Instant>,
+    /// When the phase the readout names began. Moved by every status change, so no
+    /// transition can leave the clock counting the phase before it.
+    phase_since: Option<Instant>,
+    /// How long the turn in flight has run, and how long the phase has, as of the
+    /// last tick.
+    ///
+    /// Counted on the tick rather than when the frame is built, so a draw is a
+    /// function of numbers the surface already has: a snapshot of the screen is
+    /// reproducible, and a test sets these to a value instead of waiting for one.
+    pub(crate) turn_ms: Option<u64>,
+    pub(crate) phase_ms: Option<u64>,
 }
 
 impl App {
@@ -314,6 +350,11 @@ impl App {
             ticks: 0,
             reply: None,
             wait: None,
+            composing: Vec::new(),
+            turn_since: None,
+            phase_since: None,
+            turn_ms: None,
+            phase_ms: None,
         }
     }
 
@@ -335,6 +376,7 @@ impl App {
     /// and a mark that turns every 120ms. Nothing else about a running command
     /// changes between two ticks, and a settled one has no mark to turn.
     pub(crate) fn spin(&mut self) {
+        self.clock();
         if !self.status.busy() {
             return;
         }
@@ -351,6 +393,39 @@ impl App {
             tool.phase = tool.phase.wrapping_add(1);
         }
         self.mark(at);
+    }
+
+    /// Count the turn and the phase, in whole milliseconds.
+    ///
+    /// The two rows that show these are drawn fresh on every frame, so counting
+    /// them is all this does: nothing in the transcript depends on the clock, and
+    /// a redraw that only moved a number rebuilds no block.
+    fn clock(&mut self) {
+        let now = Instant::now();
+        self.turn_ms = self
+            .turn_since
+            .map(|since| millis(now.duration_since(since)));
+        self.phase_ms = match self.status {
+            Status::Idle => None,
+            _ => self
+                .phase_since
+                .map(|since| millis(now.duration_since(since))),
+        };
+    }
+
+    /// Say what the surface is doing, and start the clock on it.
+    ///
+    /// Every status change comes through here, because every phase's duration is
+    /// "since the last thing that was true stopped being true" and a transition
+    /// that set the status directly would leave the clock counting the phase
+    /// before it.
+    fn set_status(&mut self, status: Status) {
+        if self.status == status {
+            return;
+        }
+        self.status = status;
+        self.phase_since = Some(Instant::now());
+        self.phase_ms = status.busy().then_some(0);
     }
 
     /// Say that the transcript changed from `from` on.
@@ -410,17 +485,30 @@ impl App {
     ///
     /// A transcript scrolled away from the reply looks like a surface doing
     /// nothing at all, so the row keeps the newest line the model sent whatever
-    /// row the reader is on. A reply that has streamed nothing yet has nothing to
-    /// show, and the status word alone says what is happening.
-    pub(crate) fn preview(&self) -> Option<&str> {
-        let at = self
-            .blocks
+    /// row the reader is on. A round with no words in it yet keeps the newest line
+    /// of the command it is calling, because that is the round that looks stalled.
+    pub(crate) fn preview(&self) -> Option<Cow<'_, str>> {
+        self.blocks
             .iter()
-            .rposition(|block| matches!(block, Block::Reply { running: true, .. }))?;
-        let Block::Reply { text, .. } = &self.blocks[at] else {
-            return None;
-        };
-        text.lines().rev().find(|line| !line.trim().is_empty())
+            .rposition(|block| matches!(block, Block::Reply { running: true, .. }))
+            .and_then(|at| match &self.blocks[at] {
+                Block::Reply { text, .. } => {
+                    text.lines().rev().find(|line| !line.trim().is_empty())
+                }
+                _ => None,
+            })
+            .map(Cow::Borrowed)
+            // The command the model is writing, when this round has no words in it
+            // yet. A model answering with nothing but a call would otherwise leave
+            // the row that previews it bare for as long as the call takes to write,
+            // which is the stretch a call is easiest to mistake for a stall.
+            .or_else(|| {
+                self.composing
+                    .iter()
+                    .rev()
+                    .find_map(|call| call.call.command())
+                    .map(Cow::Owned)
+            })
     }
 
     /// The warnings a resumed session brings with it, and the settled state the
@@ -445,7 +533,7 @@ impl App {
         }
         // A log that ends with nothing in flight is a session at rest, whatever
         // the last event left the status saying.
-        if !self.status.busy() || matches!(self.status, Status::Writing) {
+        if !self.status.busy() || matches!(self.status, Status::Working) {
             self.status = Status::Idle;
         }
         self.mark(0);
@@ -518,8 +606,14 @@ impl App {
                 true
             }
             EventPayload::TurnStarted { turn_id } => {
-                self.status = Status::Thinking;
+                // Nothing has arrived yet, so the most the surface can say is that
+                // it is working on it. The turn's own clock starts here, before
+                // the first byte of anything, because that wait is the one a
+                // person is sitting through.
+                self.set_status(Status::Working);
                 self.turn = Some(turn_id);
+                self.turn_since = Some(Instant::now());
+                self.turn_ms = Some(0);
                 self.wait = Some(Instant::now());
                 // The turn that just started is the oldest one waiting, and the
                 // dock above the field drops it rather than keeping a copy of
@@ -534,29 +628,65 @@ impl App {
                 // own partial reply: what the attempt before this one streamed is
                 // not part of the answer, so it goes with the block that held it.
                 self.restart_reply();
-                self.status = Status::Retrying(attempt);
+                self.set_status(Status::Retrying(attempt));
                 true
             }
-            EventPayload::ModelDelta { text, .. } => {
-                let Some(text) = text.filter(|text| !text.is_empty()) else {
-                    return false;
-                };
-                self.reply_text().push_str(&text);
-                self.status = Status::Writing;
-                // The scroll is left alone: a reader who paged up is anchored to
-                // the row they are on, so a delta does not pull them back to the
-                // bottom of the reply they are not reading.
-                true
+            EventPayload::ModelDelta {
+                reasoning,
+                text,
+                tool_call_delta,
+                ..
+            } => {
+                // A delta carries a thought, a word, or a fragment of the call the
+                // model is writing, and each is a different thing happening, so each
+                // says a different word. The scroll is left alone by all three: a
+                // reader who paged up is anchored to the row they are on, and a
+                // delta does not pull them back to a reply they are not reading.
+                let mut changed = false;
+                if let Some(reasoning) = reasoning.filter(|text| !text.is_empty()) {
+                    self.thought_text().push_str(&reasoning);
+                    self.set_status(Status::Thinking);
+                    changed = true;
+                }
+                if let Some(text) = text.filter(|text| !text.is_empty()) {
+                    self.reply_text().push_str(&text);
+                    self.set_status(Status::Working);
+                    changed = true;
+                }
+                if let Some(delta) = tool_call_delta {
+                    changed |= self.compose(&delta);
+                    self.set_status(Status::Executing);
+                }
+                changed
             }
-            EventPayload::ModelResponse { text, usage, .. } => {
+            EventPayload::ModelResponse {
+                text,
+                reasoning,
+                thought_ms,
+                usage,
+                ..
+            } => {
                 self.usage = Some(usage);
                 // The reply is authoritative: a delta lost to a lag is made good by
                 // what the response says the message was, and a retry that ends
                 // with no text at all replaces what the attempt before it streamed.
                 let at = self.reply_slot();
                 self.mark(at);
-                if let Some(Block::Reply { text: said, .. }) = self.blocks.get_mut(at) {
+                if let Some(Block::Reply {
+                    text: said,
+                    reasoning: thought,
+                    thought: waited,
+                    ..
+                }) = self.blocks.get_mut(at)
+                {
                     *said = text;
+                    *thought = reasoning.unwrap_or_default();
+                    // The measured wait travels with the response, because it is the
+                    // only copy a resumed session ever sees: the deltas that measured
+                    // it live are not in the log.
+                    if let Some(thought_ms) = thought_ms {
+                        *waited = Some(Duration::from_millis(thought_ms));
+                    }
                 }
                 self.finish_reply();
                 true
@@ -574,8 +704,14 @@ impl App {
                 command,
                 ..
             } => {
-                self.status = Status::Running;
-                self.push_block(Block::Tool(Tool {
+                self.set_status(Status::Executing);
+                // A call the model was writing has the row it was written on, and
+                // starting it is that call beginning to run rather than a second
+                // block saying the same thing: the row turns from its being
+                // composed into it running, in the place the reader watched it fill
+                // in. A call that arrives with nothing composed — a replay, or a
+                // provider that sent no fragments — opens its own row.
+                let tool = Tool {
                     call_id,
                     description,
                     command,
@@ -589,7 +725,15 @@ impl App {
                     binary: false,
                     expanded: false,
                     phase: 0,
-                }));
+                };
+                match self.started_call(&tool.call_id) {
+                    Some(at) => {
+                        self.mark(at);
+                        self.blocks[at] = Block::Tool(tool);
+                    }
+                    None => self.push_block(Block::Tool(tool)),
+                }
+                self.composing.clear();
                 self.finish_reply();
                 true
             }
@@ -637,7 +781,7 @@ impl App {
                             hint: None,
                         });
                     }
-                    self.status = Status::Thinking;
+                    self.set_status(Status::Working);
                     return true;
                 }
                 let Some(at) = self.tool(&call_id) else {
@@ -697,7 +841,7 @@ impl App {
                 // The command is done, so the session is waiting on the model again
                 // even if the next response is slow to arrive. That wait is the
                 // next reply's own, and it is measured from here.
-                self.status = Status::Thinking;
+                self.set_status(Status::Working);
                 self.wait = Some(Instant::now());
                 true
             }
@@ -769,13 +913,16 @@ impl App {
                 if self.turn.as_ref().is_none_or(|current| current == &turn_id) {
                     self.turn = None;
                     self.finish_reply();
+                    self.turn_since = None;
+                    self.turn_ms = None;
                     // A turn accepted behind this one is still owed, so the
-                    // surface stays busy until that one starts.
-                    self.status = if !self.queued.is_empty() {
-                        Status::Thinking
+                    // surface stays busy until that one starts, and its own clock
+                    // starts with it.
+                    self.set_status(if !self.queued.is_empty() {
+                        Status::Working
                     } else {
                         Status::Idle
-                    };
+                    });
                 }
                 if let Some(stopped) = stopped_by {
                     // Asked for and not done: the turn ends here, whatever was
@@ -796,18 +943,43 @@ impl App {
         }
     }
 
+    /// The thought being written, started if the model has begun a reply.
+    ///
+    /// A thought and a reply body are one block, because they are one turn: the
+    /// reasoning is what the model did before it said anything, so it belongs above
+    /// the words rather than in a block of its own that the words then follow.
+    fn thought_text(&mut self) -> &mut String {
+        let at = self.reply_slot();
+        self.mark(at);
+        let waited = self.take_wait();
+        match &mut self.blocks[at] {
+            Block::Reply {
+                reasoning,
+                running,
+                thought,
+                ..
+            } => {
+                *running = true;
+                if thought.is_none() {
+                    *thought = waited;
+                }
+                reasoning
+            }
+            _ => unreachable!("the slot is a reply"),
+        }
+    }
+
     /// The reply being written, started if the model has begun one.
     fn reply_text(&mut self) -> &mut String {
         let at = self.reply_slot();
         self.mark(at);
-        // The window closes on the first word, and it closes once: a later delta
-        // belongs to a reply already being written.
-        let waited = self.wait.take().map(|since| since.elapsed());
+        let waited = self.take_wait();
         match &mut self.blocks[at] {
             Block::Reply {
                 text,
                 running,
                 thought,
+                ..
             } => {
                 *running = true;
                 if thought.is_none() {
@@ -819,9 +991,130 @@ impl App {
         }
     }
 
+    /// How long the wait for the model's first word lasted, taken once.
+    ///
+    /// The window closes on the first thing the model sends — a thought or a word,
+    /// whichever comes first — and it closes once, so the second one of the two
+    /// reports the same wait the first one measured rather than starting a new one.
+    fn take_wait(&mut self) -> Option<Duration> {
+        self.wait.take().map(|since| since.elapsed())
+    }
+
+    /// Fold one fragment of the call the model is writing in.
+    ///
+    /// The fragment opens a row on the first one that says what the command is, and
+    /// grows that row from then on: the point of drawing it is that the wait for a
+    /// call to finish being written is the longest unexplained silence in a turn.
+    fn compose(&mut self, delta: &ToolCallDelta) -> bool {
+        let at = match self
+            .composing
+            .iter()
+            .position(|call| call.index == delta.index)
+        {
+            Some(at) => at,
+            None => {
+                self.composing.push(ComposingCall::new(delta.index));
+                self.composing.len() - 1
+            }
+        };
+        let call = &mut self.composing[at];
+        call.merge(delta);
+        if let Some(id) = &delta.id {
+            call.call_id = Some(id.clone());
+        }
+        let command = call.call.command();
+        let slot = call.block;
+        // The row the call goes on and the two things it is already called: read
+        // before the block is touched, because drawing a block needs the surface.
+        let open = match (slot, &command) {
+            (None, Some(_)) => Some((
+                // The call has no id of its own until the fragment that carries
+                // one lands, and an empty id is one no real call can have.
+                call.call_id.clone().unwrap_or_else(|| CallId::new("")),
+                call.description().to_owned(),
+            )),
+            _ => None,
+        };
+        match (slot, command) {
+            (Some(slot), Some(command)) => {
+                self.mark(slot);
+                if let Some(Block::Tool(tool)) = self.blocks.get_mut(slot) {
+                    tool.command = command;
+                }
+                true
+            }
+            (None, Some(command)) => {
+                let (call_id, description) =
+                    open.unwrap_or_else(|| (CallId::new(""), String::new()));
+                if let Some(writing) = self.composing.get_mut(at) {
+                    writing.block = Some(self.blocks.len());
+                }
+                self.push_block(Block::Tool(Tool {
+                    call_id,
+                    description,
+                    command,
+                    output: String::new(),
+                    state: ToolState::Composing,
+                    exit: None,
+                    duration_ms: None,
+                    output_bytes: None,
+                    output_path: None,
+                    output_whole: true,
+                    binary: false,
+                    expanded: false,
+                    phase: 0,
+                }));
+                self.mark(self.blocks.len());
+                true
+            }
+            // A call whose arguments say nothing about a command yet has nothing to
+            // draw, and a row with an empty command on it is noise in a transcript.
+            (None, None) | (Some(_), None) => false,
+        }
+    }
+
+    /// The row the running call `call_id` was composed on, if it was composed.
+    ///
+    /// Matched by id where the fragment carried one, and otherwise by being the
+    /// only call still waiting to start: a provider that streams no id until the
+    /// call is complete leaves nothing but the order to go on, and the calls are
+    /// written in the order they are started.
+    fn started_call(&mut self, call_id: &CallId) -> Option<usize> {
+        let named = self
+            .composing
+            .iter()
+            .position(|call| call.call_id.as_ref() == Some(call_id));
+        let at = named.or_else(|| self.composing.iter().position(|call| call.block.is_some()))?;
+        self.composing[at].block
+    }
+
+    /// Withdraw the calls that were being written and never started.
+    ///
+    /// A round that ends, fails, or is retried leaves any call it had not started
+    /// behind, and the session will never run one: a row saying `· cargo test` in a
+    /// transcript where no such command ran is a claim about the workspace that is
+    /// not true.
+    fn drop_composing(&mut self) {
+        for call in std::mem::take(&mut self.composing) {
+            let Some(at) = call.block else {
+                continue;
+            };
+            if matches!(self.blocks.get(at), Some(Block::Tool(tool)) if tool.state == ToolState::Composing)
+            {
+                self.blocks.remove(at);
+                // Every row below the one that went is a row higher now.
+                self.reply = self
+                    .reply
+                    .map(|reply| if reply > at { reply - 1 } else { reply });
+                self.mark(at);
+            }
+        }
+    }
+
     /// The reply is over: it keeps its text, and the next one gets its own block.
     fn finish_reply(&mut self) {
         self.wait = None;
+        self.drop_composing();
         if let Some(at) = self.reply {
             self.mark(at);
             if let Some(Block::Reply { running, .. }) = self.blocks.get_mut(at) {
@@ -833,6 +1126,7 @@ impl App {
 
     /// Withdraw what an attempt streamed, so the next one starts from nothing.
     fn restart_reply(&mut self) {
+        self.drop_composing();
         let Some(at) = self.reply.take() else {
             return;
         };
@@ -843,10 +1137,18 @@ impl App {
         if at + 1 == self.blocks.len() {
             self.mark(at);
             self.blocks.remove(at);
-        } else if let Some(Block::Reply { text, running, .. }) = self.blocks.get_mut(at) {
+        } else if let Some(Block::Reply {
+            text,
+            reasoning,
+            running,
+            ..
+        }) = self.blocks.get_mut(at)
+        {
             // A command block was appended after the reply started, so the block
-            // keeps its place and loses its text.
+            // keeps its place and loses its text — and the thought that led to it,
+            // which is what the retry is redoing.
             text.clear();
+            reasoning.clear();
             *running = false;
         }
     }
@@ -861,6 +1163,7 @@ impl App {
         self.mark(self.blocks.len());
         self.blocks.push(Block::Reply {
             text: String::new(),
+            reasoning: String::new(),
             running: true,
             thought: None,
         });
@@ -1480,6 +1783,11 @@ fn starts_a_line(file: &mut std::fs::File, at: u64) -> bool {
     byte[0] == b'\n'
 }
 
+/// A duration in whole milliseconds, which is the unit both clocks are drawn in.
+fn millis(duration: Duration) -> u64 {
+    duration.as_millis() as u64
+}
+
 /// `text` from its first whole line, keeping at most `max` bytes.
 ///
 /// The read this finishes started mid-file, so its first line is a partial one and
@@ -1646,6 +1954,29 @@ mod tests {
 
     fn finished(id: &str, exit_code: Option<i32>, output: &str) -> StreamItem {
         event(finished_payload(id, exit_code, output))
+    }
+
+    fn thought(text: &str) -> StreamItem {
+        event(EventPayload::ModelDelta {
+            req_id: ReqId::from("r1".to_owned()),
+            reasoning: Some(text.to_owned()),
+            text: None,
+            tool_call_delta: None,
+        })
+    }
+
+    fn fragment(index: u32, id: Option<&str>, arguments: &str) -> StreamItem {
+        event(EventPayload::ModelDelta {
+            req_id: ReqId::from("r1".to_owned()),
+            reasoning: None,
+            text: None,
+            tool_call_delta: Some(ToolCallDelta {
+                index,
+                id: id.map(call),
+                name: id.map(|_| "bash".to_owned()),
+                arguments: Some(arguments.to_owned()),
+            }),
+        })
     }
 
     fn delta(text: &str) -> StreamItem {
@@ -2014,7 +2345,110 @@ mod tests {
         let mut app = app();
         app.apply(started("c1"));
         app.apply(finished("c1", Some(0), ""));
+        assert_eq!(app.status.activity().as_deref(), Some("working"));
+    }
+
+    /// Reasoning arrives as its own delta, ahead of any word of the reply, and it
+    /// has to land somewhere: the reply's own slot, which is not yet a block the
+    /// transcript can see, because a turn that thinks before it speaks has nothing
+    /// else on the screen to hold it.
+    #[test]
+    fn a_thought_arrives_before_the_reply_that_follows_it() {
+        let mut app = app();
+        app.apply(thought("The tests are slow. "));
+        app.apply(thought("Run them with --quiet."));
+        assert_eq!(app.blocks.len(), 1, "a thought opens the reply it precedes");
+        let Block::Reply {
+            text, reasoning, ..
+        } = &app.blocks[0]
+        else {
+            panic!("a thought goes into the reply");
+        };
+        assert_eq!(text, "");
+        assert_eq!(reasoning, "The tests are slow. Run them with --quiet.");
+        app.apply(delta("Running them now."));
+        let Block::Reply {
+            text, reasoning, ..
+        } = &app.blocks[0]
+        else {
+            panic!("the reply is the same block");
+        };
+        assert_eq!(text, "Running them now.");
+        assert_eq!(reasoning, "The tests are slow. Run them with --quiet.");
+    }
+
+    /// The call is drawn from its fragments, before the executor has it: the model
+    /// writes `bash`'s arguments in pieces, and the row that shows the command
+    /// arriving is on screen for the whole of that wait.
+    #[test]
+    fn a_call_is_drawn_while_the_model_is_still_writing_it() {
+        let mut app = app();
+        app.apply(fragment(0, Some("c1"), r#"{"comm"#));
+        assert!(tools(&app).is_empty(), "half a key is not a command");
+        app.apply(fragment(0, None, r#"and": "cargo te"#));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1);
+        assert!(drawn[0].state == ToolState::Composing, "not yet a command");
+        assert_eq!(drawn[0].command, "cargo te");
+        app.apply(fragment(0, None, r#"st"}"#));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "the command grows on the row it opened");
+        assert_eq!(drawn[0].command, "cargo test");
+    }
+
+    /// The real call takes the row the fragments opened rather than a second one,
+    /// so a turn that calls one command does not show the same command twice.
+    #[test]
+    fn the_started_call_takes_over_the_row_it_was_written_on() {
+        let mut app = app();
+        app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        app.apply(started("c1"));
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "one call, one row");
+        assert!(drawn[0].state == ToolState::Running, "the call has started");
+        assert_eq!(drawn[0].command, "ls");
+        assert!(
+            app.composing.is_empty(),
+            "the call is no longer being written"
+        );
+    }
+
+    /// A turn that spends its first seconds thinking is the case the surface used
+    /// to draw as nothing at all, so the status says which of the two silences it
+    /// is in and the clock keeps time on whichever one.
+    #[test]
+    fn the_status_says_whether_the_model_is_thinking_or_working() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: servo_protocol::TurnId::new("t1"),
+        }));
+        assert_eq!(app.status.activity().as_deref(), Some("working"));
+        assert!(app.turn_ms.is_some(), "the turn is being clocked");
+        app.apply(thought("Let me look."));
         assert_eq!(app.status.activity().as_deref(), Some("thinking"));
+        app.apply(delta("Looking."));
+        assert_eq!(app.status.activity().as_deref(), Some("working"));
+        app.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        assert_eq!(app.status.activity().as_deref(), Some("executing"));
+    }
+
+    /// The row that previews the reply previews the call when the round has no
+    /// words in it yet, because that is the round where the model looks stalled.
+    #[test]
+    fn the_status_previews_the_call_when_there_is_no_text_yet() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: servo_protocol::TurnId::new("t1"),
+        }));
+        assert_eq!(app.preview(), None);
+        app.apply(fragment(0, Some("c1"), r#"{"command": "cargo test"}"#));
+        assert_eq!(app.preview().as_deref(), Some("cargo test"));
+        app.apply(delta("Running them."));
+        assert_eq!(
+            app.preview().as_deref(),
+            Some("Running them."),
+            "the words are what the row previews once there are any"
+        );
     }
 
     #[test]

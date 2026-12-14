@@ -14,6 +14,7 @@
 //! the space is enforced when the transcript is assembled rather than by whichever
 //! block happened to be drawn last.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::time::Duration;
 
@@ -68,9 +69,16 @@ pub(crate) struct View<'a> {
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
     /// The last line the reply being written has streamed, for the status row.
-    pub(crate) preview: Option<&'a str>,
+    pub(crate) preview: Option<Cow<'a, str>>,
     /// The turns sent that have not started, oldest first.
     pub(crate) queued: &'a [String],
+    /// How long the turn in flight has run, and how long the phase it is in has.
+    ///
+    /// Counted by the surface on the tick and handed here as numbers, so a draw is
+    /// a function of what the surface already has: a snapshot of the screen does not
+    /// depend on when it was taken.
+    pub(crate) turn_ms: Option<u64>,
+    pub(crate) phase_ms: Option<u64>,
     /// How much of each command is drawn before it is expanded.
     pub(crate) commands: CommandLevel,
     /// The list the field has open, while it is naming a command.
@@ -103,6 +111,8 @@ impl<'a> From<&'a App> for View<'a> {
             follow: app.follow,
             preview: app.preview(),
             queued: &app.queued,
+            turn_ms: app.turn_ms,
+            phase_ms: app.phase_ms,
             commands: app.commands,
             menu: app.list(),
             picker: app.picker.as_ref(),
@@ -369,14 +379,22 @@ fn draw_title(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 /// it either.
 fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     let palette = view.palette;
-    let mut left = vec![vec![Span::styled(
+    // The model, and the turn's own clock while one is in flight. The name says
+    // whose words these are and the clock says how long they have been coming; both
+    // are the row's left group, so a narrow terminal sheds keys rather than either.
+    let mut lead = vec![Span::styled(
         view.model.to_owned(),
         palette.style(Role::Prose),
-    )]];
+    )];
+    if let Some(turn) = view.turn_ms {
+        lead.push(Span::raw("  "));
+        lead.push(Span::styled(elapsed(turn), palette.style(Role::Dim)));
+    }
+    let mut left = vec![lead];
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
-    if let Some(preview) = view.preview {
+    if let Some(preview) = &view.preview {
         left.push(vec![Span::styled(
             format!("… {}", one_line(preview, PREVIEW)),
             palette.style(Role::Dim),
@@ -659,7 +677,7 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
     };
     // One cell in, the column the block marks hang in, so the row reads as part of
     // the transcript rather than as a second status line under it.
-    let row = Line::from(vec![
+    let mut row = vec![
         Span::raw(" "),
         Span::styled(
             spinner((view.ticks / WEDGE) as u8).to_string(),
@@ -667,8 +685,15 @@ fn draw_activity(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         ),
         Span::raw(" "),
         Span::styled(word, palette.style(tone)),
-    ]);
-    frame.render_widget(Paragraph::new(vec![row]), area);
+    ];
+    // How long this phase has lasted, beside the word that names it. A long wait
+    // and a stuck one look the same without it, and which word is showing says the
+    // phase began again: the number is the same clock restarting, not a second one.
+    if let Some(phase) = view.phase_ms {
+        row.push(Span::raw("  "));
+        row.push(Span::styled(elapsed(phase), palette.style(Role::Dim)));
+    }
+    frame.render_widget(Paragraph::new(vec![Line::from(row)]), area);
 }
 
 /// The transcript as it was last drawn, block by block.
@@ -794,6 +819,13 @@ const FINISHED: char = '●';
 /// The shortest wait worth a sentence. Below this the row is just the mark: a
 /// `Thought for 0.0s` would take a line to say nothing happened.
 const THOUGHT: Duration = Duration::from_millis(100);
+
+/// How many rows of a thought the transcript shows while it arrives.
+///
+/// Reasoning runs long on a hard turn, and this block is built again on every frame
+/// of it: the newest rows are the ones that say the model is still at work, and the
+/// beginning of a thought the reader has already gone past is not worth the wrap.
+const THOUGHT_ROWS: usize = 8;
 
 /// The rows the dock takes: nothing when no turn is waiting.
 fn dock_rows(queued: &[String]) -> u16 {
@@ -1072,6 +1104,43 @@ fn waited(wait: Duration, ink: Ink) -> Line<'static> {
     ])
 }
 
+/// The reasoning a running turn has streamed, as the rows it takes.
+///
+/// Dim and italic, in the column every block's words start in: a thought is the
+/// model's own aside, and it is drawn as one rather than as the reply it is the
+/// preamble to. The newest rows are kept, because that is the end that is moving.
+fn thought_rows(reasoning: &str, width: usize, ink: Ink) -> Vec<Line<'static>> {
+    let room = width.saturating_sub(MARK).max(1);
+    let style = ink.dim.add_modifier(Modifier::ITALIC);
+    let mut rows: Vec<String> = reasoning
+        .lines()
+        .flat_map(|line| wrap(line, room))
+        .collect();
+    // A fragment that ended on a line break, or a thought that just opened, leaves
+    // rows with nothing on them; the blank ones between paragraphs stay, because
+    // they are what keeps a long thought readable.
+    while rows.last().is_some_and(|row| row.trim().is_empty()) {
+        rows.pop();
+    }
+    let cut = rows.len().saturating_sub(THOUGHT_ROWS);
+    let mut out = Vec::with_capacity(rows.len() - cut + 1);
+    if cut > 0 {
+        // The rows above are not on the screen, and a thought that starts mid
+        // sentence without saying so reads as the model losing its place.
+        out.push(Line::from(vec![
+            Span::raw(" ".repeat(MARK)),
+            Span::styled("…", style),
+        ]));
+    }
+    for row in rows.drain(cut..) {
+        out.push(Line::from(vec![
+            Span::raw(" ".repeat(MARK)),
+            Span::styled(row, style),
+        ]));
+    }
+    out
+}
+
 /// A reply's row with the turn's mark in front of it.
 ///
 /// The mark sits in the column the user's `◆` sits in, on the reply's first row, so
@@ -1177,6 +1246,7 @@ fn block_lines(
         }
         Block::Reply {
             text,
+            reasoning,
             running,
             thought,
         } => {
@@ -1195,13 +1265,22 @@ fn block_lines(
             let speaks = !text.trim().is_empty();
             if let Some(wait) = thought.filter(|wait| *wait >= THOUGHT) {
                 out.push(waited(wait, ink));
+            }
+            // The thought the model is having, while it is having it. It lives for
+            // the length of the turn and folds away when the turn ends: what the
+            // turn did is the reply, and the reasoning behind it is the working
+            // that a reader watching an apparently idle surface needs and a reader
+            // of a finished turn does not. That is the slot the row above was
+            // always shaped for, and it was empty because nothing filled it.
+            if *running && !reasoning.trim().is_empty() {
+                out.extend(thought_rows(reasoning, width, ink));
+            }
+            if thought.is_some_and(|wait| wait >= THOUGHT) && speaks {
                 // One blank row, so the aside about the turn does not run into the
                 // first thing the turn said. The aside and the reply under it are
                 // one block, so there is nothing to separate it from when the reply
                 // said nothing.
-                if speaks {
-                    out.push(Line::default());
-                }
+                out.push(Line::default());
             }
             if !speaks {
                 return;
@@ -1468,6 +1547,10 @@ fn tool_lines(
 /// thing on the row that is coloured.
 fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
     let (mark, style) = match tool.state {
+        // A call being written is not a command: it is the model at work, and the
+        // dot is the stillest mark the surface has for work that has not started.
+        // Dim, because nothing has happened yet to report.
+        ToolState::Composing => ("·".to_owned(), ink.dim),
         // The command's own state, which is why it is a wedge and not the turn's
         // turning mark: this is one call reporting on itself.
         ToolState::Running => (spinner(tool.phase).to_string(), ink.accent),
@@ -1480,6 +1563,9 @@ fn outcome(tool: &Tool, ink: Ink) -> (Span<'static>, String) {
     };
     let word = match tool.state {
         ToolState::Running => " running".to_owned(),
+        // The row is the call as the model is writing it; a word for that would be
+        // the readout's `executing` said twice in the same frame.
+        ToolState::Composing => String::new(),
         _ => {
             let summary = tool.summary();
             if summary.is_empty() {
@@ -1777,6 +1863,8 @@ mod tests {
             follow: true,
             preview: None,
             queued,
+            turn_ms: None,
+            phase_ms: None,
             commands: CommandLevel::Command,
             menu: None,
             picker: None,
@@ -1996,6 +2084,7 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: "Running them now.\n\n```sh\ncargo test --quiet\n```\n".to_owned(),
                 running: false,
                 thought: None,
@@ -2012,6 +2101,7 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: "Two of them fail.".to_owned(),
                 running: false,
                 thought: None,
@@ -2038,7 +2128,7 @@ mod tests {
             .iter()
             .map(|text| (*text).to_owned())
             .collect();
-        let status = Status::Running;
+        let status = Status::Executing;
         let view = queued_view(&blocks, &status, &queued);
         insta::assert_snapshot!(drawn_at(&view, 80, 24));
         assert_eq!(dock_rows(&queued), 4, "a heading, two turns and the count");
@@ -2148,7 +2238,7 @@ mod tests {
         tool.exit = None;
         tool.duration_ms = None;
         let blocks = vec![Block::Tool(tool)];
-        insta::assert_snapshot!(drawn(&view(&blocks, &Status::Running), 12));
+        insta::assert_snapshot!(drawn(&view(&blocks, &Status::Executing), 12));
     }
 
     #[test]
@@ -2330,6 +2420,7 @@ mod tests {
             })
             .collect();
         blocks.push(Block::Reply {
+            reasoning: String::new(),
             text: "the last word".to_owned(),
             running: true,
             thought: None,
@@ -2378,7 +2469,7 @@ mod tests {
     #[test]
     fn a_running_command_is_a_cyan_mark_and_a_dim_word() {
         let blocks = [Block::Tool(running(1))];
-        let probe = probe_at(&view(&blocks, &Status::Running), 40, 8);
+        let probe = probe_at(&view(&blocks, &Status::Executing), 40, 8);
         let y = (0..8)
             .find(|y| probe.row(*y).contains('◝'))
             .expect("the mark is drawn");
@@ -2442,6 +2533,7 @@ mod tests {
     fn a_turn_is_a_band_of_its_own_with_page_rows_around_it() {
         let blocks = [
             Block::Reply {
+                reasoning: String::new(),
                 text: "Two of them fail.".to_owned(),
                 running: false,
                 thought: None,
@@ -2477,6 +2569,7 @@ mod tests {
     #[test]
     fn exactly_one_blank_row_separates_any_two_blocks() {
         let reply = |text: &str, thought: Option<Duration>| Block::Reply {
+            reasoning: String::new(),
             text: text.to_owned(),
             running: false,
             thought,
@@ -2650,13 +2743,14 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: "Two of them fail.\n\nLooking at the second one now.\n".to_owned(),
                 running: false,
                 thought: None,
             },
             Block::Tool(finished("all tests passed\n")),
         ];
-        let status = Status::Running;
+        let status = Status::Executing;
         let mut view = view(&blocks, &status);
         view.prompt = "and check the retry budget";
         view.cursor = view.prompt.len();
@@ -2786,12 +2880,13 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: "looking".to_owned(),
                 running: true,
                 thought: None,
             },
         ];
-        let status = Status::Writing;
+        let status = Status::Working;
         let frame = probe_at(&view(&blocks, &status), 80, 16);
         let column = |mark: char| {
             (0..16)
@@ -2805,6 +2900,7 @@ mod tests {
         let done = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: "looking".to_owned(),
                 running: false,
                 thought: None,
@@ -3004,6 +3100,7 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: String::new(),
                 running: false,
                 thought: None,
@@ -3033,11 +3130,13 @@ mod tests {
         // neither a mark nor a row.
         let mixed = vec![
             Block::Reply {
+                reasoning: String::new(),
                 text: "the retry budget was never reset".to_owned(),
                 running: false,
                 thought: None,
             },
             Block::Reply {
+                reasoning: String::new(),
                 text: "  \n".to_owned(),
                 running: false,
                 thought: None,
@@ -3058,6 +3157,7 @@ mod tests {
         // The wait is still worth saying: the aside is the turn's own report, and it
         // is drawn whether or not any words followed it.
         let waited = vec![Block::Reply {
+            reasoning: String::new(),
             text: String::new(),
             running: false,
             thought: Some(Duration::from_millis(1_500)),
@@ -3065,6 +3165,109 @@ mod tests {
         let drawn = drawn_at(&view(&waited, &status), 80, 16);
         assert!(drawn.contains("Thought for 1.5s"), "{drawn}");
         assert!(!drawn.contains(FINISHED), "{drawn}");
+    }
+
+    /// A thinking model used to look like a surface that had stopped: the thought
+    /// is drawn under the row that reports it, and it goes when the turn does.
+    #[test]
+    fn a_thought_is_drawn_while_the_model_is_having_it() {
+        let mut blocks = vec![Block::Reply {
+            reasoning: "The suite is slow, so run it quiet.".to_owned(),
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(1_200)),
+        }];
+        let thinking = Status::Thinking;
+        let drawn = drawn_at(&view(&blocks, &thinking), 60, 14);
+        assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+        assert!(
+            drawn.contains("The suite is slow, so run it quiet."),
+            "{drawn}"
+        );
+        // A settled turn keeps what it said. The reasoning is the turn's own
+        // working, and working that has stopped is not part of the record.
+        let Block::Reply { running, .. } = &mut blocks[0] else {
+            panic!("a reply");
+        };
+        *running = false;
+        let idle = Status::Idle;
+        let drawn = drawn_at(&view(&blocks, &idle), 60, 14);
+        assert!(drawn.contains("Thought for 1.2s"), "{drawn}");
+        assert!(!drawn.contains("The suite is slow"), "{drawn}");
+    }
+
+    /// A thought runs long, and this block is built again on every frame of it: the
+    /// newest rows are the ones that are moving, and a thought that starts mid
+    /// sentence without saying so reads as the model losing its place.
+    #[test]
+    fn a_thought_too_long_for_the_transcript_keeps_its_newest_rows() {
+        let reasoning: String = (1..=20).map(|line| format!("step {line:02}\n")).collect();
+        let blocks = vec![Block::Reply {
+            reasoning,
+            text: String::new(),
+            running: true,
+            thought: Some(Duration::from_millis(4_000)),
+        }];
+        let thinking = Status::Thinking;
+        let drawn = drawn_at(&view(&blocks, &thinking), 60, 24);
+        assert!(drawn.contains("step 20"), "{drawn}");
+        assert!(drawn.contains('…'), "the cut says so: {drawn}");
+        assert!(!drawn.contains("step 01"), "{drawn}");
+    }
+
+    /// The call the model is writing is on the transcript before the executor has
+    /// it, because that is the wait the surface used to draw as nothing at all.
+    #[test]
+    fn a_call_is_drawn_while_it_is_being_written() {
+        let blocks = vec![Block::Tool(Tool {
+            state: ToolState::Composing,
+            command: "cargo test --quiet".to_owned(),
+            description: "run the tests".to_owned(),
+            exit: None,
+            duration_ms: None,
+            output: String::new(),
+            output_bytes: None,
+            output_path: None,
+            output_whole: true,
+            binary: false,
+            expanded: false,
+            call_id: CallId::new("c1"),
+            phase: 0,
+        })];
+        let executing = Status::Executing;
+        let drawn = drawn_at(&view(&blocks, &executing), 60, 14);
+        assert!(drawn.contains("run the tests"), "{drawn}");
+        assert!(drawn.contains("cargo test --quiet"), "{drawn}");
+        // Nothing has run, so there is nothing to report about how it went.
+        assert!(!drawn.contains("0.0s"), "{drawn}");
+    }
+
+    /// The clock says how long the phase has run beside the word for it, and how
+    /// long the turn has run beside the model that is doing it: a wait without a
+    /// number is the same wait whether it is one second or forty minutes.
+    #[test]
+    fn the_readout_clocks_the_phase_and_the_row_clocks_the_turn() {
+        let blocks = vec![turn("run the tests")];
+        let thinking = Status::Thinking;
+        let mut clocked = view(&blocks, &thinking);
+        clocked.phase_ms = Some(288_000);
+        clocked.turn_ms = Some(65_000);
+        let frame = probe_at(&clocked, 80, 24);
+        let readout = (1..23)
+            .map(|y| frame.row(y))
+            .find(|row| row.contains("thinking"))
+            .unwrap_or_else(|| panic!("the readout says what it is doing"));
+        assert!(readout.contains("thinking  4m 48s"), "{readout}");
+        let status = frame.row(23);
+        assert!(status.contains("claude-sonnet-5"), "{status}");
+        assert!(status.contains("1m 05s"), "the turn's own clock: {status}");
+        // Nothing is running when the surface is at rest, so a clock would be the
+        // time since the last turn rather than this one.
+        let idle = Status::Idle;
+        let mut clocked = view(&blocks, &idle);
+        clocked.turn_ms = None;
+        let frame = probe_at(&clocked, 80, 24);
+        assert!(!frame.row(23).contains("1m 05s"), "{}", frame.row(23));
     }
 
     /// Every mark on the surface sits in one column, on every block type: a fourth
@@ -3075,6 +3278,7 @@ mod tests {
         let blocks = vec![
             turn("run the tests"),
             Block::Reply {
+                reasoning: String::new(),
                 text: "the retry budget was never reset".to_owned(),
                 running: false,
                 thought: None,
@@ -3140,16 +3344,19 @@ mod tests {
     #[test]
     fn a_reply_reports_the_wait_once_it_is_over() {
         let brief = vec![Block::Reply {
+            reasoning: String::new(),
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: Some(Duration::from_millis(50)),
         }];
         let none = vec![Block::Reply {
+            reasoning: String::new(),
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: None,
         }];
         let waited = vec![Block::Reply {
+            reasoning: String::new(),
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: Some(Duration::from_millis(1_500)),
@@ -3176,6 +3383,7 @@ mod tests {
     #[test]
     fn the_wait_is_separated_from_the_reply_by_one_blank_row() {
         let blocks = vec![Block::Reply {
+            reasoning: String::new(),
             text: "the retry budget was never reset".to_owned(),
             running: false,
             thought: Some(Duration::from_millis(1_500)),
@@ -3226,7 +3434,7 @@ mod tests {
     #[test]
     fn a_turn_in_flight_offers_a_queue_arrow() {
         let blocks = vec![turn("run the tests")];
-        let status = Status::Running;
+        let status = Status::Executing;
         let view = view(&blocks, &status);
         let frame = probe_at(&view, 64, 12);
         // A line sent now waits its turn, and the control says so in orange.
@@ -3243,7 +3451,7 @@ mod tests {
     #[test]
     fn a_running_surface_says_so_below_the_transcript() {
         let blocks = vec![turn("run the tests")];
-        let status = Status::Running;
+        let status = Status::Executing;
         let frame = probe_at(&view(&blocks, &status), 60, 12);
         let row = frame.row(11);
         assert!(row.contains("claude-sonnet-5"), "the model leads: {row}");
@@ -3259,7 +3467,7 @@ mod tests {
         // The mark and its word belong over the transcript, under the turn.
         let readout = (1..11)
             .map(|y| frame.row(y))
-            .find(|line| line.contains("running"))
+            .find(|line| line.contains("executing"))
             .unwrap_or_default();
         assert!(readout.contains('◜'), "the word is the mark's: {readout:?}");
     }

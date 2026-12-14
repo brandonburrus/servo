@@ -19,7 +19,7 @@ expression: "drawn_at(&view, 80, 24)"
 
 
 
- ◜ running
+ ◜ executing
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ and check the retry budget                                           queue → │
