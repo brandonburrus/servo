@@ -1,0 +1,23 @@
+# An unreachable OTLP collector is a tracing failure, not a session failure:
+# the run completes with its answer, and the one warning says tracing stopped.
+reply:
+  - text: "the answer still arrives"
+actions:
+  - run: ["run", "--no-stream", "say hello"]
+    write:
+      .servo/config.json: |
+        {
+          "telemetry": {
+            "otlp": {
+              "endpoint": "http://127.0.0.1:1/v1/traces"
+            }
+          }
+        }
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains:
+        - "the answer still arrives"
+      stderr_contains:
+        - "trace export failed and is disabled for this process; the session continues"

@@ -67,6 +67,17 @@ static ROOT: Node = Node::Object(&[
     ),
     // A plugin validates its own keys; core only reserves the two it owns.
     ("plugin", Node::Map(&PLUGIN)),
+    (
+        "telemetry",
+        Node::Object(&[(
+            "otlp",
+            Node::Object(&[
+                ("endpoint", Node::String),
+                ("protocol", Node::String),
+                ("include_content", Node::Bool),
+            ]),
+        )]),
+    ),
 ]);
 
 /// Check one file's tree against the shape this build reads, then against the
@@ -140,6 +151,15 @@ fn user_only_key(value: &Value) -> Option<String> {
         .is_some_and(|bash| bash.contains_key("env_strip"))
     {
         return Some("bash.env_strip".to_owned());
+    }
+
+    if let Some(telemetry) = root.get("telemetry") {
+        let key = telemetry
+            .as_object()
+            .and_then(|object| object.keys().next())
+            .map(|key| format!("telemetry.{key}"))
+            .unwrap_or_else(|| "telemetry".to_owned());
+        return Some(key);
     }
 
     None
@@ -293,7 +313,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "executor" => Some("use `sandbox.mode` instead; `none` is the only mode so far"),
         "plugins" => Some("use `plugin.<name>.disabled` instead"),
         "context_policy" | "log" | "ui" => Some("this key was removed from the spec; delete it"),
-        "telemetry" => Some("telemetry arrives in a later milestone; delete it for now"),
         _ if last == "pricing" => Some("cost display arrives later; delete it for now"),
         _ if last == "api_key" => {
             Some("the key is read from a variable; use `api_key_env` instead")
@@ -337,7 +356,8 @@ mod tests {
                 "inline_output_lines": 400,
                 "env_strip": ["GITHUB_TOKEN"]
             },
-            "plugin": { "hello": { "disabled": true, "hook_timeout_s": 5, "mine": 1 } }
+            "plugin": { "hello": { "disabled": true, "hook_timeout_s": 5, "mine": 1 } },
+            "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "protocol": "grpc", "include_content": false } }
         }))
         .expect("a complete config");
     }
@@ -432,6 +452,10 @@ mod tests {
                 "plugin.hello.disabled",
             ),
             (json!({ "bash": { "env_strip": [] } }), "bash.env_strip"),
+            (
+                json!({ "telemetry": { "otlp": { "endpoint": "http://localhost:4317" } } }),
+                "telemetry.otlp",
+            ),
         ] {
             let error = check(value.clone()).expect_err("user-only key in a project file");
             assert_eq!(
@@ -448,7 +472,8 @@ mod tests {
             "providers": { "openai": { "base_url": "https://x.test", "api_key_env": "K" } },
             "sandbox": { "mode": "none" },
             "plugin": { "hello": { "disabled": true } },
-            "bash": { "env_strip": ["TOKEN"] }
+            "bash": { "env_strip": ["TOKEN"] },
+            "telemetry": { "otlp": { "endpoint": "http://localhost:4317" } }
         }))
         .expect("user config owns these keys");
     }

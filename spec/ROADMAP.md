@@ -165,10 +165,10 @@ land independently when their dependencies are ready.
   - [x] **F15 — Request and response records** (M2) ([session](../core/src/session.rs), [blob tests](../testing/testkit/tests/loop.rs))
     - [x] **S37** — Record encoder version, message IDs, prompt hash, parameters, and body fingerprint in `model.request`, including hook changes but excluding authorization headers.
     - [x] **S38** — Write the parsed reply blob before `model.response` cites it, without claiming it is the raw provider wire response.
-  - [ ] **F16 — Opt-in operational tracing** (M2)
-    - [ ] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
-    - [ ] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
-    - [ ] **S41** — Continue the session with a bounded warning if the exporter fails.
+  - [x] **F16 — Opt-in operational tracing** (M2) ([telemetry](../core/src/telemetry.rs), [telemetry tests](../core/src/telemetry.rs))
+    - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
+    - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
+    - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
   - [ ] **F104 — Local diagnostic log** (M2) (after `F16`)
     - [ ] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled.
     - [ ] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.

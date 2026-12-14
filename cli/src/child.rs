@@ -27,6 +27,7 @@ use crate::app;
 use crate::args::Fail;
 use crate::assemble::{hook_timeouts, store_prompt};
 use crate::sessions;
+use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -47,6 +48,8 @@ pub(crate) struct ChildSessions {
     /// request that streamed under `--no-stream` would answer in a shape the run
     /// was told not to expect.
     params: Map<String, Value>,
+    /// The process's one OTLP handle, shared by every descendant.
+    telemetry: TelemetryCell,
 }
 
 impl ChildSessions {
@@ -55,11 +58,13 @@ impl ChildSessions {
         store: SessionStore,
         children: Children,
         params: Map<String, Value>,
+        telemetry: TelemetryCell,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
             children,
             params,
+            telemetry,
         })
     }
 }
@@ -134,6 +139,10 @@ impl ChildSessions {
                 .map_err(sessions::fail)?,
         );
         let id = open.meta().id;
+        let (telemetry, telemetry_warning) = self.telemetry.resolve(&prepared.config.telemetry);
+        if let Some(warning) = telemetry_warning {
+            eprintln!("warning: {warning}");
+        }
         // What the child is given comes before what it is told it has: its index is
         // rendered from the commands its socket will actually host.
         let commands = allowed_commands(&prepared.plugins, spec, request.parent_commands);
@@ -145,6 +154,9 @@ impl ChildSessions {
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
+        if let Some(telemetry) = &telemetry {
+            emitter.attach_telemetry(telemetry, &id);
+        }
 
         // Everything that can fail without a socket is done before one exists.
         store_prompt(&open, prompt.text())?;

@@ -65,7 +65,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
 | Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
-| OTLP endpoint down | Exporter error | One warning per process, then spans are dropped without failing the turn (`F16`, planned). | — |
+| OTLP exporter down | Exporter error or timeout | One bounded warning for the process, export stops, and the session continues (`F16`). A stalled export never blocks observation; a full queue drops spans. | — |
 | Runaway model loop | — | No automatic cap, by design | Ctrl-C; limits arrive with the budgeting plugin (`F12`, planned). |
 
 ## Security
@@ -83,7 +83,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
   - The socket does not outlive the attempt that bound it: a start that fails while installing shims unlinks it, so the next start does not find a socket nobody serves.
   - A failed `accept` is retried, not fatal. One descriptor shortage must not leave every shim in the session connecting to a socket with no reader.
   - Any process the session spawns can call hosted commands. That is the design.
-- **Tracing export:** planned and off by default. It excludes message content unless `include_content = true` and sends spans only to a configured endpoint.
+- **Tracing export:** off by default and sends spans only to a configured OTLP collector. By default spans carry structural metadata only: identifiers, names, provider/model/API labels, usage, finish reasons, durations, exit codes, signals, hook point/plugin/outcome, enums, and error class/status. `telemetry.otlp.include_content = true` adds an allowlist of interaction content from canonical events and hook boundaries (message and reasoning text, tool arguments/descriptions/commands/outputs, command argv, hook reasons, error/warning text). Credentials, auth headers, environment variables, endpoint URLs, and config redaction internals are never span attributes, events, logs, resource attributes, or warning text, even with content enabled. Export failures produce one fixed warning and no endpoint or error detail; the exporter runs on its own bounded queue and worker, never as a durable event sink.
 - **Plugins:**
   - Compiled-in plugins are trusted code.
   - The planned external plugin host trusts plugins listed in global config.
@@ -128,6 +128,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
   - semver.
   - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.
 - **Tracing:**
-  - Spans: `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook`. The `gen_ai.chat` span carries the GenAI semantic conventions: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, and `gen_ai.response.finish_reasons`.
-  - OTLP export is planned. The TUI's local frame trace writes to the file `SERVO_TUI_TRACE` names and writes nothing when the variable is unset.
+  - Spans: `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook`, correlated by session, turn, request, call, and invocation identifiers. `servo.hook` parents under the deepest active span; `servo.command` parents under the active tool span when its `call_id` matches, and otherwise under the session/turn. The `gen_ai.chat` span carries the GenAI semantic conventions: `gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`/`output_tokens`, and `gen_ai.response.finish_reasons`, omitting unavailable fields. Failed calls, non-zero or failed tools, command failures, vetoes/timeouts, hook faults, and failed or interrupted operations carry an `ERROR` status or bounded outcome attribute, not content.
+  - One OTLP exporter, queue, and failure latch are shared by every session in a process, including manager and child sessions, over OTLP/gRPC or OTLP/HTTP. `Session::end` requests a bounded flush without shutting the shared provider down; normal process exit attempts a bounded final flush. An abrupt exit may lose queued spans but never blocks or fails the process.
+  - The TUI's local frame trace writes to the file `SERVO_TUI_TRACE` names and writes nothing when the variable is unset; it is independent of OTLP export.
 - **Personal SLO:** none formal. The success metrics in the PRD are the health signals.

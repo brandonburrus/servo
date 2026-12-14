@@ -68,20 +68,19 @@ ignored:
       "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
     }
   },
-  "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "include_content": false } },
   "plugin": {
     "jobs": { "max_log_bytes": 52428800 }
   }
 }
 ```
 
-`providers.<name>.pricing` arrives with the budgeting plugin (`F12`) and `telemetry`
-with tracing (`F16`). Until then the schema refuses both, with a message saying the
-key is read in a later milestone, so a config written against them fails loudly
-rather than silently losing a setting. `plugin.jobs` is different: the schema accepts
-it, because a plugin validates its own keys, but this build installs no jobs plugin,
-so loading refuses the block with an error saying no plugin in this build is named
-`jobs`. The setting arrives with background jobs (`F33`).
+`providers.<name>.pricing` arrives with the budgeting plugin (`F12`). Until then the
+schema refuses it, with a message saying the key is read in a later milestone, so a
+config written against it fails loudly rather than silently losing a setting.
+`plugin.jobs` is different: the schema accepts it, because a plugin validates its own
+keys, but this build installs no jobs plugin, so loading refuses the block with an
+error saying no plugin in this build is named `jobs`. The setting arrives with
+background jobs (`F33`).
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
@@ -100,7 +99,18 @@ so loading refuses the block with an error saying no plugin in this build is nam
   - `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`.
   - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file.
 - **Merge:** objects merge key by key; scalars and arrays replace.
-- `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables telemetry.
+- `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables tracing
+  and exports nothing.
+- **OTLP tracing.** `telemetry.otlp` holds:
+  - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
+    URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
+    only, with no query or fragment. For HTTP, the endpoint is the full traces URL
+    and is requested verbatim; Servo never appends `/v1/traces` or any other path.
+  - `protocol` (optional, `grpc` or `http`): explicit transport choice. When omitted,
+    a path ending in `/v1/traces` selects `http`; every other endpoint defaults to
+    `grpc` (so `http://localhost:4317` is gRPC).
+  - `include_content` (boolean, default `false`): when true, interaction content is
+    exported; credentials are never exported, even then.
 - **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
 - **User-only keys:** a project `.servo.json` may not set:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
@@ -122,7 +132,7 @@ so loading refuses the block with an error saying no plugin in this build is nam
   that assign what each row segment shows — is **not yet available**: the rows are
   drawn at their defaults and the schema rejects the block until the rows are
   built to read it.
-- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Planned keys such as `pricing` and `telemetry` are rejected with a hint until the code that reads them ships.
+- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Planned keys such as `pricing` are rejected with a hint until the code that reads them ships.
 - **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
 
 ```text

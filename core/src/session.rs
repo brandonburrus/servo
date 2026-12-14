@@ -797,6 +797,8 @@ impl Session {
         // `session.start`/`session.end` pair must not be spent on a close that
         // never began anything.
         if !self.announced {
+            self.emitter
+                .end_telemetry(reason.as_str(), matches!(reason, EndReason::Error));
             // Nothing began, so there is nothing to stop: a command is invoked by a
             // turn, and no turn has run.
             //
@@ -826,6 +828,10 @@ impl Session {
                 None,
             )
             .await;
+        self.emitter.end_telemetry(
+            reason.as_str(),
+            matches!(reason, EndReason::Error) || self.emitter.failure().is_some(),
+        );
         // The session is over, so the writer must not outlive it: a handle on the
         // emitter that a plugin kept would otherwise hold the log's lock, and the
         // session could not be resumed in this process.

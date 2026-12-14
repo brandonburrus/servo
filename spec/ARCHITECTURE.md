@@ -58,7 +58,7 @@ revisit conditions distinguish settled contracts from assumptions to test.
 | A3 | A persistent shell that times out is stopped by signalling its whole process group and then **reset**. The model is told that cwd and env were lost. | A non-interactive bash without a PTY has no reliable job control, so you cannot kill just the foreground job | A PTY-based executor arrives |
 | A4 | Requests are logged as **hash + recipe** (message ids, params, encoder version, body sha256). Full bodies are not stored. Making that configurable waits for a concrete use case. | Full bodies grow O(n²) with conversation length. The hash still proves byte-exactness. | Re-encoding verification ever fails in practice, or debugging needs raw bodies |
 | A5 | The system prompt is built once per session: at start, at resume, and on `/reload`. It is never rebuilt per turn. | Provider prompt caching ([Providers](tech/providers.md#providers)). Behavior stays stable. | A plugin needs per-turn dynamic prompt content. That must go into tool results or user messages instead. |
-| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, tracing + tracing-opentelemetry (OTLP/gRPC via tonic), sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
+| A6 | Runtime stack: tokio, reqwest (rustls), serde/serde_json, lexopt, ratatui + crossterm, OpenTelemetry SDK with OTLP export (gRPC via tonic, HTTP via reqwest), sha2, nix (signals, process groups, `flock`), axum (test mock server only). Session ids are ULIDs encoded in-tree rather than through a crate. | Mainstream and maintained. Fits a static musl build. | |
 | A7 | Decided 2026-12-09: config is layered JSON, `~/.servo/config.json` plus `.servo.json` files up to the git root. Security-sensitive keys are user-only (see [configuration](tech/config.md)). | Project config is useful without a trust prompt as long as it cannot redirect secrets, telemetry, or sandboxing | Letting project config register external code needs the project trust contract |
 | A8 | Session storage is plain files: no SQLite, no index file | Listing ≤1k sessions by reading `meta.json` files is fast enough. Recovery stays trivial. | `servo session ls` p95 exceeds 200ms |
 | A9 | The token count for the prompt budget is estimated as `bytes / 4`. It is recalibrated per provider from the `usage.prompt_tokens` of the first request. | Avoids bundling tokenizers. The budget is soft anyway. | Estimates are off by more than 20% after calibration |
@@ -80,7 +80,7 @@ flowchart LR
   CORE -->|HTTPS SSE| LLM[(OpenAI-compatible<br/>Chat Completions)]
   CORE -->|spawn via executor| BASH[bash processes]
   BASH -->|hosted commands<br/>Unix socket| CORE
-  CORE -->|OTLP, planned opt-in| OTEL[(trace backend)]
+  CORE -->|OTLP/gRPC or HTTP, opt-in| OTEL[(trace backend)]
   CORE --> FS[(~/.servo/sessions)]
 ```
 

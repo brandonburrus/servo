@@ -175,11 +175,13 @@ impl HookChain {
                 .get(&entry.plugin)
                 .copied()
                 .unwrap_or(DEFAULT_HOOK_TIMEOUT);
+            let hook_span = self.emitter.start_hook_span(point, &entry.plugin);
             let answer = tokio::select! {
                 biased;
                 () = cancelled(cancel) => {
                     // The turn is over, so what the point would have said no longer
                     // has a turn to say it for.
+                    hook_span.finish("cancelled", false, None);
                     return Verdict::Continue;
                 }
                 answer = tokio::time::timeout(
@@ -194,35 +196,36 @@ impl HookChain {
             let outcome = match answer {
                 Ok(Ok(Ok(outcome))) => outcome,
                 Ok(Ok(Err(error))) => {
-                    self.fault(&entry.plugin, point, format!("the hook raised: {error}"));
+                    let message = format!("the hook raised: {error}");
+                    hook_span.finish("fault", true, Some(&message));
+                    self.fault(&entry.plugin, point, message);
                     continue;
                 }
                 Ok(Err(panic)) => {
-                    self.fault(
-                        &entry.plugin,
-                        point,
-                        format!("the hook panicked: {}", panic_message(&*panic)),
-                    );
+                    let message = format!("the hook panicked: {}", panic_message(&*panic));
+                    hook_span.finish("fault", true, Some(&message));
+                    self.fault(&entry.plugin, point, message);
                     continue;
                 }
                 Err(_) => {
-                    self.fault(
-                        &entry.plugin,
-                        point,
-                        format!("the hook did not answer within {}s", timeout.as_secs_f64()),
-                    );
+                    let message =
+                        format!("the hook did not answer within {}s", timeout.as_secs_f64());
+                    hook_span.finish("fault", true, Some(&message));
+                    self.fault(&entry.plugin, point, message);
                     continue;
                 }
             };
             match outcome {
-                HookOutcome::Continue => {}
+                HookOutcome::Continue => hook_span.finish("continue", false, None),
                 HookOutcome::Stop { reason } if can_stop(point) => {
+                    hook_span.finish("stop", false, Some(&reason));
                     return Verdict::Stop {
                         plugin: entry.plugin.clone(),
                         reason,
                     };
                 }
                 HookOutcome::Deny { reason } if point == HookPoint::ToolBefore => {
+                    hook_span.finish("deny", false, Some(&reason));
                     return Verdict::Deny {
                         plugin: entry.plugin.clone(),
                         reason,
@@ -231,11 +234,11 @@ impl HookChain {
                 // An answer the point cannot honour is a plugin that does not know
                 // the contract, which is the same problem as one that panicked:
                 // neither can be trusted for the rest of the session.
-                other => self.fault(
-                    &entry.plugin,
-                    point,
-                    format!("{other:?} is not an answer at {point}"),
-                ),
+                other => {
+                    let message = format!("{other:?} is not an answer at {point}");
+                    hook_span.finish("fault", true, Some(&message));
+                    self.fault(&entry.plugin, point, message);
+                }
             }
         }
         Verdict::Continue
