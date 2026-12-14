@@ -835,12 +835,20 @@ impl Row<'_> {
         if !indent.is_empty() {
             current.push(Span::raw(indent.clone()));
         }
+        // A hang is where a table's column starts, and a table wider than the
+        // terminal puts its last column past the edge: a row broken there would
+        // have room for one cell at a time. A line whose column the window does
+        // not hold goes on where its own lines do instead.
+        let hang = match hangs {
+            Some(at) if at + 1 < width => at,
+            _ => line_indent,
+        };
         Row {
             out,
             current,
             indent,
             line_indent,
-            hang: hangs.unwrap_or(line_indent).min(width.saturating_sub(1)),
+            hang: hang.min(width.saturating_sub(1)),
             width,
             used: 0,
             room: width - indent_at,
@@ -1416,6 +1424,40 @@ mod tests {
             [
                 format!("{}list of which is", " ".repeat(summary)),
                 format!("{}drawn beside it", " ".repeat(summary)),
+            ],
+            "{rows:?}"
+        );
+    }
+
+    /// A table wider than the terminal puts its last column past the edge, and a
+    /// row broken there would have room for one cell at a time. A line whose
+    /// column the window does not hold goes on where its own lines do; one whose
+    /// column it does hold still hangs under that column.
+    #[test]
+    fn a_table_column_past_the_edge_wraps_at_the_margin() {
+        let table = "| command | description |\n| - | - |\n| `/a-command-with-a-long-name` | Start a session |\n";
+        // The second column starts at 29 of the 30 cells, so a row broken there
+        // would be one cell wide from then on.
+        let rows = text(&render(table, 30));
+        assert_eq!(
+            rows,
+            [
+                "command",
+                "description",
+                "/a-command-with-a-long-name",
+                "Start a session",
+            ],
+            "{rows:?}"
+        );
+        // Two more cells of room and the column is inside the window, so the row
+        // that breaks goes on under the cell it broke in.
+        let rows = text(&render(table, 40));
+        assert_eq!(
+            rows,
+            [
+                format!("command{}description", " ".repeat(22)),
+                "/a-command-with-a-long-name  Start a".to_owned(),
+                format!("{}session", " ".repeat(29)),
             ],
             "{rows:?}"
         );
