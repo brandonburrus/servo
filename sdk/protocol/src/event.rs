@@ -313,9 +313,10 @@ pub enum EventPayload {
         /// back to an endpoint that expects it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reasoning: Option<String>,
-        /// How long the model reasoned before it produced anything, in
-        /// milliseconds. `None` when the reply carried no reasoning at all, or
-        /// when it was read back from a log that predates the measurement.
+        /// How long the model spent reasoning, in milliseconds: the window
+        /// between its first thought and the first thing it said after thinking.
+        /// `None` when the reply carried no reasoning at all, or when it was read
+        /// back from a log that predates the measurement.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thought_ms: Option<u64>,
         finish_reason: FinishReason,

@@ -1214,6 +1214,7 @@ impl Session {
 
                 *partial.lock().expect("the reply slot is only locked here") = Reply::default();
                 let started = Instant::now();
+                let mut thinking: Option<Instant> = None;
                 let mut thought_ms = None;
                 let mut stream = provider.send(wire, cancel).await?;
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
@@ -1221,17 +1222,25 @@ impl Session {
                     if let Some(event) = delta_event(&req_id, &delta) {
                         emitter.transient(event);
                     }
-                    // Measured at the first thought rather than at the end: what
-                    // the surface reports is the wait before the model started
-                    // thinking, which is what a person sat through in silence.
-                    if thought_ms.is_none() && matches!(delta, ModelDelta::Reasoning { .. }) {
-                        thought_ms = Some(started.elapsed().as_millis() as u64);
+                    // Measured as the window the model spent reasoning, not as the
+                    // wait before it started: a surface counting a thought it is
+                    // watching and a log reporting one that already passed are the
+                    // same clock, and the window is the number a reader wants.
+                    match (&thinking, matches!(delta, ModelDelta::Reasoning { .. })) {
+                        (None, true) => thinking = Some(Instant::now()),
+                        (Some(since), false) if thought_ms.is_none() => {
+                            thought_ms = Some(since.elapsed().as_millis() as u64);
+                        }
+                        _ => {}
                     }
                     partial
                         .lock()
                         .expect("the reply slot is only locked here")
                         .apply(delta);
                 }
+                // A reply that streamed nothing but thoughts never left the window.
+                let thought_ms =
+                    thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
                 let reply = Reply {
                     req_id: req_id.clone(),
                     latency_ms: started.elapsed().as_millis() as u64,
@@ -3906,6 +3915,55 @@ mod tests {
         }
     }
 
+    /// A provider that takes its time, so a test can tell the stretch a reply spent
+    /// reasoning from the silence before it started. Each entry is how long the
+    /// model was quiet before it said that piece.
+    struct Paced {
+        script: Mutex<std::collections::VecDeque<(std::time::Duration, super::Result<ModelDelta>)>>,
+    }
+
+    impl Paced {
+        fn new(script: Vec<(std::time::Duration, super::Result<ModelDelta>)>) -> Arc<Self> {
+            Arc::new(Self {
+                script: Mutex::new(script.into()),
+            })
+        }
+    }
+
+    #[async_trait]
+    impl Provider for Paced {
+        fn id(&self) -> &str {
+            "paced"
+        }
+
+        fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
+            Ok(WireRequest {
+                body: b"{}".to_vec(),
+            })
+        }
+
+        fn encoder_version(&self) -> u32 {
+            0
+        }
+
+        async fn send(
+            &self,
+            _wire: WireRequest,
+            _cancel: CancellationToken,
+        ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let script =
+                std::mem::take(&mut *self.script.lock().expect("no test poisons the lock"));
+            Ok(Box::pin(futures::stream::unfold(
+                script.into_iter(),
+                |mut rest| async move {
+                    let (quiet, delta) = rest.next()?;
+                    tokio::time::sleep(quiet).await;
+                    Some((delta, rest))
+                },
+            )))
+        }
+    }
+
     fn finishing(reason: &str) -> super::Result<ModelDelta> {
         Ok(ModelDelta::Finish {
             finish_reason: FinishReason::new(reason),
@@ -4154,6 +4212,70 @@ mod tests {
             echoed.as_deref(),
             Some("look first"),
             "the turn that thought goes back with what it thought"
+        );
+    }
+
+    /// A thought is timed across its own window: from the first thing the model
+    /// thought to the first thing it said afterwards. The silence before the first
+    /// token is the model reading the request, and counting it named the wrong
+    /// stretch of the turn — the surface counts the thought it is watching, so the
+    /// log has to count the same window.
+    #[tokio::test]
+    async fn a_thought_is_timed_across_the_window_it_spans() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Paced::new(vec![
+            // Longer than any window below, so a clock that started at the request
+            // cannot land inside the range the assertion allows.
+            (
+                std::time::Duration::from_millis(220),
+                Ok(ModelDelta::Reasoning {
+                    text: "look first".to_owned(),
+                }),
+            ),
+            (
+                std::time::Duration::from_millis(60),
+                Ok(ModelDelta::Reasoning {
+                    text: " then look again".to_owned(),
+                }),
+            ),
+            (
+                std::time::Duration::from_millis(0),
+                Ok(ModelDelta::Text {
+                    text: "done".to_owned(),
+                }),
+            ),
+            (
+                std::time::Duration::from_millis(0),
+                finishing(FinishReason::STOP),
+            ),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session
+            .send("do it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let replies = committed_of(&keeps, |payload| {
+            matches!(payload, servo_protocol::EventPayload::ModelResponse { .. })
+        });
+        let servo_protocol::EventPayload::ModelResponse {
+            reasoning,
+            thought_ms,
+            ..
+        } = &replies[0]
+        else {
+            panic!("a reply: {replies:?}");
+        };
+        assert_eq!(
+            reasoning.as_deref(),
+            Some("look first then look again"),
+            "the reply keeps both pieces of the thought"
+        );
+        let thought = thought_ms.expect("the thought is timed");
+        assert!(
+            (40..170).contains(&thought),
+            "the thought's window, not the 220ms the model was quiet before it: {thought}ms"
         );
     }
 
