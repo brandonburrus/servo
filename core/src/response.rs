@@ -130,6 +130,11 @@ impl ResponseError {
             Self::MalformedBlob { .. } => {
                 "the blob the response cites is not a parsed reply this build can read"
             }
+            Self::Mismatch {
+                field: "reasoning", ..
+            } => {
+                "the event and its parsed reply disagree on reasoning: the log or the blob was changed, or the reply predates reasoning being stored in its blob"
+            }
             Self::Mismatch { .. } => {
                 "the event and its parsed reply disagree: the log or the blob was changed after the response was recorded"
             }
@@ -804,6 +809,32 @@ mod tests {
             fs::read(&path).expect("read log"),
             log,
             "the torn tail was left alone"
+        );
+    }
+
+    #[test]
+    fn a_reasoning_mismatch_hint_mentions_the_legacy_omission() {
+        let blob = BlobRef::new("sha256:raw");
+        let reasoning = ResponseError::Mismatch {
+            seq: 9,
+            blob: blob.clone(),
+            field: "reasoning",
+        };
+        assert!(
+            reasoning.hint().contains("predates reasoning"),
+            "{}",
+            reasoning.hint()
+        );
+
+        let text = ResponseError::Mismatch {
+            seq: 9,
+            blob,
+            field: "text",
+        };
+        assert!(
+            !text.hint().contains("predates reasoning"),
+            "{}",
+            text.hint()
         );
     }
 
