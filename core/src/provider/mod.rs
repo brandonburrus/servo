@@ -6,7 +6,7 @@ mod chat_completions;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_plugin_api::{Error, Provider, Result};
+use servo_agent_sdk::{Error, Provider, Result};
 
 use crate::config::Config;
 use crate::session::{ModelChoice, Providers};

@@ -4,16 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use servo_core::{
+use servo_agent_core::{
     BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
     SOFT_BUDGET_TOKENS, Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog,
     fold, render, sha256_hex,
 };
-use servo_plugin_api::{Error, Provider};
-use servo_protocol::{
+use servo_agent_sdk::{Error, Provider};
+use servo_agent_sdk::{
     EventPayload, FinishReason, Message, ModelDelta, PromptEnv, TurnReason, Usage,
 };
-use servo_testkit::{
+use servo_agent_testkit::{
     DyingSink, FullSink, RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply,
 };
 use tokio_util::sync::CancellationToken;
@@ -47,7 +47,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
-        &servo_plugin_api::Contributions::default(),
+        &servo_agent_sdk::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )

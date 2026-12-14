@@ -9,9 +9,10 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T04:26:31Z" }
 
 # ADR-0006: FSL-1.1-MIT for the core, MIT for the plugin SDK and protocol
 
-**Status**: Proposed
+**Status**: Superseded by [ADR-0010](0010-publishable-crates.md)
 **Date**: 2026-12-08
 **Deciders**: @brandonburrus
+**Superseded by**: [ADR-0010](0010-publishable-crates.md)
 
 ## Context
 

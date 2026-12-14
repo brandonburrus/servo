@@ -10,13 +10,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::stream::StreamExt as _;
-use servo_core::{
+use servo_agent_core::{
     BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
     RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
 };
-use servo_plugin_api::{EndReason, Error, SessionHandle};
-use servo_protocol::{EventPayload, PromptEnv, TurnReason};
-use servo_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
+use servo_agent_sdk::{EndReason, Error, SessionHandle};
+use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
+use servo_agent_testkit::{FakeSession, RecordingSink, Script, ScriptedProvider, text_reply};
 
 fn settings(cwd: &Path) -> SessionSettings {
     SessionSettings {
@@ -43,7 +43,7 @@ fn settings(cwd: &Path) -> SessionSettings {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
-        &servo_plugin_api::Contributions::default(),
+        &servo_agent_sdk::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )
@@ -52,7 +52,7 @@ fn prompt(cwd: &Path) -> Prompt {
 /// A session started through the actor, with the sink it writes through.
 struct Driven {
     session: Arc<dyn SessionHandle>,
-    closer: servo_core::Closer,
+    closer: servo_agent_core::Closer,
     sink: Arc<RecordingSink>,
     _dir: PathBuf,
 }
@@ -82,7 +82,7 @@ impl Driven {
         let log: Arc<dyn EventSink> = Arc::clone(&sink) as Arc<dyn EventSink>;
         let fanout = Fanout::new(
             log,
-            Arc::new(servo_core::DiscardEvents),
+            Arc::new(servo_agent_core::DiscardEvents),
             FANOUT_CAPACITY,
             Vec::new(),
         );
@@ -98,7 +98,7 @@ impl Driven {
             }),
         );
         let hosted = Arc::new(FakeSession::new());
-        let started = servo_core::start(session, hosted.clone(), Children::new(), fanout);
+        let started = servo_agent_core::start(session, hosted.clone(), Children::new(), fanout);
         assert_eq!(
             started.session.id(),
             hosted.id(),
@@ -262,7 +262,7 @@ async fn interrupting_an_idle_session_is_not_an_error() {
 #[tokio::test]
 async fn a_turn_nobody_is_left_to_read_is_stopped_instead_of_run_to_the_end() {
     // A command that outlives the test if the turn is not cancelled.
-    let driven = Driven::scripted(vec![Script::Deltas(servo_testkit::tool_call_reply(
+    let driven = Driven::scripted(vec![Script::Deltas(servo_agent_testkit::tool_call_reply(
         "call_1",
         "bash",
         &serde_json::json!({"command": "sleep 60", "description": "A command"}).to_string(),
@@ -323,7 +323,7 @@ async fn wait_for(sink: &RecordingSink, wanted: impl Fn(&EventPayload) -> bool) 
 struct NoRoom;
 
 impl BlobStore for NoRoom {
-    fn write(&self, _bytes: &[u8]) -> servo_plugin_api::Result<servo_protocol::BlobRef> {
+    fn write(&self, _bytes: &[u8]) -> servo_agent_sdk::Result<servo_agent_sdk::BlobRef> {
         Err(Error::Other("no room on the disk".to_owned()))
     }
 }

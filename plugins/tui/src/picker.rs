@@ -23,10 +23,11 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
-use servo_plugin_api::PickItem;
+use servo_agent_sdk::PickItem;
 
 use crate::list;
-use crate::palette::{Palette, Role};
+use crate::palette_style::PaletteStyle;
+use servo_agent_sdk::palette::{Palette, Role};
 
 /// The most rows the box shows at once. A list to scroll through is a list to
 /// read, and choosing which session to resume is not a reading task.

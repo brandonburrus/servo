@@ -12,7 +12,9 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
 
-use crate::palette::{Palette, Role};
+use servo_agent_sdk::palette::{Palette, Role};
+
+use crate::palette_style::PaletteStyle;
 
 /// The columns between what a row says and what it holds against the right edge,
 /// at the least. A row narrower than this gives the gap up before the content.

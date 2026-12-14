@@ -12,7 +12,7 @@ use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use servo_protocol::{InvocationId, SessionId};
+use servo_agent_sdk::{InvocationId, SessionId};
 
 /// Crockford's base32: no `I`, `L`, `O`, or `U`, so an id read aloud survives.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

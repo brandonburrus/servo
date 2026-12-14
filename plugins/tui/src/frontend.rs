@@ -24,11 +24,11 @@ use crossterm::event::{Event as Input, KeyEvent};
 use futures::{FutureExt, StreamExt};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use servo_plugin_api::{
+use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
     SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
 };
-use servo_protocol::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
+use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
 use crate::app::{Action, App, Block};
 use crate::commands;
@@ -572,7 +572,7 @@ async fn slash(
 /// frame after it takes the terminal back from the hook that gave it away.
 async fn caught(
     name: &str,
-    ran: impl std::future::Future<Output = servo_plugin_api::Result<()>>,
+    ran: impl std::future::Future<Output = servo_agent_sdk::Result<()>>,
 ) -> Option<String> {
     match std::panic::AssertUnwindSafe(ran).catch_unwind().await {
         Ok(Ok(())) => None,
@@ -851,10 +851,10 @@ mod tests {
         stops.reached(Some(&first), Some(&next));
         assert_eq!(stops.asked(), Ask::Interrupt);
     }
-    use servo_plugin_api::{
+    use servo_agent_sdk::{
         ChildSpec, FrontendServices, ListFilter, Listing, ModelInfo, ResumeTarget, Spawned,
     };
-    use servo_protocol::{
+    use servo_agent_sdk::{
         SessionId, SessionInfo, SessionSnapshot, Sha256Hex, TurnId, TurnReason, TurnRecord,
     };
 
@@ -1135,7 +1135,7 @@ mod tests {
     /// The end of a turn, as the stream writes it.
     fn closing(id: &str) -> StreamItem {
         StreamItem::Event {
-            event: Box::new(servo_protocol::Event::committed(
+            event: Box::new(servo_agent_sdk::Event::committed(
                 1,
                 "1970-01-01T00:00:00.000Z",
                 EventPayload::TurnFinished {
@@ -1159,7 +1159,7 @@ mod tests {
     #[test]
     fn a_close_that_failed_fails_the_run_rather_than_the_start() {
         let id = SessionId::from("s1".to_owned());
-        let failed = servo_plugin_api::Error::Other("the log is not writable".to_owned());
+        let failed = servo_agent_sdk::Error::Other("the log is not writable".to_owned());
         assert_eq!(finish(&id, true, TurnReason::Completed, Some(&failed)), 1);
         assert_eq!(
             finish(&id, true, TurnReason::Completed, None),
@@ -1256,7 +1256,7 @@ mod tests {
     /// The start of a turn, as the stream writes it.
     fn started(id: &str) -> StreamItem {
         StreamItem::Event {
-            event: Box::new(servo_protocol::Event::committed(
+            event: Box::new(servo_agent_sdk::Event::committed(
                 1,
                 "1970-01-01T00:00:00.000Z",
                 EventPayload::TurnStarted { turn_id: turn(id) },

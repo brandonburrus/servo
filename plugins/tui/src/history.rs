@@ -15,7 +15,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use servo_plugin_api::{Error, Result};
+use servo_agent_sdk::{Error, Result};
 
 /// How many prompts are kept. A session's worth of recall, not a diary.
 const LIMIT: usize = 1000;
@@ -447,7 +447,7 @@ mod tests {
     fn temporary() -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let name = format!(
-            "servo-tui-history-{}-{}",
+            "servo-agent-tui-history-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

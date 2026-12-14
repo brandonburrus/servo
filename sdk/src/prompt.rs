@@ -1,6 +1,6 @@
 //! What a plugin adds to the system prompt.
 
-use servo_protocol::PromptEnv;
+use crate::protocol::PromptEnv;
 
 /// One block of the system prompt.
 ///

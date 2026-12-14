@@ -13,10 +13,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use async_trait::async_trait;
-use servo_protocol::{
+use crate::protocol::{
     BashArgs, CallId, HookPoint, Message, ModelReply, ModelRequest, SessionId, SessionInfo, TurnId,
 };
+use async_trait::async_trait;
 
 use crate::Result;
 

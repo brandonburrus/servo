@@ -1,5 +1,5 @@
 [package]
-name = "servo-testkit"
+name = "servo-agent-testkit"
 description = "Fixtures and fakes for testing the harness and its plugins in-process"
 version.workspace = true
 edition.workspace = true
@@ -13,9 +13,8 @@ license = "FSL-1.1-MIT"
 async-trait.workspace = true
 futures.workspace = true
 serde_json.workspace = true
-servo-core.workspace = true
-servo-plugin-api.workspace = true
-servo-protocol.workspace = true
+servo-agent-core.workspace = true
+servo-agent-sdk.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 tokio-util.workspace = true
 

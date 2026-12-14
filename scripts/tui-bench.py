@@ -236,7 +236,7 @@ def main():
 
     cold, keys, rss = [], [], []
     for _ in range(args.runs):
-        handle, path = tempfile.mkstemp(prefix="servo-tui-", suffix=".trace")
+        handle, path = tempfile.mkstemp(prefix="servo-agent-tui-", suffix=".trace")
         os.close(handle)
         try:
             first, pressed, resident = run(binary, path)

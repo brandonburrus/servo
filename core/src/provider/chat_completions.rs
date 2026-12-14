@@ -19,11 +19,11 @@ use futures::stream::BoxStream;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RETRY_AFTER};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use servo_plugin_api::{Error, Provider, Result};
-use servo_protocol::{
+use servo_agent_sdk::{
     CallId, ContentPart, FinishReason, Message, ModelDelta, ModelRequest, ToolCall, Usage,
     WireRequest,
 };
+use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint};
@@ -880,7 +880,7 @@ mod tests {
 
     use super::*;
     use crate::config::Endpoint;
-    use servo_protocol::{ToolCall, ToolDefinition};
+    use servo_agent_sdk::{ToolCall, ToolDefinition};
 
     fn endpoint(extra_body: Map<String, Value>) -> Endpoint {
         Endpoint {

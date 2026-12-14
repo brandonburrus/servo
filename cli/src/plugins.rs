@@ -1,9 +1,9 @@
 //! The plugins this build installs, in the order they register.
 //!
-//! This list is the composition root: `servo-core` knows how to load plugins but
-//! not which ones a surface links, and the desktop surface will never link
-//! `servo-tui`. Adding a plugin is a line here, gated by a feature if it is not
-//! part of the default build.
+//! This list is the composition root: `servo-agent-core` knows how to load plugins
+//! but not which ones a surface links, and the desktop surface will never link
+//! `servo-agent-tui`. Adding a plugin is a line here, gated by a feature if it is
+//! not part of the default build.
 //!
 //! The order is the load order, so contributions that do not care about
 //! `Manifest::priority` still arrive in one predictable order.
@@ -11,15 +11,15 @@
 use std::sync::Arc;
 
 use serde_json::Map;
-use servo_core::{CorePlugin, PluginSet};
-use servo_plugin_api::{
+use servo_agent_core::{CorePlugin, PluginSet};
+use servo_agent_sdk::{
     Frontend, Manifest, Plugin, PluginConfig, RegisteredSlashCommand, Registry, Result,
     SlashCommand,
 };
 
 use crate::args::Fail;
 #[cfg(test)]
-use servo_core::PluginSettings;
+use servo_agent_core::PluginSettings;
 
 /// The ids this build cannot start a session without.
 ///
@@ -30,13 +30,25 @@ pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
-        Arc::new(CorePlugin),
-        Arc::new(Headless),
-        servo_tui::plugin(),
-    ];
+    let mut plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Headless)];
+    plugins.extend(tui());
     plugins.extend(fixtures());
     plugins
+}
+
+/// The terminal frontend, when this build has the `tui` feature.
+///
+/// The default build has it. A build configured without it still starts: what it
+/// loses is the surface, not the session, and the headless surface is still there
+/// to run a turn.
+#[cfg(feature = "tui")]
+fn tui() -> Vec<Arc<dyn Plugin>> {
+    vec![servo_agent_tui::plugin()]
+}
+
+#[cfg(not(feature = "tui"))]
+fn tui() -> Vec<Arc<dyn Plugin>> {
+    Vec::new()
 }
 
 /// The test-only plugin, when this build has the `fixtures` feature.
@@ -45,7 +57,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
 /// above reads the same way whichever way the build was configured.
 #[cfg(feature = "fixtures")]
 fn fixtures() -> Vec<Arc<dyn Plugin>> {
-    vec![servo_fixture_plugin::fixture_plugin()]
+    vec![servo_agent_fixture_plugin::fixture_plugin()]
 }
 
 #[cfg(not(feature = "fixtures"))]
@@ -301,7 +313,7 @@ impl Row {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_plugin_api::Hook;
+    use servo_agent_sdk::Hook;
 
     fn ids() -> Vec<&'static str> {
         builtins()
@@ -455,7 +467,7 @@ mod tests {
             .expect("headless is listed");
         assert_eq!(
             headless.split_whitespace().take(7).collect::<Vec<_>>(),
-            ["headless", "0.0.0", "on", "(required)", "-", "-", "-"],
+            ["headless", "0.1.0", "on", "(required)", "-", "-", "-"],
             "a column with nothing in it reads as `-`"
         );
     }
@@ -511,8 +523,8 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Hook for First {
-        fn point(&self) -> servo_protocol::HookPoint {
-            servo_protocol::HookPoint::ToolBefore
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            servo_agent_sdk::HookPoint::ToolBefore
         }
 
         fn priority(&self) -> i32 {
@@ -521,10 +533,10 @@ mod tests {
 
         async fn call(
             &self,
-            _event: &mut servo_plugin_api::HookEvent<'_>,
-            _ctx: &servo_plugin_api::SessionCtx,
-        ) -> Result<servo_plugin_api::HookOutcome> {
-            Ok(servo_plugin_api::HookOutcome::Continue)
+            _event: &mut servo_agent_sdk::HookEvent<'_>,
+            _ctx: &servo_agent_sdk::SessionCtx,
+        ) -> Result<servo_agent_sdk::HookOutcome> {
+            Ok(servo_agent_sdk::HookOutcome::Continue)
         }
     }
 

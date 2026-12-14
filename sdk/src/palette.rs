@@ -1,8 +1,8 @@
 //! The surface's colours, as jobs rather than as colour codes.
 //!
 //! One table decides every hue the surface can spend. Drawing asks for a role and
-//! gets a style back, so no call site can reach past the palette and pick a colour
-//! of its own: if a hue is on the screen, it was decided here.
+//! gets a [`Paint`] back, so no call site can reach past the palette and pick a
+//! colour of its own: if a hue is on the screen, it was decided here.
 //!
 //! The ink is the terminal's, mostly. `#201d26` is the background we draw on and
 //! nothing paints it. When the terminal says it has 24-bit colour the tokens are
@@ -14,10 +14,14 @@
 //!
 //! The tones are the neonchalk editor's: a code block and the surface around it
 //! are two views of one palette rather than two schemes that happen to meet.
+//!
+//! Nothing here knows about a drawing library. [`Paint`] names a tone and the
+//! slot it goes in — the foreground, the background, or the reverse attribute —
+//! and each surface turns that into whatever its own renderer draws with. The
+//! terminal frontend has that adapter in `palette_style.rs`; a line written to
+//! stderr has [`Palette::ansi`].
 
 use std::env;
-
-use ratatui::style::{Color, Modifier, Style};
 
 /// A job a colour does on the surface.
 ///
@@ -51,40 +55,87 @@ pub enum Role {
     Selected,
 }
 
+/// One colour, named the way a terminal has always named them.
+///
+/// An exact token is an sRGB triple. The named variants are the sixteen slots a
+/// terminal has always had, which a role falls back to when the terminal cannot
+/// take an exact tone; [`Tone::Reset`] is the terminal's own default, which is
+/// never written as an escape.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tone {
+    /// An exact 24-bit tone.
+    Rgb(u8, u8, u8),
+    Black,
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Magenta,
+    Cyan,
+    Gray,
+    DarkGray,
+    LightRed,
+    LightGreen,
+    LightYellow,
+    LightBlue,
+    LightMagenta,
+    LightCyan,
+    White,
+    /// Whatever the terminal draws by default.
+    Reset,
+}
+
+/// How one role lands on the surface.
+///
+/// A tone in a slot, or the attribute a fill degrades to when there is no slot to
+/// fill. A drawing surface maps this to its own style; a written stream maps it
+/// to escapes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Paint {
+    /// The words themselves.
+    Foreground(Tone),
+    /// The region behind them.
+    Background(Tone),
+    /// The selected row, on a terminal with no fill to give.
+    Reversed,
+    /// Nothing: a glyph on the terminal's own background.
+    Plain,
+}
+
 /// The colours one role is written in, per background.
 #[derive(Clone, Copy, Debug)]
 struct Tones {
-    prose: Color,
-    dim: Color,
-    faint: Color,
-    accent: Color,
-    user: Color,
-    queued: Color,
-    steer: Color,
-    alert: Color,
-    warn: Color,
-    heading: Color,
-    band: Color,
-    selected: Color,
+    prose: Tone,
+    dim: Tone,
+    faint: Tone,
+    accent: Tone,
+    user: Tone,
+    queued: Tone,
+    steer: Tone,
+    alert: Tone,
+    warn: Tone,
+    heading: Tone,
+    band: Tone,
+    selected: Tone,
 }
 
 /// The neonchalk roles on the editor's own background.
 const DARK: Tones = Tones {
-    prose: Color::Rgb(0xe8, 0xe8, 0xe8),
-    dim: Color::Rgb(0xba, 0xba, 0xba),
-    faint: Color::Rgb(0x75, 0x75, 0x75),
-    accent: Color::Rgb(0x49, 0xc0, 0xb6),
-    user: Color::Rgb(0x82, 0xcb, 0x4d),
-    queued: Color::Rgb(0xff, 0x8c, 0x00),
-    steer: Color::Rgb(0x02, 0xa7, 0xff),
-    alert: Color::Rgb(0xff, 0x50, 0x50),
-    warn: Color::Rgb(0xe0, 0xb0, 0x50),
-    heading: Color::Rgb(0x70, 0xb9, 0x50),
+    prose: Tone::Rgb(0xe8, 0xe8, 0xe8),
+    dim: Tone::Rgb(0xba, 0xba, 0xba),
+    faint: Tone::Rgb(0x75, 0x75, 0x75),
+    accent: Tone::Rgb(0x49, 0xc0, 0xb6),
+    user: Tone::Rgb(0x82, 0xcb, 0x4d),
+    queued: Tone::Rgb(0xff, 0x8c, 0x00),
+    steer: Tone::Rgb(0x02, 0xa7, 0xff),
+    alert: Tone::Rgb(0xff, 0x50, 0x50),
+    warn: Tone::Rgb(0xe0, 0xb0, 0x50),
+    heading: Tone::Rgb(0x70, 0xb9, 0x50),
     // The band groups a turn; it is not a surface competing with the words on it.
     // Half a step off the page is all it takes to read as one region, and the
     // smaller step is what keeps dim metadata legible on it.
-    band: Color::Rgb(0x26, 0x22, 0x2d),
-    selected: Color::Rgb(0x33, 0x2d, 0x3f),
+    band: Tone::Rgb(0x26, 0x22, 0x2d),
+    selected: Tone::Rgb(0x33, 0x2d, 0x3f),
 };
 
 /// The same roles re-derived for paper, because an ink that reads on
@@ -93,18 +144,18 @@ const DARK: Tones = Tones {
 /// The two greens and the orange are the brief's; the rest are the dark tones
 /// mixed toward the paper until each holds 4.5:1 against it.
 const PAPER: Tones = Tones {
-    prose: Color::Rgb(0x20, 0x1d, 0x26),
-    dim: Color::Rgb(0x5f, 0x5a, 0x66),
-    faint: Color::Rgb(0x6f, 0x6a, 0x63),
-    accent: Color::Rgb(0x17, 0x75, 0x6c),
-    user: Color::Rgb(0x2f, 0x6e, 0x1c),
-    queued: Color::Rgb(0xa8, 0x47, 0x00),
-    steer: Color::Rgb(0x0d, 0x5f, 0x8f),
-    alert: Color::Rgb(0xb3, 0x26, 0x1e),
-    warn: Color::Rgb(0x7d, 0x5c, 0x0a),
-    heading: Color::Rgb(0x44, 0x6c, 0x1d),
-    band: Color::Rgb(0xf7, 0xf1, 0xe1),
-    selected: Color::Rgb(0xef, 0xe5, 0xcd),
+    prose: Tone::Rgb(0x20, 0x1d, 0x26),
+    dim: Tone::Rgb(0x5f, 0x5a, 0x66),
+    faint: Tone::Rgb(0x6f, 0x6a, 0x63),
+    accent: Tone::Rgb(0x17, 0x75, 0x6c),
+    user: Tone::Rgb(0x2f, 0x6e, 0x1c),
+    queued: Tone::Rgb(0xa8, 0x47, 0x00),
+    steer: Tone::Rgb(0x0d, 0x5f, 0x8f),
+    alert: Tone::Rgb(0xb3, 0x26, 0x1e),
+    warn: Tone::Rgb(0x7d, 0x5c, 0x0a),
+    heading: Tone::Rgb(0x44, 0x6c, 0x1d),
+    band: Tone::Rgb(0xf7, 0xf1, 0xe1),
+    selected: Tone::Rgb(0xef, 0xe5, 0xcd),
 };
 
 /// The surface's colours, resolved once for the terminal it is drawn on.
@@ -183,42 +234,45 @@ impl Palette {
     ///
     /// `servo run` prints lines instead of cells, so it has no buffer to style:
     /// the same palette goes out as the sequence a terminal understands, and an
-    /// empty string means this stream gets no hue at all.
+    /// empty string means this stream gets no hue at all. A fill has nothing to
+    /// fill on a stream, so it writes nothing.
     pub fn ansi(&self, role: Role) -> String {
         if self.plain {
             return String::new();
         }
-        match self.ink(role) {
-            Color::Rgb(r, g, b) if !self.slots => format!("\x1b[38;2;{r};{g};{b}m"),
-            Color::Reset => String::new(),
-            slot => format!("\x1b[{}m", sgr(slot)),
+        match self.paint(role) {
+            Paint::Foreground(Tone::Rgb(r, g, b)) => format!("\x1b[38;2;{r};{g};{b}m"),
+            Paint::Foreground(tone) => match sgr(tone) {
+                Some(code) => format!("\x1b[{code}m"),
+                None => String::new(),
+            },
+            Paint::Background(_) | Paint::Reversed | Paint::Plain => String::new(),
         }
     }
 
-    /// How a role is drawn.
+    /// How a role is painted.
     ///
     /// A fill is a background on a terminal that has the colours for one and an
     /// attribute everywhere else: the 16 slots have no band to give, so a turn is
     /// marked by its `◆` alone, and a selected row by being reversed.
-    pub fn style(&self, role: Role) -> Style {
+    pub fn paint(&self, role: Role) -> Paint {
         if self.plain {
             return match role {
-                Role::Selected => Style::new().add_modifier(Modifier::REVERSED),
-                _ => Style::new(),
+                Role::Selected => Paint::Reversed,
+                _ => Paint::Plain,
             };
         }
         match role {
-            Role::Band if self.slots => Style::new(),
-            Role::Selected if self.slots => Style::new().add_modifier(Modifier::REVERSED),
-            Role::Band => Style::new().bg(self.ink(role)),
-            Role::Selected => Style::new().bg(self.ink(role)),
-            role => Style::new().fg(self.ink(role)),
+            Role::Band if self.slots => Paint::Plain,
+            Role::Selected if self.slots => Paint::Reversed,
+            Role::Band | Role::Selected => Paint::Background(self.tone(role)),
+            role => Paint::Foreground(self.tone(role)),
         }
     }
 
-    /// The colour a role is written in, before the slot floor or the absence of
+    /// The tone a role is written in, before the slot floor or the absence of
     /// colour is applied.
-    fn ink(&self, role: Role) -> Color {
+    fn tone(&self, role: Role) -> Tone {
         let tones = &self.tones;
         let exact = match role {
             Role::Prose => tones.prose,
@@ -241,18 +295,18 @@ impl Palette {
         // background. The ink flips for paper; the hues keep their names, because
         // a user's yellow is their yellow on either background.
         match role {
-            Role::Prose if self.paper => Color::Black,
-            Role::Prose => Color::White,
-            Role::Dim => Color::Gray,
-            Role::Faint => Color::DarkGray,
-            Role::Accent => Color::Cyan,
-            Role::User => Color::Green,
-            Role::Queued => Color::Yellow,
-            Role::Steer => Color::LightBlue,
-            Role::Alert => Color::LightRed,
-            Role::Warn => Color::LightYellow,
-            Role::Heading => Color::LightGreen,
-            Role::Band | Role::Selected => Color::Reset,
+            Role::Prose if self.paper => Tone::Black,
+            Role::Prose => Tone::White,
+            Role::Dim => Tone::Gray,
+            Role::Faint => Tone::DarkGray,
+            Role::Accent => Tone::Cyan,
+            Role::User => Tone::Green,
+            Role::Queued => Tone::Yellow,
+            Role::Steer => Tone::LightBlue,
+            Role::Alert => Tone::LightRed,
+            Role::Warn => Tone::LightYellow,
+            Role::Heading => Tone::LightGreen,
+            Role::Band | Role::Selected => Tone::Reset,
         }
     }
 }
@@ -260,28 +314,29 @@ impl Palette {
 /// The SGR code of one of the sixteen slots.
 ///
 /// The named colours are the slot numbers a terminal has always had, in the two
-/// bands it has always had them in; `Color::Reset` is the terminal's own default
-/// and is never written as an escape.
-fn sgr(color: Color) -> u8 {
-    match color {
-        Color::Black => 30,
-        Color::Red => 31,
-        Color::Green => 32,
-        Color::Yellow => 33,
-        Color::Blue => 34,
-        Color::Magenta => 35,
-        Color::Cyan => 36,
-        Color::Gray => 37,
-        Color::DarkGray => 90,
-        Color::LightRed => 91,
-        Color::LightGreen => 92,
-        Color::LightYellow => 93,
-        Color::LightBlue => 94,
-        Color::LightMagenta => 95,
-        Color::LightCyan => 96,
-        Color::White => 97,
-        _ => 39,
-    }
+/// bands it has always had them in. An exact tone and the terminal's default have
+/// no slot code: the first is written as a colour triple, and the second is not
+/// written at all.
+fn sgr(tone: Tone) -> Option<u8> {
+    Some(match tone {
+        Tone::Black => 30,
+        Tone::Red => 31,
+        Tone::Green => 32,
+        Tone::Yellow => 33,
+        Tone::Blue => 34,
+        Tone::Magenta => 35,
+        Tone::Cyan => 36,
+        Tone::Gray => 37,
+        Tone::DarkGray => 90,
+        Tone::LightRed => 91,
+        Tone::LightGreen => 92,
+        Tone::LightYellow => 93,
+        Tone::LightBlue => 94,
+        Tone::LightMagenta => 95,
+        Tone::LightCyan => 96,
+        Tone::White => 97,
+        Tone::Rgb(..) | Tone::Reset => return None,
+    })
 }
 
 impl Default for Palette {
@@ -310,9 +365,9 @@ mod tests {
     ];
 
     /// The relative luminance of an sRGB triple, the way WCAG defines it.
-    fn luminance(color: Color) -> f64 {
-        let Color::Rgb(r, g, b) = color else {
-            panic!("{color:?} is not an exact tone");
+    fn luminance(tone: Tone) -> f64 {
+        let Tone::Rgb(r, g, b) = tone else {
+            panic!("{tone:?} is not an exact tone");
         };
         let channel = |v: u8| {
             let v = f64::from(v) / 255.0;
@@ -325,17 +380,17 @@ mod tests {
         0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
     }
 
-    fn palette_ink(tones: Tones, role: Role, paper: bool) -> Color {
+    fn palette_tone(tones: Tones, role: Role, paper: bool) -> Tone {
         Palette {
             tones,
             slots: false,
             plain: false,
             paper,
         }
-        .ink(role)
+        .tone(role)
     }
 
-    fn contrast(one: Color, other: Color) -> f64 {
+    fn contrast(one: Tone, other: Tone) -> f64 {
         let (a, b) = (luminance(one), luminance(other));
         let (light, dark) = if a > b { (a, b) } else { (b, a) };
         (light + 0.05) / (dark + 0.05)
@@ -350,8 +405,8 @@ mod tests {
         // holds the metadata floor rather than the text one.
         // The backgrounds the design targets, which the palette does not paint:
         // the page is the terminal's, and only a band or a selected row is ours.
-        const DARK_BG: Color = Color::Rgb(0x20, 0x1d, 0x26);
-        const PAPER_BG: Color = Color::Rgb(0xfd, 0xf6, 0xe3);
+        const DARK_BG: Tone = Tone::Rgb(0x20, 0x1d, 0x26);
+        const PAPER_BG: Tone = Tone::Rgb(0xfd, 0xf6, 0xe3);
         for (scheme, tones, paper, page) in [
             ("dark", DARK, false, DARK_BG),
             ("paper", PAPER, true, PAPER_BG),
@@ -372,7 +427,7 @@ mod tests {
                 (Role::Prose, page),
                 (Role::Dim, page),
             ] {
-                let ratio = contrast(palette_ink(tones, role, paper), behind);
+                let ratio = contrast(palette_tone(tones, role, paper), behind);
                 let floor = if role == Role::Faint { 3.0 } else { 4.4 };
                 assert!(
                     ratio >= floor,
@@ -387,10 +442,10 @@ mod tests {
     #[test]
     fn no_hue_does_two_jobs() {
         let palette = Palette::new(true, false, false);
-        let inks: Vec<Color> = ROLES.iter().map(|role| palette.ink(*role)).collect();
+        let tones: Vec<Tone> = ROLES.iter().map(|role| palette.tone(*role)).collect();
         for (at, role) in ROLES.iter().enumerate() {
-            for other in &inks[at + 1..] {
-                assert_ne!(inks[at], *other, "{role:?} shares a tone with another job");
+            for other in &tones[at + 1..] {
+                assert_ne!(tones[at], *other, "{role:?} shares a tone with another job");
             }
         }
     }
@@ -401,23 +456,20 @@ mod tests {
     #[test]
     fn the_slots_are_asked_for_by_role_and_the_fills_degrade() {
         let slots = Palette::new(false, false, false);
-        assert_eq!(slots.style(Role::Accent).fg, Some(Color::Cyan));
-        assert_eq!(slots.style(Role::User).fg, Some(Color::Green));
-        assert_eq!(slots.style(Role::Steer).fg, Some(Color::LightBlue));
-        assert_eq!(slots.style(Role::Prose).fg, Some(Color::White));
+        assert_eq!(slots.paint(Role::Accent), Paint::Foreground(Tone::Cyan));
+        assert_eq!(slots.paint(Role::User), Paint::Foreground(Tone::Green));
+        assert_eq!(slots.paint(Role::Steer), Paint::Foreground(Tone::LightBlue));
+        assert_eq!(slots.paint(Role::Prose), Paint::Foreground(Tone::White));
         assert_eq!(
-            slots.style(Role::Band),
-            Style::new(),
+            slots.paint(Role::Band),
+            Paint::Plain,
             "no slot is a band, so a turn is marked by its diamond alone"
         );
-        assert_eq!(
-            slots.style(Role::Selected),
-            Style::new().add_modifier(Modifier::REVERSED)
-        );
+        assert_eq!(slots.paint(Role::Selected), Paint::Reversed);
         let paper = Palette::new(false, true, false);
-        assert_eq!(paper.style(Role::Prose).fg, Some(Color::Black));
+        assert_eq!(paper.paint(Role::Prose), Paint::Foreground(Tone::Black));
         let exact = Palette::new(true, false, false);
-        assert_eq!(exact.style(Role::Band).bg, Some(DARK.band));
+        assert_eq!(exact.paint(Role::Band), Paint::Background(DARK.band));
     }
 
     /// A stream that is not a terminal loses the hue and nothing else: the tones
@@ -429,7 +481,7 @@ mod tests {
         assert!(muted.plain(), "a written stream gets no hue");
         assert!(!muted.paper(), "the background did not change");
         assert!(!exact.plain(), "colour was on to begin with");
-        assert_eq!(muted.style(Role::Accent).fg, None);
+        assert_eq!(muted.paint(Role::Accent), Paint::Plain);
         assert!(
             muted.with_colour(true).plain(),
             "a no is not undone by being asked again"
@@ -463,10 +515,13 @@ mod tests {
         ] {
             assert_eq!(slots.ansi(role), escape, "{role:?}");
         }
-        // A band and a selected row are fills, and the sixteen slots have no band
-        // to give: the terminal's own default is not an escape anyone writes.
-        assert_eq!(slots.ansi(Role::Band), "");
-        assert_eq!(slots.ansi(Role::Selected), "");
+        // A band and a selected row are fills, and a written stream has no cell
+        // to fill: neither an exact tone nor the terminal's default is an escape
+        // anyone writes.
+        for palette in [slots.clone(), exact.clone()] {
+            assert_eq!(palette.ansi(Role::Band), "");
+            assert_eq!(palette.ansi(Role::Selected), "");
+        }
         // Paper flips the ink and keeps the twelve hues: a paper prose is black.
         assert_eq!(
             Palette::new(false, true, false).ansi(Role::Prose),
@@ -481,27 +536,24 @@ mod tests {
         assert_eq!(default.plain(), asked.plain());
         assert_eq!(default.paper(), asked.paper());
         assert_eq!(
-            default.style(Role::Accent),
-            asked.style(Role::Accent),
+            default.paint(Role::Accent),
+            asked.paint(Role::Accent),
             "the same terminal gets the same accent"
         );
     }
 
-    /// With no colour the glyphs carry everything, so nothing is written in one.
+    /// With no colour the glyphs carry everything, so nothing is painted in one.
     #[test]
     fn without_colour_no_role_asks_for_a_hue() {
         for palette in [Palette::none(), Palette::new(true, false, true)] {
             assert!(palette.plain());
             for role in ROLES {
-                let style = palette.style(role);
-                assert_eq!(style.fg, None, "{role:?} is coloured with no colour");
-                assert_eq!(style.bg, None, "{role:?} fills with no colour");
+                let expected = match role {
+                    Role::Selected => Paint::Reversed,
+                    _ => Paint::Plain,
+                };
+                assert_eq!(palette.paint(role), expected, "{role:?} with no colour");
             }
-            assert_eq!(
-                palette.style(Role::Selected).add_modifier,
-                Modifier::REVERSED,
-                "the selected row is still marked, by attribute alone"
-            );
         }
     }
 }

@@ -1,7 +1,7 @@
 //! Loading the build's plugins: validate them, honor `plugin.<id>`, freeze them.
 //!
 //! The order is the static list order. A build's plugins are listed once in
-//! `servo-cli`, and making that list the load order means the set a session runs
+//! `servo-agent`, and making that list the load order means the set a session runs
 //! with is a function of the build rather than of iteration order somewhere.
 //! `Manifest::priority` orders contributions against each other inside the prompt
 //! and chains hooks; it never reorders plugins.
@@ -15,11 +15,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use servo_plugin_api::{
+use servo_agent_sdk::PluginRef;
+use servo_agent_sdk::{
     API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, RegisteredCommand,
     RegisteredHook, Registry, Result,
 };
-use servo_protocol::PluginRef;
 
 use crate::prompt::{IndexEntry, base};
 
@@ -103,7 +103,7 @@ impl PluginSet {
     ///
     /// `plugins` is the static list, in load order, and `settings` is the
     /// `plugin.<id>` table from the configuration. `required` names the ids this
-    /// build cannot run without: `servo-core` does not know which plugins a surface
+    /// build cannot run without: `servo-agent-core` does not know which plugins a
     /// links, so the composition root passes its own set rather than core guessing.
     pub fn load(
         plugins: &[Arc<dyn Plugin>],
@@ -543,10 +543,10 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
         if manifest.api_version != API_VERSION {
             return Err(PluginError::new(
                 format!(
-                    "the `{}` plugin targets servo-plugin-api {}, but this servo is {}",
+                    "the `{}` plugin targets servo-agent-sdk {}, but this servo is {}",
                     manifest.id, manifest.api_version, API_VERSION
                 ),
-                "rebuild the plugin against the servo-plugin-api this servo ships",
+                "rebuild the plugin against the servo-agent-sdk this servo ships",
             ));
         }
         manifests.push(manifest);
@@ -623,7 +623,7 @@ fn is_enabled(
     Ok(false)
 }
 
-/// What `servo-core` contributes: the loop, the built-in provider and executor, and
+/// What `servo-agent-core` contributes: the loop, the built-in provider and executor,
 /// the system prompt.
 ///
 /// It is a plugin like any other except that it cannot be disabled, because a
@@ -655,11 +655,11 @@ impl Plugin for CorePlugin {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use servo_plugin_api::{
+    use servo_agent_sdk::PromptEnv;
+    use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
         Invocation, PromptContribution, SessionHandle, SessionManager, SlashCommand,
     };
-    use servo_protocol::PromptEnv;
 
     use super::*;
 
@@ -888,7 +888,7 @@ mod tests {
             .contributions()
             .prompts()
             .iter()
-            .map(servo_plugin_api::RegisteredPrompt::plugin)
+            .map(servo_agent_sdk::RegisteredPrompt::plugin)
             .collect();
         assert_eq!(ids, ["core", "jobs"]);
     }
@@ -1027,7 +1027,7 @@ mod tests {
         plugin.manifest.api_version = API_VERSION + 1;
         let error = PluginSet::load(&arced(vec![plugin]), &settings("{}"), &[]).unwrap_err();
         assert!(
-            error.problem().contains("targets servo-plugin-api"),
+            error.problem().contains("targets servo-agent-sdk"),
             "{error}"
         );
     }

@@ -7,17 +7,17 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use servo_core::{
+use servo_agent_core::{
     BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
 };
-use servo_plugin_api::{
-    EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
-};
-use servo_protocol::{
+use servo_agent_sdk::{
     BlobRef, ContentPart, EventPayload, HookPoint, Message, PromptEnv, TurnReason,
 };
-use servo_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
+use servo_agent_sdk::{
+    EndReason, Hook, HookEvent, HookOutcome, Provider, RegisteredHook, Result, SessionCtx,
+};
+use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
 use tokio_util::sync::CancellationToken;
 
 /// What a test hook does when it is called, so one hook type covers every case.
@@ -187,7 +187,7 @@ fn shell(cwd: &Path) -> Shell {
 fn prompt(cwd: &Path) -> Prompt {
     render(
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
-        &servo_plugin_api::Contributions::default(),
+        &servo_agent_sdk::Contributions::default(),
         &[],
         SOFT_BUDGET_TOKENS,
     )
@@ -529,7 +529,7 @@ async fn a_rewritten_prompt_is_recorded_as_the_one_that_was_sent() {
         .expect("the request was recorded");
     assert_eq!(
         sent.as_str(),
-        servo_core::sha256_hex(request.system_prompt.as_bytes()).as_str()
+        servo_agent_core::sha256_hex(request.system_prompt.as_bytes()).as_str()
     );
     let session_prompt = payloads
         .iter()

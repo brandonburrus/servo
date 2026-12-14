@@ -1,8 +1,8 @@
 //! What a model endpoint implements.
 
+use crate::protocol::{ModelDelta, ModelRequest, WireRequest};
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use servo_protocol::{ModelDelta, ModelRequest, WireRequest};
 use tokio_util::sync::CancellationToken;
 
 use crate::Result;

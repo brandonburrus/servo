@@ -4,12 +4,12 @@ use std::io::Read;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use servo_core::TuiConfig;
-use servo_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
-use servo_plugin_api::CommandLevel;
-use servo_plugin_api::Reaped;
-use servo_plugin_api::{EndReason, Error};
-use servo_protocol::{Message, TurnReason};
+use servo_agent_core::TuiConfig;
+use servo_agent_core::{LockedDir, NewSession, Session, SinkError, StoreError, Turn};
+use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::Reaped;
+use servo_agent_sdk::{EndReason, Error};
+use servo_agent_sdk::{Message, TurnReason};
 use tokio_util::sync::CancellationToken;
 
 use crate::app;
@@ -21,7 +21,7 @@ use crate::sessions;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
 
-const SERVO_VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::version::VERSION as SERVO_VERSION;
 
 /// The level a run shows: the flag when it was given, and `tui.commands` when it
 /// was not.
@@ -577,8 +577,8 @@ mod tests {
     use std::fs;
     use std::io;
 
-    use servo_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
-    use servo_plugin_api::{CommandLevel, Error, Reaped};
+    use servo_agent_core::{BLOBS_DIR, NewSession, SessionStore, SinkError, TuiConfig, Turn};
+    use servo_agent_sdk::{CommandLevel, Error, Reaped};
 
     use crate::args::Task;
     use crate::assemble::store_prompt;
@@ -588,7 +588,7 @@ mod tests {
         pending_outcomes, read_task, reconcile, report_teardown_failure, same_pid,
         torn_log_warning, turn_answer,
     };
-    use servo_protocol::{CallId, Message, TurnReason};
+    use servo_agent_sdk::{CallId, Message, TurnReason};
 
     /// A run with no `--commands` shows what `tui.commands` asked for, and a run
     /// that was given the flag shows that instead. The flag's default is not an
@@ -741,7 +741,7 @@ mod tests {
 
     /// A session whose blob directory a regular file occupies, so no prompt can
     /// be stored in it.
-    fn open_with_a_blocked_blob_dir() -> (tempfile::TempDir, servo_core::OpenSession) {
+    fn open_with_a_blocked_blob_dir() -> (tempfile::TempDir, servo_agent_core::OpenSession) {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path());
         let open = store
@@ -811,18 +811,18 @@ mod tests {
 
     /// A created session that has logged one event, which is also what writes the
     /// index a resume reads before its log.
-    fn indexed_session(store: &SessionStore) -> (servo_protocol::SessionId, std::path::PathBuf) {
+    fn indexed_session(store: &SessionStore) -> (servo_agent_sdk::SessionId, std::path::PathBuf) {
         let open = std::sync::Arc::new(store.create(new_session("/work")).expect("a session"));
         let id = open.meta().id.clone();
         let session_dir = open.dir().to_path_buf();
-        let events = open.sink(std::sync::Arc::new(servo_core::DiscardEvents));
+        let events = open.sink(std::sync::Arc::new(servo_agent_core::DiscardEvents));
         events
-            .write(servo_protocol::Event::committed(
+            .write(servo_agent_sdk::Event::committed(
                 1,
                 "2026-12-09T10:00:00.000Z",
-                servo_protocol::EventPayload::UserMessage {
-                    msg_id: servo_protocol::MsgId::from("msg_1"),
-                    content: vec![servo_protocol::ContentPart::Text {
+                servo_agent_sdk::EventPayload::UserMessage {
+                    msg_id: servo_agent_sdk::MsgId::from("msg_1"),
+                    content: vec![servo_agent_sdk::ContentPart::Text {
                         text: "hello".to_owned(),
                     }],
                 },
@@ -1029,7 +1029,7 @@ mod tests {
         let store = SessionStore::new(dir.path());
         let (id, session_dir) = indexed_session(&store);
         fs::write(
-            session_dir.join(servo_core::EVENTS_FILE),
+            session_dir.join(servo_agent_core::EVENTS_FILE),
             b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
         )
         .expect("corrupt the log");
@@ -1051,15 +1051,18 @@ mod tests {
         let store = SessionStore::new(dir.path());
         let (id, session_dir) = indexed_session(&store);
         fs::write(
-            session_dir.join(servo_core::EVENTS_FILE),
+            session_dir.join(servo_agent_core::EVENTS_FILE),
             b"{\"seq\":2,\"type\":\"not.an.event\"}\n",
         )
         .expect("corrupt the log");
-        fs::remove_file(session_dir.join(servo_core::META_FILE)).expect("drop the index");
+        fs::remove_file(session_dir.join(servo_agent_core::META_FILE)).expect("drop the index");
 
         let locked = store.lock_only(&id).expect("the lock alone");
         assert_eq!(locked.dir(), session_dir.as_path());
-        assert_eq!(locked.run_dir(), session_dir.join(servo_core::RUN_DIR));
+        assert_eq!(
+            locked.run_dir(),
+            session_dir.join(servo_agent_core::RUN_DIR)
+        );
         // The reconciliation pass runs here, and only then does the read it
         // could not have done first report what is wrong.
         assert!(

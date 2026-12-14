@@ -4,7 +4,7 @@
 //! only ever a function of the bytes: the wire body, the system prompt, and (until
 //! blobs are written) the canonical form of a reply.
 
-use servo_protocol::Sha256Hex;
+use servo_agent_sdk::Sha256Hex;
 use sha2::{Digest, Sha256};
 
 /// The hex sha256 of `bytes`.

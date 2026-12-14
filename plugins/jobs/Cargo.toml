@@ -1,5 +1,5 @@
 [package]
-name = "servo-plugin-jobs"
+name = "servo-agent-plugin-jobs"
 description = "Background job commands"
 version.workspace = true
 edition.workspace = true
@@ -10,8 +10,7 @@ publish.workspace = true
 license = "FSL-1.1-MIT"
 
 [dependencies]
-servo-plugin-api.workspace = true
-servo-protocol.workspace = true
+servo-agent-sdk.workspace = true
 
 [lints]
 workspace = true

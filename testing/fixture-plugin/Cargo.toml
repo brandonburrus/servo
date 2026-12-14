@@ -1,5 +1,5 @@
 [package]
-name = "servo-fixture-plugin"
+name = "servo-agent-fixture-plugin"
 description = "Test-only plugin that exercises the registry seam"
 version.workspace = true
 edition.workspace = true
@@ -11,8 +11,7 @@ license = "FSL-1.1-MIT"
 
 [dependencies]
 async-trait.workspace = true
-servo-plugin-api.workspace = true
-servo-protocol.workspace = true
+servo-agent-sdk.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]

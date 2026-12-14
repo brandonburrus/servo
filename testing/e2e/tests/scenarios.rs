@@ -117,3 +117,8 @@ fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
 fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
     common::run("child-resume");
 }
+
+#[test]
+fn the_version_prints_without_a_workspace_or_a_reachable_endpoint() {
+    common::run("version");
+}

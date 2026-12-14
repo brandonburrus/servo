@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use servo_protocol::{
+use servo_agent_sdk::{
     InvokeParams, InvokeResult, METHOD_INVOKE, Notification, OutputParams, REQUEST_LIMIT, Request,
     Response, STDIN_LIMIT, Stream, VERSION,
 };
@@ -356,7 +356,7 @@ fn write_output(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use servo_protocol::{METHOD_OUTPUT, Refusal, RpcError};
+    use servo_agent_sdk::{METHOD_OUTPUT, Refusal, RpcError};
 
     #[test]
     fn the_binary_knows_its_own_name() {

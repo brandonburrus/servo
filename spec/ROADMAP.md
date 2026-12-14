@@ -82,7 +82,7 @@ land independently when their dependencies are ready.
 ## Deliverables
 
 - [ ] **E1 — Core Agent Harness**
-  - [x] **F1 — Conversation loop** (M1) ([loop tests](../testing/testkit/tests/loop.rs), [tool schema](../sdk/protocol/src/tool.rs))
+  - [x] **F1 — Conversation loop** (M1) ([loop tests](../testing/testkit/tests/loop.rs), [tool schema](../sdk/src/protocol/tool.rs))
     - [x] **S1** — Use a provider-independent transcript. Offer just `bash` with required `command` and `description` and optional `dir` and `timeout`; do not expose the planned named-shell `session` argument yet.
     - [x] **S2** — Run calls in reply order, return malformed calls as tool errors and keep going, and commit `turn.finished` on a reply without calls.
   - [x] **F2 — Chat Completions provider** (M1) ([implementation](../core/src/provider/chat_completions.rs), [scenarios](../testing/e2e/tests/scenarios.rs))
@@ -242,7 +242,7 @@ land independently when their dependencies are ready.
     - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
     - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
     - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
-    - [ ] **S372** — `servo --version` prints the version, commit, and build target without resolving config or credentials, and exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
+    - [x] **S372** — `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
   - [ ] **F91 — Headless run contract extensions** (M3) (after `F18`)
     - [ ] **S290** — `servo run --max-turns <n>` sets the turn limit the budgeting plugin (`F12`) enforces for that run: the plugin stops at it through its own hook, records the budget reason, and returns reserved exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
     - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
@@ -259,7 +259,7 @@ land independently when their dependencies are ready.
     - [x] **S64** — Show tool description, command, live output preview, exit status, and duration. Ctrl-O expands captured output, including output spilled to a file. How much of a block is drawn is `tui.commands` (`S384`), and the summary carries a nonzero exit code and the duration. The capture's path stopped being drawn (`S406`): a keyboard route to the whole output (`S406`) costs the summary nothing, a path in the middle of a row costs it the cells the summary is for.
     - [x] **S65** — Display the model on the status row and the working directory and branch on the title row (`S380`); keep scroll position and reflow on resize. The keys that move the view are the wheel, PageUp and PageDown, Shift+Arrow and Ctrl+Shift+Arrow (`S405`), and the mouse is captured because the alternate screen has no scrollback behind it. The session ID moved to the exit hint (`S66`), and usage has no home on a row until the protocol carries a context window.
     - [x] **S66** — Restore the terminal and print a resume hint on exit.
-  - [x] **F106 — Surface visual system** (M1) (`plugins/tui/src/palette.rs`, `view.rs`, `neonchalk.rs`; `spec/DESIGN.md`)
+  - [x] **F106 — Surface visual system** (M1) (`sdk/src/palette.rs`, `plugins/tui/src/palette_style.rs`, `view.rs`, `neonchalk.rs`; `spec/DESIGN.md`)
     - [x] **S379** — Draw every terminal surface from one role table: thirteen roles with a dark and a light set, a 16-colour floor, and detection from `COLORTERM`, `SERVO_THEME` and `NO_COLOR`, so the prompt, the transcript, the code blocks and `servo run` agree on what a tone means. Choosing among palettes stays `S75`.
     - [x] **S380** — Fill the title row with the working directory (`$HOME` folded to `~`) and the branch behind a `⤷`, both in the metadata tone so the row carries no accent of its own, and the status row with the model on the left and the keys on the right; a row that does not fit drops a whole group from the front rather than clipping mid-word.
     - [x] **S381** — Draw a turn as the submitted words behind a `◆` in the user's tone on a band that is its own words and no row of pad — one blank page row above and below it, like every other block, with a cell of band between the edge and the mark — so a turn reads as a block rather than as another line; the band is a grouping hint (`#26222d` on dark) rather than a surface, and stays distinguishable from the page and from the selected fill.
@@ -326,7 +326,7 @@ land independently when their dependencies are ready.
     - [x] **S270** — Ctrl-C or Esc interrupts the foreground model reply or command during a turn. At idle, Ctrl-C clears a nonempty prompt and exits only if it is empty.
     - [x] **S271** — Page Up/Down scroll the transcript; Ctrl-Home moves to the start and Ctrl-End returns to following new output.
     - [x] **S272** — Home/Ctrl-A and End/Ctrl-E move to line edges; Backspace/Delete and arrows edit or navigate; Ctrl-W deletes a word and Ctrl-U clears the prompt.
-  - [ ] **F110 — Reasoning stream** (M3) (`sdk/protocol/src/event.rs`, `core/src/provider/chat_completions.rs`, `plugins/tui/src/view.rs`; after `F87`)
+  - [ ] **F110 — Reasoning stream** (M3) (`sdk/src/protocol/event.rs`, `core/src/provider/chat_completions.rs`, `plugins/tui/src/view.rs`; after `F87`)
     - This is a data gap rather than a design decision: the TUI already draws the turn's thought line (`S393`) and it reads duration-only, with the body slot empty, because no reasoning reaches the surface. The surface ships first and needs nothing from below to look finished; these slices fill the slot in order, and until they land a `Thought for` line is a duration and nothing more.
     - [ ] **S394** — Decode `reasoning_content` (or the provider's equivalent field) out of the chat-completions chunk, additively and defaulted, so a provider that sends none is unchanged and no text is invented where the stream is silent.
     - [ ] **S395** — Carry the decoded reasoning as its own delta kind and its own event (`S391`), so a reader can tell a thought from an answer without inspecting the text, and the encoder round-trips a turn with no reasoning to the bytes it had.
@@ -449,7 +449,7 @@ land independently when their dependencies are ready.
     - [x] **S124** — Run ordered hooks at the declared lifecycle points with isolated per-plugin session state.
     - [x] **S125** — Honor allowed rewrite, stop, and veto outcomes and report the reason to the model where relevant.
     - [x] **S126** — Disable a faulting plugin's hooks for the session and report the fault once.
-  - [x] **F46 — Frontend and slash registrations** (M1) ([SDK contracts](../sdk/plugin-api/src/frontend.rs), [plugin composition](../cli/src/plugins.rs))
+  - [x] **F46 — Frontend and slash registrations** (M1) ([SDK contracts](../sdk/src/frontend.rs), [plugin composition](../cli/src/plugins.rs))
     - [x] **S127** — Register frontends and slash commands without linking the TUI into core.
     - [x] **S128** — Validate frontend IDs, slash names, and aliases and route contributions to the enabled surface.
     - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in builds with `fixtures`.
@@ -631,21 +631,22 @@ land independently when their dependencies are ready.
   - [x] **F78 — Hosted verification** (M2) ([CI workflow](../.github/workflows/ci.yml), [gate policy](tech/quality.md))
     - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs, with the `Verification gate` job requiring all of them. No job reads a provider key, so a fork PR runs the same checks as a branch.
   - [x] **F107 — Coverage reporting and per-crate floors** (M2) ([CI workflow](../.github/workflows/ci.yml), [checker](../scripts/check-coverage.py), [gate policy](tech/quality.md))
-    - [x] **S404** — Measure line coverage with `cargo llvm-cov nextest` under the same package selector as `task test:unit` (`-E 'not package(servo-e2e)'`), so the percentage describes the suite the gate already runs; the end-to-end suite builds a different binary with a different feature set and is excluded rather than measured at second hand.
-    - [x] **S405** — Gate each crate instead of the workspace total, because one number across the repository lets a crate lose half its tests behind another's growth: `servo-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped rather than divided by zero. `servo-fixture-plugin` is reported without a floor: it is a test-only crate, so a floor on it grades the fakes its own tests must declare, and its real behaviour is the end-to-end suite's.
+    - [x] **S404** — Measure line coverage with `cargo llvm-cov nextest` under the same package selector as `task test:unit` (`-E 'not package(servo-agent-e2e)'`), so the percentage describes the suite the gate already runs; the end-to-end suite builds a different binary with a different feature set and is excluded rather than measured at second hand.
+    - [x] **S405** — Gate each crate instead of the workspace total, because one number across the repository lets a crate lose half its tests behind another's growth: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped rather than divided by zero. `servo-agent-fixture-plugin` is reported without a floor: it is a test-only crate, so a floor on it grades the fakes its own tests must declare, and its real behaviour is the end-to-end suite's.
     - [x] **S406** — Keep the numbers in the repository: the job appends the per-crate table to the run summary and uploads the lcov and HTML report as an artifact, so no third party sees the code and no token has to be held; a crate under its floor fails with the covered lines it still needs.
     - [x] **S407** — Reproduce the gate locally with `task coverage`, which runs `task coverage:collect` and then the checker, and needs the `cargo-llvm-cov` pin and the `llvm-tools-preview` component that `task setup` installs.
 - [ ] **E11 — Plugin SDK**
-  - [x] **F79 — Public Rust API and wire crates** (M1) ([API](../sdk/plugin-api), [protocol](../sdk/protocol), [license decision](adr/0006-licensing.md))
-    - [x] **S207** — Put plugin contracts and serializable wire types in the two MIT crates.
-    - [x] **S208** — Keep plugins independent of `servo-core`; enforce the dependency direction in verification.
+  - [x] **F79 — Public Rust API and wire crates** (M1) ([SDK](../sdk), [crate names](adr/0010-publishable-crates.md), [license decision](adr/0006-licensing.md))
+    - [x] **S207** — Put plugin contracts and serializable wire types in one MIT crate, `servo-agent-sdk`, with the protocol modules under `servo_agent_sdk::protocol` and re-exported at the root so a plugin author needs one import path.
+    - [x] **S208** — Keep plugins independent of `servo-agent-core`; enforce the dependency direction in verification.
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
   - [ ] **F80 — Version compatibility** (M4)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
     - [ ] **S212** — Define and test supported older event logs and what readers report for unsupported versions.
   - [ ] **F81 — Rust SDK distribution** (M4) (after `F53`, `F80`)
-    - [ ] **S213** — Choose a crates.io prefix and publish the MIT SDK crates.
+    - [x] **S413** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0` and stay `publish = false` until the release flips them. See [ADR-0010](adr/0010-publishable-crates.md).
+    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order.
     - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
   - [ ] **F82 — Python SDK** (M4) (after `F81`)
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.

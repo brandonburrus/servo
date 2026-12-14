@@ -2,11 +2,35 @@
 
 ## 2026-12-13
 
+- `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)` from a
+  `cli/build.rs` that records the compiled-for triple at build time, so the line
+  costs nothing at run time and never consults config, credentials, or the
+  network (S372). The version comes first, with no program name in front of it,
+  so `servo --version | cut -d' ' -f1` is the version to compare. This is the one
+  version string `/changelog` and `servo doctor` will report.
+
+- Prepared the crates for crates.io ([ADR-0010](adr/0010-publishable-crates.md)):
+  everything is prefixed `servo-agent` because `servo` belongs to Mozilla, so the
+  CLI crate is `servo-agent` while its `[[bin]]` stays `servo`, and
+  `cargo install servo-agent` installs the whole thing — the TUI is now a
+  default-on feature of the CLI rather than a required dependency, so a build
+  without it compiles neither ratatui nor crossterm. The two MIT crates merged
+  into `servo-agent-sdk` at [`sdk/`](../sdk), with the protocol modules under
+  `servo_agent_sdk::protocol` and re-exported at the root; they share no public
+  name, so one crate is one import path instead of two names versioned in
+  lockstep. The palette moved from the TUI into the SDK and dropped its ratatui
+  dependency, which relicenses it MIT: it describes the wire's roles and a
+  second frontend needs it as much as the first. Versions are `0.1.0`
+  workspace-wide with matching requirements on the path dependencies, nothing
+  flips `publish`, and `task check` now type-checks the CLI with
+  `--no-default-features` so frontend removability is held by the gate rather
+  than by reading manifests.
+
 - Added line coverage to the gate (`F107`). `cargo llvm-cov nextest` runs the
   same selector as `task test:unit` and [`check-coverage.py`](../scripts/check-coverage.py)
-  gates each crate against its own floor — 95% for `servo-core`, 85% for the
+  gates each crate against its own floor — 95% for `servo-agent-core`, 85% for the
   rest — because a workspace total lets one crate's loss hide behind another's
-  growth. `servo-fixture-plugin` is reported without a floor: it exists to be
+  growth. `servo-agent-fixture-plugin` is reported without a floor: it exists to be
   installed by tests, so its lines are the fakes its own tests have to declare
   and its real behaviour belongs to the end-to-end suite. The report goes to the
   run summary and an artifact rather than to a third-party service, and
