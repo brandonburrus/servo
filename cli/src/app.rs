@@ -30,6 +30,9 @@ pub(crate) struct Prepared {
     /// session started is resolved against the same one, so the keys and the
     /// endpoint overrides a switch sees are the ones startup saw.
     pub env: BTreeMap<String, String>,
+    /// The resolved servo home, when one exists. The local diagnostic log lives
+    /// under it.
+    pub home: Option<PathBuf>,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -41,6 +44,7 @@ impl std::fmt::Debug for Prepared {
             .field("cwd", &self.cwd)
             .field("plugins", &self.plugins)
             .field("env", &format_args!("<{} variables>", self.env.len()))
+            .field("home", &self.home)
             .finish()
     }
 }
@@ -85,11 +89,22 @@ fn prepare_from(
     let config = load_with(&sources, selected).map_err(fail_from)?;
     let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
         .map_err(fail_plugin)?;
+    let home = sources
+        .servo_home()
+        .map(|home| crate::sessions::absolute_home(&home))
+        .transpose()
+        .map_err(|error| {
+            Fail::new(
+                format!("the home directory could not be resolved: {error}"),
+                "set SERVO_HOME to a directory servo may write to",
+            )
+        })?;
     Ok(Prepared {
         config,
         cwd: sources.cwd,
         plugins,
         env: sources.env,
+        home,
     })
 }
 

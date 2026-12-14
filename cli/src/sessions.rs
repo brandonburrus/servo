@@ -77,7 +77,7 @@ fn working_directory(cwd: &Path) -> Result<String, Fail> {
 ///
 /// servo expands no `~` anywhere in its home lookup, so a `~` in `SERVO_HOME`
 /// is a literal directory name and is absolutised like any other.
-fn absolute_home(home: &Path) -> io::Result<PathBuf> {
+pub(crate) fn absolute_home(home: &Path) -> io::Result<PathBuf> {
     std::path::absolute(home)
 }
 

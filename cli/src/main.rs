@@ -13,6 +13,7 @@ mod child;
 mod headless;
 mod hint;
 mod inspect;
+mod logging;
 mod manager;
 mod plugins;
 mod run;

@@ -78,6 +78,10 @@ static ROOT: Node = Node::Object(&[
             ]),
         )]),
     ),
+    (
+        "logging",
+        Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]),
+    ),
 ]);
 
 /// Check one file's tree against the shape this build reads, then against the
@@ -151,6 +155,15 @@ fn user_only_key(value: &Value) -> Option<String> {
         .is_some_and(|bash| bash.contains_key("env_strip"))
     {
         return Some("bash.env_strip".to_owned());
+    }
+
+    if let Some(logging) = root.get("logging") {
+        let key = logging
+            .as_object()
+            .and_then(|object| object.keys().next())
+            .map(|key| format!("logging.{key}"))
+            .unwrap_or_else(|| "logging".to_owned());
+        return Some(key);
     }
 
     if let Some(telemetry) = root.get("telemetry") {

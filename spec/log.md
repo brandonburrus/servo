@@ -2,6 +2,17 @@
 
 ## 2026-12-14
 
+- Implemented local diagnostic log (`F104`, `S374`–`S375`): `logging.level`
+  (default `info`) and `logging.include_content` (default `false`) form a
+  user-only config block, with `SERVO_LOG_LEVEL` overriding only the local level.
+  `<servo_home>/logs/servo.log` records one line per committed event and hook
+  boundary after the durable write succeeds, using the shared F16 redaction
+  policy and content allowlist. Files rotate by local date under an advisory
+  lock into `servo.log.YYYY-MM-DD` and retain the active file plus six newest
+  archives. A logging failure latches the file sink and reports the fixed
+  `logging.file` warning once without failing a turn; `S376` remains deferred to
+  `F90`. The [config](tech/config.md), [sessions](tech/sessions.md), and
+  [quality](tech/quality.md) specs record the contract.
 - Resolved the review on stored-request replay. `model.request` now carries
   `messages_blob` and `tools_blob` when a `ModelRequest` hook rewrote the message
   list or the tool list, and replay sends those instead of the transcript and the

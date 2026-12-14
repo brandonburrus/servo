@@ -115,6 +115,20 @@ background jobs (`F33`).
     exported; credentials are never exported, even then. Config is reloaded for each
     session create or resume, so opt-in and `include_content` follow that session's
     config while the process's one exporter, queue, and failure latch stay shared.
+- **Local diagnostic log.** `logging` holds:
+  - `level` (`error`, `warn`, `info`, `debug`, `trace`, or `off`; default `info`):
+    the minimum level written to `<servo_home>/logs/servo.log`. An invalid value is
+    a config error naming the allowed set.
+  - `include_content` (boolean, default `false`): when true, interaction content is
+    written locally; credentials are never written, even then. It is independent of
+    `telemetry.otlp.include_content`.
+  - `SERVO_LOG_LEVEL` overrides `logging.level` for the local log only (after the
+    file merge, before validation; an empty value counts as unset). An invalid value
+    is an error naming `$SERVO_LOG_LEVEL` and the allowed set. It never affects OTLP
+    or `include_content`.
+  - Config is reloaded for each session create or resume, so level, content
+    permission, and redaction values follow that session's config while the file
+    writer and failure latch stay shared by the process.
 - **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
 - **User-only keys:** a project `.servo.json` may not set:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
@@ -122,6 +136,7 @@ background jobs (`F33`).
   - `plugin.*.disabled`
   - `bash.env_strip`
   - anything under `telemetry`
+  - anything under `logging`
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
 - **`tui` is the terminal surface's own preferences.** `tui.commands` is

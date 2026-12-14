@@ -17,6 +17,7 @@ use crate::args::{Fail, RunArgs, Task};
 use crate::assemble::{self, Opening};
 
 use crate::hint;
+use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::sink::{Mode, StreamSink};
 use crate::style;
@@ -159,6 +160,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         params,
         forward: sink.clone(),
         telemetry: TelemetryCell::new(),
+        logging: LoggingCell::new(),
     })?;
     for warning in &built.warnings {
         eprintln!("warning: {warning}");
