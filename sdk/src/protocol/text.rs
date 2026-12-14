@@ -58,11 +58,16 @@ pub fn without_escapes(text: &str) -> Cow<'_, str> {
                     }
                 }
             }
-            // Every other sequence is the escape byte and what it introduces, and
-            // an intermediate byte in the middle of the two. A trailing `ESC` ends
-            // the text it can no longer describe.
+            // Every other sequence is the escape byte, then any run of intermediate
+            // bytes, then the byte that ends it: `ESC ( B` names a character set
+            // with one intermediate byte, and `ESC $ ( B` names one with two. A
+            // trailing `ESC` ends the text it can no longer describe.
             Some(c) if ('\u{20}'..='\u{2f}').contains(&c) => {
-                chars.next();
+                for c in chars.by_ref() {
+                    if ('\u{30}'..='\u{7e}').contains(&c) {
+                        break;
+                    }
+                }
             }
             Some(_) | None => {}
         }
@@ -122,6 +127,17 @@ mod tests {
         assert_eq!(without_escapes("one\u{1b}[32"), "one");
         assert_eq!(without_escapes("one\u{1b}"), "one");
         assert_eq!(without_escapes("one\u{1b}]8;;http://"), "one");
+    }
+
+    /// A sequence that names a character set carries its intermediate bytes before
+    /// the byte that ends it, and every one of them goes: a program that resets the
+    /// charset leaves no letter behind on the line.
+    #[test]
+    fn an_intermediate_byte_run_goes_with_its_sequence() {
+        assert_eq!(without_escapes("one\u{1b}(Btwo"), "onetwo");
+        assert_eq!(without_escapes("one\u{1b}$(Btwo"), "onetwo");
+        assert_eq!(without_escapes("one\u{1b}#8two"), "onetwo");
+        assert_eq!(without_escapes("one\u{1b}("), "one");
     }
 
     /// A `\r` is a cart return rather than a character, and a line that ends `\r\n`

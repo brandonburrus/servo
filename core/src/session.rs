@@ -1233,14 +1233,24 @@ impl Session {
                         }
                         _ => {}
                     }
-                    partial
-                        .lock()
-                        .expect("the reply slot is only locked here")
-                        .apply(delta);
+                    let mut shared = partial.lock().expect("the reply slot is only locked here");
+                    shared.apply(delta);
+                    // The window is closed on the shared reply as soon as it ends,
+                    // not copied out of these locals on success alone: a stream that
+                    // is interrupted or fails still has a thought that was measured,
+                    // and the surface has already drawn it counting.
+                    shared.thought_ms = thought_ms;
                 }
-                // A reply that streamed nothing but thoughts never left the window.
+                // A reply that streamed nothing but thoughts never left the window,
+                // so the window is closed here instead, and on the shared reply as
+                // well: a stream that ends without a reason is a failure the caller
+                // reports, and it still took the time it took to think.
                 let thought_ms =
                     thought_ms.or_else(|| thinking.map(|since| since.elapsed().as_millis() as u64));
+                partial
+                    .lock()
+                    .expect("the reply slot is only locked here")
+                    .thought_ms = thought_ms;
                 let reply = Reply {
                     req_id: req_id.clone(),
                     latency_ms: started.elapsed().as_millis() as u64,

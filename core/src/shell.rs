@@ -175,7 +175,9 @@ pub struct Outcome {
     pub duration: Duration,
     /// The directory the command actually ran in.
     pub cwd: PathBuf,
-    /// The output, decoded and cut to the inline limits.
+    /// The output, decoded and cut to the inline limits, still carrying whatever
+    /// terminal sequences the command wrote: the surface draws them, and the copy
+    /// the model reads is stripped where the result text is built.
     pub output: String,
     /// Set when `output` is a shortened view of what the command wrote.
     pub truncation: Option<Truncation>,
@@ -1058,7 +1060,7 @@ impl View {
         self.binary || self.truncation.is_some()
     }
 
-    /// The text the model reads, naming `spill` when the full output was saved.
+    /// The text the surface reads, naming `spill` when the full output was saved.
     fn text(&self, spill: Option<&str>, warning: Option<&str>) -> String {
         let saved = match (spill, warning) {
             (Some(path), _) => format!("; full output: {path}"),
@@ -1089,19 +1091,22 @@ impl View {
 ///
 /// Output that is more than 1% NULs or invalid bytes is classed as binary and
 /// reported by size, so a binary file cannot eat the context window.
+///
+/// The text kept here still carries the sequences a program wrote to colour it: a
+/// surface draws those, and the copy the model reads is stripped where the result
+/// is built. Stripping here would leave the transcript with no colour of its own.
 fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
-    // The model reads the text a command wrote, not the terminal's instructions
-    // about how to draw it. Every coloured line in a test run's output carries
-    // `\u{1b}[32;1m` and `\u{1b}[0m` around it, which is bytes of context and a
-    // decision the model cannot see it made.
     let lossy = String::from_utf8_lossy(raw);
+    // Classification and the line total are about what the command wrote, so they
+    // read the text before anything is taken out of it: a line that was nothing
+    // but a colour reset is still a line the command ended, and a NUL is junk
+    // whether or not the text around it survives being read.
     let junk = lossy
         .chars()
         .filter(|character| *character == '\0' || *character == char::REPLACEMENT_CHARACTER)
         .count();
-    let text = servo_agent_sdk::without_escapes(&lossy);
-    let lines = text.split_inclusive('\n').count() as u64;
-    if junk * 100 > text.chars().count() {
+    let lines = lossy.split_inclusive('\n').count() as u64;
+    if junk * 100 > lossy.chars().count() {
         return View {
             binary: true,
             truncation: None,
@@ -1111,7 +1116,9 @@ fn view(raw: &[u8], max_bytes: usize, max_lines: usize) -> View {
             lines,
         };
     }
-    let (head, tail, truncation) = cut(&text, max_bytes, max_lines);
+    let text = lossy.as_ref();
+    let (head, tail, truncation) = cut(text, max_bytes, max_lines);
+
     View {
         binary: false,
         truncation,
@@ -1260,30 +1267,55 @@ mod tests {
         );
     }
 
-    /// A test run colours its failures for a terminal, and the model has no
-    /// terminal: the word `fail` is the output and `\u{1b}[1;31m` in front of it is
-    /// not.
+    /// A test run colours its failures for a terminal, and the surface is one: the
+    /// sequences reach it whole, and the copy the model reads is stripped where the
+    /// result is built rather than here.
     #[test]
-    fn a_coloured_line_reaches_the_model_as_plain_text() {
+    fn a_coloured_line_is_kept_whole_for_the_surface() {
         let raw = "\u{1b}[32;1mok\u{1b}[0m one\n\u{1b}[1;31mFAILED\u{1b}[0m two\n";
         let view = view(raw.as_bytes(), 16384, 400);
-        assert_eq!(view.text(None, None), "ok one\nFAILED two\n");
+        assert_eq!(view.text(None, None), raw);
+        assert_eq!(
+            servo_agent_sdk::without_escapes(&view.text(None, None)),
+            "ok one\nFAILED two\n"
+        );
         assert!(
             !view.left_something_out(),
             "nothing the model can use is gone"
         );
     }
 
-    /// The count of what was left out is in bytes of what was kept, so stripping a
-    /// colour out of the head of a cut output cannot move the marker's numbers.
+    /// A NUL is junk whatever survives reading it, so a line of printable text with
+    /// one trailing NUL is text and not a binary file.
     #[test]
-    fn a_cut_output_counts_the_bytes_it_kept_after_the_colour_is_gone() {
+    fn one_junk_byte_in_a_line_of_text_is_not_binary() {
+        let mut raw = "x".repeat(99).into_bytes();
+        raw.push(0);
+        let view = view(&raw, 16384, 400);
+        assert!(!view.binary, "{:?}", view.text(None, None));
+        assert!(view.text(None, None).contains("xxx"));
+    }
+
+    /// A line the command ended is a line, even when a colour sequence was all it
+    /// held: the count is what the command wrote.
+    #[test]
+    fn a_line_of_nothing_but_a_colour_is_still_a_line() {
+        let view = view("\u{1b}[32;1m\u{1b}[0m\n".as_bytes(), 16384, 400);
+        assert_eq!(view.lines, 1);
+    }
+
+    /// The count of what was left out is in lines of what the command wrote, so
+    /// cutting a coloured output cannot move the marker's numbers.
+    #[test]
+    fn a_cut_output_counts_the_lines_it_kept() {
         let mut text = String::new();
         for line in 0..1000 {
             text.push_str(&format!("\u{1b}[32;1mline {line}\u{1b}[0m\n"));
         }
         let view = view(text.as_bytes(), 16384, 400);
-        assert!(!view.text(None, None).contains('\u{1b}'));
+        let drawn = view.text(None, None);
+        let model = servo_agent_sdk::without_escapes(&drawn);
+        assert!(!model.contains('\u{1b}'), "{model:?}");
         let shown = view.head.lines().count() + view.tail.lines().count();
         let dropped = view
             .truncation

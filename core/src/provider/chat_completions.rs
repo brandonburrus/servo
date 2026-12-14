@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use crate::config::{DEFAULT_API, Endpoint};
 
 /// Bumped whenever the bytes `encode` produces would change.
-const ENCODER_VERSION: u32 = 2;
+const ENCODER_VERSION: u32 = 3;
 
 /// How long a whole non-streaming reply may take before the request is abandoned.
 ///
@@ -310,6 +310,10 @@ struct Events {
     choice: Option<u32>,
     /// The call shape this reply has committed to, once a chunk carries one.
     shape: Option<CallShape>,
+    /// The name the deprecated shape has spelled so far. It may arrive in pieces,
+    /// and a delta carrying the whole name so far is what the reply records; the
+    /// alternative is a recorded name that is only the last piece of it.
+    legacy_name: String,
     /// Set until the first bytes of the stream have been looked at for a
     /// byte-order mark. A mark left in front of the first field name is a field
     /// name, so the event it opens is dropped as unread.
@@ -337,6 +341,7 @@ impl Events {
             failed: false,
             choice: None,
             shape: None,
+            legacy_name: String::new(),
             pristine: true,
         }
     }
@@ -538,10 +543,14 @@ impl Events {
                             // The older shape has no id. Mint one when the name
                             // arrives, the way the modern shape sends its id once;
                             // the argument chunks after it carry no id.
+                            let named = call.name.is_some();
+                            if let Some(fragment) = call.name {
+                                self.legacy_name.push_str(&fragment);
+                            }
                             self.ready.push_back(Ok(ModelDelta::ToolCall {
                                 index: 0,
-                                id: call.name.as_ref().map(|_| CallId::new(LEGACY_CALL_ID)),
-                                name: call.name,
+                                id: named.then(|| CallId::new(LEGACY_CALL_ID)),
+                                name: named.then(|| self.legacy_name.clone()),
                                 arguments: call.arguments,
                             }));
                         }
@@ -1787,6 +1796,42 @@ mod tests {
         server.await.expect("the server finishes");
     }
 
+    /// The older shape has no id and may spell the name a piece at a time, so a
+    /// delta that carries the name carries all of it so far: a reply that only
+    /// recorded the piece it was handed would end up calling `sh`.
+    #[tokio::test]
+    async fn a_streamed_function_call_name_arrives_in_pieces() {
+        let (base_url, server) = serve_once(sse(&[
+            r#"{"choices":[{"delta":{"function_call":{"name":"ba"}}}]}"#,
+            r#"{"choices":[{"delta":{"function_call":{"name":"sh"}}}]}"#,
+            r#"{"choices":[{"delta":{"function_call":{"arguments":"{\"command\":\"ls\"}"}}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"function_call"}]}"#,
+        ]))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let deltas = collect(provider, wire).await;
+        assert_eq!(
+            deltas[0],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::new(LEGACY_CALL_ID)),
+                name: Some("ba".into()),
+                arguments: None,
+            }
+        );
+        assert_eq!(
+            deltas[1],
+            ModelDelta::ToolCall {
+                index: 0,
+                id: Some(CallId::new(LEGACY_CALL_ID)),
+                name: Some("bash".into()),
+                arguments: None,
+            }
+        );
+        server.await.expect("the server finishes");
+    }
+
     #[tokio::test]
     async fn a_stream_that_carries_both_shapes_runs_one_call() {
         let (base_url, server) = serve_once(sse(&[
@@ -2278,7 +2323,7 @@ mod tests {
     fn the_encoder_version_is_pinned() {
         // Changing this without changing the bytes, or the other way round, makes
         // stored `body_sha256` values uninterpretable.
-        assert_eq!(subject(Map::new()).encoder_version(), 2);
+        assert_eq!(subject(Map::new()).encoder_version(), 3);
         assert_eq!(subject(Map::new()).id(), "chat-completions");
     }
 
