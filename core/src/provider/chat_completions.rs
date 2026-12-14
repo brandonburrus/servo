@@ -26,7 +26,7 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{DEFAULT_API, Endpoint};
+use crate::config::{DEFAULT_API, Endpoint, KeySource};
 
 /// Bumped whenever the bytes `encode` produces would change.
 pub(crate) const ENCODER_VERSION: u32 = 3;
@@ -56,7 +56,7 @@ const LEGACY_CALL_ID: &str = "call_legacy_0";
 pub struct ChatCompletions {
     base_url: String,
     model: String,
-    api_key_env: String,
+    key_source: KeySource,
     api_key: String,
     extra_body: Map<String, Value>,
     headers: HeaderMap,
@@ -68,7 +68,7 @@ impl fmt::Debug for ChatCompletions {
         f.debug_struct("ChatCompletions")
             .field("base_url", &self.base_url)
             .field("model", &self.model)
-            .field("api_key_env", &self.api_key_env)
+            .field("key_source", &self.key_source)
             .field("extra_body", &self.extra_body)
             // Values can be credentials, so only the names are printed.
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
@@ -97,18 +97,6 @@ fn build_headers(configured: &BTreeMap<String, String>) -> Result<HeaderMap> {
 }
 
 impl ChatCompletions {
-    /// Build the encoder for `endpoint`, reading the key the environment variable
-    /// named by `endpoint.api_key_env` holds.
-    pub fn from_endpoint(endpoint: &Endpoint, model: impl Into<String>) -> Result<Self> {
-        let api_key = std::env::var(&endpoint.api_key_env).map_err(|_| {
-            Error::Invalid(format!(
-                "{} is set to the key's variable but not to a value",
-                endpoint.api_key_env
-            ))
-        })?;
-        Self::with_key(endpoint, model, api_key)
-    }
-
     /// Build the encoder with the key already in hand.
     pub fn with_key(
         endpoint: &Endpoint,
@@ -123,7 +111,7 @@ impl ChatCompletions {
         Ok(Self {
             base_url: endpoint.base_url.trim_end_matches('/').to_owned(),
             model: model.into(),
-            api_key_env: endpoint.api_key_env.clone(),
+            key_source: endpoint.key.clone(),
             api_key: api_key.into(),
             extra_body: endpoint.extra_body.clone(),
             headers,
@@ -1040,7 +1028,7 @@ mod tests {
         Endpoint {
             api: DEFAULT_API.to_owned(),
             base_url: "http://127.0.0.1:1/v1".to_owned(),
-            api_key_env: "SERVO_TEST_KEY".to_owned(),
+            key: KeySource::Env("SERVO_TEST_KEY".to_owned()),
             extra_body,
             headers: BTreeMap::new(),
         }
@@ -1466,7 +1454,7 @@ mod tests {
             &Endpoint {
                 api: DEFAULT_API.to_owned(),
                 base_url: response.to_owned(),
-                api_key_env: "SERVO_TEST_KEY".to_owned(),
+                key: KeySource::Env("SERVO_TEST_KEY".to_owned()),
                 extra_body: Map::new(),
                 headers: BTreeMap::new(),
             },
@@ -2341,22 +2329,24 @@ mod tests {
         assert_eq!(subject(Map::new()).id(), "chat-completions");
     }
 
-    /// The key is read from the variable the endpoint names, so an endpoint whose
-    /// variable is unset says which one rather than sending an empty key.
+    /// An endpoint whose key variable is unset says which one rather than
+    /// sending an empty key.
     #[test]
     fn a_key_that_is_not_in_the_environment_names_the_variable_it_came_from() {
         let mut endpoint = endpoint(Map::new());
-        endpoint.api_key_env = "SERVO_TEST_KEY_THAT_IS_NOT_SET".to_owned();
-        let error = ChatCompletions::from_endpoint(&endpoint, "test-model")
+        endpoint.key = KeySource::Env("SERVO_TEST_KEY_THAT_IS_NOT_SET".to_owned());
+        let error = crate::provider::resolve_key(&endpoint, &BTreeMap::new(), None)
             .expect_err("an unset variable has no key");
-        assert_eq!(
-            error.to_string(),
-            "Invalid: SERVO_TEST_KEY_THAT_IS_NOT_SET is set to the key's variable but not to a value"
+        assert!(
+            error
+                .to_string()
+                .contains("the environment variable `SERVO_TEST_KEY_THAT_IS_NOT_SET` is not set"),
+            "{error}"
         );
 
-        endpoint.api_key_env = "PATH".to_owned();
-        endpoint.base_url = "http://127.0.0.1:1/v1".to_owned();
-        ChatCompletions::from_endpoint(&endpoint, "test-model")
+        endpoint.key = KeySource::Env("PATH".to_owned());
+        let env = BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]);
+        crate::provider::resolve_key(&endpoint, &env, None)
             .expect("a variable that is set provides the key");
     }
 

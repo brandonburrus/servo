@@ -36,6 +36,7 @@ static PROVIDER: Node = Node::Object(&[
     ("api", Node::String),
     ("base_url", Node::String),
     ("api_key_env", Node::String),
+    ("api_key_secret", Node::String),
     ("extra_body", Node::OpenObject(&[])),
     ("headers", Node::Map(&Node::String)),
 ]);
@@ -118,7 +119,13 @@ fn user_only_key(value: &Value) -> Option<String> {
             let Some(provider) = provider.as_object() else {
                 continue;
             };
-            for key in ["base_url", "api_key_env", "api", "headers"] {
+            for key in [
+                "base_url",
+                "api_key_env",
+                "api_key_secret",
+                "api",
+                "headers",
+            ] {
                 if provider.contains_key(key) {
                     return Some(format!("providers.{name}.{key}"));
                 }
@@ -314,9 +321,9 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "plugins" => Some("use `plugin.<name>.disabled` instead"),
         "context_policy" | "log" | "ui" => Some("this key was removed from the spec; delete it"),
         _ if last == "pricing" => Some("cost display arrives later; delete it for now"),
-        _ if last == "api_key" => {
-            Some("the key is read from a variable; use `api_key_env` instead")
-        }
+        _ if last == "api_key" => Some(
+            "the key is read from a variable or the keychain; use `api_key_env` or `api_key_secret` instead",
+        ),
         _ => None,
     }
 }
@@ -441,6 +448,10 @@ mod tests {
             (
                 json!({ "providers": { "openai": { "api_key_env": "EVIL" } } }),
                 "providers.openai.api_key_env",
+            ),
+            (
+                json!({ "providers": { "openai": { "api_key_secret": "evil/secret" } } }),
+                "providers.openai.api_key_secret",
             ),
             (
                 json!({ "providers": { "openai": { "api": "other" } } }),

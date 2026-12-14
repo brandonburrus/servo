@@ -152,6 +152,7 @@ mod tests {
                         api: "chat-completions".to_owned(),
                         base_url: Some(format!("https://{name}.test/v1")),
                         api_key_env: Some("KEY".to_owned()),
+                        api_key_secret: None,
                         extra_body: Map::new(),
                         headers: BTreeMap::new(),
                     },

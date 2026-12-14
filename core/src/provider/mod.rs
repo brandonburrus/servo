@@ -6,9 +6,9 @@ mod chat_completions;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_agent_sdk::{Error, Provider, Result};
+use servo_agent_sdk::{Error, Provider, Result, SecretStore, SecretValue};
 
-use crate::config::Config;
+use crate::config::{Config, Endpoint, KeySource};
 use crate::session::{ModelChoice, Providers};
 
 pub use chat_completions::ChatCompletions;
@@ -23,6 +23,7 @@ pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
 pub struct ConfiguredProviders {
     config: Config,
     env: BTreeMap<String, String>,
+    store: Option<Arc<dyn SecretStore>>,
 }
 
 /// A provider table holds the environment it resolves against, and that
@@ -34,16 +35,64 @@ impl std::fmt::Debug for ConfiguredProviders {
         f.debug_struct("ConfiguredProviders")
             .field("config", &self.config)
             .field("env", &format_args!("<{} variables>", self.env.len()))
+            .field("secret_store", &self.store.as_ref().map(|store| store.id()))
             .finish()
     }
 }
 
 impl ConfiguredProviders {
     /// Providers resolved against `config`, with `env` the environment a key and
-    /// an endpoint may come from.
+    /// an endpoint may come from, and the secret store a keychain-backed key is
+    /// read from.
     #[must_use]
-    pub fn new(config: Config, env: BTreeMap<String, String>) -> Self {
-        Self { config, env }
+    pub fn new(
+        config: Config,
+        env: BTreeMap<String, String>,
+        store: Option<Arc<dyn SecretStore>>,
+    ) -> Self {
+        Self { config, env, store }
+    }
+}
+
+/// Read the provider key `endpoint` names, from the environment snapshot or the
+/// secret store.
+///
+/// The error is the same two-line shape every other missing prerequisite uses:
+/// what is missing, and the command or setting that fixes it. No value is ever
+/// part of it.
+pub fn resolve_key(
+    endpoint: &Endpoint,
+    env: &BTreeMap<String, String>,
+    store: Option<&dyn SecretStore>,
+) -> Result<SecretValue> {
+    match &endpoint.key {
+        KeySource::Env(name) => env
+            .get(name)
+            .filter(|value| !value.is_empty())
+            .map(SecretValue::new)
+            .ok_or_else(|| Error::Secret {
+                problem: format!(
+                    "the environment variable `{name}` is not set, so the provider has no key"
+                ),
+                hint: format!(
+                    "export {name} with your key, or configure providers.<name>.api_key_secret"
+                ),
+            }),
+        KeySource::Secret(name) => {
+            let Some(store) = store else {
+                return Err(Error::Secret {
+                    problem: format!(
+                        "the key for this provider is the secret `{name}`, but no secret store is enabled"
+                    ),
+                    hint: "enable the `secrets` plugin, or set an `api_key_env` for this provider"
+                        .to_owned(),
+                });
+            };
+            store.get(name)?.ok_or_else(|| Error::Secret {
+                problem: format!("the secret `{name}` is not in the keychain"),
+                hint: format!("store it with `servo secret set {name}`"),
+            })
+        }
     }
 }
 
@@ -53,17 +102,10 @@ impl Providers for ConfiguredProviders {
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
             .map_err(|error| Error::Invalid(error.to_string()))?;
-        // The key `resolve_again` just approved, not the one the process has now:
-        // the table was built against a fixed environment, and a switch must use
-        // the value it was checked against or not happen at all.
-        let api_key = self.env.get(&endpoint.api_key_env).ok_or_else(|| {
-            Error::Invalid(format!(
-                "{} is set to the key's variable but not to a value",
-                endpoint.api_key_env
-            ))
-        })?;
-        let provider = ChatCompletions::with_key(&endpoint, &model.id, api_key.clone())
-            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+        let provider =
+            ChatCompletions::with_key(&endpoint, &model.id, key.expose_secret().to_owned())
+                .map_err(|error| Error::Invalid(error.to_string()))?;
         Ok((
             Arc::new(provider),
             ModelChoice {
@@ -77,10 +119,134 @@ impl Providers for ConfiguredProviders {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::{Sources, load};
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use servo_agent_sdk::{Error, Result, SecretStore, SecretValue};
+
+    use crate::config::{KeySource, Sources, load};
     use crate::session::Providers;
 
-    use super::ConfiguredProviders;
+    use super::{ConfiguredProviders, resolve_key};
+
+    #[derive(Default)]
+    struct MemoryStore {
+        entries: Mutex<BTreeMap<String, String>>,
+    }
+
+    impl MemoryStore {
+        fn with(name: &str, value: &str) -> Self {
+            Self {
+                entries: Mutex::new(BTreeMap::from([(name.to_owned(), value.to_owned())])),
+            }
+        }
+    }
+
+    impl SecretStore for MemoryStore {
+        fn id(&self) -> &'static str {
+            "memory"
+        }
+
+        fn get(&self, name: &str) -> Result<Option<SecretValue>> {
+            Ok(self
+                .entries
+                .lock()
+                .expect("store lock")
+                .get(name)
+                .map(SecretValue::new))
+        }
+
+        fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
+            self.entries
+                .lock()
+                .expect("store lock")
+                .insert(name.to_owned(), value.expose_secret().to_owned());
+            Ok(())
+        }
+
+        fn remove(&self, name: &str) -> Result<bool> {
+            Ok(self
+                .entries
+                .lock()
+                .expect("store lock")
+                .remove(name)
+                .is_some())
+        }
+
+        fn list(&self) -> Result<Vec<String>> {
+            Ok(self
+                .entries
+                .lock()
+                .expect("store lock")
+                .keys()
+                .cloned()
+                .collect())
+        }
+    }
+
+    #[test]
+    fn a_secret_source_reads_the_named_entry_and_never_prints_its_value() {
+        let endpoint = load(
+            &Sources::new(std::env::temp_dir()).with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
+            Some("local/qwen3"),
+        )
+        .expect("loads")
+        .endpoint;
+        assert_eq!(endpoint.key, KeySource::Secret("provider/local".to_owned()));
+
+        let store = MemoryStore::with("provider/local", "sk-from-keychain");
+        let key = resolve_key(&endpoint, &BTreeMap::new(), Some(&store)).expect("found");
+        assert_eq!(key.expose_secret(), "sk-from-keychain");
+        assert_eq!(format!("{key:?}"), "<redacted>");
+
+        let missing = MemoryStore::default();
+        let error = resolve_key(&endpoint, &BTreeMap::new(), Some(&missing)).unwrap_err();
+        assert!(error.to_string().contains("provider/local"), "{error}");
+        assert!(!error.to_string().contains("sk-from-keychain"));
+    }
+
+    #[test]
+    fn a_secret_source_without_a_store_names_the_plugin() {
+        let endpoint = load(
+            &Sources::new(std::env::temp_dir()).with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
+            Some("local/qwen3"),
+        )
+        .expect("loads")
+        .endpoint;
+        let error = resolve_key(&endpoint, &BTreeMap::new(), None).unwrap_err();
+        let Error::Secret { problem, hint } = error else {
+            panic!("expected a secret error");
+        };
+        assert!(problem.contains("no secret store"), "{problem}");
+        assert!(hint.contains("secrets"), "{hint}");
+    }
+
+    #[test]
+    fn a_model_switch_resolves_a_keychain_backed_provider() {
+        let mut sources = Sources::new(std::env::temp_dir());
+        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+        let config = load(&sources, Some("local/qwen3")).expect("loads");
+        let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::with("provider/local", "k"));
+        let providers = ConfiguredProviders::new(config, sources.env, Some(store));
+        let (_, choice) = providers
+            .resolve("local/qwen3")
+            .expect("the stored key is found");
+        assert_eq!(choice.model, "qwen3");
+    }
+
+    #[test]
+    fn a_model_switch_without_the_secret_reports_it_without_a_value() {
+        let mut sources = Sources::new(std::env::temp_dir());
+        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+        let config = load(&sources, Some("local/qwen3")).expect("loads");
+        let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        let providers = ConfiguredProviders::new(config, sources.env, Some(store));
+        let error = match providers.resolve("local/qwen3") {
+            Err(error) => error,
+            Ok(_) => panic!("an empty store has no key"),
+        };
+        assert!(error.to_string().contains("provider/local"), "{error}");
+    }
 
     const KEY_VAR: &str = "SERVO_TEST_SWITCH_KEY";
 
@@ -92,7 +258,7 @@ mod tests {
         }
         let config =
             load(&sources, Some("local/qwen3")).expect("the environment defines an endpoint");
-        ConfiguredProviders::new(config, sources.env)
+        ConfiguredProviders::new(config, sources.env, None)
     }
 
     /// The key a switch sends is the one the table was built against. Reading it

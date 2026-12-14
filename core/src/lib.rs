@@ -42,7 +42,7 @@ pub use child::{
 pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_SANDBOX_MODES, BashConfig, Config, ConfigError, DEFAULT_API,
-    DEFAULT_SANDBOX_MODE, Endpoint, OtlpConfig, OtlpProtocol, PromptConfig, PromptSetup,
+    DEFAULT_SANDBOX_MODE, Endpoint, KeySource, OtlpConfig, OtlpProtocol, PromptConfig, PromptSetup,
     ProviderConfig, ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load,
     load_prompt_config, load_tui_config, load_with,
 };
@@ -60,7 +60,7 @@ pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
     SOFT_BUDGET_TOKENS, Size, estimate_tokens, render, render_with,
 };
-pub use provider::{ChatCompletions, ConfiguredProviders};
+pub use provider::{ChatCompletions, ConfiguredProviders, resolve_key};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
