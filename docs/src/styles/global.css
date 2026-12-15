@@ -1718,7 +1718,6 @@ svg {
 
 .footer-links {
   display: grid;
-  grid-auto-flow: column;
   grid-template-rows: repeat(2, auto);
   grid-template-columns: repeat(3, max-content);
   justify-content: start;
