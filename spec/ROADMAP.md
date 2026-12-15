@@ -82,11 +82,12 @@ milestones continue at `M13`.
   - [ ] Inspect and edit context across resume.
   - [ ] Keep the cached prefix stable.
   - [ ] Enable and remove compaction.
-- [ ] **M5 — Configuration, distribution, and performance (proposed).** Make configuration and command surfaces consistent, distribute releases, and record performance evidence. **Requires:** `F64`, `F75`, `F89`, `F105`.
+- [ ] **M5 — Configuration, distribution, and performance (proposed).** Make configuration and command surfaces consistent, distribute releases, and record performance evidence. **Requires:** `F64`, `F75`, `F89`, `F105`, `F119`.
   **Exit gate:**
   - [ ] Manage configuration through the documented CLI and slash surfaces.
   - [ ] Install a release and complete first run.
   - [ ] Record performance evidence against the targets.
+  - [x] Publish the versioned documentation site at getservo.dev.
 - [ ] **M6 — Turn control and recovery (proposed).** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`.
   **Exit gate:**
   - [ ] Demonstrate a running job.
@@ -743,6 +744,11 @@ milestones continue at `M13`.
   - [ ] **F75 — Distribution and first run** (M5) (P2)
     - [ ] **S201** — Produce and verify macOS and Linux musl release artifacts and the documented install paths.
     - [ ] **S202** — Package and smoke-test native Windows after `F41`; a build recipe is not a published artifact.
+  - [x] **F119 — Public documentation site** (M5) ([docs](../docs), [tech spec](tech/docs-site.md))
+    - [x] **S448** — Build an Astro site at `getservo.dev` covering concepts, tutorials/cookbook guides, and manual reference for the CLI, configuration, session protocol, and plugin SDK, with Pagefind search and a reading-first visual system.
+    - [x] **S449** — Serve the current release at `/docs/...` and frozen older editions at `/v/<version>/...`, driven by `versions.json`, with version-aware link rewriting, a slug-preserving version switcher, and archive/release tooling that refuses unsafe transitions.
+    - [x] **S450** — Gate docs changes with type-checking, Node tooling tests, a production build, and static link/artifact verification (`task docs:check`), and require the `Docs` job in the verification gate.
+    - [x] **S451** — Publish `docs/dist` to GitHub Pages on pushes to `main` through the `github-pages` environment with the `getservo.dev` custom domain.
   - [ ] **F76 — Self-update** (M10) (P3)
     - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.
     - [ ] **S367** — `servo update [--check]` reports the running version against the latest available and installs only on an explicit request; `--check` changes nothing and returns a documented status when an update exists.

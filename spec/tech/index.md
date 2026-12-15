@@ -22,3 +22,4 @@ the topic that owns the contract you are changing.
 ## Delivery
 
 * [Quality gates](quality.md) - Performance targets, failure modes and recovery, security posture, testing strategy, and rollout with observability.
+* [Documentation site](docs-site.md) - The public docs site at getservo.dev: content model, versioned archives, search, validation, and GitHub Pages deployment.
