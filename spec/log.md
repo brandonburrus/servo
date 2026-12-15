@@ -2,6 +2,10 @@
 
 ## 2026-12-14
 
+- Split every milestone exit gate into nested checklist items under its
+  milestone bullet. The delivered `M1` and `M2` gates are checked; proposed
+  milestones are unchecked, and the milestone intro now reads the exit gate as
+  a checklist.
 - Moved the CLI-versus-slash command structure rules out of the roadmap and into
   [`tech/surfaces.md`](tech/surfaces.md#command-structure): the pairing policy,
   the ship-once exceptions, `/theme` as a convenience over

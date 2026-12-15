@@ -16,7 +16,8 @@ acceptance criteria, and the [ADRs](adr/index.md) record the decisions behind
 them.
 
 Milestones bundle features across components. A milestone closes when all of
-its required features are complete **and** its exit gate has evidence.
+its required features are complete **and** every item in its exit-gate checklist
+has evidence.
 Deliverables are organized as **Epic → Feature → Slice**. A checked slice has
 evidence in the checkout; a feature or epic is checked when all its required
 children are checked. An unchecked item is not necessarily planned for the
@@ -53,21 +54,102 @@ after each feature shows its primary home; only features named under
 their dependencies are ready. `M11` and `M12` are retired and left unused; new
 milestones continue at `M13`.
 
-- [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`. **Exit gate:** record the session log and merge a real multi-file Servo change made entirely in the TUI; demonstrate offline that a plugin adds a command without core edits, a killed run resumes with its history intact, and headless runs work with the TUI disabled. Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
-- [x] **M2 — Measurable runs.** Explain a run and reproduce a stored request. **Requires:** `F15`, `F22`. **Exit gate:** replay a stored request byte-for-byte with a matching hash. The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
-- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the 0.1.0 crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`. **Exit gate:** demonstrate a workspace task under the default sandbox with an escalation that waits for approval, a project trust decision, secret redaction, plugin enable/disable and prompt reload, reasoning-effort switching, and publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, and `servo-agent` in that order at `0.1.0`.
-- [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`. **Exit gate:** use repository instructions, skills, and MCP in a session without changing the loop; bootstrap project instructions; inspect and edit context across resume; keep the cached prefix stable; enable and remove compaction. `F99` is pulled forward because project bootstrap depends on repo instructions.
-- [ ] **M5 — Configuration, distribution, and performance (proposed).** Make configuration and command surfaces consistent, distribute releases, and record performance evidence. **Requires:** `F64`, `F75`, `F89`, `F105`. **Exit gate:** manage configuration through the documented CLI and slash surfaces, install a release and complete first run, and record performance evidence against the targets.
-- [ ] **M6 — Turn control and recovery (proposed).** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`. **Exit gate:** demonstrate a running job and a checkpoint undo, turn steering and delivery control, an ask-user round trip, and clean nested cancellation.
-- [ ] **M7 — Delegation and fork isolation (proposed).** Delegate to cancelable subagents, ask tool-free side questions, and fork durable isolated workspaces. **Requires:** `F7`, `F8`, `F54`, `F55`, `F101`. **Exit gate:** demonstrate a cancelable subagent, a tool-free side question, and a durable fork restored independently with automatic worktree isolation. `F7` and `F8` are pulled forward because `F101` depends on them.
-- [ ] **M8 — Providers and inputs (proposed).** Run alternate and local providers, manage providers and session preferences, and accept rich media. **Requires:** `F9`, `F14`, `F94`, `F103`. **Exit gate:** run a session through an alternate provider with per-session preferences, manage providers and test keys, and accept images and PDFs. Local provider plugin (`F98`) and expanded Chat Completions field coverage (`F112`) remain proposals assigned here and do not gate the milestone.
-- [ ] **M9 — Extensions and policy (proposed).** Extend sessions through external plugins, hooks, templates, and named agents, and widen command and network policy. **Requires:** `F51`, `F53`, `F85`, `F96`, `F97`. **Exit gate:** invoke a user hook at documented points and load a minimal Rust external plugin with prompt, hook, slash-command, and session operations; use the prompt template and named agent plugins. Broader command permissions (`F38`) and web search/fetch (`F56`) remain proposals assigned here and do not gate the milestone.
-- [ ] **M10 — Session operations and controls (proposed).** Expose session RPC, inspect and control sessions, and support persistent shells, diagnostics, and updates. **Requires:** `F23`, `F26`, `F34`, `F65`, `F76`, `F90`. **Exit gate:** start, inspect, and interrupt a session over the RPC service; inspect and control it through the shared session API; use named persistent shells and the session library; record diagnostics and update the binary. Editing ergonomics (`F28`) remains proposed and does not gate the milestone.
-- [ ] **M13 — Automation and review (proposed).** Run reviewable workflows, auto-merge, and GitHub mentions. **Requires:** `F58`, `F59`, `F95`. **Exit gate:** show a recorded workflow outcome and a PR run the owner can review and stop with no merge without explicit authorization, and resolve GitHub issue and PR mentions. Local automations (`F100`) need their own ADR first and do not gate the milestone.
-- [ ] **M14 — Desktop surface and review (proposed).** Expand the desktop surface with inspection, richer input, themes, editing aids, and review flows. **Requires:** `F27`, `F67`, `F69`. **Exit gate:** inspect a session visually in the desktop app, use additional desktop inputs, and apply a theme. Language-server integration (`F57`), keybindings (`F93`), plan mode (`F114`), and diff review (`F115`) remain proposals assigned here and do not gate the milestone.
-- [ ] **M15 — Budgets, diagnostics, and coverage (proposed).** Add budgets, headless contract extensions, diagnostics, and acceptance coverage. **Requires:** `F12`, `F61`, `F91`, `F104`. **Exit gate:** enforce a budget plugin, extend the headless run contract, write a local diagnostic log, and keep acceptance and transport coverage current, including the session RPC contract.
-- [ ] **M16 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`. **Exit gate:** on Linux and container backends, demonstrate workspace containment, interrupt, and resume; publish the Python then TypeScript SDKs under the version-compatibility policy. Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) is assigned here as an optional platform and does not gate.
-- [ ] **M17 — Optional clients and surfaces (proposed).** Drive the harness from a full browser surface and an ACP editor client, and share desktop sessions. **Requires:** `F66`, `F68`, `F71`, `F73`, `F86`. **Exit gate:** send a turn, inspect the result, and interrupt it from the browser surface and the ACP editor; share a desktop session with extensions and canvases; use the unified surface entry points. Cross-client read-only following (`F70`) stays conditional and read-only terminal viewing (`F30`) depends on it; neither gates the milestone.
+- [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`.
+  Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
+  **Exit gate:**
+  - [x] Record the session log.
+  - [x] Merge a real multi-file Servo change made entirely in the TUI.
+  - [x] Demonstrate offline that a plugin adds a command without core edits.
+  - [x] Demonstrate a killed run resumes with its history intact.
+  - [x] Demonstrate headless runs work with the TUI disabled.
+- [x] **M2 — Measurable runs.** Explain a run and reproduce a stored request. **Requires:** `F15`, `F22`.
+  The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
+  **Exit gate:**
+  - [x] Replay a stored request byte-for-byte with a matching hash.
+- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the 0.1.0 crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
+  **Exit gate:**
+  - [ ] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval.
+  - [ ] Demonstrate a project trust decision.
+  - [ ] Demonstrate secret redaction.
+  - [ ] Demonstrate plugin enable/disable and prompt reload.
+  - [ ] Demonstrate reasoning-effort switching.
+  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order, at `0.1.0`.
+- [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
+  `F99` is pulled forward because project bootstrap depends on repo instructions.
+  **Exit gate:**
+  - [ ] Use repository instructions, skills, and MCP in a session without changing the loop.
+  - [ ] Bootstrap project instructions.
+  - [ ] Inspect and edit context across resume.
+  - [ ] Keep the cached prefix stable.
+  - [ ] Enable and remove compaction.
+- [ ] **M5 — Configuration, distribution, and performance (proposed).** Make configuration and command surfaces consistent, distribute releases, and record performance evidence. **Requires:** `F64`, `F75`, `F89`, `F105`.
+  **Exit gate:**
+  - [ ] Manage configuration through the documented CLI and slash surfaces.
+  - [ ] Install a release and complete first run.
+  - [ ] Record performance evidence against the targets.
+- [ ] **M6 — Turn control and recovery (proposed).** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`.
+  **Exit gate:**
+  - [ ] Demonstrate a running job.
+  - [ ] Demonstrate a checkpoint undo.
+  - [ ] Demonstrate turn steering and delivery control.
+  - [ ] Demonstrate an ask-user round trip.
+  - [ ] Demonstrate clean nested cancellation.
+- [ ] **M7 — Delegation and fork isolation (proposed).** Delegate to cancelable subagents, ask tool-free side questions, and fork durable isolated workspaces. **Requires:** `F7`, `F8`, `F54`, `F55`, `F101`.
+  `F7` and `F8` are pulled forward because `F101` depends on them.
+  **Exit gate:**
+  - [ ] Demonstrate a cancelable subagent.
+  - [ ] Demonstrate a tool-free side question.
+  - [ ] Demonstrate a durable fork restored independently with automatic worktree isolation.
+- [ ] **M8 — Providers and inputs (proposed).** Run alternate and local providers, manage providers and session preferences, and accept rich media. **Requires:** `F9`, `F14`, `F94`, `F103`.
+  Local provider plugin (`F98`) and expanded Chat Completions field coverage (`F112`) remain proposals assigned here and do not gate the milestone.
+  **Exit gate:**
+  - [ ] Run a session through an alternate provider with per-session preferences.
+  - [ ] Manage providers and test keys.
+  - [ ] Accept images and PDFs.
+- [ ] **M9 — Extensions and policy (proposed).** Extend sessions through external plugins, hooks, templates, and named agents, and widen command and network policy. **Requires:** `F51`, `F53`, `F85`, `F96`, `F97`.
+  Broader command permissions (`F38`) and web search/fetch (`F56`) remain proposals assigned here and do not gate the milestone.
+  **Exit gate:**
+  - [ ] Invoke a user hook at documented points.
+  - [ ] Load a minimal Rust external plugin with prompt, hook, slash-command, and session operations.
+  - [ ] Use the prompt template and named agent plugins.
+- [ ] **M10 — Session operations and controls (proposed).** Expose session RPC, inspect and control sessions, and support persistent shells, diagnostics, and updates. **Requires:** `F23`, `F26`, `F34`, `F65`, `F76`, `F90`.
+  Editing ergonomics (`F28`) remains proposed and does not gate the milestone.
+  **Exit gate:**
+  - [ ] Start, inspect, and interrupt a session over the RPC service.
+  - [ ] Inspect and control it through the shared session API.
+  - [ ] Use named persistent shells and the session library.
+  - [ ] Record diagnostics and update the binary.
+- [ ] **M13 — Automation and review (proposed).** Run reviewable workflows, auto-merge, and GitHub mentions. **Requires:** `F58`, `F59`, `F95`.
+  Local automations (`F100`) need their own ADR first and do not gate the milestone.
+  **Exit gate:**
+  - [ ] Show a recorded workflow outcome.
+  - [ ] Show a PR run the owner can review and stop, with no merge without explicit authorization.
+  - [ ] Resolve GitHub issue and PR mentions.
+- [ ] **M14 — Desktop surface and review (proposed).** Expand the desktop surface with inspection, richer input, themes, editing aids, and review flows. **Requires:** `F27`, `F67`, `F69`.
+  Language-server integration (`F57`), keybindings (`F93`), plan mode (`F114`), and diff review (`F115`) remain proposals assigned here and do not gate the milestone.
+  **Exit gate:**
+  - [ ] Inspect a session visually in the desktop app.
+  - [ ] Use additional desktop inputs.
+  - [ ] Apply a theme.
+- [ ] **M15 — Budgets, diagnostics, and coverage (proposed).** Add budgets, headless contract extensions, diagnostics, and acceptance coverage. **Requires:** `F12`, `F61`, `F91`, `F104`.
+  **Exit gate:**
+  - [ ] Enforce a budget plugin.
+  - [ ] Extend the headless run contract.
+  - [ ] Write a local diagnostic log.
+  - [ ] Keep acceptance and transport coverage current, including the session RPC contract.
+- [ ] **M16 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`.
+  Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) is assigned here as an optional platform and does not gate.
+  **Exit gate:**
+  - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
+  - [ ] Publish the Python SDK under the version-compatibility policy.
+  - [ ] Publish the TypeScript SDK under the version-compatibility policy.
+- [ ] **M17 — Optional clients and surfaces (proposed).** Drive the harness from a full browser surface and an ACP editor client, and share desktop sessions. **Requires:** `F66`, `F68`, `F71`, `F73`, `F86`.
+  Cross-client read-only following (`F70`) stays conditional and read-only terminal viewing (`F30`) depends on it; neither gates the milestone.
+  **Exit gate:**
+  - [ ] Send a turn, inspect the result, and interrupt it from the browser surface.
+  - [ ] Send a turn, inspect the result, and interrupt it from the ACP editor.
+  - [ ] Share a desktop session with extensions and canvases.
+  - [ ] Use the unified surface entry points.
 
 ## Deliverables
 
