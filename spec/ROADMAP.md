@@ -66,24 +66,31 @@ not been agreed.
 
 ## Milestones
 
-M1 and M2 are delivered. M1 remains the agreed MVP boundary; M3–M10 are
-proposed outcomes ordered by owner priority and grouped by outcome. Dependencies,
-not numeric IDs, set exact order and can pull a lower-priority enabler forward.
-The milestone ID after each feature shows its primary home; only features named
-under **Requires** are gate requirements. Other features can land independently
-when their dependencies are ready. `M11` and `M12` are retired; their features
-moved into earlier milestones, and the numbers are left unused.
+M1 and M2 are delivered. M1 remains the agreed MVP boundary; the proposed work
+is split into smaller outcome groups ordered by owner priority, `M3`–`M10` and
+`M13`–`M17`, and grouped by outcome rather than numeric ID. Dependencies set
+exact order and can pull a lower-priority enabler forward. The milestone ID
+after each feature shows its primary home; only features named under
+**Requires** are gate requirements. Other features can land independently when
+their dependencies are ready. `M11` and `M12` are retired and left unused; new
+milestones continue at `M13`.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`. **Exit gate:** record the session log and merge a real multi-file Servo change made entirely in the TUI; demonstrate offline that a plugin adds a command without core edits, a killed run resumes with its history intact, and headless runs work with the TUI disabled. Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
 - [x] **M2 — Measurable runs.** Explain a run and reproduce a stored request. **Requires:** `F15`, `F22`. **Exit gate:** replay a stored request byte-for-byte with a matching hash. The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
 - [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the 0.1.0 crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`. **Exit gate:** demonstrate a workspace task under the default sandbox with an escalation that waits for approval, a project trust decision, secret redaction, plugin enable/disable and prompt reload, reasoning-effort switching, and publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, and `servo-agent` in that order at `0.1.0`.
-- [ ] **M4 — Context and extension foundation (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, caching, consistent configuration, and first-run distribution. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F64`, `F75`, `F89`, `F102`, `F105`. **Exit gate:** use repository instructions, skills, and MCP in a session without changing the loop; inspect and edit context across resume; keep the cached prefix stable; enable and remove compaction; install a release and record performance evidence against the targets.
-- [ ] **M5 — Recoverable and delegated work (proposed).** Run background work, undo checkpoints, steer turns, ask questions, delegate to subagents, and isolate forked workspaces. **Requires:** `F6`, `F7`, `F8`, `F29`, `F33`, `F52`, `F54`, `F55`, `F88`, `F92`, `F101`. **Exit gate:** demonstrate a running job and a checkpoint undo, turn steering and delivery control, an ask-user round trip, a cancelable subagent, a tool-free side question, and a durable fork restored independently with automatic worktree isolation. `F7` and `F8` are pulled forward because `F101` depends on them.
-- [ ] **M6 — Providers and extensible plugins (proposed).** Run alternate and local providers, configure provider and session preferences, and extend sessions through external plugins, hooks, templates, and accepted media. **Requires:** `F9`, `F14`, `F51`, `F53`, `F85`, `F94`, `F96`, `F97`, `F99`, `F103`. **Exit gate:** run a session through an alternate provider with per-session preferences; manage providers and test keys; load a minimal Rust external plugin with prompt, hook, slash-command, and session operations; bootstrap project instructions; accept images and PDFs. Broader permissions, web search, local provider plugins, and expanded Chat Completions fields remain assigned here as proposals.
-- [ ] **M7 — Session operations and automation (proposed).** Expose session RPC, inspect and control sessions, and run reviewable workflows and auto-merge. **Requires:** `F23`, `F26`, `F34`, `F58`, `F59`, `F65`, `F76`, `F90`, `F95`. **Exit gate:** start, inspect, and interrupt a session over the RPC service; inspect and control it through the shared session API; use named persistent shells and the session library; record diagnostics and update the binary; show a recorded workflow outcome and a PR run the owner can review and stop with no merge without explicit authorization; resolve GitHub issue and PR mentions. Editing ergonomics (`F28`) stays proposed and local automations (`F100`) need their own ADR first; neither gates this milestone.
-- [ ] **M8 — Desktop, diagnostics, and review (proposed).** Expand the desktop surface and review loop with inspection, richer input, themes, budgeting, headless contracts, and diagnostics. **Requires:** `F12`, `F27`, `F67`, `F69`, `F91`, `F104`. **Exit gate:** inspect a session visually in the desktop app, use additional desktop inputs, apply a theme, enforce a budget plugin, extend the headless run contract, and write a local diagnostic log. Keybindings, plan mode, and diff review remain assigned here as proposals and do not gate the milestone.
-- [ ] **M9 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`. **Exit gate:** on Linux and container backends, demonstrate workspace containment, interrupt, and resume; publish the Python then TypeScript SDKs under the version-compatibility policy. Version compatibility (`F80`) is pulled forward because the SDKs depend on it. Language-server integration (`F57`) remains proposed and acceptance coverage (`F61`) tracks features as they land, so neither gates the milestone.
-- [ ] **M10 — Optional surfaces and platforms (proposed).** Drive the harness from a full browser surface and an ACP editor client, share desktop sessions, and run natively on Windows. **Requires:** `F41`, `F66`, `F68`, `F71`, `F73`, `F86`. **Exit gate:** send a turn, inspect the result, and interrupt it from the browser surface and the ACP editor; share a desktop session with extensions and canvases; run natively on Windows; use the unified surface entry points. Cross-client read-only following (`F70`) stays conditional and read-only terminal viewing (`F30`) depends on it; neither gates the milestone.
+- [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`. **Exit gate:** use repository instructions, skills, and MCP in a session without changing the loop; bootstrap project instructions; inspect and edit context across resume; keep the cached prefix stable; enable and remove compaction. `F99` is pulled forward because project bootstrap depends on repo instructions.
+- [ ] **M5 — Configuration, distribution, and performance (proposed).** Make configuration and command surfaces consistent, distribute releases, and record performance evidence. **Requires:** `F64`, `F75`, `F89`, `F105`. **Exit gate:** manage configuration through the documented CLI and slash surfaces, install a release and complete first run, and record performance evidence against the targets.
+- [ ] **M6 — Turn control and recovery (proposed).** Run background jobs, steer and control delivery, ask questions, and recover with checkpoints. **Requires:** `F6`, `F29`, `F33`, `F52`, `F88`, `F92`. **Exit gate:** demonstrate a running job and a checkpoint undo, turn steering and delivery control, an ask-user round trip, and clean nested cancellation.
+- [ ] **M7 — Delegation and fork isolation (proposed).** Delegate to cancelable subagents, ask tool-free side questions, and fork durable isolated workspaces. **Requires:** `F7`, `F8`, `F54`, `F55`, `F101`. **Exit gate:** demonstrate a cancelable subagent, a tool-free side question, and a durable fork restored independently with automatic worktree isolation. `F7` and `F8` are pulled forward because `F101` depends on them.
+- [ ] **M8 — Providers and inputs (proposed).** Run alternate and local providers, manage providers and session preferences, and accept rich media. **Requires:** `F9`, `F14`, `F94`, `F103`. **Exit gate:** run a session through an alternate provider with per-session preferences, manage providers and test keys, and accept images and PDFs. Local provider plugin (`F98`) and expanded Chat Completions field coverage (`F112`) remain proposals assigned here and do not gate the milestone.
+- [ ] **M9 — Extensions and policy (proposed).** Extend sessions through external plugins, hooks, templates, and named agents, and widen command and network policy. **Requires:** `F51`, `F53`, `F85`, `F96`, `F97`. **Exit gate:** invoke a user hook at documented points and load a minimal Rust external plugin with prompt, hook, slash-command, and session operations; use the prompt template and named agent plugins. Broader command permissions (`F38`) and web search/fetch (`F56`) remain proposals assigned here and do not gate the milestone.
+- [ ] **M10 — Session operations and controls (proposed).** Expose session RPC, inspect and control sessions, and support persistent shells, diagnostics, and updates. **Requires:** `F23`, `F26`, `F34`, `F65`, `F76`, `F90`. **Exit gate:** start, inspect, and interrupt a session over the RPC service; inspect and control it through the shared session API; use named persistent shells and the session library; record diagnostics and update the binary. Editing ergonomics (`F28`) remains proposed and does not gate the milestone.
+- [ ] **M13 — Automation and review (proposed).** Run reviewable workflows, auto-merge, and GitHub mentions. **Requires:** `F58`, `F59`, `F95`. **Exit gate:** show a recorded workflow outcome and a PR run the owner can review and stop with no merge without explicit authorization, and resolve GitHub issue and PR mentions. Local automations (`F100`) need their own ADR first and do not gate the milestone.
+- [ ] **M14 — Desktop surface and review (proposed).** Expand the desktop surface with inspection, richer input, themes, editing aids, and review flows. **Requires:** `F27`, `F67`, `F69`. **Exit gate:** inspect a session visually in the desktop app, use additional desktop inputs, and apply a theme. Language-server integration (`F57`), keybindings (`F93`), plan mode (`F114`), and diff review (`F115`) remain proposals assigned here and do not gate the milestone.
+- [ ] **M15 — Budgets, diagnostics, and coverage (proposed).** Add budgets, headless contract extensions, diagnostics, and acceptance coverage. **Requires:** `F12`, `F61`, `F91`, `F104`. **Exit gate:** enforce a budget plugin, extend the headless run contract, write a local diagnostic log, and keep acceptance and transport coverage current, including the session RPC contract.
+- [ ] **M16 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`. **Exit gate:** on Linux and container backends, demonstrate workspace containment, interrupt, and resume; publish the Python then TypeScript SDKs under the version-compatibility policy. Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) is assigned here as an optional platform and does not gate.
+- [ ] **M17 — Optional clients and surfaces (proposed).** Drive the harness from a full browser surface and an ACP editor client, and share desktop sessions. **Requires:** `F66`, `F68`, `F71`, `F73`, `F86`. **Exit gate:** send a turn, inspect the result, and interrupt it from the browser surface and the ACP editor; share a desktop session with extensions and canvases; use the unified surface entry points. Cross-client read-only following (`F70`) stays conditional and read-only terminal viewing (`F30`) depends on it; neither gates the milestone.
+
 ## Deliverables
 
 - [ ] **E1 — Core Agent Harness**
@@ -143,44 +150,44 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S349** — Read cache-read and cache-write tokens from the reply onto the usage event, and report hit rate and discounted cost through `/cost`, `/usage` (`S328`/`S330`), and headless JSON (`S292`).
     - [ ] **S350** — A miss changes cost and latency only, never what the model reads: no turn's content, ordering, or tool behavior depends on whether the cache hit.
     - [ ] **S351** — State the cache consequence of anything that rewrites the prefix. Compaction (`F11`), when that plugin is installed, summarizes where it invalidates the smallest suffix, `/reload` says it is a full invalidation, and an `encoder_version` bump is reported rather than silently repricing the session.
-  - [ ] **F88 — Turn steering** (M5) (P2) (after `S10`)
+  - [ ] **F88 — Turn steering** (M6) (P2) (after `S10`)
     - [ ] **S281** — Add a core operation that delivers input to the running turn as steering, distinct from queueing the next turn, and record it so a resumed session reproduces the same model view.
     - [ ] **S282** — Reject steering once the reply is committed and report whether a given input was steered or queued.
-  - [x] **F5 — Child session API** (M5) ([assembly](../cli/src/child.rs), [child scenarios](../testing/e2e/tests/scenarios.rs))
+  - [x] **F5 — Child session API** (M6) ([assembly](../cli/src/child.rs), [child scenarios](../testing/e2e/tests/scenarios.rs))
     - [x] **S13** — Return a `Spawned` handle and first reply from `SessionHandle::spawn(ChildSpec)`; use `ask` for follow-ups and refuse reentrant calls into the waiting parent.
     - [x] **S14** — Record `child.spawned` and give the child a separate log and token, resolved model and workspace, and a hosted command grant no wider than its parent's.
     - [x] **S15** — Preserve depth and effective grants through resume; refuse a resume whose lineage cannot establish the grant.
-  - [ ] **F6 — Nested cancellation and recovery** (M5) (P2) (after `F5`, `F32`)
+  - [ ] **F6 — Nested cancellation and recovery** (M6) (P2) (after `F5`, `F32`)
     - [ ] **S16** — Propagate interruption to a child turn the parent is waiting on.
     - [ ] **S17** — Decide and verify which session reconciles descendants' orphaned work after a crash; never silently report it stopped.
-  - [ ] **F7 — Durable user forks** (M5) (P3) (after `F3`, `F5`, `F37`)
+  - [ ] **F7 — Durable user forks** (M7) (P3) (after `F3`, `F5`, `F37`)
     - [ ] **S18** — Start an independent, resumable session from a completed turn without changing the source log.
     - [ ] **S19** — Show lineage and use the fork's own lock; verify resumed forks do not acquire broader grants.
     - [ ] **S20** — Define refusals for unsupported branch points and missing source records.
     - [ ] **S365** — `servo session fork <id> [--at <turn>]` starts the fork from a completed turn, defaulting to the latest, and ships with `/fork [turn]`; both name the source session and turn, refuse a turn the log does not have, and print the new session ID and how to reach it.
-  - [ ] **F8 — Forked workspace isolation (proposed)** (M5) (P3) (after `F7`)
+  - [ ] **F8 — Forked workspace isolation (proposed)** (M7) (P3) (after `F7`)
     - [ ] **S21** — Keep documentable boundaries between transcript forks and optional Git worktrees.
     - [ ] **S22** — Demonstrate isolated file changes without modifying or automatically deleting the source workspace.
-  - [ ] **F101 — Automatic worktrees** (M5) (P2) (after `F8`)
+  - [ ] **F101 — Automatic worktrees** (M7) (P2) (after `F8`)
     - [ ] **S341** — Detect a Git workspace or an existing worktree, and report the main checkout, the current branch, and whether another session already holds that branch, without writing outside the worktree.
     - [ ] **S342** — `servo run --worktree` creates a per-session worktree on its own branch under a configurable root, opens the session there, and records the path so resume reattaches instead of creating a second one.
     - [ ] **S368** — `/worktree [new|list|remove]` covers the same three operations from the TUI, showing the current worktree, its branch, and any unmerged commits or dirty files before a removal is offered.
     - [ ] **S369** — `/branch [name]` reports, creates, or switches the session's Git branch in place, refusing a switch that would strand uncommitted work and naming the worktree and upstream it settled on. Switching a branch never changes the transcript, and a session started with `--worktree` gets its own branch rather than the main checkout's.
     - [ ] **S343** — Remove a session worktree only on explicit request: report unmerged commits and dirty files first, and never force-remove.
     - [ ] **S344** — Show the worktree and branch in the session view and `servo session ls`, so it is always clear which checkout a session edits.
-  - [ ] **F14 — Image and document inputs** (M6) (P3)
+  - [ ] **F14 — Image and document inputs** (M8) (P3)
     - [ ] **S35** — Accept `ContentPart::Image`, store its media type and blob reference with the session, and restore it on resume.
     - [ ] **S36** — Deliver images through an encoder that supports them; report unsupported inputs explicitly.
     - [ ] **S276** — Accept PDF documents as input, store the media type and blob, and deliver them through an encoder that supports them or report the unsupported case explicitly. Notebook (`.ipynb`) input stays deferred.
-  - [ ] **F9 — Alternate providers** (M6) (P3) (after `S129`)
+  - [ ] **F9 — Alternate providers** (M8) (P3) (after `S129`)
     - [ ] **S23** — Run a session through an Anthropic Messages provider plugin.
     - [ ] **S24** — Run a session through an OpenAI Responses provider plugin.
     - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
-  - [ ] **F104 — Local diagnostic log** (M8) (P4) (after `F16`, `F90`)
+  - [ ] **F104 — Local diagnostic log** (M15) (P4) (after `F16`, `F90`)
     - [x] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled. ([logging](../core/src/logging.rs), [logging tests](../core/src/logging.rs))
     - [x] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.
     - [ ] **S376** — `servo doctor` reports the log path, its current size, and when it next rotates, so a failed run has one place to look.
-  - [ ] **F12 — Budgeting plugin** (M8) (P4) (after `F10`, `F15`)
+  - [ ] **F12 — Budgeting plugin** (M15) (P4) (after `F10`, `F15`)
     - [ ] **S31** — Price input and output tokens with `providers.<name>.pricing` and report totals per session.
     - [ ] **S32** — Stop further turns or requests at the limits the owner configures. The plugin supplies no cap of its own, so an install that configures none is unbounded.
     - [ ] **S33** — Stop via `TurnStart` or `ModelRequest`, record `turn.finished` with the budget reason, and return reserved headless exit code `4` instead of model-error exit `1`.
@@ -220,42 +227,42 @@ moved into earlier milestones, and the numbers are left unused.
   - [x] **F84 — Full response inspection** (M2) (after `F15`)
     - [x] **S222** — Settle original-wire versus parsed-reply fidelity with the [inspectability requirements](product/requirements.md#inspectability) without weakening credential redaction.
     - [x] **S223** — Make the full response available locally for inspection and state its fidelity; distinguish the existing parsed-reply blob from raw wire bytes.
-  - [ ] **F89 — Configuration commands** (M4) (P2) (after `F17`)
+  - [ ] **F89 — Configuration commands** (M5) (P2) (after `F17`)
     - [ ] **S285** — `servo config get <key>`, `servo config set <key> <value>`, `servo config list [--json]`, and `servo config unset <key>` read and write user config. Every key is writable there, including the user-only keys `S43` forbids in a project override; the command never writes a `.servo.json`.
     - [ ] **S286** — Accept `-c <key>=<value>` as a per-invocation override. Unknown or misspelled keys are already rejected unconditionally by the config schema, so this slice adds no strict-mode flag.
     - [ ] **S287** — Report which values changed for this run, which apply to a new session, and which need a new process.
     - [ ] **S325** — `servo config edit` opens the user config in `$VISUAL` or `$EDITOR`, validates the result on save, and reports a nonzero editor exit without overwriting the file.
     - [ ] **S352** — `/config get|set|list|unset` reads and writes the same user-config keys from the TUI, including the user-only keys `S43` forbids in a project override, and names whether a change applies now, to the next session, or after a restart. A value that would alter the running executor or provider mid-turn is deferred to the next turn rather than applied silently.
-  - [ ] **F105 — Command surface conventions** (M4) (P2) (after `F89`)
+  - [ ] **F105 — Command surface conventions** (M5) (P2) (after `F89`)
     - [ ] **S377** — Every CLI verb and slash command carries its conventional aliases — `ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit` — resolved to the same operation and listed in that surface's help rather than hidden.
     - [ ] **S378** — One inventory test enumerates every CLI verb and slash command with its aliases and help line, so a command added without either fails CI instead of shipping an undocumented spelling.
-  - [ ] **F103 — Provider management** (M6) (P3) (after `F9`, `F13`, `F89`)
+  - [ ] **F103 — Provider management** (M8) (P3) (after `F9`, `F13`, `F89`)
     - [ ] **S360** — `servo provider [ls|show|add|remove|test]` lists the providers the config resolves, shows one provider's API, endpoint, key source, and models without printing a secret, and adds or removes one by writing `providers.<name>`.
     - [ ] **S361** — `/provider [ls|show|add|remove|test]` gives the surface the same operations as `servo provider`, including which provider and model the current session is running and whether a change needs `/reload` or a new session.
     - [ ] **S362** — An added provider's API key goes to the secrets plugin (`S273`) and never to config; the provider reports its key source (keychain, environment, file) and `test` reaches the endpoint once, reporting a bad key, a bad URL, and an unreachable host as distinct results.
     - [ ] **S363** — Refuse a provider the running build has no implementation for, or a name that collides with a configured one, rather than storing a definition nothing can load.
     - [ ] **S364** — `/model` lists models grouped by the configured providers and marks the one in use; a model belonging to a provider added this session is refused with the `/reload` or new-session step that would make it selectable, rather than failing to resolve.
-  - [ ] **F90 — Environment diagnostics** (M7) (P3)
+  - [ ] **F90 — Environment diagnostics** (M10) (P3)
     - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
     - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
     - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
     - [x] **S372** — `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
-  - [ ] **F23 — Session library** (M7) (P3) (after `F19`, `F37`)
+  - [ ] **F23 — Session library** (M10) (P3) (after `F19`, `F37`)
     - [ ] **S60** — `servo session export <id> [--out FILE]` writes a read-only transcript without changing its source session, and `servo session search <query>` searches within a workspace; both ship as `/session export [--out FILE]` and `/session search <query>` in the TUI.
     - [ ] **S61** — `servo session rename <name>` and `servo session archive|unarchive` ship with `/rename` and `/session archive|unarchive`; archived sessions stay on disk and are hidden from default listings, and both surfaces report where the session went and how to bring it back.
     - [ ] **S283** — `servo session delete <id>` ships with `/session delete <id>`; an explicit deletion happens only on a request naming the session, shows exactly what is removed, and refuses without a typed confirmation of that name. Automatic storage-limit pruning is defined separately by `S443`.
     - [ ] **S284** — `servo session search <query>` covers prompt history across sessions and reports each match with its session, turn, and timestamp when the query reaches beyond prompt text.
     - [ ] **S443** — Enforce a configurable total session-storage limit (default 32GB) by pruning the oldest inactive sessions when stored sessions exceed it; never prune an active or locked session, and report what was removed and how much space it freed.
-  - [ ] **F100 — Local automations (proposed)** (M7) (P3)
+  - [ ] **F100 — Local automations (proposed)** (M13) (P3)
     - [ ] **S337** — Define an automation as a schedule plus a durable prompt that wakes an existing session with its context, stored as inspectable plain data rather than hidden state.
     - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
     - [ ] **S339** — Provide `servo automation list|add|remove|enable|disable|run` and `/automation [ls|add|remove|enable|disable|run]`, and record every run as an ordinary session event so it can be reviewed and stopped.
     - [ ] **S340** — Bound execution: an automation cannot widen permissions, cannot exceed the limits the owner configured, including those the budgeting plugin (`F12`) enforces when it is installed, and reports a missed run (host asleep, `servo` not running) instead of skipping silently. Requires an ADR, because waking sessions on a timer borders the excluded always-on service.
-  - [ ] **F91 — Headless run contract extensions** (M8) (P4) (after `F18`)
+  - [ ] **F91 — Headless run contract extensions** (M15) (P4) (after `F18`)
     - [ ] **S290** — `servo run --max-turns <n>` sets the turn limit the budgeting plugin (`F12`) enforces for that run: the plugin stops at it through its own hook, records the budget reason, and returns reserved exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
     - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
     - [ ] **S292** — Return a structured final result validated against a supplied schema, failing with a distinct exit code when the answer does not satisfy it.
-  - [ ] **F86 — Surface entry points** (M10) (P5) (after `F46`)
+  - [ ] **F86 — Surface entry points** (M17) (P5) (after `F46`)
     - [ ] **S269** — Each surface is a command, never a flag, config key, or slash command: bare `servo` opens the TUI, `servo app` opens the desktop app, and `servo web` runs the web app locally (`S359`). `servo session resume` stays on `tui`. A surface the build does not link, or a plugin the configuration turned off, is reported with that reason and its fix instead of starting a different surface, and an unknown surface is a parse error rather than a runtime refusal.
     - [ ] **S358** — `servo app` launches the desktop app against the current workspace and reuses the session store the CLI uses; a build without the desktop surface or a missing OS runtime dependency is reported with its fix rather than failing obscurely.
 - [ ] **E3 — TUI**
@@ -348,12 +355,12 @@ moved into earlier milestones, and the numbers are left unused.
     - [x] **S428** — Put the clock where the wait is: the turn's total against the right end of the readout row, the running command's own elapsed time against the right end of its own row, and nothing at all on the status row. A running command's number is the same field a settled one reports, so the row reads one number before the answer comes and after it.
     - [x] **S429** — Turn the mark on the row of a call that is still being written, and drop the still `·` from it: the row is on screen for the whole wait, and a mark that stood still through the longest silence in a turn said nothing was happening in it. The started call takes the mark over unchanged, so the row does not change shape when the call arrives.
     - [x] **S430** — Show `Thinking…` with a live clock while the thought streams and `Thought for` only once it has settled, and measure the settled number across the reasoning itself (first reasoning delta to last) rather than from the submit to the first output. A turn whose reasoning produced no other output falls back to the thought's own elapsed time, and a provider that sends none is unchanged. The heading is the surface's own promise: it may not say a thought has finished while its rows are still arriving.
-  - [ ] **F29 — Ask User Questions (proposed)** (M5) (P2) (after `F37`)
+  - [ ] **F29 — Ask User Questions (proposed)** (M6) (P2) (after `F37`)
     - [ ] **S81** — Let the model ask the owner an open-ended question and return the answer without treating it as approval.
-  - [ ] **F92 — Turn delivery control** (M5) (P2) (after `F88`)
+  - [ ] **F92 — Turn delivery control** (M6) (P2) (after `F88`)
     - [ ] **S297** — Configure whether submitted input while a turn is running steers the turn or queues the next one; the TUI shows which will happen before submit.
     - [ ] **S298** — `Ctrl+Enter` submits with the inverse of the configured mode and reports which mode it used; `Shift+Enter` keeps inserting a newline (`S67`), and neither binding changes the other's contract.
-  - [ ] **F112 — Chat Completions field coverage (proposed)** (M6) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
+  - [ ] **F112 — Chat Completions field coverage (proposed)** (M8) (P3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
     - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop or parse past. Every slice is additive and defaulted the way `S394` is: an endpoint that does not send a field encodes and decodes exactly as it does today. Response identity (`S420`) serves `M2` measurement; the rest corrects what a real endpoint returns.
     - [ ] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the status line and the thought line report tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero.
     - [ ] **S418** — Decode `message.refusal` and `delta.refusal` as their own reply outcome: a refusal ends the turn with the refusal text the endpoint gave, never as an empty reply that stopped.
@@ -365,10 +372,10 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S424** — Give `tool_choice`, `parallel_tool_calls`, `response_format`/`json_schema`, `strict` tool schemas, `max_completion_tokens`, `reasoning_effort`, and `seed` first-class knobs declared per endpoint, and refuse a knob the endpoint does not support or whose response servo discards (`logprobs`, `modalities`, `audio`, `web_search_options`) instead of sending it and ignoring the answer.
     - [ ] **S425** — Emit `developer` in place of `system` where an endpoint declares it, carry the per-message `name`, and encode image, audio, and file parts where the endpoint declares support — today an image part fails the whole turn at encode rather than degrading.
     - [ ] **S426** — Honor `retry-after-ms` and the HTTP-date form of `Retry-After`, so a paced wait is the endpoint's number rather than backoff.
-  - [ ] **F94 — Session preferences** (M6) (P3) (after `S40`, `F87`, `F92`)
+  - [ ] **F94 — Session preferences** (M8) (P3) (after `S40`, `F87`, `F92`)
     - [ ] **S301** — Set and read reasoning level and delivery mode per session, and show the effective values as read-only in the surface when they come from config.
     - [ ] **S302** — Report which session values changed and when they take effect.
-  - [ ] **F26 — Interactive inspection and controls** (M7) (P3)
+  - [ ] **F26 — Interactive inspection and controls** (M10) (P3)
     - [ ] **S71** — Show the rendered prompt and sizes through `/system-prompt` (after `F21`).
     - [ ] **S72** — Show background job state in the surface (after `F33`).
     - [ ] **S73** — Show the action and accept or cancel a scoped approval (after `F36`).
@@ -379,7 +386,7 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S331** — `/inspect` opens a session view listing every committed message at a glance with its role, token size, source event, and the commands it ran. Any message drills down to its raw stored JSON, verbatim and untruncated, and a missing record is reported rather than rendered empty (after `F22`).
     - [ ] **S332** — From `/inspect`, select messages to drop, summarize, or pin through the existing context edits (after `F10`), and preview the resulting prompt size before applying; the view states that pruning changes the model view, not the stored log.
     - [ ] **S333** — Keep originals intact: pruning changes only the model view, survives replay identically, and is refused when it would remove an event the current turn depends on.
-  - [ ] **F28 — Editing ergonomics (proposed)** (M7) (P3)
+  - [ ] **F28 — Editing ergonomics (proposed)** (M10) (P3)
     - [ ] **S77** — Add explicit file mentions that respect workspace access. Command names already complete as they are typed (`S385`).
     - [ ] **S78** — Handle paste distinctly from typing and evaluate an alternate inline viewport.
     - [ ] **S79** — Evaluate tabs and mouse controls separately; neither is part of the interactive baseline.
@@ -389,20 +396,20 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S294** — `!command` runs a shell command from the composer through the selected executor, shows its output in the transcript, and does not spend a model turn.
     - [ ] **S295** — Complete file mentions, slash commands and skills from one popup, and state which sources feed it.
     - [ ] **S327** — Compose or amend a long prompt in `$VISUAL` or `$EDITOR` and insert the result on save, discarding it and saying so if the editor exits nonzero.
-  - [ ] **F27 — Themes** (M8) (P4)
+  - [ ] **F27 — Themes** (M14) (P4)
     - [ ] **S75** — Select a built-in palette that applies to terminal UI and syntax highlighting.
     - [ ] **S76** — Consider custom themes after selection, defaults, and terminal compatibility are proven.
     - [ ] **S353** — `/theme [name]` lists the built-in palettes, switches live, persists the choice to user config, and refuses an unknown name instead of falling back to a default. It is a convenience over `/config set theme <value>` and deliberately has no CLI verb: `servo config set theme <value>` is the CLI path, so the pairs stay one command wide.
-  - [ ] **F114 — Plan mode (proposed)** (M8) (P4) (after `F37`)
+  - [ ] **F114 — Plan mode (proposed)** (M14) (P4) (after `F37`)
     - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
-  - [ ] **F115 — Diff review (proposed)** (M8) (P4) (after `F37`)
+  - [ ] **F115 — Diff review (proposed)** (M14) (P4) (after `F37`)
     - [ ] **S80** — Preview the workspace diff without writing it.
     - [ ] **S296** — Review the pending diff file by file with accept, reject, and an explicit indication of what stays uncommitted; a base phase, not an inline editor.
-  - [ ] **F93 — Keybindings (proposed)** (M8) (P4)
+  - [ ] **F93 — Keybindings (proposed)** (M14) (P4)
     - [ ] **S412** — `/keybinds` opens a full-screen, searchable list of every binding the surface has: the keys, the context they work in (prompt, transcript, completion list, box, ask), and the action each one runs, in the status row's order rather than in the order the code branches. Typing narrows the list to the keys or actions that match, and a row can be opened to set the action on a new key, which is the override store `S299` loads written from the surface that reads it rather than from a file by hand. A conflict is named with the action that already holds the key instead of being silently swapped.
     - [ ] **S299** — Load user keybinding overrides for the composer and navigation actions, and warn on conflicts rather than silently ignoring them.
     - [ ] **S300** — Offer a modal editing mode much later, after keybinding overrides are stable.
-  - [ ] **F30 — Read-only terminal viewing (proposed)** (M10) (P5) (after `F70`)
+  - [ ] **F30 — Read-only terminal viewing (proposed)** (M17) (P5) (after `F70`)
     - [ ] **S83** — View a locked session without opening a second writer or permitting input to its turn loop.
 - [ ] **E4 — Execution Engine**
   - [x] **F31 — Local bash execution** (M1) ([shell](../core/src/shell.rs), [executor](../core/src/exec/none.rs))
@@ -438,7 +445,7 @@ moved into earlier milestones, and the numbers are left unused.
   - [ ] **F37 — Project trust** (M3) (P1) (after `F17`)
     - [ ] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
     - [ ] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
-  - [ ] **F33 — Background jobs** (M5) (P2) (after `F31`, `F42`, `F45`)
+  - [ ] **F33 — Background jobs** (M6) (P2) (after `F31`, `F42`, `F45`)
     - [ ] **S91** — `job start [--name NAME] -- <command...>` runs through the selected executor in the caller's directory and returns a job ID immediately.
     - [ ] **S92** — `job list` reports ID, optional name, status, age, log size, and whether output was truncated.
     - [ ] **S93** — `job wait <id> [--timeout SECONDS]` waits for a job or a timeout and reports its resulting status.
@@ -447,21 +454,21 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S371** — `/jobs [list|logs <id>|kill <id>]` gives the owner the same window the model has, so a running job can be seen and stopped without asking the model; it reads the same records as `S92`/`S232` and never starts a job of its own.
     - [ ] **S234** — The session-end hook stops any still-running session-owned jobs before closing the session.
     - [ ] **S94** — Define and verify what resume does with orphaned jobs using the executor's guard/reconcile contract.
-  - [ ] **F38 — Broader command permissions (proposed)** (M6) (P3) (after `F36`, `F37`)
+  - [ ] **F38 — Broader command permissions (proposed)** (M9) (P3) (after `F36`, `F37`)
     - [ ] **S107** — Define a small allow/ask/deny rule set and show which rule made a decision.
     - [ ] **S108** — Define scope, revocation, and headless behavior; keep approvals distinct from containment.
-  - [ ] **F34 — Named persistent shells** (M7) (P3) (after `F31`)
+  - [ ] **F34 — Named persistent shells** (M10) (P3) (after `F31`)
     - [ ] **S95** — Retain cwd and environment across calls addressed to a named shell.
     - [ ] **S96** — Enforce the per-session shell limit and make loss of state explicit after a timeout reset.
     - [ ] **S97** — Close named shells with the session and verify their executor and recovery behavior.
     - [ ] **S444** — Record named persistent-shell latency against the documented target.
-  - [ ] **F39 — Linux containment** (M9) (P4) (after `F31`, `S129`)
+  - [ ] **F39 — Linux containment** (M16) (P4) (after `F31`, `S129`)
     - [ ] **S109** — Select a supported Linux backend based on kernel support and implement the approved workspace policy.
     - [ ] **S110** — Verify policy, interrupt, and resume on supported Linux systems.
-  - [ ] **F40 — Container execution** (M9) (P4) (after `F31`, `S129`)
+  - [ ] **F40 — Container execution** (M16) (P4) (after `F31`, `S129`)
     - [ ] **S111** — Keep the loop on the host and run bash in a container through the executor contract.
     - [ ] **S112** — Verify workspace/socket boundaries, bounded cancellation, and orphan handling per backend.
-  - [ ] **F41 — Native Windows runtime** (M10) (P5)
+  - [ ] **F41 — Native Windows runtime** (M16) (P5)
     - [ ] **S113** — Define platform equivalents for process control, locks, and hosted command transport.
     - [ ] **S114** — Verify fresh sessions, interrupt, and resume without relying on Unix-only primitives.
 - [ ] **E5 — Plugin Runtime**
@@ -510,27 +517,30 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S307** — `servo mcp [ls|tools|add|remove|login]` configures servers per scope (user, project), shows which configuration supplied each server, and keeps OAuth tokens in the secrets plugin (`F13`).
     - [ ] **S308** — Apply a stated precedence when the same server name is defined at more than one scope, and report the loser rather than merging.
     - [ ] **S357** — `/mcp [ls|tools|add|remove|login]` gives the surface the same operations as `servo mcp`: servers with their scope provenance, a server's tools, and login state. A server that would not start is reported where it is listed, not only when called.
-  - [ ] **F52 — Checkpoints and undo** (M5) (P2)
-    - [ ] **S139** — Use `ToolAfter` to snapshot changed workspaces into a shadow Git repository owned by the session.
-    - [ ] **S140** — Restore a chosen checkpoint through `/undo` and name what was restored.
-    - [ ] **S141** — Keep checkpoints separate from user Git history and define handling of changed or missing files.
-  - [ ] **F54 — Subagent command** (M5) (P2) (after `F5`, `F6`)
-    - [ ] **S146** — Provide an `agent` plugin command that delegates a bounded task through the existing in-process child session API with a model, context, and commands no broader than the parent's grant; it adds no new `servo run` path or loop. Review argument spelling before implementation.
-    - [ ] **S147** — Return the child's answer and account for cancellation and failure.
-  - [ ] **F55 — Ephemeral side questions** (M5) (P2) (after `F5`)
-    - [ ] **S148** — Seed `/btw` from committed context, with no tools and no persistent fork log.
-    - [ ] **S149** — Display and discard the side reply without mutating the parent transcript.
-  - [ ] **F99 — Project instruction bootstrap** (M6) (P3) (after `F48`) — slash only: the draft needs a reviewer, so there is no CLI twin.
+  - [ ] **F99 — Project instruction bootstrap** (M4) (P3) (after `F48`) — slash only: the draft needs a reviewer, so there is no CLI twin.
     - [ ] **S334** — `/init` scans the workspace for build, test, and lint entrypoints plus existing instruction files, and proposes an `AGENTS.md` draft for review before anything is written.
     - [ ] **S335** — `/init` in a workspace with an existing `AGENTS.md` proposes a merge rather than a replacement, showing each added or changed section before it is written.
     - [ ] **S336** — Report which files each inferred instruction came from, and refuse to clobber a section it did not author.
-  - [ ] **F51 — User hooks** (M6) (P3) (after `F37`, `F45`)
+  - [ ] **F52 — Checkpoints and undo** (M6) (P2)
+    - [ ] **S139** — Use `ToolAfter` to snapshot changed workspaces into a shadow Git repository owned by the session.
+    - [ ] **S140** — Restore a chosen checkpoint through `/undo` and name what was restored.
+    - [ ] **S141** — Keep checkpoints separate from user Git history and define handling of changed or missing files.
+  - [ ] **F54 — Subagent command** (M7) (P2) (after `F5`, `F6`)
+    - [ ] **S146** — Provide an `agent` plugin command that delegates a bounded task through the existing in-process child session API with a model, context, and commands no broader than the parent's grant; it adds no new `servo run` path or loop. Review argument spelling before implementation.
+    - [ ] **S147** — Return the child's answer and account for cancellation and failure.
+  - [ ] **F55 — Ephemeral side questions** (M7) (P2) (after `F5`)
+    - [ ] **S148** — Seed `/btw` from committed context, with no tools and no persistent fork log.
+    - [ ] **S149** — Display and discard the side reply without mutating the parent transcript.
+  - [ ] **F98 — Local model provider plugin (proposed)** (M8) (P3)
+    - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
+    - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
+  - [ ] **F51 — User hooks** (M9) (P3) (after `F37`, `F45`)
     - [ ] **S137** — Supply the documented event to a configured script.
     - [ ] **S138** — Honor a permitted veto and report hook failures or timeouts without hiding them.
     - [ ] **S309** — Cover the full event set: session start and end, before and after a tool call, turn end, prompt submit, pre-compaction, permission request, and notification; state which events can veto.
     - [ ] **S310** — Support an HTTP handler type alongside the script handler, with bounded timeouts, no implicit credential forwarding, and a failure that never blocks the turn.
     - [ ] **S311** — Record `hook.completed` with its event and outcome, so a hook that silently did nothing is visible.
-  - [ ] **F53 — External subprocess host** (M6) (P3) (after `F37`, `F81`)
+  - [ ] **F53 — External subprocess host** (M9) (P3) (after `F37`, `F81`)
     - [ ] **S142** — Send `initialize` with API version and config over JSON-RPC stdio; validate the external manifest and declared commands, prompts, hooks, and slash commands.
     - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.
     - [ ] **S144** — Keep provider, executor, and frontend implementations in-process.
@@ -539,39 +549,36 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S243** — Use `hook.call` to invoke a registered hook; validate its outcome and reject mutations not allowed at that point.
     - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
     - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
-  - [ ] **F56 — Web search and fetch (proposed)** (M6) (P3) (after `F38`)
+  - [ ] **F56 — Web search and fetch (proposed)** (M9) (P3) (after `F38`)
     - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
     - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
     - [ ] **S152** — Add bounded page retrieval separately from search.
-  - [ ] **F96 — Prompt template plugin** (M6) (P3) (after `F45`, `F53`)
+  - [ ] **F96 — Prompt template plugin** (M9) (P3) (after `F45`, `F53`)
     - [ ] **S315** — Ship templates as a plugin; each template is a named prompt body discovered from `~/.servo/prompts/` and `~/.agents/prompts/`.
     - [ ] **S316** — Substitute declared arguments into a template and report a missing or extra argument instead of emitting a half-filled prompt.
     - [ ] **S317** — Make each template reachable as a slash command and a headless equivalent, and report which file supplied it.
-  - [ ] **F85 — External plugin session operations** (M6) (P3) (after `F53`)
+  - [ ] **F85 — External plugin session operations** (M9) (P3) (after `F53`)
     - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
     - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
     - [ ] **S247** — Restrict `session.send`, `session.wait_idle`, `session.snapshot`, and `session.interrupt` to children the plugin created.
     - [ ] **S248** — Route `session.request_approval` through the normal approval mechanism without granting approval to the plugin (after `F36`).
-  - [ ] **F97 — Named agent plugin** (M6) (P3) (after `F45`, `F54`)
+  - [ ] **F97 — Named agent plugin** (M9) (P3) (after `F45`, `F54`)
     - [ ] **S318** — Read agent definitions that follow the cross-harness agent file standard from the user and project directories, so an existing configuration carries over without being rewritten.
     - [ ] **S319** — Give each agent its own instructions, model selection, and command grant no broader than the invocation's own; an unavailable model or command is refused, not downgraded silently.
     - [ ] **S320** — Select an agent for a run and a subagent delegation, and report which definition file was used.
-  - [ ] **F98 — Local model provider plugin (proposed)** (M6) (P3)
-    - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
-    - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
-  - [ ] **F58 — Dynamic workflows** (M7) (P3) (after `F5`, `F6`, `F36`)
+  - [ ] **F58 — Dynamic workflows** (M13) (P3) (after `F5`, `F6`, `F36`)
     - [ ] **S156** — Run a configured sequence of standard sessions and record which work produced each result.
     - [ ] **S157** — Surface progress, failure, and cancellation without widening session permissions.
     - [ ] **S158** — Prove the workflow is removable and does not introduce a second agent loop.
-  - [ ] **F59 — Auto-merge plugin** (M7) (P3) (after `F58`)
+  - [ ] **F59 — Auto-merge plugin** (M13) (P3) (after `F58`)
     - [ ] **S159** — Ship the PR review and merge workflow as a dedicated removable `auto-merge` plugin; expose review feedback, checks, and conflicts to a PR-scoped run.
     - [ ] **S160** — Let the owner review changes and stop the run.
     - [ ] **S161** — Gate merge on explicit authorization and record the outcome.
-  - [ ] **F95 — GitHub issue and PR mentions** (M7) (P3) (after `F45`, `F59`)
+  - [ ] **F95 — GitHub issue and PR mentions** (M13) (P3) (after `F45`, `F59`)
     - [ ] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
     - [ ] **S313** — `#<number>` in the composer resolves to a repository issue or PR with its title and a bounded body; an inaccessible or ambiguous reference is reported and never guessed.
     - [ ] **S314** — Treat fetched issue and PR text as untrusted data: quote it into the turn and never let it authorize a command, approval, or merge.
-  - [ ] **F57 — Language-server integration (proposed)** (M9) (P4) (after `F37`)
+  - [ ] **F57 — Language-server integration (proposed)** (M14) (P4) (after `F37`)
     - [ ] **S153** — Connect one supported language server to a trusted workspace.
     - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
     - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
@@ -590,18 +597,18 @@ moved into earlier milestones, and the numbers are left unused.
     - [x] **S267** — Make `task evals:run` build Servo and run `task evals:bench`. Implement its scaffolded entry point, `python -m servo_bench run --tasks <file> --servo-bin <path> --model <model> --out <file>`.
   - [ ] **F63 — FreeHand parity** (M2) (after `F62`)
     - [ ] **S174** — Compare the same tasks and model; reach at least FreeHand's pass rate at no more than 10% higher cost per task.
-  - [ ] **F64 — Performance evidence** (M4) (P2) ([targets](tech/quality.md#performance-targets))
+  - [ ] **F64 — Performance evidence** (M5) (P2) ([targets](tech/quality.md#performance-targets))
     - [x] **S175** — Record terminal frame timings when `SERVO_TUI_TRACE` names a file. `python3 scripts/tui-bench.py` measures idle startup, keypress-to-render, and RSS ([script](../scripts/tui-bench.py)).
     - [ ] **S176** — Wire the base-prompt budget into verification and check whether provider token calibration is needed to meet the documented estimate.
     - [ ] **S177** — Record fresh-shell and dispatcher latency against their targets as the paths become available.
     - [ ] **S178** — Measure large-session resume and large-store listing against their targets.
     - [ ] **S179** — Measure live delta-to-frame latency; report target results separately from instrumentation.
-  - [ ] **F61 — Acceptance and transport coverage** (M9) (P4) (after `F65`)
+  - [ ] **F61 — Acceptance and transport coverage** (M15) (P4) (after `F65`)
     - [ ] **S166** — Map non-human acceptance criteria to offline cases as their features land.
     - [ ] **S167** — Add property coverage for tool-call/result pairing at arbitrary log cuts and deterministic encoding, beyond the existing examples.
     - [ ] **S168** — Drive a full session through the session RPC wire types over an in-process transport once the RPC contract is chosen, beyond individual wire round trips.
 - [ ] **E7 — Desktop App**
-  - [ ] **F65 — Session RPC service (proposed)** (M7) (P3) (after `F4`)
+  - [ ] **F65 — Session RPC service (proposed)** (M10) (P3) (after `F4`)
     - [ ] **S180** — Expose session operations to out-of-process clients over a wire-protocol RPC; the transport, framing, and wire format are chosen later, and no client depends on stdio.
     - [ ] **S181** — Negotiate the protocol version and report server version, plugins, and capabilities.
     - [ ] **S249** — Open a session in the requested workspace and return its ID.
@@ -616,24 +623,24 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S258** — Return the reconstructed body and verification status for the requested event (after `F22`).
     - [ ] **S259** — Return the workspace prompt, tool definitions, and per-contribution sizes.
     - [ ] **S260** — Verify every supported operation over the chosen RPC transport, including writer-lock denial and reattachment to the event stream after reconnect.
-  - [ ] **F67 — Visual session inspector** (M8) (P4) (after `F22`, `F65`)
+  - [ ] **F67 — Visual session inspector** (M14) (P4) (after `F22`, `F65`)
     - [ ] **S184** — View events, prompt/context, and stored requests and their verification status.
     - [ ] **S323** — Inspect a pending diff in depth: per-file hunks, syntax highlighting, and side-by-side or unified layout, with no editing. The rich surface is desktop and web; the TUI keeps the basic review from `S296`.
-  - [ ] **F69 — Additional desktop inputs** (M8) (P4)
+  - [ ] **F69 — Additional desktop inputs** (M14) (P4)
     - [ ] **S188** — Attach an image and inspect how it reaches the request (after `F14`).
     - [ ] **S189** — Transcribe voice into editable input without silently sending it.
-  - [ ] **F66 — Shared desktop sessions** (M10) (P5) (after `F65`)
+  - [ ] **F66 — Shared desktop sessions** (M17) (P5) (after `F65`)
     - [ ] **S182** — Drive a `servo` process from Tauri without linking the TUI.
     - [ ] **S183** — Open CLI sessions from desktop and vice versa, while enforcing the existing writer lock.
-  - [ ] **F68 — Extensions and canvases** (M10) (P5) (after `F66`)
+  - [ ] **F68 — Extensions and canvases** (M17) (P5) (after `F66`)
     - [ ] **S185** — Design and document the extension/canvas contribution boundary.
     - [ ] **S186** — Open a canvas through that boundary and manage it independently of the session turn.
     - [ ] **S187** — Deliver a first browser canvas distinct from browser access to Servo itself.
-  - [ ] **F70 — Cross-client read-only following (conditional)** (M10) (P5) (after `F65`)
+  - [ ] **F70 — Cross-client read-only following (conditional)** (M17) (P5) (after `F65`)
     - [ ] **S190** — Revisit this if a desktop surface needs to watch an active CLI session.
     - [ ] **S191** — If needed, follow committed events without a writer lock and report interrupted or lagged viewing accurately.
 - [ ] **E8 — Web Interface**
-  - [ ] **F71 — Browser surface (proposed)** (M10) (P5) (after `F65`, `F36`)
+  - [ ] **F71 — Browser surface (proposed)** (M17) (P5) (after `F65`, `F36`)
     - [ ] **S192** — Define a local access boundary and expose only authorized sessions, transcripts, and session operations.
     - [ ] **S193** — Verify access outside the boundary cannot start a turn or acquire a writer lock.
     - [ ] **S359** — `servo web` serves the web app on loopback, prints the URL only once it is listening, exits non-zero when the port cannot be bound, and applies the access boundary from `S192` rather than inventing a second one. Binding a non-loopback address requires an explicit flag that names the exposure.
@@ -641,7 +648,7 @@ moved into earlier milestones, and the numbers are left unused.
     - [ ] **S195** — Reconnect to committed history and report ownership conflicts rather than silently switching sessions.
     - [ ] **S324** — Show the same rich diff inspection as the desktop (`S323`), read-only in the browser boundary.
 - [ ] **E9 — Editor Interface**
-  - [ ] **F73 — Agent Client Protocol adapter** (M10) (P5) (after `F4`)
+  - [ ] **F73 — Agent Client Protocol adapter** (M17) (P5) (after `F4`)
     - [ ] **S196** — Drive the shared session API from an ACP frontend.
     - [ ] **S197** — Verify an editor can send a task, stream its result, interrupt, and resume where supported.
 - [ ] **E10 — Release Tooling**
@@ -662,10 +669,10 @@ moved into earlier milestones, and the numbers are left unused.
     - [x] **S434** — Gate each crate instead of the workspace total, because one number across the repository lets a crate lose half its tests behind another's growth: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped rather than divided by zero. `servo-agent-fixture-plugin` is reported without a floor: it is a test-only crate, so a floor on it grades the fakes its own tests must declare, and its real behaviour is the end-to-end suite's.
     - [x] **S435** — Keep the numbers in the repository: the job appends the per-crate table to the run summary and uploads the lcov and HTML report as an artifact, so no third party sees the code and no token has to be held; a crate under its floor fails with the covered lines it still needs.
     - [x] **S436** — Reproduce the gate locally with `task coverage`, which runs `task coverage:collect` and then the checker, and needs the `cargo-llvm-cov` pin and the `llvm-tools-preview` component that `task setup` installs.
-  - [ ] **F75 — Distribution and first run** (M4) (P2)
+  - [ ] **F75 — Distribution and first run** (M5) (P2)
     - [ ] **S201** — Produce and verify macOS and Linux musl release artifacts and the documented install paths.
     - [ ] **S202** — Package and smoke-test native Windows after `F41`; a build recipe is not a published artifact.
-  - [ ] **F76 — Self-update** (M7) (P3)
+  - [ ] **F76 — Self-update** (M10) (P3)
     - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.
     - [ ] **S367** — `servo update [--check]` reports the running version against the latest available and installs only on an explicit request; `--check` changes nothing and returns a documented status when an update exists.
 - [ ] **E11 — Plugin SDK**
@@ -676,13 +683,13 @@ moved into earlier milestones, and the numbers are left unused.
   - [ ] **F81 — Rust SDK distribution** (M3) (P1)
     - [x] **S440** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0` and stay `publish = false` until the release flips them. See [ADR-0010](adr/0010-publishable-crates.md).
     - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order starting at `0.1.0`; after that, ship later features as progressive semver releases as they land.
-  - [ ] **F80 — Version compatibility** (M9) (P5)
+  - [ ] **F80 — Version compatibility** (M16) (P5)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
     - [ ] **S212** — Define and test supported older event logs and what readers report for unsupported versions.
-  - [ ] **F82 — Python SDK** (M9) (P4) (after `F81`, `F53`, `F80`)
+  - [ ] **F82 — Python SDK** (M16) (P4) (after `F81`, `F53`, `F80`)
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.
-  - [ ] **F83 — TypeScript SDK** (M9) (P4) (after `F82`)
+  - [ ] **F83 — TypeScript SDK** (M16) (P4) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
 
 ## Deferred
