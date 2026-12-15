@@ -200,6 +200,73 @@ jobs:
       - name: Run end-to-end tests
         run: task test:e2e
 
+  # Builds and verifies the public docs site. It is fast and needs no Rust
+  # toolchain, so it runs beside the code gates rather than behind them.
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Install docs dependencies
+        working-directory: docs
+        run: npm ci
+      - name: Check docs site
+        working-directory: docs
+        run: npm run check
+
+  # Publishes docs/dist to GitHub Pages only from main. The Pages environment and
+  # custom domain (getservo.dev, via public/CNAME) are repository settings.
+  docs-deploy:
+    name: Deploy docs
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [docs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Install docs dependencies
+        working-directory: docs
+        run: npm ci
+      - name: Build docs site
+        working-directory: docs
+        run: npm run build
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: docs/dist
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+
   # The only check branch protection needs. It stays green only when every gate
   # above ran and passed; a skipped or cancelled gate fails it. It also reports
   # the time cap, because the rule is about how long this run took, which only a
@@ -207,7 +274,7 @@ jobs:
   verify:
     name: Verification gate
     if: always()
-    needs: [format, lint, audit, test, e2e]
+    needs: [format, lint, audit, test, e2e, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
