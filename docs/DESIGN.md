@@ -107,14 +107,14 @@ Lucide outline icons at `1.75` stroke and sizes `16`, `18`, `20`, and `24`. Ever
 
 ## Components
 
-- Header: sticky chrome glass, `68px` tall. Left is the cog tile and wordmark. The three docs sections, Docs, Guides, and Reference, sit in one flat row. Search, theme toggle, and GitHub sit on the right. No product tab switcher.
+- Header: sticky chrome glass, `68px` tall. Left is the cog tile and wordmark. The three docs sections, Docs, Guides, and Reference, sit in one flat row. Search and GitHub sit on the right. No product tab switcher.
 - Landing cover: no site header. An oversized Servo title and short tagline center in the viewport with the install command in a glass command bar with an icon-only copy control and a primary button to the docs below it. Three glass cards for Docs, Guides, and Reference anchor the bottom of the viewport. No version-pinned framing on the cover.
 - Docs shell: three columns, `15.5rem` sidebar, fluid article, `13rem` table of contents. The sidebar is a section-scoped running index, grouped under Start here, Concepts, and Architecture for Docs, with the current page in `--selected` and a teal marker. The article sheet uses reading glass. The table of contents is quiet, with an accent marker on the active heading.
 - Code blocks: `--band` well inside the article, `14px` radius, hairline border, top bar for filename or language, and a glass copy pill. Syntax colors come from the theme tokens.
 - Callouts: `--accent-soft`, `--warn`, `--steer`, or neutral tint, a hairline border, and an icon tile. They stay solid inside prose and do not blur.
 - Search dialog: scrim with `8px` blur and `rgba(21, 26, 34, 0.45)`, floating glass panel at `28px` blur, hairline border, result rows with `--accent-soft` hover.
 - Version switcher: sits in the footer, defaults to the latest release, and maps the current path into the chosen edition. Its popover uses floating glass.
-- Footer: quiet glass band with brand, doc links, and the version switcher.
+- Footer: quiet glass band with brand and a 3×2 doc link grid beneath it on the left, and the version switcher plus theme toggle on the right.
 - Versions, changelog, 404: standalone glass sheets on the ambient ground.
 
 ## Layout and voice

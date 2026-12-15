@@ -31,7 +31,7 @@ The shipped 0.1.0 content is 20 pages with no roadmap or planned-behavior langua
 
 ## Required surfaces
 
-Landing, docs home, section indexes, article pages, archived edition pages and section indexes, versions history, changelog, designed 404, search dialog, mobile navigation, theme toggle with no-flash persistence, archive banner, version selector in the footer, callouts, reference tables, prev/next navigation.
+Landing, docs home, section indexes, article pages, archived edition pages and section indexes, versions history, changelog, designed 404, search dialog, mobile navigation, theme toggle with no-flash persistence in the footer, archive banner, version selector in the footer, callouts, reference tables, prev/next navigation.
 
 ## Constraints
 

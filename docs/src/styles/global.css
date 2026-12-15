@@ -1709,11 +1709,18 @@ svg {
 .footer-inner {
   max-width: 1160px;
   margin: 0 auto;
-  padding: 22px 24px;
+  padding: 28px 24px;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 28px;
   align-items: center;
+}
+
+.footer-main {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
 }
 
 .footer-links {
@@ -1721,7 +1728,7 @@ svg {
   grid-auto-flow: column;
   grid-template-rows: repeat(2, auto);
   grid-template-columns: repeat(3, max-content);
-  justify-content: center;
+  justify-content: start;
   gap: 8px 28px;
 }
 
@@ -1744,10 +1751,27 @@ svg {
   color: var(--faint);
 }
 
+.footer-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .footer-version {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.footer-theme-toggle {
+  width: 34px;
+  height: 34px;
+  border: 1px solid color-mix(in srgb, var(--rule) 82%, transparent);
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+}
+
+.footer-theme-toggle:hover {
+  border-color: var(--rule-strong);
 }
 
 .footer-label {
@@ -2419,11 +2443,11 @@ svg {
 @media (max-width: 820px) {
   .footer-inner {
     grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
+    gap: 20px;
+    align-items: start;
   }
 
   .footer-links {
-    justify-content: start;
     gap: 8px 18px;
   }
 
@@ -2511,10 +2535,6 @@ svg {
 }
 
 @media (max-width: 520px) {
-  .theme-toggle {
-    display: none;
-  }
-
   .document-actions,
   .landing-actions {
     flex-direction: column;
