@@ -103,6 +103,9 @@ impl Shared {
             follow: app.follow,
             height: app.viewport,
             command: app.command,
+            frozen: app.frozen.clone(),
+            unseen: app.unseen,
+            high: app.frozen_high,
         };
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the

@@ -1,6 +1,5 @@
 ---
 source: plugins/tui/src/view.rs
-assertion_line: 2291
 expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 ---
 ~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
@@ -22,4 +21,4 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 │ run the tests                                              → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5               Shift+Enter newline  Ctrl+O output
+claude-sonnet-5               Shift+Enter newline  Ctrl+O expand

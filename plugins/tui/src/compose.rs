@@ -39,14 +39,22 @@ impl ComposingCall {
     /// What the block above the command calls itself.
     ///
     /// The model's own sentence as soon as the fragment carrying it lands, and a
-    /// stand-in until then. The tool's name is not that stand-in: `bash` is what
-    /// the model asked for, not what the command does, and a row headlined with it
-    /// reads as a call whose description went missing.
+    /// stand-in until then. A `bash` call names what is being written so the
+    /// placeholder says more than that some call is on its way; another tool keeps
+    /// the generic stand-in, because the surface does not know what it is writing.
     pub(crate) fn description(&self) -> String {
         match self.said() {
             Some(said) => said,
+            None if self.call.is_bash() => "Writing bash command...".to_owned(),
             None => "Writing a command".to_owned(),
         }
+    }
+
+    /// Whether the description is the surface's stand-in rather than the model's
+    /// own sentence. The view draws a placeholder in dim italics so it reads as
+    /// something still being filled in rather than as what the call does.
+    pub(crate) fn placeholder(&self) -> bool {
+        self.said().is_none()
     }
 
     /// The description the model wrote, once it has written one.
@@ -58,16 +66,24 @@ impl ComposingCall {
 /// One call as it is being written, by delta index.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Composing {
+    name: String,
     arguments: String,
 }
 
 impl Composing {
-    /// Fold one fragment in. The id and name arrive once, in the first fragment
-    /// of the call; the arguments arrive spread over the ones after it.
+    /// Fold one fragment in. A delta carrying the name carries all of it so far;
+    /// the arguments arrive spread over the fragments after it.
     pub(crate) fn merge(&mut self, delta: &ToolCallDelta) {
+        if let Some(name) = &delta.name {
+            self.name.clone_from(name);
+        }
         if let Some(arguments) = &delta.arguments {
             self.arguments.push_str(arguments);
         }
+    }
+
+    pub(crate) fn is_bash(&self) -> bool {
+        self.name == "bash"
     }
 
     /// The `command` argument as far as it has been written.
@@ -241,12 +257,24 @@ mod tests {
         let mut composing = ComposingCall::new(0);
         composing.merge(&fragment(Some("bash"), r#"{"command":""#));
         assert_eq!(composing.said(), None);
-        assert_eq!(composing.description(), "Writing a command");
+        assert_eq!(composing.description(), "Writing bash command...");
+        assert!(composing.placeholder());
         composing.merge(&fragment(None, r#"ls","description":"Lists the"#));
         assert_eq!(composing.said().as_deref(), Some("Lists the"));
         composing.merge(&fragment(None, r#" files"}"#));
         assert_eq!(composing.description(), "Lists the files");
+        assert!(!composing.placeholder());
         assert_eq!(composing.call.command().as_deref(), Some("ls"));
+    }
+
+    /// Another tool has no `bash` placeholder: the surface only knows the name
+    /// `bash`, so anything else keeps the generic stand-in.
+    #[test]
+    fn a_non_bash_call_keeps_the_generic_placeholder() {
+        let mut composing = ComposingCall::new(0);
+        composing.merge(&fragment(Some("read"), r#"{"command":""#));
+        assert_eq!(composing.description(), "Writing a command");
+        assert!(composing.placeholder());
     }
 
     /// A description that has opened but says nothing yet is a sentence still on
