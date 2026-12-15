@@ -1716,13 +1716,6 @@ svg {
   align-items: center;
 }
 
-.footer-main {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-width: 0;
-}
-
 .footer-links {
   display: grid;
   grid-auto-flow: column;

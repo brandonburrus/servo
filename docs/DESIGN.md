@@ -114,7 +114,7 @@ Lucide outline icons at `1.75` stroke and sizes `16`, `18`, `20`, and `24`. Ever
 - Callouts: `--accent-soft`, `--warn`, `--steer`, or neutral tint, a hairline border, and an icon tile. They stay solid inside prose and do not blur.
 - Search dialog: scrim with `8px` blur and `rgba(21, 26, 34, 0.45)`, floating glass panel at `28px` blur, hairline border, result rows with `--accent-soft` hover.
 - Version switcher: sits in the footer, defaults to the latest release, and maps the current path into the chosen edition. Its popover uses floating glass.
-- Footer: quiet glass band with brand and a 3×2 doc link grid beneath it on the left, and the version switcher plus theme toggle on the right.
+- Footer: quiet glass band with a 3×2 doc link grid on the left, and the version switcher plus theme toggle on the right.
 - Versions, changelog, 404: standalone glass sheets on the ambient ground.
 
 ## Layout and voice
