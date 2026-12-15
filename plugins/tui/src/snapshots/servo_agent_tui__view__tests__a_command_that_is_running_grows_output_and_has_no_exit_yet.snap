@@ -13,4 +13,4 @@ expression: "drawn(&view(&blocks, &Status::Executing), 12)"
 │ run the tests                                        queue → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5                  Ctrl+O output  Ctrl+Enter queue
+claude-sonnet-5                  Ctrl+O expand  Ctrl+Enter queue

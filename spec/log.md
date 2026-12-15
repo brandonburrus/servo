@@ -2,6 +2,10 @@
 
 ## 2026-12-14
 
+- Merged `main` into the roadmap rework. Kept the delivered `F114` (transcript
+  holding still) and `S433` (fast-streaming transcript readability) from main,
+  renumbered the proposed plan-mode feature to `F116`, and assigned the coverage
+  slice the next free ID, `S445`.
 - Split every milestone exit gate into nested checklist items under its
   milestone bullet. The delivered `M1` and `M2` gates are checked; proposed
   milestones are unchecked, and the milestone intro now reads the exit gate as

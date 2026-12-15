@@ -118,12 +118,26 @@ pub(crate) enum Block {
 pub(crate) struct Tool {
     pub(crate) call_id: CallId,
     pub(crate) description: String,
+    /// Whether `description` is the composing stand-in rather than the model's
+    /// own sentence, drawn dim and italic until the description arrives.
+    pub(crate) description_placeholder: bool,
     pub(crate) command: String,
     pub(crate) output: String,
     pub(crate) state: ToolState,
     pub(crate) exit: Option<i32>,
     pub(crate) duration_ms: Option<u64>,
     pub(crate) output_bytes: Option<u64>,
+    /// How many line breaks the output has streamed so far.
+    ///
+    /// The tail keeps only the newest bytes, so its own newline count stops
+    /// growing once the window fills even though the output has not.
+    pub(crate) output_newlines: u64,
+    /// How many logical lines the finished output had, as the executor counted
+    /// them. `None` while the command is still running or was built by a test.
+    pub(crate) output_lines: Option<u64>,
+    /// The first logical line of the output, kept beside the tail so a collapsed
+    /// finished block can show it without reading a capture again.
+    pub(crate) output_head: String,
     pub(crate) output_path: Option<String>,
     /// Whether `output` is the whole output rather than a preview of it.
     ///
@@ -250,6 +264,16 @@ pub(crate) struct App {
     /// A reader who paged up keeps the rows they are reading while a turn streams
     /// past them; only a view at the bottom follows what arrives.
     pub(crate) follow: bool,
+    /// The transcript as it stood when the reader last scrolled away from the
+    /// bottom, kept frozen while new rows arrive below it.
+    pub(crate) frozen: Option<crate::view::Snapshot>,
+    /// The live transcript's height when the frozen view last counted what had
+    /// arrived, so each new row is counted once.
+    pub(crate) frozen_high: usize,
+    /// Rows that have arrived since the frozen view stopped following.
+    pub(crate) unseen: usize,
+    /// The reply whose reasoning is expanded, at most one block overall.
+    pub(crate) expanded_reply: Option<usize>,
     /// How many rows of transcript the last draw showed.
     ///
     /// A page key moves by a page, and the draw is the only thing that knows how
@@ -348,6 +372,10 @@ impl App {
             status: Status::Idle,
             scroll: 0,
             follow: true,
+            frozen: None,
+            frozen_high: 0,
+            unseen: 0,
+            expanded_reply: None,
             viewport: 0,
             command: None,
             committed: false,
@@ -406,6 +434,11 @@ impl App {
     }
 
     /// Move the clock on the thought being streamed, if one is.
+    ///
+    /// The row that carries it is patched by the view, the same way the running
+    /// turn's mark is: the clock moves on every tick, but nothing in the block's
+    /// body does, and rebuilding a long thought to change four characters on its
+    /// heading is work the transcript cannot afford.
     fn tick_thought(&mut self, thought: Duration) {
         let Some(at) = self.reply else {
             return;
@@ -414,7 +447,6 @@ impl App {
             return;
         };
         *clock = Some(thought);
-        self.mark(at);
     }
 
     /// Close the thought's window, keeping the time it measured.
@@ -517,7 +549,27 @@ impl App {
         self.follow = settled.follow;
         self.viewport = settled.height;
         self.command = settled.command;
+        if settled.follow {
+            self.frozen = None;
+            self.frozen_high = 0;
+            self.unseen = 0;
+        } else {
+            if settled.frozen.is_some() {
+                self.frozen = settled.frozen;
+            }
+            self.frozen_high = settled.high;
+            self.unseen = settled.unseen;
+        }
         self.dirty = self.blocks.len();
+    }
+
+    /// Follow the newest row again, dropping the frozen transcript and the count
+    /// of what arrived behind it.
+    fn resume(&mut self) {
+        self.follow = true;
+        self.frozen = None;
+        self.frozen_high = 0;
+        self.unseen = 0;
     }
 
     /// Move the transcript by `rows`, up when `up` is set.
@@ -786,12 +838,16 @@ impl App {
                 let tool = Tool {
                     call_id,
                     description,
+                    description_placeholder: false,
                     command,
                     output: String::new(),
                     state: ToolState::Running,
                     exit: None,
                     duration_ms: None,
                     output_bytes: None,
+                    output_newlines: 0,
+                    output_lines: None,
+                    output_head: String::new(),
                     output_path: None,
                     output_whole: true,
                     binary: false,
@@ -822,6 +878,7 @@ impl App {
                 // output is the size it all came to.
                 let seen = tool.output_bytes.unwrap_or(0) + data.len() as u64;
                 tool.output_bytes = Some(seen);
+                tool.output_newlines += data.bytes().filter(|byte| *byte == b'\n').count() as u64;
                 // Cut the way a finished result is cut, so a line that ends on
                 // the window's edge is not what is left of the output.
                 if tool.output.len() > TAIL {
@@ -839,6 +896,7 @@ impl App {
                 output_inline,
                 output_path,
                 output_bytes,
+                output_lines,
                 binary,
                 ..
             } => {
@@ -866,6 +924,7 @@ impl App {
                 tool.duration_ms = Some(duration_ms);
                 tool.output_path = output_path;
                 tool.output_bytes = Some(output_bytes);
+                tool.output_lines = Some(output_lines);
                 tool.binary = binary;
                 // Core keeps a result inline whole when it fits its own budget and
                 // writes a capture when it does not: with nothing to point at, what
@@ -882,13 +941,12 @@ impl App {
                 } else {
                     None
                 };
-                // A result core could not keep inline whole is a capture plus a
-                // note, and a single line past the budget leaves the note as the
-                // only inline text: collapsing to it would show the notice where
-                // the streamed preview was. The capture is the output, so a bounded
-                // tail of it is what a collapsed block draws -- read only when the
-                // note is all there is, so a hook's rewrite and a binary's summary
-                // stay the text they were written as.
+                // A result core could not keep inline whole is a capture with an
+                // omission note leading its inline text: a first line past the
+                // budget leaves the note followed by the preserved tail. The capture
+                // is the output, so a bounded tail of it is what a collapsed block
+                // draws -- read only when the note leads, so a hook's rewrite and a
+                // binary's summary stay the text they were written as.
                 let collapsed = || match (captured, is_omission(&output_inline)) {
                     (true, true) => tool
                         .output_path
@@ -899,6 +957,14 @@ impl App {
                     // text is a preview however much of it a hook rewrote.
                     (true, false) => (tail(&output_inline), false),
                     (false, _) => (output_inline.clone(), true),
+                };
+                tool.output_head = if captured && is_omission(&output_inline) {
+                    tool.output_path
+                        .as_deref()
+                        .and_then(|path| read_head(path, TAIL))
+                        .unwrap_or_else(|| head(&output_inline))
+                } else {
+                    head(&output_inline)
                 };
                 (tool.output, tool.output_whole) = expanded.unwrap_or_else(collapsed);
                 // An exit code has to say zero to be a success: a command killed by
@@ -1074,9 +1140,10 @@ impl App {
 
     /// Fold one fragment of the call the model is writing in.
     ///
-    /// The fragment opens a row on the first one that says what the command is, and
-    /// grows that row from then on: the point of drawing it is that the wait for a
-    /// call to finish being written is the longest unexplained silence in a turn.
+    /// The fragment opens a row on the first one that says what the command is, or
+    /// as soon as a bash call is named, and grows that row from then on: the point
+    /// of drawing it is that the wait for a call to finish being written is the
+    /// longest unexplained silence in a turn.
     fn compose(&mut self, delta: &ToolCallDelta) -> bool {
         // A call is the answer taking shape, not more thinking: whatever window the
         // thought opened closes here, or the clock would count the call as thought.
@@ -1104,12 +1171,14 @@ impl App {
         // it meant would be showing the wrong label for the rest of the call.
         let said = call.said();
         let head = call.description();
+        let placeholder = call.placeholder();
         let slot = call.block;
         // The model may say what it is about to do before it says how, and the
         // sentence is the row's label either way, so it opens the row on its own:
         // waiting for the command would keep the model's own words off the screen
-        // for exactly as long as they are the only thing it has said.
-        let opens = command.is_some() || said.is_some();
+        // for exactly as long as they are the only thing it has said. A named bash
+        // call opens at once with the placeholder, before either has arrived.
+        let opens = command.is_some() || said.is_some() || call.call.is_bash();
         match slot {
             Some(slot) => {
                 // Whatever arrived, the row already on screen says the same thing
@@ -1120,9 +1189,8 @@ impl App {
                     if let Some(command) = command {
                         tool.command = command;
                     }
-                    if let Some(said) = said {
-                        tool.description = said;
-                    }
+                    tool.description = head;
+                    tool.description_placeholder = placeholder;
                 }
                 true
             }
@@ -1136,12 +1204,16 @@ impl App {
                 self.push_block(Block::Tool(Tool {
                     call_id,
                     description: head,
+                    description_placeholder: placeholder,
                     command: command.unwrap_or_default(),
                     output: String::new(),
                     state: ToolState::Composing,
                     exit: None,
                     duration_ms: None,
                     output_bytes: None,
+                    output_newlines: 0,
+                    output_lines: None,
+                    output_head: String::new(),
                     output_path: None,
                     output_whole: true,
                     binary: false,
@@ -1193,13 +1265,18 @@ impl App {
         // gone yet.
         going.sort_unstable_by(|a, b| b.cmp(a));
         for at in going {
-            self.blocks.remove(at);
-            // Every row below the one that went is a row higher now.
-            self.reply = self
-                .reply
-                .map(|reply| if reply > at { reply - 1 } else { reply });
-            self.mark(at);
+            self.remove_block(at);
         }
+    }
+
+    /// Take one block out, keeping every saved block index naming its own block.
+    fn remove_block(&mut self, at: usize) {
+        self.blocks.remove(at);
+        self.reply = shifted(self.reply, at);
+        self.expanded_reply = shifted(self.expanded_reply, at);
+        self.command = shifted(self.command, at);
+        self.mark(at);
+        self.refresh_frozen();
     }
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
@@ -1230,8 +1307,7 @@ impl App {
         }
         self.mark(at);
         if at + 1 == self.blocks.len() {
-            self.mark(at);
-            self.blocks.remove(at);
+            self.remove_block(at);
         } else if let Some(Block::Reply {
             text,
             reasoning,
@@ -1250,6 +1326,13 @@ impl App {
             *thought = None;
             *thinking = false;
             *running = false;
+            // A reply with no reasoning is not open to `Ctrl+O` any more.
+            if self.expanded_reply == Some(at) {
+                self.expanded_reply = None;
+            }
+            if self.command == Some(at) {
+                self.command = None;
+            }
         }
     }
 
@@ -1316,13 +1399,11 @@ impl App {
         if !self.status.busy() {
             self.status = Status::Thinking;
         }
-        self.follow = true;
     }
 
     /// A block a command printed.
     pub(crate) fn said(&mut self, markdown: &str) {
         self.push_block(Block::Output(markdown.to_owned()));
-        self.follow = true;
     }
 
     /// The machine saying what it did to itself — a session started, a leftover
@@ -1347,7 +1428,6 @@ impl App {
             kind,
             text: text.into(),
         });
-        self.follow = true;
     }
 
     /// A line the surface could not run.
@@ -1375,7 +1455,6 @@ impl App {
             problem: problem.into(),
             hint,
         });
-        self.follow = true;
     }
 
     /// The answer an ask was given, and the walk that recalled it.
@@ -1406,7 +1485,6 @@ impl App {
             text: line.to_owned(),
             ran: true,
         });
-        self.follow = true;
     }
 
     /// The turn the surface is showing, if one is running.
@@ -1657,7 +1735,7 @@ impl App {
                 Action::None
             }
             KeyCode::End if ctrl => {
-                self.follow = true;
+                self.resume();
                 Action::None
             }
             KeyCode::Home => {
@@ -1729,44 +1807,103 @@ impl App {
         Action::None
     }
 
-    /// Open or close the command the transcript is showing.
+    /// Open or close the block the transcript is showing.
     ///
     /// One block, not every block: opening the whole session's output at once
-    /// scrolled away the turn the reader was looking at. Which block is the one
-    /// the last draw showed, so a reader who scrolled back to an earlier command
-    /// opens that one rather than a newer block off the screen; with no command on
-    /// screen there is nothing to open. The block that opens reads the end of its
-    /// capture, which is the part a failure is in.
+    /// scrolled away the turn the reader was looking at. The draw names the
+    /// newest expandable block on the screen, so a reader scrolled back to an
+    /// earlier reply or command opens that one, and opening it closes whatever
+    /// was open before. The block that opens reads the end of its capture, which
+    /// is the part a failure is in.
     fn toggle_output(&mut self) {
-        let Some(at) = self
-            .command
-            .filter(|&at| matches!(self.blocks.get(at), Some(Block::Tool(_))))
-        else {
+        let Some(at) = self.command.filter(|&at| match self.blocks.get(at) {
+            Some(Block::Tool(_)) => true,
+            Some(Block::Reply { reasoning, .. }) => !reasoning.trim().is_empty(),
+            _ => false,
+        }) else {
             return;
         };
+        let open = match self.blocks.get(at) {
+            Some(Block::Tool(tool)) => tool.expanded,
+            Some(Block::Reply { .. }) => self.expanded_reply == Some(at),
+            _ => false,
+        };
+        if open {
+            match self.blocks.get_mut(at) {
+                Some(Block::Tool(tool)) => tool.expanded = false,
+                Some(Block::Reply { .. }) => self.expanded_reply = None,
+                _ => {}
+            }
+            self.mark(at);
+            self.refresh_frozen();
+            return;
+        }
+        self.collapse_expanded();
         self.mark(at);
-        let Some(Block::Tool(tool)) = self.blocks.get_mut(at) else {
-            return;
-        };
-        tool.expanded = !tool.expanded;
-        if tool.expanded
-            && !tool.output_whole
-            && let Some(path) = &tool.output_path
-            && let Some((more, read_whole)) = read_tail(path, EXPAND)
-        {
-            tool.output = more;
-            tool.output_whole = read_whole;
+        match self.blocks.get_mut(at) {
+            Some(Block::Tool(tool)) => {
+                tool.expanded = true;
+                if !tool.output_whole
+                    && let Some(path) = &tool.output_path
+                    && let Some((more, read_whole)) = read_tail(path, EXPAND)
+                {
+                    tool.output = more;
+                    tool.output_whole = read_whole;
+                }
+            }
+            Some(Block::Reply { .. }) => self.expanded_reply = Some(at),
+            _ => {}
+        }
+        self.refresh_frozen();
+    }
+
+    /// Close every expanded block, which is what escape does before a new one
+    /// opens.
+    fn collapse_expanded(&mut self) {
+        let mut from = None;
+        for (at, block) in self.blocks.iter_mut().enumerate() {
+            if let Block::Tool(tool) = block
+                && tool.expanded
+            {
+                tool.expanded = false;
+                from.get_or_insert(at);
+            }
+        }
+        if let Some(at) = self.expanded_reply.take() {
+            from.get_or_insert(at);
+        }
+        if let Some(at) = from {
+            self.mark(at);
+            self.refresh_frozen();
         }
     }
 
-    /// Close every command block, which is what escape does.
-    fn collapse(&mut self) {
-        self.mark(0);
-        for block in &mut self.blocks {
-            if let Block::Tool(tool) = block {
-                tool.expanded = false;
-            }
+    /// Drop the frozen transcript so the next frame rebuilds it from the blocks
+    /// as they are now, keeping the reader's scroll position and unseen count.
+    fn refresh_frozen(&mut self) {
+        if self.frozen.is_some() {
+            self.frozen = None;
+            self.frozen_high = 0;
         }
+    }
+
+    /// Close every expanded block, which is what escape does.
+    fn collapse(&mut self) {
+        self.collapse_expanded();
+    }
+}
+
+/// The index a saved block target has after the block at `removed` went.
+///
+/// Targets are the live vector's indices, so a block below the one that went is
+/// one row higher now, and a target on the block that went has nothing left to
+/// name. Leaving it unchanged is how `Ctrl+O` used to open the block that moved
+/// into its place.
+fn shifted(target: Option<usize>, removed: usize) -> Option<usize> {
+    match target {
+        Some(target) if target > removed => Some(target - 1),
+        Some(target) if target == removed => None,
+        target => target,
     }
 }
 
@@ -1827,15 +1964,19 @@ fn branch_at(dir: &Path) -> Option<String> {
     None
 }
 
-/// Whether `text` is core's omission note and nothing else.
+/// Whether `text` begins with core's omission note.
 ///
 /// When a result does not fit inline, `core` keeps a note in the log's place of
-/// it -- `[… N lines / M bytes omitted; full output: ...]`. A result that had
-/// something to show keeps it beside the note, so only a note on its own means
-/// there is no inline output to draw.
+/// it -- `[… N lines / M bytes omitted; full output: ...]`. The note is a row of
+/// its own, so a first line that is one means the inline text starts with what
+/// `core` left out rather than with the output: a single line past the budget
+/// leaves the note and the preserved tail, not a first line to preview.
 fn is_omission(text: &str) -> bool {
-    let text = text.trim();
-    text.starts_with("[… ") && text.ends_with(']') && text.contains(" omitted")
+    let Some(line) = text.lines().next() else {
+        return false;
+    };
+    let line = line.trim();
+    line.starts_with("[… ") && line.ends_with(']') && line.contains(" omitted")
 }
 
 /// The end of a file, at most `max` bytes, cut at a line break, and whether that
@@ -1864,6 +2005,33 @@ fn read_tail(path: &str, max: u64) -> Option<(String, bool)> {
     } else {
         (whole_lines(&text, max as usize, whole), false)
     })
+}
+
+/// The first logical line of `text`, at most `TAIL` bytes.
+///
+/// The line a collapsed block draws has to stay bounded even when a result held
+/// one very long line inline.
+fn head(text: &str) -> String {
+    let line = text.lines().next().unwrap_or("");
+    let mut cut = TAIL.min(line.len());
+    while cut > 0 && !line.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    line[..cut].to_owned()
+}
+
+/// The first logical line of a file, at most `max` bytes.
+///
+/// Best effort like [`read_tail`]: a collapsed block that cannot read the
+/// capture keeps the head it already has.
+fn read_head(path: &str, max: usize) -> Option<String> {
+    use std::io::Read;
+
+    let file = std::fs::File::open(path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(max as u64).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some(head(&text))
 }
 
 /// Whether the byte before `at` ends a line, so a read that starts at `at` starts
@@ -2340,6 +2508,9 @@ mod tests {
             follow: true,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         assert_eq!(app.dirty, app.blocks.len(), "nothing is left to build");
 
@@ -2425,6 +2596,9 @@ mod tests {
                 follow: true,
                 height: 0,
                 command: None,
+                frozen: None,
+                unseen: 0,
+                high: 0,
             });
             let built = app.blocks.len();
             add(app);
@@ -2500,7 +2674,11 @@ mod tests {
     fn a_call_is_drawn_while_the_model_is_still_writing_it() {
         let mut app = app();
         app.apply(fragment(0, Some("c1"), r#"{"comm"#));
-        assert!(tools(&app).is_empty(), "half a key is not a command");
+        let drawn = tools(&app);
+        assert_eq!(drawn.len(), 1, "a named bash call is drawn at once");
+        assert_eq!(drawn[0].command, "", "half a key is not a command");
+        assert_eq!(drawn[0].description, "Writing bash command...");
+        assert!(drawn[0].description_placeholder);
         app.apply(fragment(0, None, r#"and": "cargo te"#));
         let drawn = tools(&app);
         assert_eq!(drawn.len(), 1);
@@ -2521,13 +2699,15 @@ mod tests {
         app.apply(fragment(0, Some("c1"), r#"{"command": "cargo test","#));
         let drawn = tools(&app);
         assert_eq!(drawn.len(), 1);
-        assert_eq!(drawn[0].description, "Writing a command");
+        assert_eq!(drawn[0].description, "Writing bash command...");
+        assert!(drawn[0].description_placeholder);
         app.apply(fragment(0, None, r#""description": "Runs the suit"#));
         assert_eq!(
             tools(&app)[0].description,
             "Runs the suit",
             "the head grows with the sentence being written"
         );
+        assert!(!tools(&app)[0].description_placeholder);
         app.apply(fragment(0, None, r#"e"}"#));
         let drawn = tools(&app);
         assert_eq!(drawn[0].description, "Runs the suite");
@@ -2674,6 +2854,33 @@ mod tests {
         assert!(
             thought.abs_diff(counting) < Duration::from_secs(1),
             "the answer does not add to the thought: {thought:?}"
+        );
+    }
+
+    /// The thought's clock moves every tick, but the thought behind it does not.
+    /// Marking the reply dirty for a four-character clock made every tick parse
+    /// and lay out the whole accumulated reasoning again.
+    #[test]
+    fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(thought("Let me look."));
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+        });
+        let settled = app.dirty;
+        app.spin();
+        assert_eq!(
+            app.dirty, settled,
+            "the clock moved without the block's body changing"
         );
     }
 
@@ -2878,6 +3085,9 @@ mod tests {
             follow: false,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         app.apply(delta(" and goes on"));
         assert_eq!(app.scroll, 30, "the reader is left where they were reading");
@@ -2890,6 +3100,9 @@ mod tests {
             follow: true,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         app.apply(delta(" and on"));
         assert!(app.follow, "a reader at the bottom follows the reply");
@@ -2906,6 +3119,9 @@ mod tests {
             follow: false,
             height: 20,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         let key = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
         app.key(key('u'));
@@ -2937,6 +3153,9 @@ mod tests {
             follow: false,
             height: 20,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         let notch = |kind| MouseEvent {
             kind,
@@ -2977,6 +3196,9 @@ mod tests {
             follow: true,
             height: 0,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         app.apply(delta("the new reply"));
         assert_eq!(
@@ -3146,6 +3368,53 @@ last line\n",
             tool.output
         );
         assert!(tool.output.len() <= TAIL);
+    }
+
+    /// A first line longer than the inline budget leaves the note followed by the
+    /// tail core preserved. The note is then the first inline line, not the whole
+    /// inline text, and it is not the output's first line: the preview row reads
+    /// the capture's head instead of naming the capture it came from.
+    #[test]
+    fn a_note_before_the_preserved_tail_does_not_become_the_output_head() {
+        let path = std::env::temp_dir().join(format!(
+            "servo-agent-tui-capture-head-{}",
+            std::process::id()
+        ));
+        let body = format!("the real first line\nlast line\n{}\n", "y".repeat(TAIL));
+        std::fs::write(&path, &body).expect("the capture is written");
+        let note = format!(
+            "[… 1 lines / {} bytes omitted; full output: {}]",
+            body.len(),
+            path.display()
+        );
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: format!("{note}\nlast line\n"),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 3,
+            binary: false,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert_eq!(
+            tool.output_head, "the real first line",
+            "the preview is the output's first line, not the note"
+        );
+        assert!(
+            !tool.output_head.contains("full output"),
+            "the capture path is not the preview: {:?}",
+            tool.output_head
+        );
     }
 
     /// A hook rewrote the result, and a binary was summarised by size: neither is
@@ -3373,6 +3642,9 @@ last line\n",
             follow: false,
             height: 20,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
         assert_eq!(app.list().map(|menu| menu.picked), Some(0));
@@ -3718,6 +3990,9 @@ last line\n",
             follow: false,
             height: 10,
             command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
         });
         key(&mut app, KeyCode::PageUp);
         assert_eq!(app.scroll, 15, "a page is the rows the draw showed");
@@ -3728,7 +4003,10 @@ last line\n",
         assert!(!app.follow, "paging down is still not following");
 
         app.sent("cargo test".to_owned());
-        assert!(app.follow, "a sent prompt returns to the newest row");
+        assert!(
+            !app.follow,
+            "a sent prompt leaves a reader where they were reading"
+        );
 
         app.scroll = 12;
         app.follow = false;
@@ -3788,12 +4066,16 @@ last line\n",
         let tool = |id: &str, output_whole: bool, output_path: Option<String>| Tool {
             call_id: call(id),
             description: "listing".to_owned(),
+            description_placeholder: false,
             command: "ls".to_owned(),
             output: "line one…".to_owned(),
             state: ToolState::Running,
             exit: None,
             duration_ms: None,
             output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
             output_path,
             output_whole,
             binary: false,
@@ -3887,12 +4169,16 @@ last line\n",
         let tool = |id: &str| Tool {
             call_id: call(id),
             description: "listing".to_owned(),
+            description_placeholder: false,
             command: "ls".to_owned(),
             output: "line one…".to_owned(),
             state: ToolState::Running,
             exit: None,
             duration_ms: None,
             output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
             output_path: None,
             output_whole: false,
             binary: false,
@@ -3913,5 +4199,228 @@ last line\n",
             !opened[1].expanded,
             "the newest is left alone while it is off screen"
         );
+    }
+
+    /// A call that never started takes its row back, which moves every row
+    /// below it. The draw's remembered target moves with them: `Ctrl+O` must
+    /// open the command that was on screen, not whichever block now has its
+    /// index, and nothing at all when the target itself went away.
+    #[test]
+    fn ctrl_o_follows_the_block_a_dropped_call_moved() {
+        let tool = |id: &str| Tool {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            description_placeholder: false,
+            command: "ls".to_owned(),
+            output: "line one…".to_owned(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
+            output_path: None,
+            output_whole: false,
+            binary: false,
+            expanded: false,
+            phase: 0,
+            started: None,
+        };
+        let finish = || {
+            event(EventPayload::TurnFinished {
+                turn_id: TurnId::from("t1".to_owned()),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            })
+        };
+
+        let mut moved = app();
+        moved.blocks = vec![Block::Tool(tool("old"))];
+        moved.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        moved.blocks.push(Block::Tool(tool("below")));
+        moved.command = Some(2);
+        moved.apply(finish());
+        assert_eq!(moved.command, Some(1), "the block below moved up with it");
+        ctrl(&mut moved, 'o');
+        let opened = tools(&moved);
+        assert!(!opened[0].expanded, "the block above is not the target");
+        assert!(opened[1].expanded, "the block that was on screen opens");
+
+        let mut restarted = app();
+        restarted.blocks = vec![Block::Tool(tool("old"))];
+        restarted.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        restarted.command = Some(1);
+        restarted.apply(finish());
+        assert_eq!(restarted.command, None, "the target went with its block");
+        ctrl(&mut restarted, 'o');
+        assert!(
+            tools(&restarted).iter().all(|tool| !tool.expanded),
+            "a stale target opens nothing"
+        );
+    }
+
+    /// A retry that takes an empty reply back also drops the targets that named
+    /// it, rather than leaving them for a later block to inherit.
+    #[test]
+    fn a_retry_drops_the_targets_that_named_the_reply() {
+        let mut app = app();
+        app.apply(delta("Hello"));
+        app.expanded_reply = Some(0);
+        app.command = Some(0);
+        app.apply(event(EventPayload::ModelRetry {
+            req_id: ReqId::from("r1".to_owned()),
+            attempt: 2,
+            error_kind: ErrorKind::new(ErrorKind::CONNECT),
+            status: None,
+            retry_in_ms: 1,
+        }));
+        assert_eq!(app.expanded_reply, None);
+        assert_eq!(app.command, None);
+    }
+
+    #[test]
+    fn opening_a_reply_or_command_closes_the_other_one() {
+        let tool = |id: &str| Tool {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            description_placeholder: false,
+            command: "ls".to_owned(),
+            output: "line one…".to_owned(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
+            output_path: None,
+            output_whole: false,
+            binary: false,
+            expanded: false,
+            phase: 0,
+            started: None,
+        };
+        let mut app = app();
+        app.blocks = vec![
+            Block::Reply {
+                text: "done".to_owned(),
+                reasoning: "weighing it".to_owned(),
+                running: false,
+                thought: Some(Duration::from_secs(1)),
+                thinking: false,
+            },
+            Block::Tool(tool("ls")),
+        ];
+
+        app.command = Some(0);
+        ctrl(&mut app, 'o');
+        assert_eq!(app.expanded_reply, Some(0));
+        assert!(!tools(&app)[0].expanded);
+
+        app.command = Some(1);
+        ctrl(&mut app, 'o');
+        assert_eq!(app.expanded_reply, None, "the reply closes for the command");
+        assert!(tools(&app)[0].expanded, "the command opens");
+
+        app.command = Some(0);
+        ctrl(&mut app, 'o');
+        assert_eq!(app.expanded_reply, Some(0));
+        assert!(!tools(&app)[0].expanded, "the command closes for the reply");
+
+        ctrl(&mut app, 'o');
+        assert_eq!(app.expanded_reply, None, "ctrl-o toggles the open reply");
+        assert!(!tools(&app)[0].expanded);
+
+        ctrl(&mut app, 'o');
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.expanded_reply, None, "escape closes it");
+    }
+
+    #[test]
+    fn expanding_while_frozen_keeps_the_scroll_and_the_unseen_count() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut app = app();
+        app.blocks = (0..6)
+            .map(|at| Block::User {
+                text: format!("line {at}"),
+                ran: true,
+            })
+            .chain(std::iter::once(Block::Reply {
+                text: "done".to_owned(),
+                reasoning: "weighing it".to_owned(),
+                running: false,
+                thought: Some(Duration::from_secs(1)),
+                thinking: false,
+            }))
+            .collect();
+        let mut terminal = Terminal::new(TestBackend::new(40, 16)).expect("terminal");
+        let mut draw = |app: &mut App| {
+            let mut settled = crate::view::Settled {
+                top: app.scroll,
+                follow: app.follow,
+                height: app.viewport,
+                command: app.command,
+                frozen: app.frozen.clone(),
+                unseen: app.unseen,
+                high: app.frozen_high,
+            };
+            terminal
+                .draw(|frame| {
+                    settled = crate::view::draw(frame, &crate::view::View::from(&*app));
+                })
+                .expect("draw");
+            app.settle(settled);
+        };
+
+        draw(&mut app);
+        assert!(app.follow, "a fresh draw follows the end");
+        app.follow = false;
+        app.scroll = app.scroll.saturating_sub(2);
+        draw(&mut app);
+        assert!(app.frozen.is_some(), "scrolling back freezes the rows");
+        assert_eq!(app.command, Some(6), "the reply on screen is the target");
+
+        app.blocks.push(Block::User {
+            text: "arrived later".to_owned(),
+            ran: true,
+        });
+        draw(&mut app);
+        let unseen = app.unseen;
+        assert!(unseen > 0, "rows added behind the reader are counted");
+        let scroll = app.scroll;
+
+        ctrl(&mut app, 'o');
+        assert_eq!(app.expanded_reply, Some(6));
+        assert!(
+            app.frozen.is_none(),
+            "the frozen copy is stale once expanded"
+        );
+        assert_eq!(app.frozen_high, 0);
+        assert_eq!(app.scroll, scroll);
+        assert_eq!(app.unseen, unseen);
+
+        draw(&mut app);
+        assert!(app.frozen.is_some(), "the expanded rows are frozen again");
+        assert_eq!(app.unseen, unseen, "the counter does not double-count");
+        assert_eq!(app.scroll, scroll);
+
+        key(&mut app, KeyCode::Esc);
+        assert_eq!(app.expanded_reply, None);
+        assert!(app.frozen.is_none(), "closing also drops the frozen rows");
+        assert_eq!(app.scroll, scroll);
+        assert_eq!(app.unseen, unseen);
+    }
+
+    #[test]
+    fn the_collapsed_head_of_one_long_line_stays_bounded() {
+        let long = format!("a{}", "😀".repeat(TAIL / 4));
+        let bounded = head(&long);
+        assert!(bounded.len() <= TAIL);
+        assert!(long.starts_with(&bounded));
+        assert_eq!(bounded.lines().count(), 1);
+        assert_eq!(head("first\nsecond"), "first");
     }
 }
