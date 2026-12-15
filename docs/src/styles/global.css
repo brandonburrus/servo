@@ -661,6 +661,11 @@ svg {
   flex: none;
 }
 
+.copy-button--icon {
+  width: 32px;
+  padding: 0;
+}
+
 .prose pre .copy-button {
   position: absolute;
   top: 8px;
@@ -681,7 +686,7 @@ svg {
   max-width: 1080px;
   min-height: 100svh;
   margin: 0 auto;
-  padding: 32px 32px 28px;
+  padding: 32px 32px 52px;
 }
 
 .landing-page--solo {
@@ -2443,7 +2448,7 @@ svg {
   }
 
   .landing-page {
-    padding: 24px 18px 20px;
+    padding: 24px 18px 40px;
   }
 
   .landing-actions {
