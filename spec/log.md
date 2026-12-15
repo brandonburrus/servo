@@ -2,6 +2,11 @@
 
 ## 2026-12-14
 
+- Moved the CLI-versus-slash command structure rules out of the roadmap and into
+  [`tech/surfaces.md`](tech/surfaces.md#command-structure): the pairing policy,
+  the ship-once exceptions, `/theme` as a convenience over
+  `/config set theme`, and the alias convention. The roadmap now points at that
+  contract, and `S269`, `S353`, and `S377` keep only their delivery outcomes.
 - Applied owner priorities `(P1)`–`(P5)` to every open feature and split the proposed milestones into 13 smaller outcome groups: `M3`–`M10` and `M13`–`M17` (`M11` and `M12` remain retired and unused). Ordered by priority: `M3` trusted core including `F81`; `M4` context and instructions; `M5` configuration, distribution, and performance; `M6` turn control and recovery; `M7` delegation and fork isolation with `F7`/`F8` pulled forward for `F101` and `F54` after `F6`; `M8` providers and inputs; `M9` extensions and policy with `F53` after `F81`; `M10` session operations and controls; `M13` automation and review; `M14` desktop surface and review; `M15` quality, diagnostics, and coverage; `M16` portability and language SDKs with `F80` pulled forward for `F82`/`F83`; and `M17` optional clients and surfaces. Milestone **Requires** gate only core outcomes; proposed, conditional, or ADR-first features keep a primary home without gating. Features under epics are sorted by milestone. Moved `S214` to `F53`, made `F65` precede `F61`/`S168`, and moved the persistent-shell latency metric to `F34` as `S444`.
 - Reorganized the roadmap (`spec/ROADMAP.md`) and closed `M2`: deferred the first live Harbor baseline (`S173`) and FreeHand parity (`F63`), made `M2` require only `F15` and `F22`, and recorded the deferral. Committed the remaining gate features by dropping the `proposed` marker from `F7`, `F11`, `F12`, and `F71`; `F112` remains a separate proposal. Added `M11` (providers and context) and `M12` (SDK distribution) to split overloaded `M4`, moved `F9`, `F10`, `F102`, `F103`, `F94`, and `F81`–`F83` with their dependencies, and moved `F47`, `F87`, and `F104` earlier into `M3`. Resolved duplicate slice IDs by assigning `S433`–`S440` to the later copies, updated stale references, and ordered features under each epic by milestone.
 - Implemented local diagnostic log (`F104`, `S374`–`S375`): `logging.level`

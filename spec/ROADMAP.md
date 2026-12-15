@@ -34,35 +34,13 @@ how they were mapped onto this plan.
 [Deferred](#deferred) records owner decisions not to build something yet; it is
 not a backlog.
 
-Shipping an operation twice — a CLI verb and a registered slash command — is a
-pattern applied where it pays, not a rule. It pays when the operation manages
-something that outlives the session and that a frontend must reach without a
-shell: plugins, MCP servers, automations, providers. There the pair is the
-delivery, and the desktop and web surfaces reach the slash half through
-the session RPC's slash-command operation (`S257`) instead of reimplementing it, so registration is the
-contract and a TUI-only handler is not.
-
-Most operations ship once. `run`, `serve`, `doctor`, and `update` are CLI verbs
-with no slash counterpart; `/clear`, `/compact`, `/undo`, `/copy`, and `/btw`
-are surface commands with no verb, because they act on the open conversation
-rather than on stored state. `/theme` is a slash convenience over
-`/config set theme <value>`: it lists the built-in palettes, switches live, and
-persists the choice to user config, while `servo config set theme <value>` is
-its CLI path. There is deliberately no `theme` verb, so the pair stays one
-command wide. Duplicating everything at scale
-would mean maintaining two inventories that drift, and most of the second one
-nobody would type.
-
-Every command on either surface carries its conventional aliases: `ls`/`list`,
-`rm`/`remove`/`delete`, `exit`/`quit`. An alias is another spelling of the same
-operation, listed in help rather than hidden, and required whenever the long form
-is not the one people type.
+Whether an operation ships as a CLI verb, a slash command, or both is a surface
+contract: see [the command structure section](tech/surfaces.md#command-structure).
 
 Slices name the command, key, protocol method, event, or visible action
-being delivered. Commands include their supported aliases, arguments that
-change behavior, and exit or refusal conditions. Proposed work describes the
-operation without committing to a command spelling or wire format that has
-not been agreed.
+being delivered, with the arguments that change behavior and the exit or
+refusal conditions. Proposed work describes the operation without committing to
+a command spelling or wire format that has not been agreed.
 
 ## Milestones
 
@@ -234,7 +212,7 @@ milestones continue at `M13`.
     - [ ] **S325** — `servo config edit` opens the user config in `$VISUAL` or `$EDITOR`, validates the result on save, and reports a nonzero editor exit without overwriting the file.
     - [ ] **S352** — `/config get|set|list|unset` reads and writes the same user-config keys from the TUI, including the user-only keys `S43` forbids in a project override, and names whether a change applies now, to the next session, or after a restart. A value that would alter the running executor or provider mid-turn is deferred to the next turn rather than applied silently.
   - [ ] **F105 — Command surface conventions** (M5) (P2) (after `F89`)
-    - [ ] **S377** — Every CLI verb and slash command carries its conventional aliases — `ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit` — resolved to the same operation and listed in that surface's help rather than hidden.
+    - [ ] **S377** — Every CLI verb and slash command resolves its conventional aliases to the same operation and lists them in that surface's help rather than hiding them.
     - [ ] **S378** — One inventory test enumerates every CLI verb and slash command with its aliases and help line, so a command added without either fails CI instead of shipping an undocumented spelling.
   - [ ] **F103 — Provider management** (M8) (P3) (after `F9`, `F13`, `F89`)
     - [ ] **S360** — `servo provider [ls|show|add|remove|test]` lists the providers the config resolves, shows one provider's API, endpoint, key source, and models without printing a secret, and adds or removes one by writing `providers.<name>`.
@@ -263,7 +241,7 @@ milestones continue at `M13`.
     - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
     - [ ] **S292** — Return a structured final result validated against a supplied schema, failing with a distinct exit code when the answer does not satisfy it.
   - [ ] **F86 — Surface entry points** (M17) (P5) (after `F46`)
-    - [ ] **S269** — Each surface is a command, never a flag, config key, or slash command: bare `servo` opens the TUI, `servo app` opens the desktop app, and `servo web` runs the web app locally (`S359`). `servo session resume` stays on `tui`. A surface the build does not link, or a plugin the configuration turned off, is reported with that reason and its fix instead of starting a different surface, and an unknown surface is a parse error rather than a runtime refusal.
+    - [ ] **S269** — Bare `servo` opens the TUI, `servo app` the desktop app, and `servo web` the web app locally (`S359`); `servo session resume` stays on `tui`. A surface the build does not link, or a plugin the configuration turned off, is reported with that reason and its fix instead of starting a different surface, and an unknown surface is a parse error rather than a runtime refusal.
     - [ ] **S358** — `servo app` launches the desktop app against the current workspace and reuses the session store the CLI uses; a build without the desktop surface or a missing OS runtime dependency is reported with its fix rather than failing obscurely.
 - [ ] **E3 — TUI**
   - [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../plugins/tui/src), [PTY tests](../testing/e2e/tests/tui.rs))
@@ -399,7 +377,7 @@ milestones continue at `M13`.
   - [ ] **F27 — Themes** (M14) (P4)
     - [ ] **S75** — Select a built-in palette that applies to terminal UI and syntax highlighting.
     - [ ] **S76** — Consider custom themes after selection, defaults, and terminal compatibility are proven.
-    - [ ] **S353** — `/theme [name]` lists the built-in palettes, switches live, persists the choice to user config, and refuses an unknown name instead of falling back to a default. It is a convenience over `/config set theme <value>` and deliberately has no CLI verb: `servo config set theme <value>` is the CLI path, so the pairs stay one command wide.
+    - [ ] **S353** — `/theme [name]` lists the built-in palettes, switches live, persists the choice to user config, and refuses an unknown name instead of falling back to a default; `servo config set theme <value>` is the CLI path.
   - [ ] **F114 — Plan mode (proposed)** (M14) (P4) (after `F37`)
     - [ ] **S82** — Evaluate a no-write planning flow after defining its execution-policy boundary.
   - [ ] **F115 — Diff review (proposed)** (M14) (P4) (after `F37`)

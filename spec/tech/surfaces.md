@@ -74,6 +74,30 @@ A command whose surface was disabled or is not implemented exits 2. For example,
 with the TUI disabled, `servo session resume` directs the user to headless
 resume. A missing feature and a typo must not look alike.
 
+### Command structure
+
+An operation reaches people through a CLI verb, a registered slash command, or
+both. Shipping both is not a default: it pays when the operation manages state
+that outlives the session and a frontend must reach without a shell — plugins,
+MCP servers, automations, providers. Those pairs are one delivery, and the
+desktop and web surfaces reach the slash half through the session RPC's
+slash-command operation (`S257`) rather than reimplementing it, so registration
+is the contract and a TUI-only handler is not.
+
+Most operations ship once. `run`, `serve`, `doctor`, and `update` are command-line
+operations with no slash counterpart; `/clear`, `/compact`, `/undo`, `/copy`,
+and `/btw` are surface commands with no verb, because they act on the open
+conversation rather than on stored state. `/theme` is a slash convenience over
+`/config set theme <value>`: it lists the palettes, switches live, and persists
+the choice, while `servo config set theme <value>` is the CLI path; there is no
+`theme` verb, so the pair stays one command wide. Duplicating everything would
+mean two inventories that drift, and most of the second one nobody would type.
+
+Every command on either surface carries its conventional aliases:
+`ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit`. An alias is another spelling
+of the same operation, listed in help rather than hidden, and required whenever
+the long form is not the one people type.
+
 ### Frontends
 
 A surface is chosen by id from the plugins the build links. `servo` asks for `tui`, and so does
