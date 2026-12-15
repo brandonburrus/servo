@@ -11,7 +11,10 @@ export default defineConfig({
   trailingSlash: 'always',
   output: 'static',
   build: { format: 'directory' },
-  integrations: [mdx(), sitemap({ filter: (page) => !page.includes('/404') })],
+  integrations: [
+    mdx(),
+    sitemap({ filter: (page) => !page.includes('/404') && !page.includes('/design-preview') }),
+  ],
   markdown: {
     shikiConfig: {
       themes: { light: servoLight, dark: servoDark },

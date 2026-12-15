@@ -28,7 +28,8 @@ npm run release    # node scripts/release.mjs (see Versioning)
 | `content/changelog/` | Release notes rendered at `/changelog/` |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
-| `src/pages/` | `/`, `/docs/[...slug]`, `/v/[version]/...`, `/versions/`, `/changelog/`, 404 |
+| `DESIGN.md` | Docs design system paper: palette, glass material, type, motion, components |
+| `src/pages/` | `/`, `/docs/[...slug]`, `/v/[version]/...`, `/versions/`, `/changelog/`, `/design-preview/`, 404 |
 | `scripts/` | Archive/release tooling, site verification, and Node tests |
 | `public/` | `CNAME`, favicons, OG image, robots, small static scripts |
 

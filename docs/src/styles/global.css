@@ -641,17 +641,6 @@ kbd {
 
 /* ---------- Shared landing pieces ---------- */
 
-.eyebrow,
-.section-label {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--dim);
-  margin: 0;
-}
-
 .button {
   display: inline-flex;
   align-items: center;
@@ -753,33 +742,6 @@ kbd {
     opacity: 1;
     transform: none;
   }
-}
-
-.hero-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
-  margin: 0 0 1.4rem;
-  padding: 0.35rem 0.85rem 0.35rem 0.4rem;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  box-shadow: var(--shadow-raised-sm);
-  font-family: var(--font-ui);
-  font-size: 0.8rem;
-  font-weight: 560;
-  color: var(--dim);
-}
-
-.hero-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.65rem;
-  height: 1.65rem;
-  border-radius: 50%;
-  color: var(--accent);
-  background: var(--band);
-  box-shadow: var(--shadow-inset);
 }
 
 .hero h1 {
@@ -932,10 +894,6 @@ kbd {
 .section-intro {
   max-width: 58ch;
   margin-bottom: 2rem;
-}
-
-.section-intro .section-label {
-  margin-bottom: 0.6rem;
 }
 
 .section-heading {
@@ -2142,10 +2100,6 @@ kbd {
   padding-bottom: 1.75rem;
   margin-bottom: 2.25rem;
   border-bottom: 1px solid var(--rule);
-}
-
-.standalone-head .section-label {
-  margin-bottom: 0.7rem;
 }
 
 .standalone-head h1 {

@@ -1,0 +1,47 @@
+---
+import Icon from '../Icon.astro';
+
+interface Props {
+  activeArea?: string;
+}
+
+const { activeArea } = Astro.props;
+
+const areas = [
+  { area: 'start', label: 'Start here', href: '/docs/start/install/' },
+  { area: 'concepts', label: 'Concepts', href: '/docs/concepts/sessions-and-transcripts/' },
+  { area: 'builders', label: 'Builders', href: '/docs/builders/fixed-loop/' },
+  { area: 'guides', label: 'Guides', href: '/docs/guides/headless-scripting/' },
+  { area: 'recipes', label: 'Recipes', href: '/docs/recipes/' },
+  { area: 'reference', label: 'Reference', href: '/docs/reference/cli/' },
+];
+---
+
+<header class="mock-header glass-chrome">
+  <a class="mock-wordmark" href="/">
+    <span class="nut-tile nut-tile--sm"><Icon name="nut" size={17} /></span>
+    <span>servo</span>
+  </a>
+  <nav class="mock-nav" aria-label="Documentation preview">
+    {areas.map((area) => (
+      <a href={area.href} aria-current={activeArea === area.area ? 'page' : undefined}>{area.label}</a>
+    ))}
+  </nav>
+  <div class="mock-tools">
+    <button type="button" class="mock-search search-open" aria-label="Open search preview">
+      <Icon name="search" size={15} />
+      <span>Search</span>
+      <kbd>/</kbd>
+    </button>
+    <button type="button" class="icon-btn theme-cycle" aria-label="Switch theme">
+      <Icon name="sun" size={16} class="only-light" />
+      <Icon name="moon" size={16} class="only-dark" />
+    </button>
+    <a class="icon-btn" href="https://github.com/brandonburrus/servo" aria-label="Servo on GitHub">
+      <Icon name="brand-github" size={17} />
+    </a>
+    <button type="button" class="icon-btn mock-menu-btn" aria-label="Open documentation menu" aria-expanded="false">
+      <Icon name="menu-2" size={17} />
+    </button>
+  </div>
+</header>

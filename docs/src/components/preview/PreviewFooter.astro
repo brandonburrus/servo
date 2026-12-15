@@ -1,0 +1,46 @@
+---
+import Icon from '../Icon.astro';
+---
+
+<footer class="mock-footer">
+  <div class="mock-footer-inner">
+    <div class="mock-footer-brand">
+      <a class="mock-wordmark" href="/">
+        <span class="nut-tile nut-tile--sm"><Icon name="nut" size={17} /></span>
+        <span>servo</span>
+      </a>
+      <p>A personal AI coding agent harness you run locally.</p>
+    </div>
+    <nav class="mock-footer-links" aria-label="Footer preview">
+      <a href="/docs/start/install/"><Icon name="rocket" size={15} /> Install</a>
+      <a href="/docs/"><Icon name="book" size={15} /> Docs</a>
+      <a href="/versions/"><Icon name="history" size={15} /> Versions</a>
+      <a href="/changelog/"><Icon name="list-details" size={15} /> Changelog</a>
+      <a href="https://github.com/brandonburrus/servo"><Icon name="brand-github" size={15} /> GitHub</a>
+    </nav>
+    <div class="mock-footer-version">
+      <span class="mock-footer-label">Docs version</span>
+      <details class="version-switcher">
+        <summary aria-label="Docs version: Latest (0.1.0). Change version">
+          <Icon name="history" size={15} />
+          <span>Latest (0.1.0)</span>
+          <Icon name="chevron-down" size={15} class="chev" />
+        </summary>
+        <ul>
+          <li>
+            <a href="/docs/" aria-current="true">
+              <span>Latest (0.1.0)</span>
+              <Icon name="check" size={14} />
+            </a>
+          </li>
+          <li>
+            <a href="/versions/">
+              <span>All versions</span>
+              <Icon name="arrow-right" size={14} />
+            </a>
+          </li>
+        </ul>
+      </details>
+    </div>
+  </div>
+</footer>

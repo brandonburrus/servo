@@ -1,0 +1,938 @@
+---
+import '@fontsource-variable/instrument-sans/index.css';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import '@fontsource/ibm-plex-mono/600.css';
+import Icon from '../components/Icon.astro';
+import PreviewFooter from '../components/preview/PreviewFooter.astro';
+import PreviewHeader from '../components/preview/PreviewHeader.astro';
+import PreviewTranscript from '../components/preview/PreviewTranscript.astro';
+import '../styles/design-preview.css';
+
+const tokens = [
+  { name: 'page', role: 'Ground', light: '#e9edf3', dark: '#151a22' },
+  { name: 'surface', role: 'Quiet panel', light: '#edf1f6', dark: '#1a202a' },
+  { name: 'surface-strong', role: 'Reading pane', light: '#f3f6fa', dark: '#1e2530' },
+  { name: 'band', role: 'Code well', light: '#e5e9f0', dark: '#1c222c' },
+  { name: 'selected', role: 'Selected row', light: '#dce8e7', dark: '#1f3436' },
+  { name: 'prose', role: 'Body text', light: '#1c2430', dark: '#e7ecf3' },
+  { name: 'dim', role: 'Secondary text', light: '#566173', dark: '#a3adbc' },
+  { name: 'faint', role: 'Metadata', light: '#6c7788', dark: '#929cab' },
+  { name: 'accent', role: 'Action and focus', light: '#0e746b', dark: '#45d3c2' },
+  { name: 'accent-soft', role: 'Accent wash', light: '#cfe6e2', dark: '#1e3d3d' },
+  { name: 'on-accent', role: 'Text on accent', light: '#f3fbf9', dark: '#0c1a1a' },
+  { name: 'rule', role: 'Hairline', light: '#d3dae4', dark: '#2a333f' },
+  { name: 'rule-strong', role: 'Stronger edge', light: '#b3bfce', dark: '#3d4959' },
+  { name: 'user', role: 'Success', light: '#2a6e35', dark: '#7fd08a' },
+  { name: 'queued', role: 'Queued', light: '#9a5a09', dark: '#f0a35e' },
+  { name: 'steer', role: 'Informational', light: '#14628f', dark: '#6fc6f5' },
+  { name: 'alert', role: 'Error', light: '#b33a32', dark: '#ff7b72' },
+  { name: 'warn', role: 'Warning', light: '#7f5a08', dark: '#e3ba62' },
+];
+
+const iconSpecs = [
+  { name: 'rocket', role: 'Start here' },
+  { name: 'compass', role: 'Concepts' },
+  { name: 'code', role: 'Builders' },
+  { name: 'book', role: 'Guides' },
+  { name: 'tools', role: 'Recipes' },
+  { name: 'list-details', role: 'Reference' },
+  { name: 'terminal-2', role: 'Bash and runs' },
+  { name: 'plug', role: 'Providers' },
+  { name: 'package', role: 'Plugins and SDK' },
+  { name: 'route', role: 'Sessions' },
+  { name: 'search', role: 'Search' },
+  { name: 'history', role: 'Versions' },
+  { name: 'sun', role: 'Light theme' },
+  { name: 'moon', role: 'Dark theme' },
+  { name: 'brand-github', role: 'GitHub' },
+  { name: 'copy', role: 'Copy' },
+  { name: 'check', role: 'Done' },
+  { name: 'alert-triangle', role: 'Warning' },
+  { name: 'bulb', role: 'Tip' },
+  { name: 'file-text', role: 'Page' },
+  { name: 'link', role: 'Link' },
+  { name: 'menu-2', role: 'Menu' },
+];
+
+const searchResults = [
+  { title: 'Install Servo', area: 'Start here', icon: 'rocket', href: '/docs/start/install/' },
+  { title: 'How a session runs', area: 'Concepts', icon: 'route', href: '/docs/concepts/sessions-and-transcripts/' },
+  { title: 'Configuration and trust', area: 'Concepts', icon: 'file-text', href: '/docs/concepts/configuration-and-trust/' },
+  { title: 'Build a plugin', area: 'Guides', icon: 'package', href: '/docs/guides/build-a-plugin/' },
+  { title: 'CLI commands', area: 'Reference', icon: 'terminal-2', href: '/docs/reference/cli/' },
+  { title: 'Plugin SDK API', area: 'Reference', icon: 'code', href: '/docs/reference/sdk/' },
+];
+---
+
+<!doctype html>
+<html
+  lang="en"
+  data-theme="light"
+  data-reading="glass"
+  data-wash="on"
+  data-footer="glass"
+  data-highlight="on"
+>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>Design preview | Servo docs</title>
+    <script is:inline>
+      try {
+        const saved = JSON.parse(localStorage.getItem('servo-docs-preview') || '{}');
+        const root = document.documentElement;
+        if (saved.theme === 'dark' || saved.theme === 'light') root.dataset.theme = saved.theme;
+        for (const key of ['reading', 'wash', 'footer', 'highlight']) {
+          if (saved[key]) root.dataset[key] = saved[key];
+        }
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div class="wash" aria-hidden="true">
+      <span class="wash-field wash-field--teal"></span>
+      <span class="wash-field wash-field--blue"></span>
+    </div>
+
+    <div class="review-shell">
+      <div class="review-bar glass-chrome">
+        <div class="review-brand">
+          <span class="nut-tile"><Icon name="nut" size={20} /></span>
+          <span class="review-name">Servo docs</span>
+          <span class="review-sep" aria-hidden="true"></span>
+          <span class="review-note">Glass direction, live mockup</span>
+        </div>
+        <div class="review-actions">
+          <div class="segmented" role="group" aria-label="Theme">
+            <button type="button" data-theme-set="light" aria-pressed="true">
+              <Icon name="sun" size={14} /> Light
+            </button>
+            <button type="button" data-theme-set="dark" aria-pressed="false">
+              <Icon name="moon" size={14} /> Dark
+            </button>
+          </div>
+          <button type="button" class="btn btn--small" data-replay>
+            <Icon name="player-play" size={13} /> Replay motion
+          </button>
+        </div>
+        <div class="review-options">
+          <div class="option-group">
+            <span class="option-label">Reading pane</span>
+            <div class="segmented" role="group" aria-label="Reading pane">
+              <button type="button" data-option="reading" data-value="glass" aria-pressed="true">Glass</button>
+              <button type="button" data-option="reading" data-value="solid" aria-pressed="false">Solid</button>
+            </div>
+          </div>
+          <div class="option-group">
+            <span class="option-label">Ambient wash</span>
+            <div class="segmented" role="group" aria-label="Ambient wash">
+              <button type="button" data-option="wash" data-value="on" aria-pressed="true">On</button>
+              <button type="button" data-option="wash" data-value="off" aria-pressed="false">Off</button>
+            </div>
+          </div>
+          <div class="option-group">
+            <span class="option-label">Footer</span>
+            <div class="segmented" role="group" aria-label="Footer">
+              <button type="button" data-option="footer" data-value="glass" aria-pressed="true">Glass</button>
+              <button type="button" data-option="footer" data-value="solid" aria-pressed="false">Solid</button>
+            </div>
+          </div>
+          <div class="option-group">
+            <span class="option-label">Landing highlight</span>
+            <div class="segmented" role="group" aria-label="Landing highlight">
+              <button type="button" data-option="highlight" data-value="on" aria-pressed="true">On</button>
+              <button type="button" data-option="highlight" data-value="off" aria-pressed="false">Off</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <main class="paper">
+      <section class="opening">
+        <h1>A minimal glass system for the Servo docs.</h1>
+        <p class="opening-lede">
+          This page is the design paper rendered as working CSS, not screenshots. Toggle the theme and the four
+          open options in the bar above. Copy buttons, search, the version menu, and the mobile menu work too.
+        </p>
+        <div class="opening-facts">
+          <span><Icon name="check" size={15} /> Current theme colors, untouched</span>
+          <span><Icon name="check" size={15} /> Tabler outline icons, including the nut mark</span>
+          <span><Icon name="check" size={15} /> Instrument Sans with IBM Plex Mono for code</span>
+        </div>
+      </section>
+
+      <section class="paper-section" id="landing">
+        <header class="section-head">
+          <h2>Landing page, live</h2>
+          <p>
+            A clean cover with no version framing. The header is chrome glass, the headline sits on the ground, and
+            the transcript is a dark glass card. The ambient wash gives the glass something to pull color from.
+          </p>
+        </header>
+        <div class="frame">
+          <div class="frame-bar">
+            <span class="frame-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="frame-url"><Icon name="link" size={12} /> getservo.dev</span>
+            <span class="frame-note">Landing</span>
+          </div>
+          <div class="frame-viewport mock-landing play" data-motion-scope>
+            <div class="frame-wash" aria-hidden="true"></div>
+            <PreviewHeader activeArea="start" />
+            <div class="landing-page">
+              <section class="mock-hero">
+                <div class="mock-hero-copy">
+                  <h3 class="landing-title">A coding agent that <span class="hl">shows its work.</span></h3>
+                  <p class="landing-lede">
+                    Servo runs on your machine, keeps one bash tool, and records every step in a session log you
+                    can resume and inspect.
+                  </p>
+                  <div class="landing-actions">
+                    <a class="btn btn--primary" href="/docs/start/install/">
+                      <Icon name="rocket" size={16} /> Read the docs
+                    </a>
+                    <a class="btn" href="https://github.com/brandonburrus/servo">
+                      <Icon name="brand-github" size={16} /> GitHub
+                    </a>
+                  </div>
+                  <div class="install-bar">
+                    <Icon name="terminal-2" size={16} />
+                    <code>cargo install --git https://github.com/brandonburrus/servo servo-agent</code>
+                    <button
+                      type="button"
+                      class="copy-pill"
+                      data-copy="cargo install --git https://github.com/brandonburrus/servo servo-agent"
+                      aria-label="Copy install command"
+                    >
+                      <Icon name="copy" size={13} /><span class="copy-label">Copy</span>
+                    </button>
+                  </div>
+                </div>
+                <div class="mock-hero-visual">
+                  <PreviewTranscript />
+                </div>
+              </section>
+
+              <section class="mock-capabilities" aria-label="Capabilities">
+                <div class="capability enter" style="--i:0">
+                  <span class="capability-icon"><Icon name="terminal-2" size={18} /></span>
+                  <h4>One bash tool</h4>
+                  <p>Every action the model takes goes through one shell tool. Commands are discovered, not bolted on.</p>
+                </div>
+                <div class="capability enter" style="--i:1">
+                  <span class="capability-icon"><Icon name="route" size={18} /></span>
+                  <h4>A fixed loop</h4>
+                  <p>Plugins add commands, hooks, providers, and frontends without replacing the loop.</p>
+                </div>
+                <div class="capability enter" style="--i:2">
+                  <span class="capability-icon"><Icon name="history" size={18} /></span>
+                  <h4>Every step recorded</h4>
+                  <p>Sessions are event logs you can resume, inspect, and build on.</p>
+                </div>
+              </section>
+
+              <section class="mock-directory" aria-label="Documentation areas">
+                <div class="mock-directory-head">
+                  <h4>Find your way in</h4>
+                  <a href="/docs/">Browse all docs <Icon name="arrow-right" size={14} /></a>
+                </div>
+                <div class="directory-grid">
+                  <a class="directory-item enter" href="/docs/start/install/" style="--i:0">
+                    <span class="directory-icon"><Icon name="rocket" size={17} /></span>
+                    <span class="directory-copy">
+                      <span class="directory-title">Start here</span>
+                      <span class="directory-desc">Install Servo and run your first session.</span>
+                    </span>
+                    <Icon name="chevron-right" size={15} class="directory-chevron" />
+                  </a>
+                  <a class="directory-item enter" href="/docs/concepts/sessions-and-transcripts/" style="--i:1">
+                    <span class="directory-icon"><Icon name="compass" size={17} /></span>
+                    <span class="directory-copy">
+                      <span class="directory-title">Concepts</span>
+                      <span class="directory-desc">Sessions, the bash tool, providers, config, and plugins.</span>
+                    </span>
+                    <Icon name="chevron-right" size={15} class="directory-chevron" />
+                  </a>
+                  <a class="directory-item enter" href="/docs/builders/fixed-loop/" style="--i:2">
+                    <span class="directory-icon"><Icon name="code" size={17} /></span>
+                    <span class="directory-copy">
+                      <span class="directory-title">Builders</span>
+                      <span class="directory-desc">The fixed loop, crate boundaries, event log, and plugin SDK.</span>
+                    </span>
+                    <Icon name="chevron-right" size={15} class="directory-chevron" />
+                  </a>
+                  <a class="directory-item enter" href="/docs/guides/headless-scripting/" style="--i:3">
+                    <span class="directory-icon"><Icon name="book" size={17} /></span>
+                    <span class="directory-copy">
+                      <span class="directory-title">Guides</span>
+                      <span class="directory-desc">Walkthroughs for providers, scripts, hooks, and plugins.</span>
+                    </span>
+                    <Icon name="chevron-right" size={15} class="directory-chevron" />
+                  </a>
+                  <a class="directory-item enter" href="/docs/recipes/" style="--i:4">
+                    <span class="directory-icon"><Icon name="tools" size={17} /></span>
+                    <span class="directory-copy">
+                      <span class="directory-title">Recipes</span>
+                      <span class="directory-desc">Copy-paste configs, scripts, and common tasks.</span>
+                    </span>
+                    <Icon name="chevron-right" size={15} class="directory-chevron" />
+                  </a>
+                  <a class="directory-item enter" href="/docs/reference/cli/" style="--i:5">
+                    <span class="directory-icon"><Icon name="list-details" size={17} /></span>
+                    <span class="directory-copy">
+                      <span class="directory-title">Reference</span>
+                      <span class="directory-desc">CLI commands, config keys, protocol formats, and SDK API.</span>
+                    </span>
+                    <Icon name="chevron-right" size={15} class="directory-chevron" />
+                  </a>
+                </div>
+              </section>
+
+              <p class="mock-footnote">
+                Looking for an older release? <a href="/versions/">Browse versions</a> or read the
+                <a href="/changelog/">changelog</a>.
+              </p>
+            </div>
+            <PreviewFooter />
+          </div>
+        </div>
+      </section>
+
+      <section class="paper-section" id="article">
+        <header class="section-head">
+          <h2>Article page, live</h2>
+          <p>
+            Three columns on a quiet rail: a running sidebar index, the article sheet at reading strength, and a short
+            table of contents. The reading toggle in the bar flips the sheet between glass and solid.
+          </p>
+        </header>
+        <div class="frame">
+          <div class="frame-bar">
+            <span class="frame-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="frame-url"><Icon name="link" size={12} /> getservo.dev/docs/concepts/configuration-and-trust/</span>
+            <span class="frame-note">Article</span>
+          </div>
+          <div class="frame-viewport mock-docs" data-motion-scope>
+            <div class="frame-wash" aria-hidden="true"></div>
+            <PreviewHeader activeArea="concepts" />
+            <div class="mock-docs-shell">
+              <aside class="mock-sidebar glass-chrome" aria-label="Documentation preview">
+                <nav>
+                  <p class="sidebar-label">Start here</p>
+                  <a href="/docs/start/install/"><Icon name="rocket" size={14} /> Install Servo</a>
+                  <a href="/docs/start/provider-and-model-setup/"><Icon name="plug" size={14} /> Provider setup</a>
+                  <a href="/docs/start/first-headless-run/"><Icon name="terminal-2" size={14} /> First headless run</a>
+                  <p class="sidebar-label">Concepts</p>
+                  <a href="/docs/concepts/sessions-and-transcripts/"><Icon name="route" size={14} /> How a session runs</a>
+                  <a href="/docs/concepts/single-bash-tool/"><Icon name="terminal-2" size={14} /> The bash tool</a>
+                  <a href="/docs/concepts/providers-and-models/"><Icon name="plug" size={14} /> Providers and models</a>
+                  <a href="/docs/concepts/configuration-and-trust/" aria-current="page">
+                    <Icon name="file-text" size={14} /> Configuration and trust
+                  </a>
+                  <a href="/docs/concepts/plugins/"><Icon name="package" size={14} /> Plugins</a>
+                  <p class="sidebar-label">Reference</p>
+                  <a href="/docs/reference/cli/"><Icon name="terminal-2" size={14} /> CLI commands</a>
+                  <a href="/docs/reference/config/"><Icon name="file-text" size={14} /> Config keys</a>
+                  <a href="/docs/reference/sdk/"><Icon name="code" size={14} /> Plugin SDK API</a>
+                </nav>
+              </aside>
+
+              <article class="mock-article glass-reading">
+                <h3 class="article-title">Configuration and trust</h3>
+                <p class="article-lede">
+                  Servo reads two files: one global config in your home directory and one per workspace. You decide
+                  what runs without asking.
+                </p>
+                <div class="prose-mock">
+                  <p>
+                    Provider settings live in the global file. Workspace policy lives in the project, so a repository
+                    can carry its own trust rules and tool limits. When both files set a key, the workspace value wins.
+                  </p>
+
+                  <h4 id="config-files">Config files</h4>
+                  <figure class="code-well">
+                    <figcaption class="code-bar">
+                      <span class="code-file"><Icon name="file-text" size={13} /> config.toml</span>
+                      <button
+                        type="button"
+                        class="copy-pill"
+                        data-copy={'# ~/.config/servo/config.toml\n[provider]\nname = "anthropic"\nmodel = "claude-sonnet-4-5"\n\n[trust]\nworkspace = "ask"'}
+                        aria-label="Copy config sample"
+                      >
+                        <Icon name="copy" size={13} /><span class="copy-label">Copy</span>
+                      </button>
+                    </figcaption>
+                    <pre><code><span class="c-com"># ~/.config/servo/config.toml</span>
+<span class="c-key">[provider]</span>
+name = <span class="c-str">"anthropic"</span>
+model = <span class="c-str">"claude-sonnet-4-5"</span>
+
+<span class="c-key">[trust]</span>
+workspace = <span class="c-str">"ask"</span></code></pre>
+                  </figure>
+
+                  <div class="callout">
+                    <span class="callout-icon"><Icon name="bulb" size={16} /></span>
+                    <div class="callout-body">
+                      <span class="callout-title">Tip</span>
+                      <span class="callout-text">
+                        Run <code>servo config show</code> to see the merged result and where each value came from.
+                      </span>
+                    </div>
+                  </div>
+
+                  <h4 id="trust-defaults">Trust defaults</h4>
+                  <ol class="steps-mock">
+                    <li>
+                      <span class="step-num">1</span>
+                      <span>Servo asks before the first command in a new workspace.</span>
+                    </li>
+                    <li>
+                      <span class="step-num">2</span>
+                      <span>An approval is stored per workspace, not per session.</span>
+                    </li>
+                    <li>
+                      <span class="step-num">3</span>
+                      <span>Denied commands stay denied until you change the policy.</span>
+                    </li>
+                  </ol>
+
+                  <h4 id="what-servo-reads">What Servo reads</h4>
+                  <div class="table-wrap">
+                    <table class="mock-table">
+                      <thead>
+                        <tr>
+                          <th>Key</th>
+                          <th>Default</th>
+                          <th>Effect</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td><code>trust.workspace</code></td>
+                          <td><code>ask</code></td>
+                          <td>Prompt before the first command in a workspace.</td>
+                        </tr>
+                        <tr>
+                          <td><code>trust.read_only</code></td>
+                          <td><code>false</code></td>
+                          <td>Reject commands that write outside the workspace.</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <nav class="mock-pager" aria-label="Article navigation preview">
+                  <a class="pager" href="/docs/concepts/providers-and-models/">
+                    <span><Icon name="arrow-left" size={13} /> Previous</span>
+                    <strong>Providers and models</strong>
+                  </a>
+                  <a class="pager pager--next" href="/docs/concepts/plugins/">
+                    <span>Next <Icon name="arrow-right" size={13} /></span>
+                    <strong>Plugins</strong>
+                  </a>
+                </nav>
+              </article>
+
+              <aside class="mock-toc" aria-label="On this page preview">
+                <p class="toc-label">On this page</p>
+                <a href="#config-files" class="toc-active">Config files</a>
+                <a href="#trust-defaults">Trust defaults</a>
+                <a href="#what-servo-reads">What Servo reads</a>
+              </aside>
+            </div>
+            <PreviewFooter />
+          </div>
+        </div>
+      </section>
+
+      <section class="paper-section" id="material">
+        <header class="section-head">
+          <h2>Material and tokens</h2>
+          <p>
+            Every value below comes from the theme palette already in use. Glass tints, edges, and shadows derive from
+            those tokens with alpha and color-mix. No new hue enters the system.
+          </p>
+        </header>
+
+        <div class="specimen-block">
+          <h3 class="spec-title">Palette, kept</h3>
+          <p class="spec-note">The same light and dark values the docs ship today. Glass never changes what a color means.</p>
+          <div class="palette">
+            <div class="palette-row">
+              <div class="palette-head">
+                <span class="palette-dot palette-dot--light"><Icon name="sun" size={14} /></span>
+                <strong>Light</strong>
+                <span>Cool daylight ground</span>
+              </div>
+              <div class="swatches">
+                {tokens.map((token) => (
+                  <div class="swatch">
+                    <span class="swatch-chip" style={`background:${token.light}`}></span>
+                    <span class="swatch-name">{token.name}</span>
+                    <span class="swatch-hex">{token.light}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div class="palette-row">
+              <div class="palette-head">
+                <span class="palette-dot palette-dot--dark"><Icon name="moon" size={14} /></span>
+                <strong>Dark</strong>
+                <span>Deep slate ground</span>
+              </div>
+              <div class="swatches">
+                {tokens.map((token) => (
+                  <div class="swatch">
+                    <span class="swatch-chip" style={`background:${token.dark}`}></span>
+                    <span class="swatch-name">{token.name}</span>
+                    <span class="swatch-hex">{token.dark}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="specimen-block">
+          <h3 class="spec-title">One material, three strengths</h3>
+          <p class="spec-note">
+            Blur only separates a layer from the ground. Reading surfaces stay near opaque so prose never competes with
+            the wash behind it.
+          </p>
+          <div class="glass-stage">
+            <div class="stage-wash" aria-hidden="true"></div>
+            <div class="stage-chrome glass-chrome">
+              <span class="nut-tile nut-tile--sm"><Icon name="nut" size={16} /></span>
+              <span class="stage-brand">servo</span>
+              <span class="stage-nav">Start here · Concepts · Builders</span>
+              <span class="stage-search"><Icon name="search" size={13} /> Search <kbd>/</kbd></span>
+            </div>
+            <div class="stage-reading glass-reading">
+              <span class="stage-reading-title">Configuration and trust</span>
+              <span class="stage-line stage-line--long"></span>
+              <span class="stage-line"></span>
+              <span class="stage-line stage-line--short"></span>
+              <span class="stage-code"><Icon name="terminal-2" size={13} /> $ servo config show</span>
+            </div>
+            <div class="stage-floating glass-floating">
+              <div class="stage-float-head"><Icon name="search" size={14} /> Search docs</div>
+              <div class="stage-result stage-result--active"><Icon name="file-text" size={13} /> Configuration and trust</div>
+              <div class="stage-result"><Icon name="terminal-2" size={13} /> CLI commands</div>
+            </div>
+          </div>
+          <div class="stage-legend">
+            <div>
+              <strong>Chrome glass</strong>
+              <span>20px blur, saturate 1.35. Header, sidebar rail, footer band.</span>
+            </div>
+            <div>
+              <strong>Reading glass</strong>
+              <span>16px blur, saturate 1.25, 90% opacity. Article sheets and standalone pages.</span>
+            </div>
+            <div>
+              <strong>Floating glass</strong>
+              <span>28px blur, saturate 1.4, 82% opacity. Search, menus, dialogs.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="specimen-block">
+          <h3 class="spec-title">Type</h3>
+          <p class="spec-note">
+            Instrument Sans sets headings, body, and controls. IBM Plex Mono is reserved for code, commands, and
+            literal output.
+          </p>
+          <div class="type-sheet glass-reading">
+            <div class="type-main">
+              <p class="type-display">A coding agent that shows its work.</p>
+              <p class="type-body">
+                Servo keeps one bash tool, a fixed loop, and an event log you can read. Providers are thin encoders
+                and frontends are plugins. That shape keeps the core small enough to understand in an afternoon.
+              </p>
+              <p class="type-mono">$ servo run "Add a test for a comments-only config file"</p>
+            </div>
+            <dl class="type-specs">
+              <div>
+                <dt>Landing title</dt>
+                <dd>Instrument Sans 650, clamp 2.75rem to 4.25rem, line-height 1.05, tracking -0.03em</dd>
+              </div>
+              <div>
+                <dt>Body</dt>
+                <dd>Instrument Sans 400, 1rem, line-height 1.65, measure 69ch</dd>
+              </div>
+              <div>
+                <dt>Code and metadata</dt>
+                <dd>IBM Plex Mono 400 to 500, 0.85rem</dd>
+              </div>
+              <div>
+                <dt>Radius</dt>
+                <dd>10px small controls, 14px buttons and wells, 22px sheets, 999px copy pills only</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="specimen-block">
+          <h3 class="spec-title">Motion and controls</h3>
+          <p class="spec-note">
+            Motion floats and settles. Teal marks action and focus. Status colors keep their state meanings.
+          </p>
+          <div class="behavior-sheet glass-reading">
+            <div class="behavior-col">
+              <h4>Float and settle</h4>
+              <p>
+                Elements rise 14px, decelerate, and stop. Hover lifts a card 3px and deepens its shadow. Nothing
+                bounces or snaps.
+              </p>
+              <div class="motion-stage play" data-motion-scope>
+                <span class="motion-pill enter" style="--i:0"><Icon name="rocket" size={14} /> Rise 14px</span>
+                <span class="motion-pill enter" style="--i:1"><Icon name="route" size={14} /> Stagger 70ms</span>
+                <span class="motion-pill enter" style="--i:2"><Icon name="check" size={14} /> Settle</span>
+              </div>
+              <button type="button" class="btn btn--small" data-replay>
+                <Icon name="player-play" size={13} /> Replay motion
+              </button>
+              <div class="motion-tokens">
+                <code>--dur-fast 160ms</code>
+                <code>--dur 240ms</code>
+                <code>--dur-slow 520ms</code>
+                <code>--ease-out cubic-bezier(0.16, 1, 0.3, 1)</code>
+              </div>
+            </div>
+            <div class="behavior-col">
+              <h4>Controls and state</h4>
+              <p>One accent for action, and a small set of state colors that mean exactly what they say.</p>
+              <div class="control-row">
+                <a class="btn btn--primary" href="/docs/start/install/">
+                  <Icon name="rocket" size={15} /> Read the docs
+                </a>
+                <a class="btn" href="/docs/guides/headless-scripting/">
+                  <Icon name="terminal-2" size={15} /> Headless guide
+                </a>
+                <button class="btn" type="button" disabled>
+                  <Icon name="clock" size={15} /> Disabled
+                </button>
+              </div>
+              <div class="callout">
+                <span class="callout-icon"><Icon name="bulb" size={16} /></span>
+                <div class="callout-body">
+                  <span class="callout-title">Tip</span>
+                  <span class="callout-text">Glass stays on chrome and floating layers. Prose sits on the strongest pane.</span>
+                </div>
+              </div>
+              <div class="callout callout--warn">
+                <span class="callout-icon"><Icon name="alert-triangle" size={16} /></span>
+                <div class="callout-body">
+                  <span class="callout-title">Watch the blur budget</span>
+                  <span class="callout-text">Keep at most four blurred layers in a viewport. List rows do not get their own blur.</span>
+                </div>
+              </div>
+              <div class="state-row">
+                <span class="state-chip"><Icon name="check" size={14} /> Done</span>
+                <span class="state-chip state-chip--warn"><Icon name="clock" size={14} /> Queued</span>
+                <span class="state-chip state-chip--steer"><Icon name="info-circle" size={14} /> Steered</span>
+                <span class="state-chip state-chip--alert"><Icon name="alert-triangle" size={14} /> Failed</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="specimen-block">
+          <h3 class="spec-title">Icons and brand</h3>
+          <p class="spec-note">
+            Tabler outline at 1.75 stroke. The nut mark is the brand mark, the site icon, and the favicon. Every docs
+            area and every control has its own icon.
+          </p>
+          <div class="icon-sheet glass-reading">
+            <div class="brand-lockup">
+              <div class="brand-mark-wrap">
+                <span class="nut-tile nut-tile--lg"><Icon name="nut" size={28} /></span>
+                <div class="brand-copy">
+                  <strong>Nut is the mark</strong>
+                  <p>One outline icon reused at header, tile, and favicon sizes so the brand never drifts.</p>
+                </div>
+              </div>
+              <div class="favicon-spec">
+                <span class="favicon-tile"><Icon name="nut" size={18} /></span>
+                <span>Favicon 32px</span>
+              </div>
+            </div>
+            <div class="icon-grid">
+              {iconSpecs.map((spec) => (
+                <div class="icon-spec">
+                  <span class="icon-tile"><Icon name={spec.name} size={18} /></span>
+                  <span class="icon-role">{spec.role}</span>
+                  <code>{spec.name}</code>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="paper-section" id="review">
+        <header class="section-head">
+          <h2>What to keep and what to drop</h2>
+          <p>
+            The rules that keep glass quiet, plus the five questions from the paper. Four of them switch live from the
+            bar at the top.
+          </p>
+        </header>
+
+        <div class="dont-grid">
+          <div class="dont-col">
+            <h3><span class="rule-icon rule-icon--do"><Icon name="check" size={16} /></span> Do</h3>
+            <ul class="rule-list">
+              <li><Icon name="check" size={14} /> Use blur to separate floating layers from the ground.</li>
+              <li><Icon name="check" size={14} /> Keep one teal accent and let state colors mean state.</li>
+              <li><Icon name="check" size={14} /> Hold hairline edges and soft layered shadows.</li>
+              <li><Icon name="check" size={14} /> Give cards and controls room to breathe.</li>
+              <li><Icon name="check" size={14} /> Let icons carry navigation and action meaning.</li>
+              <li><Icon name="check" size={14} /> Stop motion for visitors who ask for less.</li>
+            </ul>
+          </div>
+          <div class="dont-col">
+            <h3><span class="rule-icon rule-icon--dont"><Icon name="x" size={16} /></span> Do not</h3>
+            <ul class="rule-list rule-list--dont">
+              <li><Icon name="x" size={14} /> Blur paragraphs, tables, or code inside prose.</li>
+              <li><Icon name="x" size={14} /> Add purple, neon, or decorative gradients.</li>
+              <li><Icon name="x" size={14} /> Bring back hard offset shadows or square corners.</li>
+              <li><Icon name="x" size={14} /> Wrap every row and box in glass.</li>
+              <li><Icon name="x" size={14} /> Add eyebrows, kickers, or all-caps section labels.</li>
+              <li><Icon name="x" size={14} /> Bounce, wobble, or keep ambient motion on.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="questions glass-reading" id="questions">
+          <h3>Five questions for review</h3>
+          <ol>
+            <li>
+              <strong>Typography.</strong> Keep Instrument Sans for everything, or try a different sans-serif for the
+              display line while keeping it for body?
+            </li>
+            <li>
+              <strong>Ambient wash.</strong> Is the subtle two-field wash the right amount, or should the ground stay
+              flat and quiet? Switch it with Ambient wash above.
+            </li>
+            <li>
+              <strong>Reading pane.</strong> Should the article sheet be reading glass at 90% opacity, or a solid
+              surface with glass only on chrome and floating panels? Switch it with Reading pane above.
+            </li>
+            <li>
+              <strong>Footer.</strong> Quiet glass band, or a solid surface with a hairline top border? Switch it with
+              Footer above.
+            </li>
+            <li>
+              <strong>Landing highlight.</strong> Keep the soft teal wash behind the key phrase, or drop it for a plain
+              headline? Switch it with Landing highlight above.
+            </li>
+          </ol>
+          <p class="questions-foot">
+            Toggles here only change this mockup. Once you approve a direction, the chosen values move into the real
+            stylesheet, components, favicon, and social card.
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <div class="search-layer" id="preview-search" data-open="false" role="dialog" aria-modal="true" aria-label="Search docs preview">
+      <div class="search-scrim" data-search-close></div>
+      <div class="search-panel glass-floating">
+        <div class="search-field">
+          <Icon name="search" size={18} />
+          <label class="sr-only" for="preview-search-input">Search docs preview</label>
+          <input id="preview-search-input" type="search" placeholder="Search docs, guides, and reference" autocomplete="off" spellcheck="false" />
+          <button type="button" class="kbd-btn" data-search-close>Esc</button>
+        </div>
+        <ul class="search-results" id="preview-search-results">
+          {searchResults.map((result) => (
+            <li class="search-result">
+              <a href={result.href} data-title={`${result.title} ${result.area}`.toLowerCase()}>
+                <Icon name={result.icon} size={16} />
+                <span>{result.title}</span>
+                <small>{result.area}</small>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <p class="search-empty" id="preview-search-empty">No page matches that search.</p>
+        <div class="search-hint" aria-hidden="true">
+          <span><kbd>Up</kbd><kbd>Down</kbd> move</span>
+          <span><kbd>Enter</kbd> open</span>
+          <span><kbd>Esc</kbd> close</span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const root = document.documentElement;
+      const STORE_KEY = 'servo-docs-preview';
+
+      const readStore = (): Record<string, string> => {
+        try {
+          return JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+        } catch {
+          return {};
+        }
+      };
+
+      const writeStore = (patch: Record<string, string>) => {
+        try {
+          localStorage.setItem(STORE_KEY, JSON.stringify({ ...readStore(), ...patch }));
+        } catch {}
+      };
+
+      const applyTheme = (theme: string) => {
+        root.dataset.theme = theme;
+        document.querySelectorAll<HTMLButtonElement>('[data-theme-set]').forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.themeSet === theme));
+        });
+        writeStore({ theme });
+      };
+
+      const applyOption = (name: string, value: string) => {
+        root.dataset[name] = value;
+        document.querySelectorAll<HTMLButtonElement>(`[data-option="${name}"]`).forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.value === value));
+        });
+        writeStore({ [name]: value });
+      };
+
+      document.querySelectorAll<HTMLButtonElement>('[data-theme-set]').forEach((button) => {
+        button.addEventListener('click', () => applyTheme(button.dataset.themeSet || 'light'));
+      });
+
+      document.querySelectorAll<HTMLButtonElement>('.theme-cycle').forEach((button) => {
+        button.addEventListener('click', () => applyTheme(root.dataset.theme === 'dark' ? 'light' : 'dark'));
+      });
+
+      document.querySelectorAll<HTMLButtonElement>('[data-option]').forEach((button) => {
+        button.addEventListener('click', () => applyOption(button.dataset.option || '', button.dataset.value || ''));
+      });
+
+      const syncControls = () => {
+        document.querySelectorAll<HTMLButtonElement>('[data-theme-set]').forEach((button) => {
+          button.setAttribute('aria-pressed', String(button.dataset.themeSet === root.dataset.theme));
+        });
+        document.querySelectorAll<HTMLButtonElement>('[data-option]').forEach((button) => {
+          const name = button.dataset.option || '';
+          button.setAttribute('aria-pressed', String(button.dataset.value === root.dataset[name]));
+        });
+      };
+      syncControls();
+
+      const replayMotion = () => {
+        document.querySelectorAll<HTMLElement>('[data-motion-scope]').forEach((scope) => {
+          scope.classList.remove('play');
+          void scope.offsetWidth;
+          scope.classList.add('play');
+        });
+      };
+      document.querySelectorAll<HTMLButtonElement>('[data-replay]').forEach((button) => {
+        button.addEventListener('click', replayMotion);
+      });
+
+      document.querySelectorAll<HTMLButtonElement>('[data-copy]').forEach((button) => {
+        button.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(button.dataset.copy || '');
+          } catch {}
+          const label = button.querySelector('.copy-label');
+          button.dataset.copied = 'true';
+          if (label) label.textContent = 'Copied';
+          window.setTimeout(() => {
+            delete button.dataset.copied;
+            if (label) label.textContent = 'Copy';
+          }, 1600);
+        });
+      });
+
+      document.querySelectorAll<HTMLButtonElement>('.mock-menu-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          const viewport = button.closest<HTMLElement>('.frame-viewport');
+          if (!viewport) return;
+          const open = viewport.dataset.menuOpen !== 'true';
+          viewport.dataset.menuOpen = String(open);
+          button.setAttribute('aria-expanded', String(open));
+        });
+      });
+
+      const searchLayer = document.getElementById('preview-search');
+      const searchInput = document.getElementById('preview-search-input') as HTMLInputElement | null;
+      const searchEmpty = document.getElementById('preview-search-empty');
+      const searchResults = Array.from(document.querySelectorAll<HTMLElement>('#preview-search-results .search-result'));
+
+      const setSearchOpen = (open: boolean) => {
+        if (!searchLayer || !searchInput) return;
+        searchLayer.dataset.open = String(open);
+        if (open) {
+          searchInput.value = '';
+          filterResults('');
+          window.setTimeout(() => searchInput.focus(), 40);
+        }
+      };
+
+      const filterResults = (query: string) => {
+        const needle = query.trim().toLowerCase();
+        let visible = 0;
+        searchResults.forEach((item) => {
+          const link = item.querySelector<HTMLAnchorElement>('a');
+          const match = !needle || (link?.dataset.title || '').includes(needle);
+          item.style.display = match ? '' : 'none';
+          if (match) visible += 1;
+        });
+        if (searchEmpty) searchEmpty.style.display = visible === 0 ? 'block' : 'none';
+      };
+
+      document.querySelectorAll<HTMLElement>('.search-open').forEach((button) => {
+        button.addEventListener('click', () => setSearchOpen(true));
+      });
+      document.querySelectorAll<HTMLElement>('[data-search-close]').forEach((button) => {
+        button.addEventListener('click', () => setSearchOpen(false));
+      });
+      searchInput?.addEventListener('input', () => filterResults(searchInput.value));
+      searchInput?.addEventListener('keydown', (event) => {
+        const visibleLinks = searchResults
+          .filter((item) => item.style.display !== 'none')
+          .map((item) => item.querySelector<HTMLAnchorElement>('a'))
+          .filter((link): link is HTMLAnchorElement => Boolean(link));
+        if (!visibleLinks.length) return;
+        const current = visibleLinks.findIndex((link) => link.dataset.selected === 'true');
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          const next = visibleLinks[(current + 1 + visibleLinks.length) % visibleLinks.length];
+          visibleLinks.forEach((link) => delete link.dataset.selected);
+          next.dataset.selected = 'true';
+          next.scrollIntoView({ block: 'nearest' });
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          const prev = visibleLinks[(current - 1 + visibleLinks.length) % visibleLinks.length];
+          visibleLinks.forEach((link) => delete link.dataset.selected);
+          prev.dataset.selected = 'true';
+          prev.scrollIntoView({ block: 'nearest' });
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          (visibleLinks[current] ?? visibleLinks[0]).click();
+        } else if (event.key === 'Escape') {
+          setSearchOpen(false);
+        }
+      });
+
+      document.addEventListener('keydown', (event) => {
+        const target = event.target as HTMLElement | null;
+        const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        if (event.key === 'Escape' && searchLayer?.dataset.open === 'true') {
+          setSearchOpen(false);
+        } else if (event.key === '/' && !typing && searchLayer?.dataset.open !== 'true') {
+          event.preventDefault();
+          setSearchOpen(true);
+        }
+      });
+    </script>
+  </body>
+</html>
