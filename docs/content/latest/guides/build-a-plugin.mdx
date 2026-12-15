@@ -7,8 +7,8 @@ updated: "2026-12-15"
 ---
 
 A plugin is a crate that depends only on `servo-agent-sdk` and implements
-`Plugin`. In 0.1.0 plugins are linked into the binary and registered at startup;
-there is no dynamic loading or external plugin process yet. The test-only
+`Plugin`. Plugins are linked into the binary and registered at startup; dynamic
+loading and external plugin processes do not exist yet. The test-only
 [`servo-agent-fixture-plugin`](https://github.com/brandonburrus/servo/tree/main/testing/fixture-plugin)
 is the reference implementation.
 
@@ -68,7 +68,7 @@ impl Plugin for Words {
 }
 ```
 
-The manifest id must match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and be 2–32
+The manifest id must match `^[a-z][a-z0-9]*(-[a-z0-9]+)*$` and be 2 to 32
 characters. `Manifest` also records the SDK API version (currently `1`) and a
 load priority. `expect_no_settings` refuses unknown keys under your top-level
 config block; if your plugin takes settings, call `config.parse::<Settings>()`

@@ -7,12 +7,13 @@ updated: "2026-12-15"
 ---
 
 Two seams let a plugin participate in a turn without taking over the loop. A
-**prompt contribution** adds a block to the system prompt. A **hook** is asked
-at a point in the loop and may rewrite what the point allows, stop the turn, or
-refuse a tool call.
+prompt contribution adds a block to the system prompt. A hook runs at a point in
+the loop and may rewrite what the point allows, stop the turn, or refuse a tool
+call.
 
-Both are registered from `Plugin::register`. The [build a plugin](/docs/guides/build-a-plugin/)
-guide sets up the crate; this page covers the two seams in depth.
+Both register from `Plugin::register`. The [build a
+plugin](/docs/guides/build-a-plugin/) guide sets up the crate; this page covers
+the two seams in depth.
 
 ## Add a prompt block
 
@@ -122,11 +123,11 @@ point permits a change. Match on the variant you registered for.
 reason on the turn. `HookOutcome::Deny { reason }` refuses a `ToolBefore` call
 and shows the reason to the model as the result.
 
-A hook that returns an error, panics, or exceeds its timeout is **turned off for
-the rest of the session**. The loop treats it as `Continue` and keeps going; the
-failure is recorded as a `plugin.error` event. One plugin's bad hook does not end
-the session, but it is not retried either. The timeout is `tui.hook_timeout_s`
-in user config, five seconds by default.
+A hook that returns an error, panics, or exceeds its timeout is turned off for
+the rest of the session. The loop treats it as `Continue` and keeps going, and
+the failure is recorded as a `plugin.error` event. One plugin's bad hook does not
+end the session, but it is not retried either. The timeout is
+`tui.hook_timeout_s` in user config, five seconds by default.
 
 ### Per-session state
 

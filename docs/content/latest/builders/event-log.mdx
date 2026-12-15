@@ -27,9 +27,9 @@ durable result. A viewer that connects late reads committed events and misses
 only the transient stream.
 
 A session log is only ever appended. Interrupting a turn, retrying a request, or
-resuming after a crash adds events; it does not edit earlier ones. `session
-.resumed` records the recovery outcome, including how many bytes of a torn tail
-were dropped.
+resuming after a crash adds events; it does not edit earlier ones.
+`session.resumed` records the recovery outcome, including how many bytes of a
+torn tail were dropped.
 
 ## Folding is the transcript
 
@@ -82,15 +82,14 @@ A writer holds the session lock for the life of the session; a second process
 that tries to write the same session is refused with the lock owner named.
 Inspection does not need the lock and can read a live session while it runs.
 
-## What the log is not
+## What the log leaves out
 
-- It is not a wire capture. Raw provider bytes are not stored.
-- It is not a rendered transcript. Rendering belongs to the surface; the log
-  stores the events a surface needs.
-- It is not the cache. `meta.json` can be deleted and is rebuilt from the log
-  when it disagrees.
+Raw provider bytes never reach the log; it stores parsed replies and
+content-addressed bodies. Rendering belongs to the surface, which reads the
+events it needs. And `meta.json` is only a cache: delete it and Servo rebuilds
+it from the log.
 
 ## Next
 
 [Session and protocol reference](/docs/reference/session-protocol/) lists every
-event, field, and stored format in 0.1.0.
+event, field, and stored format.

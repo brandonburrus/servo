@@ -1,21 +1,20 @@
 ---
 title: Compatibility
-description: "The promises behind api_version, plugin ids, encoder versions, and additive event changes in 0.1.0."
+description: "The promises behind api_version, plugin ids, encoder versions, and additive event changes."
 area: builders
 order: 50
 updated: "2026-12-15"
 ---
 
-Servo 0.1.0 is an initial release. Its compatibility rules are still worth
-knowing, because they decide what a plugin can rely on, what a stored session
-records, and what changes in a minor release are allowed to do.
+These compatibility rules decide what a plugin can rely on, what a stored session
+records, and what a minor release is allowed to change.
 
 ## Plugin API version
 
 `servo-agent-sdk` follows semantic versioning. `Manifest::api_version` states
 the major version of the SDK the plugin was built against, and the host refuses a
 mismatch at startup, naming the plugin. `Manifest::new` fills `api_version` from
-`API_VERSION`, which is `1` in 0.1.0.
+`API_VERSION`, which is currently `1`.
 
 Within a major version, changes are additive:
 
@@ -26,9 +25,9 @@ Within a major version, changes are additive:
 - Existing types and trait signatures do not change incompatibly without a new
   major API version.
 
-Because plugins are compiled into the binary in 0.1.0, the host also refuses a
-plugin whose manifest id is malformed or duplicated, whose registration returns
-an error, or whose config block names an unknown key for its settings type.
+Because plugins are compiled into the binary, the host also refuses a plugin
+whose manifest id is malformed or duplicated, whose registration returns an
+error, or whose config block names an unknown key for its settings type.
 Those checks run before any session exists, and a failure stops startup with an
 `Error:`/`Hint:` pair naming the plugin.
 
@@ -57,22 +56,21 @@ a new event type is an additive change; a reader ignores unknown fields and
 event types it does not need. Changing the meaning of an existing field or event
 would need a new schema version.
 
-## What 0.1.0 does not promise
+## What this release does not promise
 
-- The external plugin host, remote client protocol, sandboxing, and background
-  jobs are planned, not shipped. Their shapes may change before release.
-- Provider support is one OpenAI-compatible encoder in 0.1.0. More APIs are not
-  promised by this release.
-- Crates are not published in 0.1.0, so installing from a pinned registry version
-  is not yet a stable workflow.
+The external plugin host, remote client protocol, sandboxing, and background
+jobs are planned but not built, and their shapes may still change. Provider
+support is one OpenAI-compatible encoder, with no promise of more APIs yet.
+Crates are not published yet, so installing from a pinned registry version is
+not a stable workflow.
 
 <Callout type="note" label="Where the rules come from">
 The plugin contract, startup checks, and compatibility rules live in
-`spec/tech/plugin-system.md` in the repository. The reference in this site is
-written for 0.1.0 and archived with the release.
+`spec/tech/plugin-system.md` in the repository. This reference is archived with
+the release.
 </Callout>
 
 ## Next
 
-- [Plugins](/docs/concepts/plugins/) for what a build installs.
-- [SDK reference](/docs/reference/sdk/) for the versioned API.
+See [Plugins](/docs/concepts/plugins/) for what a build installs, and the
+[SDK reference](/docs/reference/sdk/) for the versioned API.

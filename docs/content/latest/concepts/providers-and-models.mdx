@@ -25,11 +25,11 @@ reply is stored as a content-addressed blob. Raw provider wire bytes and SSE
 frames are not stored; `servo session inspect response` reports its fidelity as
 parsed reply and says so explicitly.
 
-## One encoder in 0.1.0
+## The built-in encoder
 
 The built-in provider implementation speaks the OpenAI Chat Completions API.
 Every provider entry in config defaults to `api: "chat-completions"`, the only
-value accepted in 0.1.0. A provider named `openai`, `github`, or `local` is a
+value accepted today. A provider named `openai`, `github`, or `local` is a
 configuration entry with a base URL and credential variable, not a different
 built-in client.
 
@@ -60,10 +60,9 @@ A model value can be written two ways:
   and `codex-*` to `openai`; `claude-*`, `sonnet-*`, `opus-*`, and `haiku-*` to
   `anthropic`; `gemini-*` to `google`. That provider must exist in config.
 
-Resolution happens at session start, `session inspect --system-prompt`, a run
-with `-m`, and `/model`. A name that cannot be resolved is an error at the point
-where it was requested; an invalid `/model` change leaves the session on its
-existing model.
+Servo resolves the name at session start, in `session inspect --system-prompt`,
+on a run with `-m`, and in `/model`. An unresolvable name fails where it was
+requested. A bad `/model` change leaves the session on its existing model.
 
 The default model comes from configuration and can be overridden by
 `SERVO_MODEL` or by `-m`/`--model` on a run. `servo run --model` changes the
@@ -88,7 +87,7 @@ turn in progress must finish or be interrupted before the switch applies.
 
 ## Next
 
-- [Provider setup variants](/docs/guides/provider-setup/) shows OpenAI, GitHub
-  Models, and a local OpenAI-compatible endpoint.
-- [Protocol reference](/docs/reference/session-protocol/) lists request and
-  response events field by field.
+The [provider setup guide](/docs/guides/provider-setup/) shows OpenAI, GitHub
+Models, and a local OpenAI-compatible endpoint. The
+[protocol reference](/docs/reference/session-protocol/) lists request and
+response events field by field.

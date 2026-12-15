@@ -19,13 +19,13 @@ split follows the same line.
 | `servo-agent-sdk` | Wire types, plugin contract, palette | MIT |
 | `servo-agent` | The `servo` binary and composition root; `tui` feature | FSL-1.1-MIT |
 | `servo-agent-tui` | Terminal frontend and its slash commands | FSL-1.1-MIT |
-| `servo-agent-plugin-jobs` | Background-job commands (stub in 0.1.0; not installed) | FSL-1.1-MIT |
+| `servo-agent-plugin-jobs` | Background-job commands (a stub, not installed) | FSL-1.1-MIT |
 | `servo-agent-fixture-plugin` | Test-only plugin behind the `fixtures` feature | FSL-1.1-MIT |
 | `servo-agent-testkit` | In-process test fakes | FSL-1.1-MIT |
 | `servo-agent-e2e` | End-to-end tests against the real binary | FSL-1.1-MIT |
 
 The vendored OKF scripts under `scripts/okf/` are Apache-2.0 and stay unmodified.
-Everything in the workspace is `publish = false` in 0.1.0.
+Every workspace crate sets `publish = false`.
 
 ## Directions of dependency
 
@@ -50,15 +50,13 @@ than a licensing decision.
 
 ## Where a new capability goes
 
-- A **model-facing capability** is a command in a plugin, reachable through the
-  single `bash` tool. It is not a new tool, and not a change to the loop.
-- A **frontend** is a plugin that registers a `Frontend` and runs sessions through
-  `SessionManager`. It can live outside the core and be left out of a build.
-- A **provider or executor** is compiled-in code behind the core's traits in 0.1.0.
-  There is no config switch that swaps a sandbox; a different sandbox is a
-  different `Executor`.
-- A **shared type** used across the boundary belongs in `servo-agent-sdk`, not
-  moved into the host.
+A model-facing capability is a command in a plugin, reachable through the single
+`bash` tool. A frontend is a plugin that registers a `Frontend` and runs sessions
+through `SessionManager`; it can live outside the core and be left out of a
+build. A provider or executor is compiled-in code behind the core's traits, and
+no config switch swaps a sandbox: a different sandbox is a different `Executor`.
+A shared type used across the boundary belongs in `servo-agent-sdk` rather than
+the host.
 
 ## Naming and packaging
 
@@ -69,5 +67,6 @@ detail.
 
 ## Next
 
-- [SDK reference](/docs/reference/sdk/) for the traits and types each seam uses.
-- [Embed a frontend](/docs/guides/embed-a-frontend/) for a worked integration.
+The [SDK reference](/docs/reference/sdk/) covers the traits and types each seam
+uses. [Embed a frontend](/docs/guides/embed-a-frontend/) walks through a worked
+integration.

@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: "The servo binary in 0.1.0: commands, flags, streams, exit codes, and the JSON each command prints."
+description: "The servo binary: commands, flags, streams, exit codes, and the JSON each command prints."
 area: reference
 order: 10
 updated: "2026-12-15"
@@ -64,8 +64,8 @@ events), plus a tagged payload with `"type"`:
 ```
 
 Committed events have gap-free `seq` starting at 1 and are written to
-`events.jsonl`. Transient events — `model.delta` and `tool.output` — exist only
-on the live stream and carry neither `seq` nor `ts`. `model.delta` has
+`events.jsonl`. Transient events (`model.delta` and `tool.output`) exist only on
+the live stream and carry neither `seq` nor `ts`. `model.delta` has
 `req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
 carries. The complete vocabulary is on the [session and protocol
 reference](/docs/reference/session-protocol/#events).
@@ -156,7 +156,7 @@ reads. `schema_version` is `2`; version 2 renamed `soft_budget_tokens` to
 }
 ```
 
-A failed hash check is reported as a failure, not a warning. `inspect` loads
+A failed hash check reports a failure rather than a warning. `inspect` loads
 configuration without requiring a configured model or key, so it can report what
 the build would assemble.
 

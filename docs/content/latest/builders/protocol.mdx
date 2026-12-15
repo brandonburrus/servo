@@ -1,6 +1,6 @@
 ---
 title: Protocols
-description: "How command shims talk to the running process, and what the event stream looks like on the wire in 0.1.0."
+description: "How command shims talk to the running process, and what the event stream looks like on the wire."
 area: builders
 order: 40
 updated: "2026-12-15"
@@ -9,8 +9,7 @@ updated: "2026-12-15"
 Two protocols carry traffic between parts of Servo: the local dispatcher
 protocol between command shims and the running session process, and the event
 schema written to the session log and broadcast to live surfaces. Both are
-local in 0.1.0. A network server protocol for remote clients is planned, not
-shipped.
+local. A network server protocol for remote clients is planned but not built.
 
 ## The dispatcher protocol
 
@@ -67,27 +66,27 @@ reference](/docs/reference/session-protocol/).
 
 The stream has two kinds of events:
 
-- **Committed**: written to `events.jsonl` with a gap-free `seq`. Any event a
-  reader needs to reconstruct what happened is committed.
-- **Transient**: broadcast only. `model.delta` carries streamed text, reasoning,
-  or tool-call fragments; `tool.output` carries command output chunks. Both name
-  the request or call they belong to.
+Committed events are written to `events.jsonl` with a gap-free `seq`; anything a
+reader needs to reconstruct what happened is committed. Transient events are only
+broadcast. `model.delta` carries streamed text, reasoning, or tool-call
+fragments, and `tool.output` carries command output chunks. Both name the
+request or call they belong to.
 
-In 0.1.0 a frontend subscribes in-process through `SessionHandle` and sees the
-same committed and transient events. The planned serve protocol adds
+A frontend subscribes in-process through `SessionHandle` and sees the same
+committed and transient events. The planned serve protocol adds
 `session.subscribe` with `from_seq`, which replays committed events first and
 then streams live events to an out-of-process client.
 
 ## Planned surfaces
 
-Events exist in the schema for approval requests and context edits, but those
-event types are planned and not emitted in 0.1.0. The serve protocol for remote
-clients and the external plugin protocol are also planned; neither ships in
-0.1.0. In 0.1.0 the only transports are the local dispatcher socket and the
-session log, and the only frontends are compiled-in plugins.
+The schema has room for approval requests and context edits, but Servo does not
+emit those events yet. Remote clients and the external plugin protocol are also
+planned but not built. Today the only transports are the local dispatcher socket
+and the session log, and the only frontends are compiled-in plugins.
 
 ## Next
 
-- [The event log](/docs/builders/event-log/) explains durability and recovery.
-- [Session and protocol reference](/docs/reference/session-protocol/) lists the
-  exact JSON shapes and every event type.
+The [event log](/docs/builders/event-log/) explains durability and recovery, and
+the [session and protocol
+reference](/docs/reference/session-protocol/) lists the exact JSON shapes and
+every event type.

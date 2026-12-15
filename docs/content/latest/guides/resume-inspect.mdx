@@ -50,7 +50,7 @@ The terminal frontend is required for `servo session resume`. A build without
 the TUI plugin reports that the frontend is off and the plugin name to enable.
 `servo run --resume` does not need the terminal frontend.
 
-## Prove the prompt
+## Inspect the prompt
 
 `servo session inspect --system-prompt` prints the prompt a new session in this
 directory would render, its tool schema, and the estimated token size of each
@@ -67,7 +67,7 @@ Inspecting it before starting shows what plugins have added and which block is
 pushing the prompt past `budgets.system_prompt_warn_limit`, whose warning names
 the top contributors.
 
-## Prove one request was encoded as recorded
+## Check an encoded request
 
 For a `model.request` event at sequence `seq`, `inspect request` re-encodes the
 stored request through the same provider encoder and compares the bytes with
@@ -82,7 +82,7 @@ does not call the provider. Failure means the stored canonical request and the
 recorded hash disagree, which points at the log or the encoder, not at the
 model.
 
-## Prove one response was parsed as recorded
+## Verify a parsed response
 
 For a `model.response` event, `inspect response` reads the parsed reply blob
 recorded by the event, checks its hash against the name the event cites, and

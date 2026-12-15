@@ -9,13 +9,13 @@ updated: "2026-12-15"
 A frontend is the surface a person types into and reads from. The terminal and
 the headless runner are plugins like any other: each registers a `Frontend`
 under an id and receives the same `SessionManager` and `FrontendStart`. A new
-surface — a desktop app, an editor panel, a scripted harness — implements the
-same trait and is selected by id.
+surface, whether a desktop app, an editor panel, or a scripted harness,
+implements the same trait and is selected by id.
 
-In 0.1.0 a frontend ships linked into the `servo` binary. The CLI chooses which
-frontend to run from its own dispatch: `tui` for an interactive run and
-`resume`, `headless` for `run`. A custom frontend plugin is therefore mounted in
-the CLI's composition root; there is no separate launch command for it yet.
+A frontend is linked into the `servo` binary. The CLI chooses which frontend to
+run from its own dispatch: `tui` for an interactive run and `resume`, `headless`
+for `run`. A custom frontend plugin is therefore mounted in the CLI's
+composition root; there is no separate launch command for it yet.
 
 ## The trait
 
@@ -97,8 +97,8 @@ to. `close(session, EndReason::Completed)` shuts the session down and releases i
 lock. The reason is `Completed`, `Interrupted`, or `Error`; it is what `SessionEnd`
 hooks see.
 
-The concrete manager behind the CLI lives in `cli/src/manager.rs` and is not a
-public library type in 0.1.0. A frontend registered into the CLI receives it as
+The concrete manager behind the CLI lives in `cli/src/manager.rs` and is not part
+of the public library API. A frontend registered into the CLI receives it as
 an `Arc<dyn SessionManager>` and never needs to name it. A separate binary that
 wants to host its own manager without the CLI supplies one through the SDK
 trait, which is also how the testkit's fake manager drives deterministic tests.
@@ -151,10 +151,9 @@ starts a child session with its own socket and prompt.
 A slash command reaches the surface through `FrontendServices`, not through the
 handle directly. The surface implements `print`, `ask`, `pick`, `manager`,
 `switch_to`, `slash_docs`, and `quit`, turning each into whatever the surface
-does — a text block, a modal, a page switch. `pick` returns the chosen row
-index or `None`, leaving key handling to the frontend. Because commands go
-through services, one command works in every surface without knowing which one
-it is in.
+does: a text block, a modal, a page switch. `pick` returns the chosen row index
+or `None`, leaving key handling to the frontend. Because commands go through
+services, one command works in every surface without knowing which one it is in.
 
 ## Render the same command levels
 
@@ -167,8 +166,8 @@ reading the same setting rather than inventing a fourth.
 
 ## Register and mount it
 
-Package the frontend as a plugin like any other — see [build a
-plugin](/docs/guides/build-a-plugin/) — and register it with
+Package the frontend as a plugin like any other (see [build a
+plugin](/docs/guides/build-a-plugin/)) and register it with
 `registry.frontend(Arc::new(Viewport))`. In the CLI, `plugins::surface(id,
 &plugins_on)` finds the enabled frontend under an id and installs slash
 commands; to make your surface reachable, choose its id in `cli/src/main.rs`

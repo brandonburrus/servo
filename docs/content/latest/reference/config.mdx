@@ -1,14 +1,14 @@
 ---
 title: Configuration reference
-description: "Every configuration key in 0.1.0: layers, precedence, types, defaults, user-only keys, and reserved names."
+description: "Every configuration key: layers, precedence, types, defaults, user-only keys, and reserved names."
 area: reference
 order: 20
 updated: "2026-12-15"
 ---
 
 Servo reads JSONC from a user file, project files, environment variables, and
-flags. This page lists every key the 0.1.0 build accepts. Unknown keys and keys
-reserved for later releases are errors, not ignored settings.
+flags. This page lists every key the build accepts. Unknown keys and keys
+reserved for later releases are errors rather than ignored settings.
 
 ## Layers and precedence
 
@@ -108,7 +108,7 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | `chat-completions` (default and only encoder in 0.1.0). Every configured provider's value is validated eagerly, even when unselected. `messages` is planned. |
+| `api` | Yes | string | `chat-completions` (the default and only encoder). Every configured provider's value is validated eagerly, even when unselected. `messages` is planned. |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Required for a resolved role unless overridden by `SERVO_API_KEY_ENV`. |
 | `extra_body` | Yes | object | Merged into every request body for the endpoint. |
@@ -121,8 +121,8 @@ Encoder-owned headers that config may not replace: `authorization`,
 Two providers may share one encoder. No provider definitions are built in;
 every provider is defined in config or by the environment-only default.
 
-Reserved and rejected in 0.1.0: `pricing`, `caching`, `models.<id>`, and
-`capabilities` on a provider or model. Each fails with a hint naming what will
+Reserved and rejected: `pricing`, `caching`, `models.<id>`, and `capabilities`
+on a provider or model. Each fails with a hint naming what will
 accept it.
 
 ## `budgets`
@@ -137,8 +137,8 @@ accept it.
 |---|---|---|---|
 | `mode` | string | `"none"` | Executor id. `none` is the only mode this build ships; `seatbelt` and `docker` are planned. Any other value is an error listing the modes the build implements. |
 
-Sandboxing is the executor's job, not the tool's. A different sandbox is a
-different `Executor`. `sandbox` is user-only.
+The executor owns sandboxing; the tool never implements it. A different sandbox
+is a different `Executor`. `sandbox` is user-only.
 
 ## `bash`
 
@@ -179,7 +179,7 @@ An absent `telemetry.otlp` disables tracing and exports nothing.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `otlp.endpoint` | string, required when `otlp` is present | — | Absolute `http://` or `https://` collector URL. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed. |
+| `otlp.endpoint` | string, required when `otlp` is present | Required | Absolute `http://` or `https://` collector URL. Userinfo is rejected. For gRPC, an authority or root path with no query or fragment. For HTTP, the full traces URL, used verbatim; Servo never appends `/v1/traces`. Redirects are not followed. |
 | `otlp.protocol` | `grpc` \| `http` | Inferred from endpoint | When omitted, a path ending in `/v1/traces` selects `http`; every other endpoint defaults to `grpc`. |
 | `otlp.include_content` | boolean | `false` | Allow interaction content in span attributes. Credentials are never exported, even when true. |
 
@@ -198,8 +198,8 @@ Local diagnostic log at `<servo_home>/logs/servo.log`.
 
 ## Plugin and built-in blocks
 
-Every built-in and plugin has a top-level block keyed by its id — there is no
-wrapper object. A plugin block is user-only. Host-owned keys in a block are
+Every built-in and plugin has a top-level block keyed by its id, with no wrapper
+object. A plugin block is user-only. Host-owned keys in a block are
 `disabled` (boolean) and, for hooks, `hook_timeout_s` (integer seconds); they are
 stripped before the plugin parses its own settings.
 
@@ -214,11 +214,11 @@ The `core` and `headless` plugins are required and cannot be disabled. A plugin
 id not compiled into the build is refused with the installed-plugin list. A
 plugin with no settings rejects keys it does not declare
 (`config.expect_no_settings()`). The `jobs` block belongs to the planned
-background-jobs plugin and is rejected in 0.1.0.
+background-jobs plugin and is rejected today.
 
 ## Environment variables
 
-Complete inventory of variables Servo reads or sets in 0.1.0:
+Complete inventory of variables Servo reads or sets:
 
 | Variable | Read by Servo | Meaning |
 |---|---|---|
@@ -260,7 +260,7 @@ These do not live in `config.json`:
 - **Themes:** `~/.servo/themes/<name>.json`, or `$SERVO_HOME/themes/`.
 
 Both use the same strict JSONC parser as config. Config never points outside
-these fixed user locations. Theme selection by name is planned; in 0.1.0
+these fixed user locations. Theme selection by name is planned; for now
 `SERVO_THEME=light` is the selector.
 
 ## Refused keys and errors

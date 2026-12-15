@@ -6,10 +6,10 @@ order: 40
 updated: "2026-12-15"
 ---
 
-Servo reads configuration from four layers. A project file in the repository you
-opened is convenient, but opening a repository should not let that repository
-point your requests at another host or read a different credential. The layering
-and the user-only boundary are what make that safe.
+Servo reads configuration from four layers. A project file in the repository is
+convenient, but opening a repository should not let it point your requests at
+another host or read a different credential. The layering and the user-only
+boundary keep that in check.
 
 ## The layers
 
@@ -29,9 +29,9 @@ Later layers override earlier ones:
 </Steps>
 
 All config files are JSONC: comments, trailing commas, and a byte-order mark are
-accepted, and a file containing only comments is an empty object. Invalid syntax
-or an unknown key fails startup with the file and line or column in the error.
-Unknown keys are not ignored, because a typo in a trust-sensitive key should not
+accepted, and a file containing only comments counts as an empty object. Invalid
+syntax or an unknown key fails startup, naming the file and the line or column.
+Unknown keys are rejected on purpose, so a typo in a trust-sensitive key cannot
 look like it worked.
 
 Objects merge key by key. Scalars and arrays replace the earlier value whole; for
@@ -51,13 +51,13 @@ expanding what the repository can reach:
 
 Everything that can redirect traffic, select credentials, change trust, or alter
 the host's observability is user-only. A project that sets one of these keys is
-rejected with an error naming the file and key and a hint to move it to user
+rejected with an error naming the file and key, plus a hint to move it to user
 config. User-only keys include `providers.*.base_url`, `api_key_env`, `api`,
 `headers`, and `capabilities`; everything under `sandbox`, `telemetry`, and
 `logging`; `bash.env_strip`; `experimental`; `tui.disabled` and
 `tui.hook_timeout_s`; and any plugin's top-level config block. A top-level key
-that is neither a core setting nor an installed plugin is also rejected, so a
-config for a plugin this build does not have cannot silently sit unused.
+that names neither a core setting nor an installed plugin is rejected too, so a
+config for a plugin this build does not have cannot sit unused in silence.
 
 <Callout type="note" label="Why the project file is limited">
 The repository is content you may not control. Letting it choose a base URL

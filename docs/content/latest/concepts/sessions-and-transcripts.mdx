@@ -6,9 +6,8 @@ order: 10
 updated: "2026-12-15"
 ---
 
-A session is one conversation in one working directory. It is not a process-local
-object that happens to be saved: the stored event log is the session, and every
-surface reads from and writes to it.
+A session is one conversation in one working directory. The stored event log is
+the session itself, and every surface reads from and writes to it.
 
 ## The log is the session
 
@@ -46,7 +45,7 @@ symbolic links are resolved before the key is recorded.
 | `outputs/bash-<n>.txt` | Full output for commands whose inline output overflowed |
 | `lock` | Advisory lock held by the writer; a second process cannot write the same session |
 | `run/` | Per-process guards for commands that may still be running |
-| `jobs/` | Reserved for the background-jobs plugin; absent in 0.1.0 |
+| `jobs/` | Reserved for a future background-jobs plugin |
 | `bin/` | Command shims on the session's `PATH` |
 
 Directories are mode `0700` and files `0600`. Committed events never change:
@@ -65,10 +64,10 @@ never listed in a request's `message_ids`.
 
 Because the fold is deterministic, `servo session inspect request <session>
 <seq>` can take one stored `model.request`, rebuild the encoder input, and
-compare the result with the recorded body hash. In 0.1.0, `extra_body` is the one
-provider input replay cannot reproduce, because it is not persisted on its own;
-a request that depends on it is reported as a fingerprint mismatch rather than
-pretending to match.
+compare the result with the recorded body hash. `extra_body` is the one provider
+input replay cannot reproduce, since it is not persisted on its own. A request
+that depends on it is reported as a fingerprint mismatch rather than pretending
+to match.
 
 ## Resume and recovery
 
@@ -95,7 +94,7 @@ the committed log remains the source of truth for what happened.
 
 ## Next
 
-- [The event log](/docs/builders/event-log/) covers durability, the writer, and
-  inspection in detail.
-- [Session and protocol reference](/docs/reference/session-protocol/) lists every
-  event and stored JSON shape.
+The [event log](/docs/builders/event-log/) covers durability, the writer, and
+inspection in detail. The
+[session and protocol reference](/docs/reference/session-protocol/) lists every
+event and stored JSON shape.

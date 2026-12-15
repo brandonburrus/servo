@@ -40,8 +40,8 @@ export OPENAI_API_KEY="your-key-here"
 Servo checks that the variable is set and non-empty at startup, so a missing key
 fails before the first request rather than midway through a turn.
 
-The provider's `api` field defaults to `chat-completions`, the only encoder in
-0.1.0. You do not need to write it unless you want the choice visible in the file.
+The provider's `api` field defaults to `chat-completions`, the encoder Servo
+ships with. You only need to write it if you want the choice visible in the file.
 
 ## Use an environment-only setup
 
@@ -56,8 +56,8 @@ export OPENAI_API_KEY="your-key-here"
 ```
 
 `SERVO_API_KEY_ENV` holds the *name* of the credential variable, not the key.
-`SERVO_MODEL` overrides only the default model role; configured `summarizer` and
-`decision` roles stay as they are.
+`SERVO_MODEL` overrides only the default model role. Any configured `summarizer`
+or `decision` role stays as it is.
 
 ## Understand model values
 

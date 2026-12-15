@@ -69,12 +69,12 @@ folded into a later committed event. Schema version for this build is `1`.
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
 | `warning` | Yes | `code`, `message` |
 
-`raw_blob` on `model.response` names Servo's parsed-reply blob — text, reasoning
-when present, tool calls, effective finish reason, and usage — not provider
-wire bytes. `raw_wire_bytes` is `false` when the server did not send its raw
-wire body. Credentials are redacted before any event is written.
+`raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
+when present, tool calls, effective finish reason, and usage. It does not hold
+provider wire bytes. `raw_wire_bytes` is `false` when the server did not send
+its raw wire body. Credentials are redacted before any event is written.
 
-Planned events that 0.1.0 never emits: `context.edit`, `approval.requested`,
+Planned events the build does not emit yet: `context.edit`, `approval.requested`,
 `approval.resolved`, and `plugin.event`.
 
 ### Content parts
@@ -209,7 +209,7 @@ exits `0`.
 
 ## Related
 
-- [Event log](/docs/builders/event-log/) — why the log is the source of truth
-- [Protocol](/docs/builders/protocol/) — how to read and extend it
-- [CLI reference](/docs/reference/cli/)
-- [Plugin SDK reference](/docs/reference/sdk/)
+The [event log](/docs/builders/event-log/) explains why the log is the source of
+truth, and [protocol](/docs/builders/protocol/) covers how to read and extend
+it. Also see the [CLI reference](/docs/reference/cli/) and the [plugin SDK
+reference](/docs/reference/sdk/).

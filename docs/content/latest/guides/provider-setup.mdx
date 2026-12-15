@@ -36,8 +36,8 @@ sends the summarizer and decision calls to a smaller model.
 }
 ```
 
-`api` defaults to `chat-completions`, the only encoder in 0.1.0, so both blocks
-omit it. The prefix before the first `/` in a model value names a provider
+`api` defaults to `chat-completions`, the only encoder Servo builds with, so both
+blocks omit it. The prefix before the first `/` in a model value names a provider
 defined in config; everything after it is sent on the wire unchanged, which is
 why `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to the provider
 named `openrouter`.
@@ -85,7 +85,7 @@ configuration error at startup, not a duplicate header on the wire.
 `pricing`, `caching`, and `models.<id>` under a provider are reserved for later
 releases. Writing them is an error naming the roadmap item, not a silently
 ignored field. The `api` value `messages` is also planned; only
-`chat-completions` exists in 0.1.0.
+`chat-completions` exists today.
 </Callout>
 
 ## Run with no config file
