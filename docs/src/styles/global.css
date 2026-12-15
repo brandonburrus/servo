@@ -669,7 +669,7 @@ svg {
   z-index: 1;
   max-width: 1080px;
   margin: 0 auto;
-  padding: clamp(104px, 15vh, 148px) 32px 84px;
+  padding: 0 32px 84px;
 }
 
 .landing-page--solo {
@@ -683,7 +683,17 @@ svg {
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: 100%;
   max-width: 720px;
+}
+
+.landing-front {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: calc(100svh - var(--header-h));
 }
 
 .landing-title {
@@ -703,8 +713,16 @@ svg {
   color: var(--prose);
 }
 
+.landing-details {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  padding-top: clamp(24px, 4vh, 40px);
+}
+
 .landing-lede {
-  margin: 22px 0 0;
+  margin: 0;
   max-width: 56ch;
   font-size: 1rem;
   line-height: 1.62;
@@ -2426,7 +2444,7 @@ svg {
   }
 
   .landing-page {
-    padding: 92px 18px 60px;
+    padding: 0 18px 60px;
   }
 
   .landing-actions {

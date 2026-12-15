@@ -1,12 +1,12 @@
 ---
 title: Install
-description: "Install the servo binary from the source repository and verify it runs."
+description: "Install the servo binary from crates.io and verify it runs."
 order: 10
 updated: "2026-12-15"
 ---
 
-Servo is a single Rust binary named `servo`. Install it from the source
-repository with Cargo.
+Servo is a single Rust binary named `servo`. Install it from crates.io with
+Cargo.
 
 ## Before you start
 
@@ -20,10 +20,10 @@ a new shell so `~/.cargo/bin` is on your `PATH`.
 
 <Steps>
 
-1. Install from the repository:
+1. Install from crates.io:
 
    ```sh
-   cargo install --git https://github.com/brandonburrus/servo
+   cargo install servo-agent
    ```
 
 2. Confirm the installed binary and its build target:
@@ -53,16 +53,14 @@ current enough for Rust 2024 edition code; `rustup update` moves it forward.
 
 ## Update or reinstall
 
-Re-run the install command with `--force` to replace an existing binary with a
-newer commit from the repository:
+Re-run the install command with `--force` to replace an existing binary with the
+latest release:
 
 ```sh
-cargo install --git https://github.com/brandonburrus/servo --force
+cargo install servo-agent --force
 ```
 
-The crate package is named `servo-agent`; its installed binary is `servo`. If you
-install it explicitly by package name, use `cargo install --git
-https://github.com/brandonburrus/servo servo-agent`.
+The crate package is named `servo-agent`; its installed binary is `servo`.
 
 ## Next
 

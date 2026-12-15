@@ -127,7 +127,7 @@ Wiring the base budget into `task verify` is separate work.
 
 ## Rollout and Observability
 
-- **Distribution:** `cargo install --git` plus planned GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64). The Linux binaries use `task build:musl`; attach verified builds to a tag manually.
+- **Distribution:** `cargo install servo-agent` from crates.io plus planned GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64). The Linux binaries use `task build:musl`; attach verified builds to a tag manually.
 - **Versioning:**
   - semver.
   - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.
