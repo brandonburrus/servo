@@ -493,11 +493,10 @@ fn classify_python(token: &str, stack: &[Scope], line: &str, start: usize, end: 
         };
     }
     if has("meta.statement.import") && ident {
-        let line = line.trim_start();
         if previous_word(line, start) == "as" {
             return Group::Variable;
         }
-        if line.starts_with("from ") {
+        if line.trim_start().starts_with("from ") {
             return if starts_upper(token) {
                 Group::Type
             } else {
@@ -1082,6 +1081,12 @@ mod tests {
         assert_group("python", import, "httpx", Group::Type);
         assert_group("python", import, "as", Group::Keyword);
         assert_group("python", import, "hx", Group::Variable);
+
+        let indented_import = "    import httpx as hx\n    from pkg import Thing";
+        assert_group("python", indented_import, "httpx", Group::Type);
+        assert_group("python", indented_import, "hx", Group::Variable);
+        assert_group("python", indented_import, "pkg", Group::Type);
+        assert_group("python", indented_import, "Thing", Group::Type);
 
         let decorator = "@dataclass";
         assert_group("python", decorator, "@", Group::PreProc);

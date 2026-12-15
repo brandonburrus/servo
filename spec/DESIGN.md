@@ -549,13 +549,13 @@ inferred from the words, and the two never trade places.
   `/help`, `/quit`. A command a plugin registered is none of these five, so it
   keeps its registered place after them rather than being sorted among names this
   file does not own.
-- **The columns are the reply table's rounded grid.** The `╭ ┬ ╮` / `│` /
-  `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide as the
-  widest cell in it, measured once the whole table has been read, then the widest
-  give way when the table is too wide for the surface, so a cell wraps rather
-  than running past the edge, and the row goes on under the cell it broke in — a
-  summary too long for the row continues in the summary's column instead of
-  running back under the names.
+- **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
+  `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
+  as the widest cell in it, measured once the whole table has been read, then
+  the widest give way when the table is too wide for the surface, so a cell
+  wraps rather than running past the edge, and the row goes on under the cell it
+  broke in — a summary too long for the row continues in the summary's column
+  instead of running back under the names.
 - **An alias is named at the end of the summary**: ``Leave the surface (alias:
   `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
   the left column stays one clean list of what you can type; backticked, so it
@@ -723,12 +723,17 @@ inferred from the words, and the two never trade places.
 - **Lists:** `• ` or `N. ` in `DIM`, two cells per level. A task item uses `✓` in
   `ACCENT` when done and `○` in `DIM` when open.
 - **Quotes:** one `│` spine per quote level in `FAINT`, with prose in `ITALIC`;
-  code, metadata and headings inside a quote keep their own attributes.
+  code, metadata and headings inside a quote keep their own attributes. When
+  the margin cannot hold the quote's furniture, the furniture gives way before
+  the prose does.
 - **Tables:** a rounded Unicode grid — `╭ ┬ ╮`, `│`, `├ ┼ ┤`, `╰ ┴ ╯` and `─` in
   `FAINT` — with a bold header row and a mid rule beneath it; an entirely empty
   header row is not drawn. Columns are as wide as their widest cell, then the
   widest give way and cells wrap so the table stays inside the terminal, and a
-  cell's alignment is kept within its column.
+  cell's alignment is kept within its column. When even the narrowest grid will
+  not fit, the rules are dropped and columns are separated by spaces; when
+  those do not fit either, cells stack, one per row, with a blank row between
+  table rows.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
   space — `` `/resume [session-id]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
