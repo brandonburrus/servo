@@ -16,7 +16,6 @@ use std::sync::OnceLock;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use syntect::easy::HighlightLines;
 use syntect::highlighting::FontStyle;
 use syntect::parsing::SyntaxSet;
 use unicode_width::UnicodeWidthChar;
@@ -140,11 +139,11 @@ struct TableRow {
 enum Token {
     Text { text: String, em: Modifier },
     TaskMarker(bool),
-    Code(String),
-    Html(String),
+    Code { code: String, em: Modifier },
+    Html { html: String, em: Modifier },
     Link { url: String, children: Vec<Token> },
     Image { url: String, alt: Vec<Token> },
-    Break,
+    Break { em: Modifier },
 }
 
 struct Cursor<'a> {
@@ -487,11 +486,17 @@ fn parse_inline(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> 
             }
             Event::Code(code) => {
                 cur.next();
-                tokens.push(Token::Code(code.to_string()));
+                tokens.push(Token::Code {
+                    code: code.to_string(),
+                    em: modifiers,
+                });
             }
             Event::InlineHtml(html) => {
                 cur.next();
-                tokens.push(Token::Html(html.to_string()));
+                tokens.push(Token::Html {
+                    html: html.to_string(),
+                    em: modifiers,
+                });
             }
             Event::SoftBreak => {
                 cur.next();
@@ -502,7 +507,7 @@ fn parse_inline(cur: &mut Cursor<'_>, modifiers: Modifier, stop: InlineStop) -> 
             }
             Event::HardBreak => {
                 cur.next();
-                tokens.push(Token::Break);
+                tokens.push(Token::Break { em: modifiers });
             }
             Event::TaskListMarker(done) => {
                 cur.next();
@@ -596,7 +601,7 @@ fn normalize_blocks(blocks: Vec<Block>) -> Vec<Block> {
                 let meaningful = tokens.iter().any(|token| match token {
                     Token::Text { text, .. } => !text.is_empty(),
                     Token::TaskMarker(_) => false,
-                    Token::Html(html) => !html.trim().is_empty(),
+                    Token::Html { html, .. } => !html.trim().is_empty(),
                     Token::Link { .. } => true,
                     _ => true,
                 });
@@ -664,7 +669,10 @@ fn render_blocks(
             Block::List(list) => render_list(list, width, chrome, ctx),
             Block::Table(table) => render_table(table, width, chrome, ctx),
             Block::Html(html) => render_paragraph(
-                &[Token::Html(html.clone())],
+                &[Token::Html {
+                    html: html.clone(),
+                    em: Modifier::empty(),
+                }],
                 width,
                 chrome,
                 ParagraphOptions {
@@ -841,14 +849,25 @@ fn tokens_plain_text(tokens: &[Token]) -> String {
         match token {
             Token::Text { text: part, .. } => text.push_str(part),
             Token::TaskMarker(_) => {}
-            Token::Code(code) => text.push_str(code),
-            Token::Html(html) => text.push_str(html.trim()),
+            Token::Code { code, .. } => text.push_str(code),
+            Token::Html { html, .. } => text.push_str(html.trim()),
             Token::Link { children, .. } => text.push_str(&tokens_plain_text(children)),
             Token::Image { alt, .. } => text.push_str(&tokens_plain_text(alt)),
-            Token::Break => text.push(' '),
+            Token::Break { .. } => text.push(' '),
         }
     }
     text
+}
+
+fn decorate(base: Style, em: Modifier, underline: bool, italic_prose: bool) -> Style {
+    let mut style = base.add_modifier(em);
+    if underline {
+        style = style.add_modifier(Modifier::UNDERLINED);
+    }
+    if italic_prose && style.fg.is_none() {
+        style = style.add_modifier(Modifier::ITALIC);
+    }
+    style
 }
 
 fn inline_spans(
@@ -863,27 +882,31 @@ fn inline_spans(
         match token {
             Token::TaskMarker(_) => {}
             Token::Text { text, em } => {
-                let mut style = base_style.add_modifier(*em);
-                if underline {
-                    style = style.add_modifier(Modifier::UNDERLINED);
-                }
-                if italic_prose && style.fg.is_none() {
-                    style = style.add_modifier(Modifier::ITALIC);
-                }
+                let style = decorate(base_style, *em, underline, italic_prose);
                 append_styled(&mut out, text, style);
             }
-            Token::Code(code) => {
+            Token::Code { code, em } => {
+                let code_style = decorate(
+                    base_style.patch(chrome.accent),
+                    *em,
+                    underline,
+                    italic_prose,
+                );
                 if let Some((name, args)) = usage(code) {
-                    append_styled(&mut out, name, chrome.accent);
-                    append_styled(&mut out, &format!(" [{args}]"), chrome.dim);
+                    append_styled(&mut out, name, code_style);
+                    let args_style =
+                        decorate(base_style.patch(chrome.dim), *em, underline, italic_prose);
+                    append_styled(&mut out, &format!(" [{args}]"), args_style);
                 } else {
-                    append_styled(&mut out, code, chrome.accent);
+                    append_styled(&mut out, code, code_style);
                 }
             }
-            Token::Html(html) => {
+            Token::Html { html, em } => {
                 let trimmed = html.trim();
                 if !trimmed.is_empty() {
-                    append_styled(&mut out, trimmed, chrome.dim);
+                    let style =
+                        decorate(base_style.patch(chrome.dim), *em, underline, italic_prose);
+                    append_styled(&mut out, trimmed, style);
                 }
             }
             Token::Link { url, children } => {
@@ -902,8 +925,9 @@ fn inline_spans(
                     append_styled(&mut out, &format!(" ({url})"), chrome.dim);
                 }
             }
-            Token::Break => {
-                append_styled(&mut out, " ", base_style);
+            Token::Break { em } => {
+                let style = decorate(base_style, *em, underline, italic_prose);
+                append_styled(&mut out, " ", style);
             }
         }
     }
@@ -921,7 +945,7 @@ fn render_paragraph(
     let mut saw_content = false;
     for segment in &segments {
         let has_content = segment.iter().any(|token| match token {
-            Token::Break => false,
+            Token::Break { .. } => false,
             Token::Text { text, .. } => !text.is_empty(),
             _ => true,
         });
@@ -989,7 +1013,7 @@ fn render_token_segment(
 fn split_token_breaks(tokens: &[Token]) -> Vec<Vec<Token>> {
     let mut segments: Vec<Vec<Token>> = vec![Vec::new()];
     for token in tokens {
-        if matches!(token, Token::Break) {
+        if matches!(token, Token::Break { .. }) {
             segments.push(Vec::new());
         } else if let Some(current) = segments.last_mut() {
             current.push(token.clone());
@@ -1027,29 +1051,15 @@ fn render_code(
     ctx: RenderContext,
 ) -> Vec<Logical> {
     let source_lines = split_code_lines(text);
-    let syntaxes = syntaxes();
-    let theme = crate::neonchalk::theme(chrome.paper);
-    let syntax = if lang.is_empty() {
-        syntaxes.find_syntax_plain_text()
-    } else {
-        syntaxes
-            .find_syntax_by_token(lang)
-            .unwrap_or_else(|| syntaxes.find_syntax_plain_text())
-    };
-    let mut highlighter = HighlightLines::new(syntax, theme);
-    let highlighted: Vec<Vec<Span<'static>>> = source_lines
-        .iter()
-        .map(|raw| {
-            if raw.is_empty() {
-                Vec::new()
-            } else {
-                match highlighter.highlight_line(raw, syntaxes) {
-                    Ok(ranges) => highlighted_spans(&ranges, chrome),
-                    Err(_) => vec![Span::styled(raw.clone(), Style::new())],
-                }
-            }
-        })
-        .collect();
+    let highlighted: Vec<Vec<Span<'static>>> =
+        crate::highlight::lines(syntaxes(), lang, &source_lines)
+            .into_iter()
+            .enumerate()
+            .map(|(index, styled)| match styled {
+                Some(tokens) => styled_spans(&tokens, chrome),
+                None => vec![Span::styled(source_lines[index].clone(), Style::new())],
+            })
+            .collect();
 
     let base = clamp_indent(ctx.indent);
     if width < 5 {
@@ -1155,28 +1165,26 @@ fn render_code(
     lines
 }
 
-fn highlighted_spans(
-    ranges: &[(syntect::highlighting::Style, &str)],
-    chrome: Chrome,
-) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    for (style, text) in ranges {
-        let color = style.foreground;
-        let mut span = if chrome.plain {
+fn styled_spans(tokens: &[crate::highlight::Styled], chrome: Chrome) -> Vec<Span<'static>> {
+    let mut spans = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        let color = crate::neonchalk::color(token.group, chrome.paper);
+        let mut style = if chrome.plain {
             Style::new()
         } else {
             Style::new().fg(Color::Rgb(color.r, color.g, color.b))
         };
-        if style.font_style.contains(FontStyle::ITALIC) {
-            span = span.add_modifier(Modifier::ITALIC);
+        let font = token.group.font_style();
+        if font.contains(FontStyle::ITALIC) {
+            style = style.add_modifier(Modifier::ITALIC);
         }
-        if style.font_style.contains(FontStyle::BOLD) {
-            span = span.add_modifier(Modifier::BOLD);
+        if font.contains(FontStyle::BOLD) {
+            style = style.add_modifier(Modifier::BOLD);
         }
-        if style.font_style.contains(FontStyle::UNDERLINE) {
-            span = span.add_modifier(Modifier::UNDERLINED);
+        if font.contains(FontStyle::UNDERLINE) {
+            style = style.add_modifier(Modifier::UNDERLINED);
         }
-        spans.push(Span::styled((*text).to_owned(), span));
+        spans.push(Span::styled(token.text.clone(), style));
     }
     spans
 }
@@ -1518,30 +1526,15 @@ fn style_of(level: HeadingLevel, chrome: Chrome) -> Style {
 /// it should not pay for them at all.
 #[cfg(test)]
 fn highlight(code: &str, language: &str, chrome: Chrome) -> Vec<Vec<Span<'static>>> {
-    let unhighlighted = || {
-        code.lines()
-            .map(|line| vec![Span::styled(line.to_owned(), Style::new())])
-            .collect::<Vec<_>>()
-    };
-    let syntaxes = syntaxes();
-    let theme = crate::neonchalk::theme(chrome.paper);
-    let syntax = if language.is_empty() {
-        syntaxes.find_syntax_plain_text()
-    } else {
-        syntaxes
-            .find_syntax_by_token(language)
-            .unwrap_or_else(|| syntaxes.find_syntax_plain_text())
-    };
-    let mut highlighter = HighlightLines::new(syntax, theme);
-    let mut out = Vec::new();
-    for line in code.lines() {
-        let ranges = match highlighter.highlight_line(line, syntaxes) {
-            Ok(ranges) => ranges,
-            Err(_) => return unhighlighted(),
-        };
-        out.push(highlighted_spans(&ranges, chrome));
-    }
-    out
+    let source: Vec<String> = code.lines().map(str::to_owned).collect();
+    crate::highlight::lines(syntaxes(), language, &source)
+        .into_iter()
+        .enumerate()
+        .map(|(index, styled)| match styled {
+            Some(tokens) => styled_spans(&tokens, chrome),
+            None => vec![Span::styled(source[index].clone(), Style::new())],
+        })
+        .collect()
 }
 
 fn syntaxes() -> &'static SyntaxSet {
@@ -1549,7 +1542,9 @@ fn syntaxes() -> &'static SyntaxSet {
     // Highlighted a line at a time, so the set is the one without newlines: a set
     // built for whole newline-terminated files lets a newline-delimited scope, a
     // line comment most of all, carry into the lines after the one that opened it.
-    SET.get_or_init(SyntaxSet::load_defaults_nonewlines)
+    // `two-face` adds the grammars syntect's defaults leave out, TypeScript among
+    // them, under the same pure-Rust regex engine.
+    SET.get_or_init(two_face::syntax::extra_no_newlines)
 }
 
 fn wrap(lines: Vec<Logical>, width: usize) -> Vec<Logical> {
@@ -1874,8 +1869,8 @@ mod tests {
     }
 
     /// The scheme is the author's editor, not a stock theme: a keyword is its
-    /// own violet-pink and italic, a string is red, and no two groups share a
-    /// hue. A regression to a bundled theme fails this on the first token.
+    /// own violet-pink and italic, a string is red. A regression to a bundled
+    /// theme fails this on the first token.
     #[test]
     fn a_fenced_block_is_highlighted_in_the_neonchalk_groups() {
         let lines = highlight("let s = \"hi\"; // note", "rust", chrome());
@@ -2423,6 +2418,55 @@ mod tests {
                 .add_modifier
                 .contains(Modifier::BOLD)
         );
+    }
+
+    /// Formatting nest inside a table cell as it does in a paragraph: a bold
+    /// code span keeps its weight and hue, and a code span used as link text keeps
+    /// the underline as well as its hue.
+    #[test]
+    fn nested_formatting_survives_in_table_cells() {
+        let lines = render(
+            "| **`name`** | **[link](u)** | [`code`](u) |\n| - | - | - |\n| **`body`** | **<b>tag</b>** | ~~gone~~ |\n",
+            80,
+        );
+        let header_code = span_of(&lines, "name");
+        assert_eq!(header_code.style.fg, Some(Color::Rgb(0x49, 0xc0, 0xb6)));
+        assert!(header_code.style.add_modifier.contains(Modifier::BOLD));
+        let header_link = span_of(&lines, "link");
+        assert!(header_link.style.add_modifier.contains(Modifier::BOLD));
+        assert!(
+            header_link
+                .style
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        );
+        let link_code = span_of(&lines, "code");
+        assert_eq!(link_code.style.fg, Some(Color::Rgb(0x49, 0xc0, 0xb6)));
+        assert!(link_code.style.add_modifier.contains(Modifier::UNDERLINED));
+        let body_code = span_of(&lines, "body");
+        assert_eq!(body_code.style.fg, Some(Color::Rgb(0x49, 0xc0, 0xb6)));
+        assert!(body_code.style.add_modifier.contains(Modifier::BOLD));
+        let tag = span_of(&lines, "<b>");
+        assert!(tag.style.add_modifier.contains(Modifier::BOLD));
+        let gone = span_of(&lines, "gone");
+        assert!(gone.style.add_modifier.contains(Modifier::CROSSED_OUT));
+    }
+
+    /// A hard break inside bold text keeps the bold on the line it breaks to, and
+    /// inline HTML nested in emphasis keeps its emphasis.
+    #[test]
+    fn nested_formatting_survives_a_hard_break_and_inline_html() {
+        let lines = render("**bold\\\nnext**\n\n**<b>tag</b>**", 80);
+        assert_eq!(text(&lines), ["bold", "next", "", "<b>tag</b>"]);
+        assert!(
+            span_of(&lines, "next")
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+        let tag = span_of(&lines, "<b>");
+        assert!(tag.style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(tag.style.fg, hue(Role::Dim));
     }
 
     /// Column alignment pads each cell on the side its rule asks for.

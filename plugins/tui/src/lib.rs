@@ -12,6 +12,7 @@ mod app;
 mod commands;
 mod compose;
 mod frontend;
+mod highlight;
 mod history;
 mod input;
 mod list;

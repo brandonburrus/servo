@@ -212,7 +212,9 @@ Nothing is ever larger than one cell tall.
 
 - **Your turn** (`PROSE` after a `◆`): the loudest thing in the transcript.
 - **Reply prose** (`PROSE`): the document. Markdown emphasis passes through as
-  `BOLD`, `ITALIC`, `CROSSED_OUT`.
+  `BOLD`, `ITALIC`, `CROSSED_OUT`, and nested inline forms compose: emphasis and
+  links stack over code, inline HTML and hard breaks, including inside table
+  cells.
 - **A heading** (`BOLD`; `STEER` at H1/H3/H5, `HEADING` at H2/H4/H6; `UNDERLINED`
   at H1).
 - **A command's description** (`PROSE`) above its command (`DIM`).
@@ -742,22 +744,32 @@ inferred from the words, and the two never trade places.
   rule rather than sitting inside it, and is clipped or dropped when it does not
   fit. Blank source lines keep an outlined row; an empty block is just its
   outline, and a terminal narrower than five cells falls back to plain wrapped
-  code. The body uses the author's editor scheme, thirteen groups, drawn from a
-  Rust table because the bundled syntect has no plist loader.
+  code. The body uses the author's editor scheme as nvim's tree-sitter captures
+  paint it: `plugins/tui/src/highlight.rs` reads the scopes syntect's grammars
+  produce — `two-face` supplies the extra grammars, including TypeScript and
+  TSX — and classifies each token by meaning rather than by a theme's scope
+  order, adding the few contextual rules the stack does not carry (constructors
+  after `new`, imported versus type names, decorators, embedded expressions and
+  template/regex delimiters). `plugins/tui/src/neonchalk.rs` paints the fourteen
+  resulting groups:
 
 | Group | Colour | | Group | Colour |
 |---|---|---|---|---|
-| Keyword (italic) | `#da0caa` | | Type, Structure | `#49c0b6` |
-| String | `#e8212f` | | Number, Constant | `#7264ce` |
-| Function | `#02a7ff` | | Regex | `#364ded` |
-| Variable, Identifier | `#82cb4d` | | Error | `#ff5050` |
-| Comment | `#41b645` | | LineNr | `#3b3b40` |
-| Operator | `#dddddd` | | Title | `#70b950` |
+| Keyword (italic) | `#da0caa` | | Constant | `#7264ce` |
+| String | `#e8212f` | | Regex | `#49c0b6` |
+| Function | `#02a7ff` | | Special | `#364ded` |
+| Variable | `#82cb4d` | | PreProc | `#757575` |
+| Comment | `#41b645` | | Error | `#ff5050` |
+| Delimiter | `#dddddd` | | Title | `#70b950` |
+| Type | `#49c0b6` | | Normal | `#e8e8e8` |
 
-Regex stays `#364ded` at 2.72:1: it is the scheme's own choice, and fidelity to
-the editor beats the last point of legibility inside a code block. Italic
-keyword survives as a terminal attribute. `storage.type` is not split from
-`keyword` because the bundled Rust grammar gives primitives the same scope.
+The captures put regex bodies on cyan and spend the scheme's violet `#364ded`
+on TypeScript's optional `?` and template-interpolation delimiters, so those
+are the groups' colours here rather than the scheme's own `Regex`/`Special`
+names. Italic keyword survives as a terminal attribute. On paper, each hue's
+luminance is scaled down until it clears 4.6:1 against the page, so a block is
+the same scheme on either background; the dark theme keeps the scheme's hues
+exactly.
 
 ### `servo run` stream
 
