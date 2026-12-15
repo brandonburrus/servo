@@ -25,4 +25,4 @@ expression: "drawn_at(&view, 80, 24)"
 │ and check the retry budget                                           queue → │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5             Shift+Enter newline  Ctrl+O output  Ctrl+Enter queue
+claude-sonnet-5             Shift+Enter newline  Ctrl+O expand  Ctrl+Enter queue
