@@ -88,8 +88,10 @@ html {
 }
 
 body {
+  display: flex;
+  flex-direction: column;
   margin: 0;
-  min-height: 100vh;
+  min-height: 100svh;
   background: var(--page);
   color: var(--prose);
   font-family: var(--sans);
@@ -103,6 +105,7 @@ body {
 main {
   position: relative;
   z-index: 1;
+  flex: 1 0 auto;
 }
 
 h1,
@@ -1714,10 +1717,12 @@ svg {
 }
 
 .footer-links {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(2, auto);
+  grid-template-columns: repeat(3, max-content);
   justify-content: center;
-  gap: 6px 18px;
+  gap: 8px 28px;
 }
 
 .footer-links a {
@@ -2418,7 +2423,8 @@ svg {
   }
 
   .footer-links {
-    justify-content: flex-start;
+    justify-content: start;
+    gap: 8px 18px;
   }
 
   .docs-footer {
