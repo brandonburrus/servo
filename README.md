@@ -51,10 +51,11 @@ each crate to already exist:
 4. Revoke the temporary crates.io token.
 
 Publishing the `v0.1.0` GitHub Release afterwards runs the workflow and skips the
-versions that are already present. For later releases, bump the workspace
-version, tag it `v<version>`, and publish a non-prerelease GitHub Release; the
-workflow rejects a tag that does not match the workspace version and publishes
-any missing crates through OIDC.
+versions that are already present. For later releases, tag `vX.Y.Z` and publish
+a final GitHub Release, or tag `vX.Y.Z-rc.N` and publish a prerelease; the
+workflow takes the crate version from the tag, rewrites the workspace manifests
+and lockfile, and publishes any missing crates through OIDC. No workspace
+version bump is required.
 
 ## License
 

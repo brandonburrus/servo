@@ -8,6 +8,13 @@
 
 set -euo pipefail
 
+ALLOW_DIRTY=0
+case "${1:-}" in
+  --allow-dirty) ALLOW_DIRTY=1 ;;
+  "") ;;
+  *) echo "usage: publish-crates.sh [--allow-dirty]" >&2; exit 2 ;;
+esac
+
 CRATES=(
   servo-agent-sdk
   servo-agent-core
@@ -99,6 +106,10 @@ for crate in "${CRATES[@]}"; do
     exit "$status"
   fi
   echo "publishing $crate $version"
-  cargo publish --locked -p "$crate"
+  publish_flags=(--locked)
+  if [ "$ALLOW_DIRTY" -eq 1 ]; then
+    publish_flags+=(--allow-dirty)
+  fi
+  cargo publish "${publish_flags[@]}" -p "$crate"
   wait_for_index "$crate" "$version"
 done

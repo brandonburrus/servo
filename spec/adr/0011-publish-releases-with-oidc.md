@@ -37,9 +37,15 @@ Publish the four crates in dependency order from a GitHub Release, using
 crates.io Trusted Publishing over GitHub OIDC.
 
 - **Trigger:** `release: types: [published]` in
-  `.github/workflows/release.yml`. Drafts and prereleases do not publish. The job
-  checks out the release tag and refuses to run unless it is a non-prerelease
-  whose tag is exactly `v<workspace version>`.
+  `.github/workflows/release.yml`. Drafts do not publish. Both final releases
+  tagged `v<major>.<minor>.<patch>` and prereleases tagged
+  `v<major>.<minor>.<patch>-rc.<n>` publish. The job checks out the release tag
+  and derives the crate version from it with `scripts/set-release-version.py`,
+  which rejects a tag in any other shape, an `-rc` tag not marked prerelease, and
+  a prerelease Release without an `-rc` tag. It rewrites `[workspace.package]`,
+  the internal dependency constraints, and `Cargo.lock` to the tag version
+  before building, so the tag is the source of truth and no workspace version
+  bump is required.
 - **Identity:** the `publish` job runs in a protected GitHub `release`
   environment with only `contents: read` and `id-token: write`. It exchanges the
   OIDC token for a short-lived crates.io token with
@@ -52,7 +58,9 @@ crates.io Trusted Publishing over GitHub OIDC.
   exact version and skips it if present, so rerunning a partially failed release
   resumes at the first missing crate. After each publish it polls the index until
   that version appears before starting the next dependent crate, with a bounded
-  timeout and a clear failure. Publishing uses `cargo publish --locked -p`.
+  timeout and a clear failure. Publishing uses `cargo publish --locked -p`; the
+  workflow passes `--allow-dirty` to the script to cover the version rewrite the
+  checkout step just made, while a manual run stays clean-tree only.
 - **Concurrency:** one non-cancelling `release` concurrency group prevents two
   releases from interleaving while the ordered sequence is running.
 - **Published set:** only the four ADR-0010 crates set `publish = true`. Test-only
@@ -67,8 +75,8 @@ crates.io Trusted Publishing over GitHub OIDC.
   `brandonburrus`, repository `servo`, workflow `release.yml`, and environment
   `release`; then revoke the temporary token. Publishing the v0.1.0 GitHub
   Release afterwards exercises the workflow and skips the four versions that are
-  already present. Future releases bump the workspace version, tag `v<version>`,
-  and publish a non-prerelease GitHub Release.
+  already present. Future releases tag `v<version>`, mark rc tags as prereleases,
+  and publish the GitHub Release; the workflow takes the version from the tag.
 
 ## Alternatives Considered
 
@@ -94,9 +102,9 @@ crates.io Trusted Publishing over GitHub OIDC.
 
 ## Consequences
 
-- **Easier**: A final GitHub Release publishes all four crates without a stored credential, a rerun after a partial failure finishes the sequence, and the tag/version check stops a mismatch before anything is uploaded.
-- **Harder**: Every release must keep the tag equal to `v<workspace version>` and the workspace version synchronized across the four crates, and a new publishable crate needs a manual first publish plus its own Trusted Publisher configuration before automation can cover it.
-- **Follow-ups**: The owner performs the manual `0.1.0` bootstrap and configures the `release` environment and Trusted Publishers; `S213` stays open until that is done. Subsequent releases run through `S414`.
+- **Easier**: A final or prerelease GitHub Release publishes all four crates without a stored credential or a workspace version bump, a rerun after a partial failure finishes the sequence, and the tag/flag check stops a mismatch before anything is uploaded.
+- **Harder**: Every release must use a supported tag shape and keep the GitHub prerelease flag aligned with the `-rc` suffix, a prerelease cannot be replaced after upload because crates.io versions are immutable, and a new publishable crate needs a manual first publish plus its own Trusted Publisher configuration before automation can cover it.
+- **Follow-ups**: The owner performs the manual `0.1.0` bootstrap and configures the `release` environment and Trusted Publishers; `S213` stays open until that is done. Subsequent releases run through `S433`.
 
 ## Revisit When
 
