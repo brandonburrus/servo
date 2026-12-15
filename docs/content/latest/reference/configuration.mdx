@@ -1,14 +1,13 @@
 ---
-title: Configuration reference
+title: Configuration
 description: "Every configuration key: layers, precedence, types, defaults, user-only keys, and reserved names."
-area: reference
 order: 20
 updated: "2026-12-15"
 ---
 
 Servo reads JSONC from a user file, project files, environment variables, and
-flags. This page lists every key the build accepts. Unknown keys and keys
-reserved for later releases are errors rather than ignored settings.
+flags. This page lists every key the build accepts. Unknown keys and unsupported
+reserved names are errors rather than ignored settings.
 
 ## Layers and precedence
 
@@ -108,7 +107,7 @@ and `decision` roles stay where they are.
 
 | Field | User-only | Type | Notes |
 |---|---|---|---|
-| `api` | Yes | string | `chat-completions` (the default and only encoder). Every configured provider's value is validated eagerly, even when unselected. `messages` is planned. |
+| `api` | Yes | string | `chat-completions` (the default and only encoder). Every configured provider's value is validated eagerly, even when unselected. |
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Required for a resolved role unless overridden by `SERVO_API_KEY_ENV`. |
 | `extra_body` | Yes | object | Merged into every request body for the endpoint. |
@@ -121,9 +120,8 @@ Encoder-owned headers that config may not replace: `authorization`,
 Two providers may share one encoder. No provider definitions are built in;
 every provider is defined in config or by the environment-only default.
 
-Reserved and rejected: `pricing`, `caching`, `models.<id>`, and `capabilities`
-on a provider or model. Each fails with a hint naming what will
-accept it.
+Rejected: `pricing`, `caching`, `models.<id>`, and `capabilities` on a provider
+or model. Each fails with a hint naming the key.
 
 ## `budgets`
 
@@ -135,7 +133,7 @@ accept it.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `mode` | string | `"none"` | Executor id. `none` is the only mode this build ships; `seatbelt` and `docker` are planned. Any other value is an error listing the modes the build implements. |
+| `mode` | string | `"none"` | Executor id. `none` is the only mode this build implements. Any other value is an error listing the modes the build implements. |
 
 The executor owns sandboxing; the tool never implements it. A different sandbox
 is a different `Executor`. `sandbox` is user-only.
@@ -170,8 +168,8 @@ without the TUI plugin linked. `disabled` and `hook_timeout_s` are host-owned
 plugin keys and require the TUI plugin. An invalid verbosity names the three
 accepted levels.
 
-Reserved and rejected until their slices ship: `tui.submit_while_running`,
-`tui.transcript_verbosity`, and `tui.components.{titleline,statusline}`.
+Rejected: `tui.submit_while_running`, `tui.transcript_verbosity`, and
+`tui.components.{titleline,statusline}`.
 
 ## `telemetry`
 
@@ -213,8 +211,8 @@ stripped before the plugin parses its own settings.
 The `core` and `headless` plugins are required and cannot be disabled. A plugin
 id not compiled into the build is refused with the installed-plugin list. A
 plugin with no settings rejects keys it does not declare
-(`config.expect_no_settings()`). The `jobs` block belongs to the planned
-background-jobs plugin and is rejected today.
+(`config.expect_no_settings()`). A `jobs` block is rejected because no jobs
+plugin is installed in the build.
 
 ## Environment variables
 
@@ -223,7 +221,7 @@ Complete inventory of variables Servo reads or sets:
 | Variable | Read by Servo | Meaning |
 |---|---|---|
 | `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). |
-| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, and future keybind and theme paths. Empty counts as unset. |
+| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, keybinds, and themes. Empty counts as unset. |
 | `SERVO_MODEL` | Yes | Overrides the default model role. |
 | `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
 | `SERVO_API_KEY_ENV` | Yes | Overrides the resolved provider's `api_key_env`. Its value names another variable, not the key. |
@@ -260,8 +258,8 @@ These do not live in `config.json`:
 - **Themes:** `~/.servo/themes/<name>.json`, or `$SERVO_HOME/themes/`.
 
 Both use the same strict JSONC parser as config. Config never points outside
-these fixed user locations. Theme selection by name is planned; for now
-`SERVO_THEME=light` is the selector.
+these fixed user locations. `SERVO_THEME=light` selects the light palette; an
+unset value follows the terminal's default.
 
 ## Refused keys and errors
 
@@ -278,6 +276,6 @@ variable. `servo session inspect --system-prompt` and `servo plugin ls` load
 config with the model and key checks relaxed, so they can report what the build
 would assemble without a configured provider.
 
-Related: [configuration and trust](/docs/concepts/configuration-and-trust/),
-[provider setup](/docs/guides/provider-setup/), and [resume and
-inspect](/docs/guides/resume-inspect/).
+Related: [Configuration and trust](/docs/concepts/configuration-and-trust/),
+[Set up a provider](/docs/start/setup-provider/), and [Run a local model with
+Ollama](/guides/ollama-local-model/).

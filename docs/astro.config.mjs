@@ -13,7 +13,7 @@ export default defineConfig({
   build: { format: 'directory' },
   integrations: [
     mdx(),
-    sitemap({ filter: (page) => !page.includes('/404') && !page.includes('/design-preview') }),
+    sitemap({ filter: (page) => !page.includes('/404') }),
   ],
   markdown: {
     shikiConfig: {

@@ -1,13 +1,12 @@
 ---
-title: Headless scripting
+title: Script headless sessions
 description: "Pipe tasks through servo run, consume JSON lines, branch on exit codes, and chain runs that keep their conversation."
-area: guides
-order: 20
+order: 10
 updated: "2026-12-15"
 ---
 
 `servo run` executes one turn and exits. The two [first headless
-run](/docs/start/first-headless-run/) steps use it once; a script uses it as a
+run](/docs/start/first-headless-session/) steps use it once; a script uses it as a
 pipeline stage.
 
 ## Read the task from stdin
@@ -39,7 +38,7 @@ servo run --json "List the public functions in src/lib.rs" \
 
 Each committed event carries `type`, `seq`, and `ts`; a delta carries `req_id`
 and either `text`, `reasoning`, or `tool_call_delta`. The event union is listed
-in the [session and protocol reference](/docs/reference/session-protocol/).
+in the [session and protocol reference](/reference/session-and-protocol/).
 
 A script that only wants the finished answer can skip the stream with
 `--no-stream`:
@@ -100,8 +99,8 @@ servo run --resume="$id" --no-stream "Now write the minimal fix"
 run on both the success and failure paths, and any child sessions started during
 the turn are torn down before the process exits. A turn that needs several
 exchanges should use the terminal frontend or a frontend of its own; see [embed
-a frontend](/docs/guides/embed-a-frontend/).
+a frontend](/reference/plugin-sdk/#frontends-and-slash-commands).
 </Callout>
 
-Related: [resume and inspect](/docs/guides/resume-inspect/) and the [CLI
-reference](/docs/reference/cli/).
+Related: [resume and inspect](/guides/resume-and-inspect/) and the [CLI
+reference](/reference/cli/).

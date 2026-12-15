@@ -47,9 +47,9 @@ function tokens(c) {
   ];
 }
 
-export const servoDark = theme('servo-dark', 'dark', '#26222d', foreground, tokens({ fg: foreground, muted, accent, green, orange, blue, alert, yellow, purple }));
+export const servoDark = theme('servo-dark', 'dark', '#1c222c', foreground, tokens({ fg: foreground, muted, accent, green, orange, blue, alert, yellow, purple }));
 
-export const servoLight = theme('servo-light', 'light', '#f7f1e1', '#201d26', tokens({
+export const servoLight = theme('servo-light', 'light', '#e5e9f0', '#1c2430', tokens({
   fg: '#201d26',
   muted: '#6f6a63',
   accent: '#17756c',

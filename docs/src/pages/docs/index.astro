@@ -1,32 +1,27 @@
 ---
-import { getEntry, render } from 'astro:content';
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import { mdxComponents } from '../../lib/mdx-components';
+import SectionCards from '../../components/SectionCards.astro';
 import { manifest } from '../../lib/site';
-import { baseForVersion, normalizeSlug } from '../../lib/versioning';
-import { latestEntries, navGroups, slugsByVersion, versionOptions } from '../../lib/nav';
+import { DOC_GROUP_ICONS, SECTION_DESCRIPTIONS } from '../../lib/versioning';
+import { latestEntries, sectionNavGroups, slugsByVersion, versionOptions } from '../../lib/nav';
 
-const entry = await getEntry('latest', 'home');
-if (!entry) throw new Error('content/latest/home.mdx is required');
-const { Content, headings } = await render(entry);
 const entries = await latestEntries();
-const base = baseForVersion(manifest, manifest.current);
-const groups = navGroups(entries, base);
-const slugs = await slugsByVersion(manifest);
+const groups = sectionNavGroups(entries, manifest.current, 'docs');
+const slugs = await slugsByVersion();
 const options = versionOptions(manifest, manifest.current, 'home', slugs);
-const slug = normalizeSlug(entry.id);
 ---
 
 <DocsLayout
-  title={entry.data.title}
-  description={entry.data.description}
+  title="Docs"
+  description={SECTION_DESCRIPTIONS.docs}
   version={manifest.current}
-  base={base}
-  slug={slug}
+  section="docs"
+  slug="home"
   groups={groups}
-  headings={headings}
   options={options}
-  updated={entry.data.updated}
+  homeHref="/docs/"
+  homeTitle="Docs"
+  onIndex={true}
 >
-  <Content components={mdxComponents} />
+  <SectionCards groups={groups} icons={DOC_GROUP_ICONS} showLabels={true} />
 </DocsLayout>

@@ -1,110 +1,55 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
-import TranscriptFigure from '../components/TranscriptFigure.astro';
 import { docsAreaLinks } from '../lib/nav';
 
 const areas = await docsAreaLinks();
 const installCommand = 'cargo install --git https://github.com/brandonburrus/servo';
-
-const capabilities = [
-  {
-    icon: 'square-terminal',
-    title: 'One bash tool',
-    body: 'The model gets a short prompt and a single bash tool. Everything else is a command it can find in the shell.',
-  },
-  {
-    icon: 'history',
-    title: 'Sessions you can resume',
-    body: 'Every request, reply, and tool call is appended to a JSONL event log, so a session survives a crash and picks up where it stopped.',
-  },
-  {
-    icon: 'plug',
-    title: 'Plugins around a fixed loop',
-    body: 'Commands, hooks, providers, and frontends install as plugins. The loop itself stays small and readable.',
-  },
-];
 ---
 
 <BaseLayout
   title="Servo"
-  description="Servo is a personal AI coding agent harness with one bash tool, durable sessions, and a fixed loop you can read."
+  description="Servo is a personal AI coding agent harness: one bash tool, durable sessions, and a fixed loop you can read."
   pagefind={true}
 >
-  <div class="landing">
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-copy">
-        <h1 id="hero-title">A coding agent that shows its work.</h1>
-        <p class="hero-lede">
-          Servo is a personal AI coding agent harness with a small, readable core. It gives the model one
-          <code>bash</code> tool, keeps durable sessions on disk, and installs everything else as a plugin.
-        </p>
-        <div class="hero-actions">
-          <a class="button button--primary" href="/docs/">Read the docs <Icon name="arrow-right" size={17} /></a>
-          <a class="button" href="https://github.com/brandonburrus/servo"><Icon name="brand-github" size={17} /> GitHub</a>
-        </div>
-        <div class="install-box">
-          <p class="install-label">Install from source</p>
-          <div class="install-command">
-            <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
-            <button
-              type="button"
-              class="copy-button copy-button--inline"
-              data-copy-text={installCommand}
-              aria-label="Copy install command"
-            >
-              <Icon name="copy" size={15} class="copy-icon" />
-              <Icon name="check" size={15} class="check-icon" />
-              <span class="copy-label">Copy</span>
-            </button>
-          </div>
-        </div>
-      </div>
-      <div class="hero-visual">
-        <TranscriptFigure />
-      </div>
-    </section>
-
-    <section class="landing-section reveal" aria-labelledby="how-title">
-      <div class="section-intro">
-        <h2 id="how-title" class="section-heading">One small loop, everything visible.</h2>
-        <p>
-          The model-facing surface stays fixed. Providers only encode the canonical transcript for the wire.
-          Every step lands in the session log, so you can inspect a turn or replay a request later.
-        </p>
-      </div>
-      <div class="capabilities">
-        {capabilities.map((item, index) => (
-          <article class="capability" style={`--row: ${index}`}>
-            <span class="capability-icon"><Icon name={item.icon} size={20} /></span>
-            <div>
-              <h3>{item.title}</h3>
-              <p>{item.body}</p>
-            </div>
-          </article>
-        ))}
-      </div>
-    </section>
-
-    <section class="landing-section reveal" aria-labelledby="docs-title">
-      <div class="section-intro">
-        <h2 id="docs-title" class="section-heading">Find what you need.</h2>
-      </div>
-      <div class="docs-directory">
-        {areas.map((area, index) => (
-          <a class="directory-item" href={area.href} style={`--row: ${index}`}>
-            <span class="directory-icon"><Icon name={area.icon} size={20} /></span>
-            <span class="directory-copy">
-              <span class="directory-title">{area.label}</span>
-              <span class="directory-desc">{area.description}</span>
-            </span>
-            <Icon name="chevron-right" size={18} class="directory-chevron" />
-          </a>
-        ))}
-      </div>
-      <p class="landing-footnote">
-        Looking for an older release? <a href="/versions/">Browse versions</a> or read the <a href="/changelog/">changelog</a>.
+  <div class="landing-page landing-page--solo">
+    <section class="landing-hero" aria-labelledby="landing-title">
+      <span class="landing-mark enter reveal" style="--i: 0"><Icon name="cog" size={34} /></span>
+      <h1 id="landing-title" class="landing-title enter reveal" style="--i: 1">Servo</h1>
+      <p class="landing-tagline enter reveal" style="--i: 2">One tool, infinite possibilities.</p>
+      <p class="landing-lede enter reveal" style="--i: 3">
+        A personal AI coding agent harness with a small, readable core. The model gets one
+        <code>bash</code> tool, sessions live on disk, and everything else plugs in around a fixed loop.
       </p>
+      <div class="landing-actions enter reveal" style="--i: 4">
+        <div class="install-bar">
+          <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
+          <button
+            type="button"
+            class="copy-button copy-button--inline"
+            data-copy-text={installCommand}
+            aria-label="Copy install command"
+          >
+            <Icon name="copy" size={15} class="copy-icon" />
+            <Icon name="check" size={15} class="check-icon" />
+            <span class="copy-label">Copy</span>
+          </button>
+        </div>
+        <a class="button button--primary" href="/docs/">Read the docs <Icon name="arrow-right" size={17} /></a>
+      </div>
+    </section>
+
+    <section class="landing-areas enter reveal" style="--i: 5" aria-label="Documentation">
+      {areas.map((area) => (
+        <a class="area-card" href={area.href}>
+          <span class="area-card-icon"><Icon name={area.icon} size={20} /></span>
+          <span class="area-card-copy">
+            <strong>{area.label}</strong>
+            <span>{area.description}</span>
+          </span>
+          <Icon name="arrow-up-right" size={17} class="area-card-arrow" />
+        </a>
+      ))}
     </section>
   </div>
 </BaseLayout>

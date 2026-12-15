@@ -1,8 +1,7 @@
 ---
 title: Compatibility
 description: "The promises behind api_version, plugin ids, encoder versions, and additive event changes."
-area: builders
-order: 50
+order: 40
 updated: "2026-12-15"
 ---
 
@@ -56,13 +55,16 @@ a new event type is an additive change; a reader ignores unknown fields and
 event types it does not need. Changing the meaning of an existing field or event
 would need a new schema version.
 
-## What this release does not promise
+## Current limits
 
-The external plugin host, remote client protocol, sandboxing, and background
-jobs are planned but not built, and their shapes may still change. Provider
-support is one OpenAI-compatible encoder, with no promise of more APIs yet.
-Crates are not published yet, so installing from a pinned registry version is
-not a stable workflow.
+Compatibility promises apply to the shipped surface. That surface is narrower
+than the architecture allows:
+
+- Providers encode only `chat-completions`; other `api` values are rejected.
+- Plugins are compiled into the binary. There is no external plugin host.
+- Frontends talk to the session in-process. There is no remote client protocol.
+- `sandbox.mode` accepts only `none`; the executor owns sandboxing.
+- Background jobs are not installed in the build.
 
 <Callout type="note" label="Where the rules come from">
 The plugin contract, startup checks, and compatibility rules live in
@@ -73,4 +75,4 @@ the release.
 ## Next
 
 See [Plugins](/docs/concepts/plugins/) for what a build installs, and the
-[SDK reference](/docs/reference/sdk/) for the versioned API.
+[Plugin SDK reference](/reference/plugin-sdk/) for the versioned API.

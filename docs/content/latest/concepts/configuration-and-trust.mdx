@@ -1,7 +1,6 @@
 ---
 title: Configuration and trust
 description: "How user config, project config, environment variables, and flags layer, and which settings a repository is allowed to change."
-area: concepts
 order: 40
 updated: "2026-12-15"
 ---
@@ -94,7 +93,7 @@ and a non-terminal stdout suppress color and interactive styling as usual.
 Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` with no provider
 in config defines the resolved provider from the environment. This is the
 environment-only setup from [Provider and model
-setup](/docs/start/provider-and-model-setup/). `SERVO_BASE_URL` and
+setup](/docs/start/setup-provider/). `SERVO_BASE_URL` and
 `SERVO_API_KEY_ENV` also override the resolved provider's `base_url` and
 `api_key_env` when it is defined in a file.
 
@@ -115,6 +114,6 @@ prompts and outputs are not logged unless you choose it. Both areas are user-onl
 
 ## Next
 
-The [configuration reference](/docs/reference/config/) has every key, default,
+The [configuration reference](/reference/configuration/) has every key, default,
 and rejection rule. For provider-specific examples, see [Provider setup
-variants](/docs/guides/provider-setup/).
+variants](/guides/ollama-local-model/).

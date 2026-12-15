@@ -36,14 +36,6 @@ const pageTitle = title === 'Servo' ? 'Servo: a personal coding agent harness' :
 const ogImage = new URL('/og/default.png', site).toString();
 ---
 
-<!--
-  DIRECTION CONTRACT: public documentation site
-  THESIS: Quiet glass over cool daylight. Cool neutral surfaces, a deeper teal accent, soft rounded corners, and glass chrome give the docs a calm, legible feel.
-  OWN-WORLD: Instrument Sans carries headings, prose, navigation, and controls. IBM Plex Mono is reserved for commands, code, and literal output. Lucide outline icons mark every control and section, with the Lucide cog as the brand mark. No serif display type, no gradient text, no hard offset shadows. Glass is reserved for chrome, terminal, and review surfaces.
-  STORY: The visitor sees what Servo is, installs it, reads the docs by area, and can switch to an older release from the footer.
-  FIRST VIEWPORT: A clean landing hero with the cog mark, a plain headline, install command, and a real transcript. Docs pages lead with readable prose and a compact sidebar.
-  FORM: Read mode across the docs; one clean landing page with animated reveals and restrained hover motion. The version switcher lives in the footer and defaults to the latest docs.
--->
 <!doctype html>
 <html lang="en">
   <head>
@@ -55,8 +47,8 @@ const ogImage = new URL('/og/default.png', site).toString();
     {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon-180.png" />
-    <meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#151920" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e9edf3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#151a22" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Servo" />
     <meta property="og:title" content={pageTitle} />
@@ -78,6 +70,10 @@ const ogImage = new URL('/og/default.png', site).toString();
     </script>
   </head>
   <body>
+    <div class="wash" aria-hidden="true">
+      <div class="wash-field wash-field--teal"></div>
+      <div class="wash-field wash-field--blue"></div>
+    </div>
     <a class="skip-link" href="#main">Skip to content</a>
     <SiteHeader activeArea={activeArea} />
     <main

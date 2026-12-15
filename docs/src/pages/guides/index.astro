@@ -1,0 +1,26 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import SectionCards from '../../components/SectionCards.astro';
+import { manifest } from '../../lib/site';
+import { SECTION_DESCRIPTIONS, SECTION_LABELS } from '../../lib/versioning';
+import { latestEntries, sectionNavGroups, slugsByVersion, versionOptions } from '../../lib/nav';
+
+const entries = await latestEntries();
+const groups = sectionNavGroups(entries, manifest.current, 'guides');
+const slugs = await slugsByVersion();
+const options = versionOptions(manifest, manifest.current, 'home', slugs);
+---
+
+<DocsLayout
+  title={SECTION_LABELS.guides}
+  description={SECTION_DESCRIPTIONS.guides}
+  version={manifest.current}
+  section="guides"
+  slug="home"
+  groups={groups}
+  options={options}
+  homeHref="/guides/"
+  onIndex={true}
+>
+  <SectionCards groups={groups} icons={{ guides: 'map' }} showLabels={false} />
+</DocsLayout>

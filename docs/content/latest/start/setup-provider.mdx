@@ -1,7 +1,6 @@
 ---
-title: Provider and model setup
+title: Set up a provider
 description: "Point Servo at an OpenAI-compatible endpoint, choose a default model, and keep the API key in your environment."
-area: start
 order: 20
 updated: "2026-12-15"
 ---
@@ -92,6 +91,39 @@ optional and fall back to the default when omitted:
 The provider name and wire model id are recorded in the session's `meta.json` and
 in each `model.request` event.
 
+## Gateway headers and extra body fields
+
+Some gateways route or cache on a header, and some providers read parameters the
+standard request body does not carry. Add both per provider:
+
+```jsonc
+{
+  "model": { "default": "gateway/kimi-k3" },
+  "providers": {
+    "gateway": {
+      "base_url": "https://llm.internal.example/v1",
+      "api_key_env": "GATEWAY_TOKEN",
+      "headers": {
+        "x-session-routing": "servo-local",
+        "user-agent": "servo/0.1.0"
+      },
+      "extra_body": {
+        "reasoning_effort": "high"
+      }
+    }
+  }
+}
+```
+
+`extra_body` merges into every request body for that endpoint, and `headers` are
+sent on every request. Header names are case-insensitive and stored lowercased.
+The encoder owns `authorization`, `content-type`, `accept`, `host`,
+`content-length`, `connection`, and `transfer-encoding`; setting one is a
+configuration error at startup. Keys such as `pricing`, `caching`, `models`, and
+an `api` value other than `chat-completions` are rejected rather than ignored.
+See the [configuration reference](/reference/configuration/) for the complete
+provider schema.
+
 <Callout type="warning" label="If this fails">
 An `Error:` line names the file, key, or environment variable at fault, and the
 `Hint:` line names the fix. A 401 or 403 from the endpoint points at the auth
@@ -103,6 +135,8 @@ interact.
 
 ## Next
 
-Run a first interactive session in [First TUI session](/docs/start/first-tui-session/),
-or try [First headless run](/docs/start/first-headless-run/) to pipe a task from
-a script.
+Run a first interactive session in [First interactive
+session](/docs/start/first-interactive-session/), or try [First headless
+session](/docs/start/first-headless-session/) to pipe a task from a script. For a
+no-key local endpoint, see [Run a local model with
+Ollama](/guides/ollama-local-model/).

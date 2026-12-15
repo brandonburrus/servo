@@ -1,7 +1,6 @@
 ---
-title: The fixed loop
-description: "The shape of a turn: message, request, response, tool calls, and finish, and the seams where plugins participate."
-area: builders
+title: Agent loop
+description: "The fixed turn loop, the single bash tool, the executor bounds, and the seams where plugins participate."
 order: 10
 updated: "2026-12-15"
 ---
@@ -39,6 +38,72 @@ blocks; they do not replace it or run a loop of their own.
 A model request can be retried or fail before a response. Retries are recorded
 as `model.retry` events between attempts, and a final failure is `model.error`
 with the error kind and optional HTTP status.
+
+## One bash tool
+
+The model receives exactly one tool: `bash`. There is no separate tool for
+reading files, editing, searching the web, or spawning a helper. The system
+prompt defines the `bash` tool and lists the commands the build contributes. A
+call carries a description and a command; Servo sends the command through the
+session's executor, captures the exit status and output, and returns the result
+to the model.
+
+A new model-facing capability is always a command reachable through `bash`,
+never a second tool definition. That keeps the provider request shape stable
+across plugins and surfaces, and command discovery stays in one place instead of
+spreading features across a tool list the model must learn.
+
+### Commands are programs
+
+A command contributed by a plugin has a name, a one-line summary for the prompt
+index, and full `--help` text. At session start, Servo installs one symlink per
+command in `<session>/bin/` pointing at the `servo` binary, then prepends that
+directory to the session's `PATH`. `argv[0]`'s basename selects the command, and
+the shim forwards the invocation to the running Servo process over a local Unix
+socket. The plugin implementation runs inside the host process.
+
+Two details follow:
+
+- The model can run a command with flags or `--help` like any other CLI program.
+  `-h` and `--help` are answered from the command's spec and never reach the
+  plugin.
+- Command output belongs to the turn. It is captured, shown in the transcript
+  according to the surface's verbosity, and recorded in the session.
+
+A frontend slash command such as `/model` is different: a person types it, the
+surface handles it, and it never reaches the model.
+
+### What the shell allows and bounds
+
+The default executor runs commands in the session's working directory with a
+normal shell environment, minus credentials. It sets `SESSION`,
+`SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`,
+and `TERM=dumb`, strips configured credential variables, and adds the session's
+`bin` directory at the front of `PATH`.
+
+Limits apply per command:
+
+- A command runs with the session's timeout; `bash.default_timeout_s` is 120
+  seconds and `bash.max_timeout_s` is 3600 seconds.
+- Output is shown inline up to `bash.inline_output_bytes` (16384) and
+  `bash.inline_output_lines` (400). Beyond that, the full output is written to
+  `outputs/bash-<n>.txt` and the tool result points at the path.
+- Binary output is detected and reported rather than pasted into the transcript.
+
+Timed-out, interrupted, and signalled commands are recorded as failures with the
+outcome named. A shell reset is recorded when a command leaves the working
+directory or shell state unusable for the next one.
+
+<Callout type="note" label="Sandboxing">
+`sandbox.mode` accepts only `"none"`. Sandboxing is the executor's job, so a
+different sandbox is a different `Executor` rather than a flag on the `bash`
+tool. See [Plugin architecture](/docs/architecture/plugin-architecture/) for that
+seam.
+</Callout>
+
+Every tool block shows the evidence of one command: what the model said it would
+do, what actually ran, and the result. The description is the model's own
+sentence, so its stated intent stays visible next to the command.
 
 ## What a plugin can change
 
@@ -82,5 +147,5 @@ plugin rather than a second loop.
 
 ## Next
 
-The [event log](/docs/builders/event-log/) covers durability and replay, and
-[Build a plugin](/docs/guides/build-a-plugin/) shows the registration code.
+The [event log](/docs/architecture/protocols/) covers durability and replay, and
+[Build a plugin](/guides/build-a-plugin/) shows the registration code.

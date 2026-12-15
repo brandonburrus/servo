@@ -1,0 +1,37 @@
+---
+import Icon from './Icon.astro';
+import type { NavGroup } from '../lib/versioning';
+
+interface Props {
+  groups: NavGroup[];
+  icons?: Record<string, string>;
+  showLabels?: boolean;
+}
+
+const { groups, icons = {}, showLabels = groups.length > 1 } = Astro.props;
+---
+
+<div class="index-groups">
+  {groups.map((group) => (
+    <section class="index-group">
+      {showLabels && (
+        <h2 class="index-group-label">
+          <Icon name={icons[group.area] ?? 'file-text'} size={16} />
+          <span>{group.label}</span>
+        </h2>
+      )}
+      <div class="index-grid">
+        {group.items.map((item) => (
+          <a class="index-card" href={item.href}>
+            <span class="index-card-icon"><Icon name={icons[group.area] ?? 'file-text'} size={18} /></span>
+            <span class="index-card-copy">
+              <strong>{item.title}</strong>
+              <span>{item.description}</span>
+            </span>
+            <Icon name="chevron-right" size={17} class="index-card-chevron" />
+          </a>
+        ))}
+      </div>
+    </section>
+  ))}
+</div>

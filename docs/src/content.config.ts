@@ -3,12 +3,9 @@ import { glob } from 'astro/loaders';
 import { existsSync, readdirSync } from 'node:fs';
 import { z } from 'astro/zod';
 
-export const AREAS = ['start', 'concepts', 'builders', 'guides', 'recipes', 'reference'] as const;
-
 const docSchema = z.object({
   title: z.string(),
   description: z.string(),
-  area: z.enum(['home', ...AREAS]),
   order: z.number().default(100),
   updated: z.string().optional(),
 });

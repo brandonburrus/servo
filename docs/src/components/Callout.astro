@@ -2,7 +2,7 @@
 import Icon from './Icon.astro';
 
 interface Props {
-  type?: 'note' | 'tip' | 'warning' | 'planned' | 'archived';
+  type?: 'note' | 'tip' | 'warning' | 'archived';
   label?: string;
 }
 
@@ -11,7 +11,6 @@ const defaults: Record<string, { icon: string; label: string }> = {
   note: { icon: 'info', label: 'Note' },
   tip: { icon: 'lightbulb', label: 'Tip' },
   warning: { icon: 'alert-triangle', label: 'Warning' },
-  planned: { icon: 'clock', label: 'Not yet available' },
   archived: { icon: 'archive', label: 'Archived' },
 };
 const meta = defaults[type] ?? defaults.note;

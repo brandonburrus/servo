@@ -25,43 +25,109 @@ export interface NavGroup {
   items: NavEntry[];
 }
 
-export const AREA_ORDER = ['start', 'concepts', 'builders', 'guides', 'recipes', 'reference'] as const;
+export const SECTION_ORDER = ['docs', 'guides', 'reference'] as const;
 
-export const AREA_LABELS: Record<string, string> = {
+export type Section = (typeof SECTION_ORDER)[number];
+
+export const SECTION_LABELS: Record<Section, string> = {
+  docs: 'Docs',
+  guides: 'Guides',
+  reference: 'Reference',
+};
+
+export const SECTION_ICONS: Record<Section, string> = {
+  docs: 'book-open',
+  guides: 'map',
+  reference: 'library',
+};
+
+export const SECTION_DESCRIPTIONS: Record<Section, string> = {
+  docs: 'What Servo is, how it works, and the ideas behind the design.',
+  guides: 'Task-focused walkthroughs that get a job done.',
+  reference: 'The complete manual for commands, configuration, protocol, and SDK.',
+};
+
+export const DOC_GROUP_ORDER = ['start', 'concepts', 'architecture'] as const;
+
+export type DocGroup = (typeof DOC_GROUP_ORDER)[number];
+
+export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
   start: 'Start here',
   concepts: 'Concepts',
-  builders: 'Builders',
-  guides: 'Guides',
-  recipes: 'Recipes',
-  reference: 'Reference',
+  architecture: 'Architecture',
 };
 
-export const AREA_SHORT_LABELS: Record<string, string> = {
-  start: 'Start',
-  concepts: 'Concepts',
-  builders: 'Builders',
-  guides: 'Guides',
-  recipes: 'Recipes',
-  reference: 'Reference',
-};
-
-export const AREA_ICONS: Record<string, string> = {
+export const DOC_GROUP_ICONS: Record<DocGroup, string> = {
   start: 'rocket',
   concepts: 'compass',
-  builders: 'code',
-  guides: 'book',
-  recipes: 'wrench',
-  reference: 'list-todo',
+  architecture: 'layers',
 };
 
-export const AREA_DESCRIPTIONS: Record<string, string> = {
-  start: 'Install Servo, connect a provider, and run your first session.',
-  concepts: 'Sessions, the bash tool, providers, config, and plugins.',
-  builders: 'The fixed loop, crate boundaries, event log, and plugin SDK.',
-  guides: 'Walkthroughs for providers, headless scripts, hooks, and plugins.',
-  recipes: 'Copy-paste configs, scripts, and common tasks.',
-  reference: 'CLI commands, config keys, protocol formats, and SDK API.',
+export const DOC_GROUP_DESCRIPTIONS: Record<DocGroup, string> = {
+  start: 'Install Servo, connect a provider, and finish your first session.',
+  concepts: 'Providers, sessions, configuration, trust, and plugins.',
+  architecture: 'The agent loop, plugin boundaries, protocols, and compatibility.',
 };
+
+export interface DocLocation {
+  section: Section;
+  group?: DocGroup;
+  slug: string;
+  key: string;
+}
+
+export function isDocGroup(value: string): value is DocGroup {
+  return (DOC_GROUP_ORDER as readonly string[]).includes(value);
+}
+
+export function isSection(value: string): value is Section {
+  return (SECTION_ORDER as readonly string[]).includes(value);
+}
+
+/** Parses a content-relative doc key such as `start/install` or `reference/cli`. */
+export function parseDocKey(docKey: string): DocLocation {
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') {
+    return { section: 'docs', slug: 'home', key: 'home' };
+  }
+  const [first, ...rest] = clean.split('/');
+  if (isDocGroup(first) && rest.length > 0) {
+    return { section: 'docs', group: first, slug: rest.join('/'), key: clean };
+  }
+  if ((first === 'guides' || first === 'reference') && rest.length > 0) {
+    return { section: first, slug: rest.join('/'), key: clean };
+  }
+  throw new Error(`content path "${docKey}" must start with start/, concepts/, architecture/, guides/, or reference/`);
+}
+
+export function sectionOfKey(docKey: string): Section {
+  return parseDocKey(docKey).section;
+}
+
+export function sectionHref(version: string, section: Section, current: string): string {
+  return version === current ? `/${section}/` : `/v/${version}/${section}/`;
+}
+
+export function routeForVersion(manifest: Manifest, version: string, docKey: string): string {
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') return versionRoot(manifest, version);
+  parseDocKey(clean);
+  const release = assertKnownVersion(manifest, version);
+  if (release.version !== manifest.current && !release.archived) {
+    throw new Error(`version ${version} is neither current nor archived; archive it before publishing`);
+  }
+  const location = parseDocKey(clean);
+  const currentPath =
+    location.section === 'docs' ? `/docs/${location.group}/${location.slug}/` : `/${location.section}/${location.slug}/`;
+  if (version === manifest.current) return currentPath;
+  return `/v/${version}${currentPath}`;
+}
+
+export function versionRoot(manifest: Manifest, version: string): string {
+  assertKnownVersion(manifest, version);
+  if (version === manifest.current) return '/docs/';
+  return `/v/${version}/`;
+}
 
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
@@ -163,14 +229,14 @@ export function parseVersionedEntryId(id: string): { version: string; slug: stri
 export function switchVersionTarget(
   manifest: Manifest,
   targetVersion: string,
-  slug: string,
-  targetSlugs: Iterable<string>,
+  docKey: string,
+  targetKeys: Iterable<string>,
 ): string {
-  const base = baseForVersion(manifest, targetVersion);
-  const clean = normalizeSlug(slug);
-  if (clean === 'home') return base;
-  const available = new Set(targetSlugs);
-  return routeFor(base, available.has(clean) ? clean : 'home');
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') return versionRoot(manifest, targetVersion);
+  const available = new Set(targetKeys);
+  if (!available.has(clean)) return versionRoot(manifest, targetVersion);
+  return routeForVersion(manifest, targetVersion, clean);
 }
 
 export function changelogHref(version: string): string {
@@ -207,9 +273,13 @@ export function sortNavEntries<T extends { order: number; title: string }>(entri
 
 export function groupNav(entries: NavEntry[]): NavGroup[] {
   const groups: NavGroup[] = [];
-  for (const area of AREA_ORDER) {
-    const items = entries.filter((entry) => entry.area === area).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
-    if (items.length > 0) groups.push({ area, label: AREA_LABELS[area], items });
+  for (const group of DOC_GROUP_ORDER) {
+    const items = entries.filter((entry) => entry.area === group).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    if (items.length > 0) groups.push({ area: group, label: DOC_GROUP_LABELS[group], items });
+  }
+  for (const section of SECTION_ORDER) {
+    const items = entries.filter((entry) => entry.area === section).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    if (items.length > 0) groups.push({ area: section, label: SECTION_LABELS[section], items });
   }
   return groups;
 }

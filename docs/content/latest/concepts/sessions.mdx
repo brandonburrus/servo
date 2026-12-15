@@ -1,7 +1,6 @@
 ---
-title: Sessions and transcripts
+title: Sessions
 description: "How Servo records a conversation as an append-only event log, folds it into messages, and resumes from it."
-area: concepts
 order: 10
 updated: "2026-12-15"
 ---
@@ -45,7 +44,6 @@ symbolic links are resolved before the key is recorded.
 | `outputs/bash-<n>.txt` | Full output for commands whose inline output overflowed |
 | `lock` | Advisory lock held by the writer; a second process cannot write the same session |
 | `run/` | Per-process guards for commands that may still be running |
-| `jobs/` | Reserved for a future background-jobs plugin |
 | `bin/` | Command shims on the session's `PATH` |
 
 Directories are mode `0700` and files `0600`. Committed events never change:
@@ -94,7 +92,7 @@ the committed log remains the source of truth for what happened.
 
 ## Next
 
-The [event log](/docs/builders/event-log/) covers durability, the writer, and
+The [event log](/docs/architecture/protocols/) covers durability, the writer, and
 inspection in detail. The
-[session and protocol reference](/docs/reference/session-protocol/) lists every
+[session and protocol reference](/reference/session-and-protocol/) lists every
 event and stored JSON shape.

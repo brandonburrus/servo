@@ -53,7 +53,7 @@ const releases = allReleases(manifest);
                 <a href={docsRsUrl(release.version)}>SDK docs <Icon name="external-link" size={14} /></a>
               )}
               {!docsRsAvailable(release) && (
-                <span class="version-note">SDK docs are not published to docs.rs yet.</span>
+                <a href="https://github.com/brandonburrus/servo/tree/main/sdk">SDK source <Icon name="external-link" size={14} /></a>
               )}
             </div>
           </article>

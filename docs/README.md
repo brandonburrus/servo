@@ -23,25 +23,31 @@ npm run release    # node scripts/release.mjs (see Versioning)
 
 | Path | Role |
 |---|---|
-| `content/latest/` | Current docs rendered at `/docs/...` |
-| `content/versions/<version>/` | Frozen archives rendered at `/v/<version>/...` |
+| `content/latest/` | Current docs rendered under `/docs/`, `/guides/`, and `/reference/` |
+| `content/versions/<version>/` | Frozen archives rendered under `/v/<version>/...` |
 | `content/changelog/` | Release notes rendered at `/changelog/` |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
-| `DESIGN.md` | Docs design system paper: palette, glass material, type, motion, components |
-| `src/pages/` | `/`, `/docs/[...slug]`, `/v/[version]/...`, `/versions/`, `/changelog/`, `/design-preview/`, 404 |
+| `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
+| `src/pages/` | `/`, `/docs/`, `/guides/`, `/reference/`, `/v/[version]/...`, `/versions/`, `/changelog/`, 404 |
 | `scripts/` | Archive/release tooling, site verification, and Node tests |
 | `public/` | `CNAME`, favicons, OG image, robots, small static scripts |
 
-Content lives in these areas under `content/latest/`: `start/`, `concepts/`,
-`builders/`, `guides/`, `recipes.mdx`, `reference/`. Every entry needs `title`,
-`description`, `area`, and `order` frontmatter.
+Content lives in three sections under `content/latest/`:
+
+- `start/`, `concepts/`, and `architecture/` serve the Docs section at
+  `/docs/<group>/<slug>/`.
+- `guides/` serves the Guides section at `/guides/<slug>/`.
+- `reference/` serves the Reference section at `/reference/<slug>/`.
+
+Every entry needs `title` and `description` frontmatter and may set `order`
+(default `100`) and `updated` (ISO date).
 
 ## Authoring
 
-- Internal links are root-relative and always point at `/docs/...`. The build
-  rewrites them to `/v/<version>/...` inside archived editions so a frozen page
-  stays within its own version tree.
+- Internal links are root-relative and point at `/docs/...`, `/guides/...`, or
+  `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
+  inside archived editions so a frozen page stays within its own version tree.
 - Reference docs must match the code. Update the corresponding page in the same
   change that moves a command, config key, event field, or SDK signature.
 - `npm run check` fails on broken local links, missing deployment artifacts

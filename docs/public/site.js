@@ -137,7 +137,7 @@ for (const pre of document.querySelectorAll('pre[data-code-block]')) {
 }
 
 /* ---------- Progressive reveals ---------- */
-const reveals = Array.from(document.querySelectorAll('.reveal'));
+const reveals = Array.from(document.querySelectorAll('.enter, .reveal'));
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 if (reveals.length && !reduceMotion.matches && 'IntersectionObserver' in window) {

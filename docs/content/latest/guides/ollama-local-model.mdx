@@ -1,0 +1,81 @@
+---
+title: Run a local model with Ollama
+description: "Serve an OpenAI-compatible model with Ollama, point Servo at it, and run turns without sending traffic off your machine."
+order: 40
+updated: "2026-12-15"
+---
+
+Ollama serves local models behind an OpenAI-compatible Chat Completions
+endpoint, so Servo can use it as an ordinary provider. This walkthrough runs a
+local model end to end.
+
+## Start Ollama and pull a model
+
+Install Ollama from [ollama.com](https://ollama.com), then pull a model that
+supports tool use. Servo always sends its single `bash` tool definition, so
+models without tool support cannot complete turns reliably.
+
+```sh
+ollama pull qwen3:8b
+ollama serve
+```
+
+Confirm the OpenAI-compatible endpoint answers:
+
+```sh
+curl -s http://localhost:11434/v1/models
+```
+
+## Define the provider
+
+Add an `ollama` provider and point the default model at it:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "ollama/qwen3:8b"
+  },
+  "providers": {
+    "ollama": {
+      "base_url": "http://localhost:11434/v1",
+      "api_key_env": "OLLAMA_API_KEY"
+    }
+  }
+}
+```
+
+The text before the first `/` names the provider; `qwen3:8b` is sent as the
+model id. Set the variable `api_key_env` names. Ollama does not check the key,
+but Servo requires the variable to exist and be non-empty:
+
+```sh
+export OLLAMA_API_KEY="ollama"
+```
+
+`api` defaults to `chat-completions`, the only encoder this build ships, so it
+can be omitted. If you would rather not write a file, the environment-only setup
+in [Set up a provider](/docs/start/setup-provider/) works with
+`SERVO_BASE_URL="http://localhost:11434/v1"` and the same key variable.
+
+## Run a turn
+
+```sh
+servo run "List the files in this repository and summarize what it does"
+```
+
+The session records `provider: "ollama"` and the wire model id `qwen3:8b`. A
+connection error means Ollama is not running or `base_url` points at the wrong
+port. A 404 usually means the model name does not match an installed model.
+
+<Callout type="note" label="Keep it local">
+With this setup, prompts, tool output, and model replies stay on your machine.
+Servo still sends no telemetry. The session directory on disk contains the full
+transcript; see [Sessions](/docs/concepts/sessions/) for what it stores.
+</Callout>
+
+## Next
+
+- [Providers and models](/docs/concepts/providers-and-models/) explains encoder
+  and model selection.
+- [Configuration reference](/reference/configuration/) lists every provider
+  field, including `headers` and `extra_body`.

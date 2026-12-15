@@ -1,15 +1,13 @@
 ---
-title: Plugin SDK reference
+title: Plugin SDK
 description: "The servo-agent-sdk contract: manifest, plugin registration, commands, hooks, prompt contributions, frontends, session types, protocol types, and errors."
-area: reference
 order: 40
 updated: "2026-12-15"
 ---
 
 `servo-agent-sdk` is the MIT-licensed crate plugins depend on. It declares the
 seams the host calls and re-exports the protocol types those seams carry. The
-workspace crates are not published to crates.io yet, so there are no docs.rs
-links; the source is in `sdk/src/` of the Servo repository.
+source is in `sdk/src/` of the Servo repository.
 
 Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
 
@@ -300,9 +298,10 @@ reconciles a process group a dead Servo left behind and must prove the group is
 the one it recorded before signalling; when it cannot, it returns
 `Reaped::Unverified` and sends nothing.
 
-Provider and executor contribution points are not yet open to plugins: the
-built-in `chat-completions` provider and `none` executor are compiled in. The
-traits are the seams a plugin will implement when those points ship.
+Provider and executor implementations are compiled-in: the `chat-completions`
+provider and `none` executor are part of the build. Plugins do not register
+provider or executor implementations; the traits remain the seams between the
+core and those built-in implementations.
 
 ## Protocol types
 
@@ -311,7 +310,7 @@ re-exported at the root.
 
 | Group | Types |
 |---|---|
-| Events | `Event`, `EventPayload` (all variants in the [session reference](/docs/reference/session-protocol/#events)), `TurnReason`, `StoppedBy`, `ReapOutcome`, `ChildKind`, `PluginRef`, `ToolCallDelta`, `ErrorKind` |
+| Events | `Event`, `EventPayload` (all variants in the [session reference](/reference/session-and-protocol/#events)), `TurnReason`, `StoppedBy`, `ReapOutcome`, `ChildKind`, `PluginRef`, `ToolCallDelta`, `ErrorKind` |
 | Messages | `Message`, `Role`, `ContentPart`, `ToolCall`, `ToolDefinition`, `FinishReason`, `Usage` |
 | Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo` |
 | Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
@@ -340,8 +339,8 @@ the shim; hook errors disable the hook for the session and emit `plugin.error`.
 
 ## Related
 
-See [Build a plugin](/docs/guides/build-a-plugin/), [prompt contributions and
-hooks](/docs/guides/prompt-contributions-hooks/), [embed a
-frontend](/docs/guides/embed-a-frontend/), [protocol](/docs/builders/protocol/),
-and [compatibility](/docs/builders/compatibility/) for the guides behind these
+See [Build a plugin](/guides/build-a-plugin/), [prompt contributions and
+hooks](/guides/build-a-plugin/#prompt-contributions-and-hooks), [embed a
+frontend](/reference/plugin-sdk/#frontends-and-slash-commands), [protocol](/docs/architecture/protocols/),
+and [compatibility](/docs/architecture/compatibility/) for the guides behind these
 types.

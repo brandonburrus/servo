@@ -1,8 +1,7 @@
 ---
-title: Resume, list, and inspect sessions
+title: Resume and inspect
 description: "Find a stored session, continue its conversation, and prove what the model was actually sent and returned."
-area: guides
-order: 30
+order: 20
 updated: "2026-12-15"
 ---
 
@@ -109,9 +108,9 @@ jq -c 'select(.type == "tool.started" or .type == "tool.finished")' \
 
 Each committed event has a gap-free `seq`. A failed turn records its failure as
 an event, so the reason a run exited 1 is in the log rather than only on the
-terminal. The [event log](/docs/builders/event-log/) explains the event
+terminal. The [event log](/docs/architecture/protocols/) explains the event
 contract; the [session and protocol
-reference](/docs/reference/session-protocol/) lists the payloads.
+reference](/reference/session-and-protocol/) lists the payloads.
 
-Related: [sessions and transcripts](/docs/concepts/sessions-and-transcripts/)
-and the [CLI reference](/docs/reference/cli/).
+Related: [sessions and transcripts](/docs/concepts/sessions/)
+and the [CLI reference](/reference/cli/).

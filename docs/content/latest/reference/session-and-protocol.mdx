@@ -1,7 +1,6 @@
 ---
-title: Session and protocol reference
+title: Session and protocol
 description: "The on-disk session layout, every event in the log, the dispatcher protocol, and how stored requests and replies stay verifiable."
-area: reference
 order: 30
 updated: "2026-12-15"
 ---
@@ -74,14 +73,13 @@ when present, tool calls, effective finish reason, and usage. It does not hold
 provider wire bytes. `raw_wire_bytes` is `false` when the server did not send
 its raw wire body. Credentials are redacted before any event is written.
 
-Planned events the build does not emit yet: `context.edit`, `approval.requested`,
-`approval.resolved`, and `plugin.event`.
+Readers ignore unknown fields and unknown event types; this build emits only
+the events listed above.
 
 ### Content parts
 
-Text is `{"type":"text","text":…}`. The image form
-`{"type":"image","media_type":…,"blob":…}` is reserved for planned image
-input.
+Text is `{"type":"text","text":…}`. Image content is not supported by the
+shipped `chat-completions` encoder.
 
 ### Fold to messages
 
@@ -209,7 +207,7 @@ exits `0`.
 
 ## Related
 
-The [event log](/docs/builders/event-log/) explains why the log is the source of
-truth, and [protocol](/docs/builders/protocol/) covers how to read and extend
-it. Also see the [CLI reference](/docs/reference/cli/) and the [plugin SDK
-reference](/docs/reference/sdk/).
+The [protocols page](/docs/architecture/protocols/) explains why the log is the
+source of truth and how durability, replay, and recovery work. Also see the
+[CLI reference](/reference/cli/) and the [plugin SDK
+reference](/reference/plugin-sdk/).

@@ -2,26 +2,31 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
 import {
   archivedReleases,
-  baseForVersion,
   compareVersions,
+  DOC_GROUP_LABELS,
+  DOC_GROUP_ORDER,
   groupNav,
-  normalizeSlug,
+  parseDocKey,
   parseVersionedEntryId,
-  AREA_DESCRIPTIONS,
-  AREA_ICONS,
-  AREA_SHORT_LABELS,
-  routeFor,
+  routeForVersion,
+  SECTION_DESCRIPTIONS,
+  SECTION_ICONS,
+  SECTION_LABELS,
+  SECTION_ORDER,
+  sectionHref,
+  sectionOfKey,
   switchVersionTarget,
+  type DocGroup,
   type Manifest,
   type NavEntry,
   type NavGroup,
+  type Section,
 } from './versioning';
 
 export type DocEntry = CollectionEntry<'latest'> | CollectionEntry<'versioned'>;
 
 export async function latestEntries(): Promise<CollectionEntry<'latest'>[]> {
-  const entries = await getCollection('latest');
-  return entries;
+  return getCollection('latest');
 }
 
 export async function versionEntries(version: string): Promise<CollectionEntry<'versioned'>[]> {
@@ -30,37 +35,48 @@ export async function versionEntries(version: string): Promise<CollectionEntry<'
   return entries.filter((entry) => parseVersionedEntryId(entry.id).version === version);
 }
 
-export function slugOf(entry: DocEntry): string {
+export function docKeyOf(entry: DocEntry): string {
   if ('collection' in entry && entry.collection === 'latest') {
-    return normalizeSlug(entry.id);
+    return entry.id.replace(/^\/+|\/+$/g, '');
   }
-  return normalizeSlug(parseVersionedEntryId(entry.id).slug);
+  return parseVersionedEntryId(entry.id).slug.replace(/^\/+|\/+$/g, '');
 }
 
-export function navGroups(entries: DocEntry[], base: string): NavGroup[] {
-  const items: NavEntry[] = entries
-    .filter((entry) => entry.data.area !== 'home')
-    .map((entry) => {
-      const slug = slugOf(entry);
-      return {
-        slug,
-        title: entry.data.title,
-        description: entry.data.description,
-        area: entry.data.area,
-        order: entry.data.order,
-        href: routeFor(base, slug),
-      };
-    });
-  return groupNav(items);
+export function slugOf(entry: DocEntry): string {
+  return docKeyOf(entry);
+}
+
+export function sectionEntries(entries: DocEntry[], section: Section): DocEntry[] {
+  return entries.filter((entry) => sectionOfKey(docKeyOf(entry)) === section);
+}
+
+export function sectionNavGroups(entries: DocEntry[], version: string, section: Section): NavGroup[] {
+  const items: NavEntry[] = sectionEntries(entries, section).map((entry) => {
+    const key = docKeyOf(entry);
+    const location = parseDocKey(key);
+    const area = section === 'docs' ? (location.group ?? 'start') : section;
+    return {
+      slug: key,
+      title: entry.data.title,
+      description: entry.data.description,
+      area,
+      order: entry.data.order,
+      href: routeForVersion(manifest, version, key),
+    };
+  });
+  if (section === 'docs') return groupNav(items);
+  if (items.length === 0) return [];
+  const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+  return [{ area: section, label: SECTION_LABELS[section], items: sorted }];
 }
 
 export function flattenedNav(groups: NavGroup[]): NavEntry[] {
   return groups.flatMap((group) => group.items);
 }
 
-export function neighbours(groups: NavGroup[], slug: string): { previous?: NavEntry; next?: NavEntry } {
+export function neighbours(groups: NavGroup[], docKey: string): { previous?: NavEntry; next?: NavEntry } {
   const items = flattenedNav(groups);
-  const index = items.findIndex((item) => item.slug === slug);
+  const index = items.findIndex((item) => item.slug === docKey);
   if (index < 0) return {};
   return {
     previous: index > 0 ? items[index - 1] : undefined,
@@ -68,17 +84,17 @@ export function neighbours(groups: NavGroup[], slug: string): { previous?: NavEn
   };
 }
 
-export async function slugsByVersion(manifest: Manifest): Promise<Map<string, Set<string>>> {
+export async function slugsByVersion(): Promise<Map<string, Set<string>>> {
   const map = new Map<string, Set<string>>();
   const latest = await getCollection('latest');
-  map.set(manifest.current, new Set(latest.map((entry) => normalizeSlug(entry.id))));
+  map.set(manifest.current, new Set(latest.map((entry) => docKeyOf(entry))));
   if (archivedReleases(manifest).length > 0) {
     const versioned = await getCollection('versioned');
     for (const entry of versioned) {
       const { version, slug } = parseVersionedEntryId(entry.id);
       if (version === manifest.current) continue;
       const set = map.get(version) ?? new Set<string>();
-      set.add(normalizeSlug(slug));
+      set.add(slug);
       map.set(version, set);
     }
   }
@@ -95,7 +111,7 @@ export interface VersionOption {
 export function versionOptions(
   manifest: Manifest,
   activeVersion: string,
-  slug: string,
+  docKey: string,
   slugs: Map<string, Set<string>>,
 ): VersionOption[] {
   const releases = [...manifest.releases].sort((a, b) => {
@@ -108,37 +124,45 @@ export function versionOptions(
     .map((release) => ({
       version: release.version,
       label: release.version === manifest.current ? `Latest (${release.version})` : release.version,
-      href: switchVersionTarget(manifest, release.version, slug, slugs.get(release.version) ?? []),
+      href: switchVersionTarget(manifest, release.version, docKey, slugs.get(release.version) ?? []),
       current: release.version === activeVersion,
     }));
 }
 
-export interface AreaLink {
-  area: string;
+export interface SectionLink {
+  section: Section;
   label: string;
   icon: string;
   description: string;
   href: string;
 }
 
-export async function docsAreaLinks(): Promise<AreaLink[]> {
-  const entries = await latestEntries();
-  const base = baseForVersion(manifest, manifest.current);
-  return navGroups(entries, base).map((group) => ({
-    area: group.area,
-    label: AREA_SHORT_LABELS[group.area] ?? group.label,
-    icon: AREA_ICONS[group.area] ?? 'file-text',
-    description: AREA_DESCRIPTIONS[group.area] ?? '',
-    href: group.items[0]?.href ?? base,
+export async function docsAreaLinks(version: string = manifest.current): Promise<SectionLink[]> {
+  return SECTION_ORDER.map((section) => ({
+    section,
+    label: SECTION_LABELS[section],
+    icon: SECTION_ICONS[section],
+    description: SECTION_DESCRIPTIONS[section],
+    href: sectionHref(version, section, manifest.current),
   }));
 }
 
-export function activeArea(groups: NavGroup[], slug: string): string | undefined {
-  return groups.find((group) => group.items.some((item) => item.slug === slug))?.area;
+export function activeArea(docKey: string | undefined): Section | undefined {
+  if (!docKey || docKey === 'home') return undefined;
+  try {
+    return sectionOfKey(docKey);
+  } catch {
+    return undefined;
+  }
 }
 
-export function baseFor(manifest: Manifest, version: string): string {
-  return baseForVersion(manifest, version);
+export function activeGroup(docKey: string | undefined): DocGroup | undefined {
+  if (!docKey || docKey === 'home') return undefined;
+  return parseDocKey(docKey).group;
+}
+
+export function baseFor(_manifest: Manifest, version: string): string {
+  return version === manifest.current ? '/docs/' : `/v/${version}/`;
 }
 
 export function validateVersionedContent(entries: CollectionEntry<'versioned'>[]): void {
@@ -147,10 +171,11 @@ export function validateVersionedContent(entries: CollectionEntry<'versioned'>[]
   const published = new Set([...archived].filter((version) => version !== current));
   const seen = new Set<string>();
   for (const entry of entries) {
-    const { version } = parseVersionedEntryId(entry.id);
+    const { version, slug } = parseVersionedEntryId(entry.id);
     if (!archived.has(version)) {
       throw new Error(`content/versions/${version} is not an archived release in versions.json`);
     }
+    parseDocKey(slug);
     seen.add(version);
   }
   for (const version of published) {
@@ -159,3 +184,5 @@ export function validateVersionedContent(entries: CollectionEntry<'versioned'>[]
     }
   }
 }
+
+export { DOC_GROUP_LABELS, DOC_GROUP_ORDER, SECTION_LABELS, SECTION_ORDER };

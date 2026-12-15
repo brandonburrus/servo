@@ -1,7 +1,6 @@
 ---
-title: CLI reference
+title: CLI
 description: "The servo binary: commands, flags, streams, exit codes, and the JSON each command prints."
-area: reference
 order: 10
 updated: "2026-12-15"
 ---
@@ -68,7 +67,7 @@ Committed events have gap-free `seq` starting at 1 and are written to
 the live stream and carry neither `seq` nor `ts`. `model.delta` has
 `req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
 carries. The complete vocabulary is on the [session and protocol
-reference](/docs/reference/session-protocol/#events).
+reference](/reference/session-and-protocol/#events).
 
 ## `servo session`
 
@@ -192,7 +191,7 @@ and compiled in).
 
 ## Related
 
-- [Headless scripting](/docs/guides/headless-scripting/)
-- [Resume and inspect](/docs/guides/resume-inspect/)
-- [Configuration reference](/docs/reference/config/)
-- [Session and protocol reference](/docs/reference/session-protocol/)
+- [Headless scripting](/guides/scripting-headless-sessions/)
+- [Resume and inspect](/guides/resume-and-inspect/)
+- [Configuration reference](/reference/configuration/)
+- [Session and protocol reference](/reference/session-and-protocol/)

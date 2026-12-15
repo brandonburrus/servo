@@ -21,20 +21,24 @@ function versionFromFile(file: string | undefined): string | null {
   return match ? match[1] : null;
 }
 
-/** Rewrites authored `/docs/...` links so archived entries stay inside their version tree. */
+const VERSIONED_PREFIXES = ['/docs', '/guides', '/reference'];
+
+/** Rewrites authored root-relative links so archived entries stay inside their version tree. */
 export function remarkVersionLinks() {
   return (tree: Node, file: { path?: string }) => {
     const version = versionFromFile(file.path);
     if (!version || version === versions.current) return;
     const prefix = `/v/${version}`;
     const walk = (node: Node) => {
-      if (
-        node.type === 'link' &&
-        node.url &&
-        (node.url === '/docs/' || node.url === '/docs' || node.url.startsWith('/docs/'))
-      ) {
-        const rest = node.url.replace(/^\/docs(?=\/|$)/, '');
-        node.url = `${prefix}${rest === '' ? '/' : rest}`;
+      if (node.type === 'link' && node.url) {
+        const url = node.url;
+        const matched = VERSIONED_PREFIXES.find(
+          (root) => url === root || url === `${root}/` || url.startsWith(`${root}/`),
+        );
+        if (matched) {
+          const rest = url.slice(matched.length);
+          node.url = `${prefix}${matched}${rest === '' ? '/' : rest}`;
+        }
       }
       node.children?.forEach(walk);
     };

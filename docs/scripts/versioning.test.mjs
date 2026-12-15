@@ -113,7 +113,19 @@ test('version switcher preserves slugs present in the target version', () => {
   );
   assert.equal(
     switchVersionTarget(manifest, '0.2.0', 'reference/cli', ['reference/cli']),
-    '/docs/reference/cli/',
+    '/reference/cli/',
+  );
+  assert.equal(
+    switchVersionTarget(manifest, '0.1.0', 'start/install', ['start/install']),
+    '/v/0.1.0/docs/start/install/',
+  );
+  assert.equal(
+    switchVersionTarget(manifest, '0.2.0', 'start/install', ['start/install']),
+    '/docs/start/install/',
+  );
+  assert.equal(
+    switchVersionTarget(manifest, '0.2.0', 'guides/build-a-plugin', ['guides/build-a-plugin']),
+    '/guides/build-a-plugin/',
   );
   assert.equal(switchVersionTarget(manifest, '0.2.0', 'home', ['home']), '/docs/');
 });
@@ -140,13 +152,13 @@ test('remarkVersionLinks keeps archived links inside their version tree', () => 
       { type: 'link', url: 'https://getservo.dev/docs/', children: [] },
     ],
   };
-  const path = new URL('../content/versions/0.0.1/concepts/plugins.mdx', import.meta.url).pathname;
+  const path = new URL('../content/versions/0.0.1/docs/concepts/plugins.mdx', import.meta.url).pathname;
   plugin(tree, { path });
   assert.deepEqual(
     tree.children.map((node) => node.url),
     [
-      '/v/0.0.1/concepts/sessions/',
-      '/v/0.0.1/',
+      '/v/0.0.1/docs/concepts/sessions/',
+      '/v/0.0.1/docs/',
       '/changelog/#v0-1-0',
       'https://getservo.dev/docs/',
     ],
@@ -157,7 +169,7 @@ test('remarkVersionLinks keeps archived links inside their version tree', () => 
     children: [{ type: 'link', url: '/docs/concepts/sessions/', children: [] }],
   };
   plugin(latestTree, {
-    path: new URL('../content/latest/concepts/plugins.mdx', import.meta.url).pathname,
+    path: new URL('../content/latest/docs/concepts/plugins.mdx', import.meta.url).pathname,
   });
   assert.equal(latestTree.children[0].url, '/docs/concepts/sessions/');
 });
