@@ -92,12 +92,12 @@ fn ls_at(
             .iter()
             .map(|entry| {
                 vec![
-                    entry.name.clone(),
                     updated_cell(entry.updated_at.as_deref(), now),
+                    entry.name.clone(),
                 ]
             })
             .collect();
-        let text = crate::table::render(vec!["NAME".to_owned(), "LAST-UPDATED".to_owned()], rows);
+        let text = crate::table::render(vec!["LAST UPDATED".to_owned(), "NAME".to_owned()], rows);
         write!(out, "{text}").map_err(write_error)?;
     }
     out.flush().map_err(write_error)?;
@@ -455,9 +455,9 @@ mod tests {
         assert_eq!(ls_at(&store, false, &mut out, now).unwrap(), 0);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "NAME                LAST-UPDATED\n\
-             provider/anthropic  2026-12-10 09:05 UTC (4 days ago)\n\
-             provider/openai     2026-12-14 12:00 UTC (0 days ago)\n"
+            "LAST UPDATED                       NAME\n\
+             2026-12-10 09:05 UTC (4 days ago)  provider/anthropic\n\
+             2026-12-14 12:00 UTC (0 days ago)  provider/openai\n"
         );
 
         let mut out = Vec::new();
@@ -474,7 +474,7 @@ mod tests {
         let store = MemoryStore::default();
         let mut out = Vec::new();
         assert_eq!(ls(&store, false, &mut out).unwrap(), 0);
-        assert_eq!(String::from_utf8(out).unwrap(), "NAME  LAST-UPDATED\n");
+        assert_eq!(String::from_utf8(out).unwrap(), "LAST UPDATED  NAME\n");
     }
 
     #[test]
