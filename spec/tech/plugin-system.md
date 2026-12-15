@@ -44,8 +44,8 @@ sequenceDiagram
 `servo-agent-core` loads the composition root's static list (`PluginSet::load`); it does not know which plugins a surface links. In order, and stopping at the first failure with an `error:` plus `hint:` pair:
 
 1. **Manifests, before anything registers.** The id matches the rule above, no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
-2. **`plugin.<id>` names an installed plugin.** A block for an id this build does not have is an error, not a no-op: silently ignoring it would make `plugin.jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in.
-3. **The enabled set.** `plugin.<id>.disabled: true` (user config only) drops the plugin before it is asked to register. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
+2. **Top-level `<id>` names an installed plugin.** A top-level config entry for an id this build does not have is an error, not a no-op: silently ignoring it would make `jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in. Core roots are not plugin ids and collide rather than shadowing core settings.
+3. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register. Plugin entries are user config only until project trust is granted; TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
 The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()`, the command index, hook chains — and never reorders the list.
@@ -66,7 +66,7 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>;
 }
 
-/// `plugin.<id>` object, deserializable into the plugin's own config type.
+/// Top-level `<id>` object, deserializable into the plugin's own config type.
 pub struct PluginConfig { /* serde_json::Map */ }
 impl PluginConfig { pub fn parse<T: DeserializeOwned + Default>(&self) -> Result<T>; }
 
@@ -179,9 +179,11 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **The host mints the context.** `SessionState` is the host's handle on a session's map, and `SessionState::ctx(session, cwd, plugin)` is the only way to build one. A plugin cannot ask for a context tagged as another plugin, so isolation is a property of the type rather than of a convention a plugin follows.
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
+**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project registration waits for the project trust contract and remains user-only until then.
+
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
-**Fault isolation:** a hook gets 5s by default, overridable as `plugin.<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
+**Fault isolation:** a hook gets 5s by default, overridable as `<id>.hook_timeout_s`. If it returns `Err`, panics (caught with `AssertUnwindSafe(..).catch_unwind()` inside `tokio::time::timeout`), times out, or answers something the point does not allow, that plugin's hooks are off for the rest of the session and one `plugin.error { plugin, point, message }` is emitted. The loop continues as if the hook had returned `Continue`. One fault names one plugin once, not once per call: a hook that is off is not asked again.
 
 ## Other contribution traits
 
@@ -362,7 +364,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 | `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `seatbelt` | servo-plugin-seatbelt | `seatbelt` executor, escalation `ToolAfter` hook |
-| `agents-md` | servo-plugin-agents-md | Prompt contribution |
+| `agent-files` | servo-plugin-agent-files | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |
 | `context` | servo-plugin-context | `context` command, `core.edits` context policy, meter `ToolAfter` hook |
@@ -400,7 +402,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Results print text content as-is and non-text content as JSON. MCP errors exit 1.
 - **External (subprocess) plugins:**
-  - Declared in config as `[[external]] id, command, args`.
+  - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected with a `F53`/`S142` hint until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
   - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
 - **`@tool` functions:** the Python SDK's decorator turns a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.

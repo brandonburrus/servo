@@ -19,8 +19,8 @@ use servo_agent_sdk::{Contributions, PromptContribution};
 /// is the one size that may not drift.
 pub const BASE_PROMPT_MAX_TOKENS: u64 = 400;
 
-/// What `prompt.soft_budget_tokens` defaults to.
-pub const SOFT_BUDGET_TOKENS: u64 = 2000;
+/// What `budgets.system_prompt_warn_limit` defaults to.
+pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 4000;
 
 /// The id the base contribution is attributed to.
 pub const CORE_BASE: &str = "core.base";
@@ -77,7 +77,7 @@ pub struct Size {
 pub struct Prompt {
     text: String,
     sizes: Vec<Size>,
-    soft_budget_tokens: u64,
+    system_prompt_warn_limit: u64,
 }
 
 impl Prompt {
@@ -105,13 +105,13 @@ impl Prompt {
     }
 
     /// The soft limit this prompt was measured against.
-    pub fn soft_budget_tokens(&self) -> u64 {
-        self.soft_budget_tokens
+    pub fn system_prompt_warn_limit(&self) -> u64 {
+        self.system_prompt_warn_limit
     }
 
-    /// Whether the prompt is larger than the soft budget.
+    /// Whether the prompt exceeds `budgets.system_prompt_warn_limit`.
     pub fn over_soft_budget(&self) -> bool {
-        self.total_tokens() > self.soft_budget_tokens
+        self.total_tokens() > self.system_prompt_warn_limit
     }
 
     /// The largest contributions first, ties broken by id so the list is stable.
@@ -136,9 +136,9 @@ impl Prompt {
             .collect::<Vec<_>>()
             .join(", ");
         Some(format!(
-            "system prompt is about {} tokens, over the soft budget of {}; largest: {largest}",
+            "system prompt is about {} tokens, over budgets.system_prompt_warn_limit of {}; largest: {largest}",
             self.total_tokens(),
-            self.soft_budget_tokens
+            self.system_prompt_warn_limit
         ))
     }
 }
@@ -196,15 +196,15 @@ struct Block {
 /// model reads immediately before answering, so a plugin cannot render underneath
 /// it.
 ///
-/// `soft_budget_tokens` comes from config; the caller decides whether an
+/// `system_prompt_warn_limit` comes from config; the caller decides whether an
 /// over-budget prompt is a warning or a failure. Here it only measures.
 pub fn render(
     env: &PromptEnv,
     contributions: &Contributions,
     commands: &[IndexEntry],
-    soft_budget_tokens: u64,
+    system_prompt_warn_limit: u64,
 ) -> Prompt {
-    render_with(env, contributions, commands, soft_budget_tokens, None)
+    render_with(env, contributions, commands, system_prompt_warn_limit, None)
 }
 
 /// Render the prompt with `base` in place of the `core.base` block.
@@ -217,7 +217,7 @@ pub fn render_with(
     env: &PromptEnv,
     contributions: &Contributions,
     commands: &[IndexEntry],
-    soft_budget_tokens: u64,
+    system_prompt_warn_limit: u64,
     base: Option<&str>,
 ) -> Prompt {
     let mut replaced = false;
@@ -294,7 +294,7 @@ pub fn render_with(
     Prompt {
         text,
         sizes,
-        soft_budget_tokens,
+        system_prompt_warn_limit,
     }
 }
 
@@ -412,13 +412,13 @@ mod tests {
 
     #[test]
     fn the_prompt_is_the_draft_filled_in() {
-        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
         insta::assert_snapshot!(prompt.text());
     }
 
     #[test]
     fn the_environment_block_lists_one_field_per_line() {
-        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
         assert!(
             prompt.text().contains(
                 "Environment:\n- os: macos\n- arch: aarch64\n- cwd: /Users/u/src/repo\n- date: 2026-12-09\n- shell: bash"
@@ -437,7 +437,7 @@ mod tests {
             "/Users/someone/conductor/repos/very-long-checkout-name",
             "2026-12-09",
         );
-        let prompt = render(&long, &base_only(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&long, &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
         assert!(
             prompt.base_tokens() <= BASE_PROMPT_MAX_TOKENS,
             "base prompt is about {} tokens",
@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn no_commands_means_no_index_section_at_all() {
-        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
         assert!(
             !prompt.text().contains("installed on PATH"),
             "{}",
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn the_index_lists_one_line_per_command_in_order() {
-        let prompt = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
         assert!(
             prompt.text().contains(
                 "The commands below are installed on PATH for this session. Run `<name> --help`\n\
@@ -489,7 +489,7 @@ mod tests {
     #[test]
     fn the_sizes_account_for_every_byte() {
         for commands in [Vec::new(), commands()] {
-            let prompt = render(&env(), &base_only(), &commands, SOFT_BUDGET_TOKENS);
+            let prompt = render(&env(), &base_only(), &commands, SYSTEM_PROMPT_WARN_LIMIT);
             let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
             assert_eq!(summed, prompt.text().len());
         }
@@ -498,7 +498,12 @@ mod tests {
     #[test]
     fn a_contribution_below_the_index_renders_between_the_environment_and_it() {
         let contributions = with_base(registry("jobs", vec![Stub::text("status", 50)]));
-        let prompt = render(&env(), &contributions, &commands(), SOFT_BUDGET_TOKENS);
+        let prompt = render(
+            &env(),
+            &contributions,
+            &commands(),
+            SYSTEM_PROMPT_WARN_LIMIT,
+        );
         let text = prompt.text();
         let environment = text.find("- shell: bash").expect("environment block");
         let block = text.find("\n\nstatus").expect("the contribution");
@@ -512,7 +517,12 @@ mod tests {
     #[test]
     fn a_contribution_above_the_index_renders_before_the_closing_line() {
         let contributions = with_base(registry("agents-md", vec![Stub::text("root", 150)]));
-        let prompt = render(&env(), &contributions, &commands(), SOFT_BUDGET_TOKENS);
+        let prompt = render(
+            &env(),
+            &contributions,
+            &commands(),
+            SYSTEM_PROMPT_WARN_LIMIT,
+        );
         let text = prompt.text();
         let index = text.find("installed on PATH").expect("the index");
         let block = text.find("\n\nroot").expect("the contribution");
@@ -526,7 +536,7 @@ mod tests {
             "skills",
             vec![Stub::silent("none", 40), Stub::text("list", 60)],
         ));
-        let prompt = render(&env(), &contributions, &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
         assert!(!prompt.text().contains("\n\n\n"), "{}", prompt.text());
         let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
         assert_eq!(
@@ -541,7 +551,7 @@ mod tests {
         let mut contributions = base_only();
         contributions.add(registry("late", vec![Stub::text("late", 50)]).with_priority(10));
         contributions.add(registry("early", vec![Stub::text("early", 50)]).with_priority(-10));
-        let prompt = render(&env(), &contributions, &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
         let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -557,7 +567,7 @@ mod tests {
             &env(),
             &contributions,
             &commands(),
-            SOFT_BUDGET_TOKENS,
+            SYSTEM_PROMPT_WARN_LIMIT,
             Some("You are a child agent."),
         );
         assert!(prompt.text().starts_with("You are a child agent."));
@@ -576,7 +586,7 @@ mod tests {
             &env(),
             &Contributions::default(),
             &[],
-            SOFT_BUDGET_TOKENS,
+            SYSTEM_PROMPT_WARN_LIMIT,
             Some("You are a child agent."),
         );
         assert_eq!(
@@ -588,7 +598,12 @@ mod tests {
 
     #[test]
     fn a_set_with_no_blocks_renders_the_closing_line_alone() {
-        let prompt = render(&env(), &Contributions::default(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(
+            &env(),
+            &Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        );
         assert_eq!(prompt.text(), CLOSING);
         let sizes = prompt.sizes();
         assert_eq!(sizes.len(), 1);
@@ -602,7 +617,7 @@ mod tests {
             "context",
             vec![Stub::text("meter", 20), Stub::text("meter", 30)],
         ));
-        let prompt = render(&env(), &contributions, &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &contributions, &[], SYSTEM_PROMPT_WARN_LIMIT);
         let ids: Vec<&str> = prompt.sizes().iter().map(|size| size.id.as_str()).collect();
         assert_eq!(ids, vec![CORE_BASE, "context.meter"]);
         let summed: usize = prompt.sizes().iter().map(|size| size.bytes).sum();
@@ -611,7 +626,7 @@ mod tests {
 
     #[test]
     fn the_closing_line_is_attributed_to_the_base() {
-        let prompt = render(&env(), &base_only(), &[], SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
         let base = prompt
             .sizes()
             .iter()
@@ -633,14 +648,14 @@ mod tests {
 
     #[test]
     fn the_same_inputs_render_the_same_bytes() {
-        let first = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
-        let second = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
+        let first = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
+        let second = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
         assert_eq!(first, second);
     }
 
     #[test]
     fn a_prompt_inside_the_budget_has_no_warning() {
-        let prompt = render(&env(), &base_only(), &commands(), SOFT_BUDGET_TOKENS);
+        let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
         assert!(!prompt.over_soft_budget());
         assert_eq!(prompt.budget_warning(), None);
     }
@@ -651,7 +666,7 @@ mod tests {
         assert!(prompt.over_soft_budget());
         let warning = prompt.budget_warning().expect("over budget");
         assert!(
-            warning.contains("over the soft budget of 10")
+            warning.contains("over budgets.system_prompt_warn_limit of 10")
                 && warning.contains("core.base")
                 && warning.contains("core.index"),
             "{warning}"
@@ -667,6 +682,6 @@ mod tests {
     #[test]
     fn a_prompt_reports_the_budget_it_was_measured_against() {
         let prompt = render(&env(), &base_only(), &commands(), 12_345);
-        assert_eq!(prompt.soft_budget_tokens(), 12_345);
+        assert_eq!(prompt.system_prompt_warn_limit(), 12_345);
     }
 }

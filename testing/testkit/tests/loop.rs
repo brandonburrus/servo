@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use servo_agent_core::{
     BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
-    SOFT_BUDGET_TOKENS, Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog,
-    fold, render, sha256_hex,
+    SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
+    StoredLog, fold, render, sha256_hex,
 };
 use servo_agent_sdk::{Error, Provider};
 use servo_agent_sdk::{
@@ -49,7 +49,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 

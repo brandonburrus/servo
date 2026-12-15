@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
-    Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
+    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
+    SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
+    StoredLog, fold, render,
 };
 use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
@@ -54,7 +55,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 

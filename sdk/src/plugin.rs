@@ -31,7 +31,7 @@ pub trait Plugin: Send + Sync + 'static {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
 }
 
-/// The `plugin.<id>` object from config, handed to the plugin that owns the id.
+/// The top-level `<id>` object from config, handed to the plugin that owns the id.
 ///
 /// Core reserves its own keys inside that object (`disabled`, `hook_timeout_s`)
 /// and removes them before this is built, so everything here is the plugin's own.
@@ -70,7 +70,7 @@ impl PluginConfig {
     /// Reject any settings at all, for a plugin that reads none.
     ///
     /// A plugin with no settings still owns its block, so a key here is a key it
-    /// never asked for. Silently ignoring it is how `plugin.core.disabeld` becomes a
+    /// never asked for. Silently ignoring it is how a typo like `core.disabled` becomes a
     /// typo that looks like it worked.
     pub fn expect_no_settings(&self) -> Result<()> {
         if self.settings.is_empty() {

@@ -16,6 +16,7 @@ futures.workspace = true
 getrandom.workspace = true
 http.workspace = true
 jiff.workspace = true
+jsonc-parser.workspace = true
 nix = { workspace = true, features = ["signal", "process", "fs", "user"] }
 opentelemetry.workspace = true
 opentelemetry-http.workspace = true

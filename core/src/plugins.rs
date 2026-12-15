@@ -1,4 +1,4 @@
-//! Loading the build's plugins: validate them, honor `plugin.<id>`, freeze them.
+//! Loading the build's plugins: validate them, honor their top-level entries, freeze them.
 //!
 //! The order is the static list order. A build's plugins are listed once in
 //! `servo-agent`, and making that list the load order means the set a session runs
@@ -102,7 +102,7 @@ impl PluginSet {
     /// Validate the build's plugins against their settings and register them.
     ///
     /// `plugins` is the static list, in load order, and `settings` is the
-    /// `plugin.<id>` table from the configuration. `required` names the ids this
+    /// top-level plugin entries from the configuration. `required` names the ids this
     /// build cannot run without: `servo-agent-core` does not know which plugins a
     /// links, so the composition root passes its own set rather than core guessing.
     pub fn load(
@@ -137,7 +137,7 @@ impl PluginSet {
                 PluginError::new(
                     format!("the `{}` plugin could not register: {error}", manifest.id),
                     format!(
-                        "check `plugin.{}` in the config; if the settings are right, \
+                        "check the `{}` entry in the config; if the settings are right, \
                          this is a bug in the plugin",
                         manifest.id
                     ),
@@ -533,6 +533,16 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
                  characters, starting with a letter",
             ));
         }
+        if manifest.id != "tui" && crate::config::is_reserved_root(manifest.id) {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin id collides with a reserved core config key",
+                    manifest.id
+                ),
+                "core roots own those top-level keys; rename the plugin; `tui` is the one \
+                 documented shared root",
+            ));
+        }
         if manifests.iter().any(|other| other.id == manifest.id) {
             return Err(PluginError::new(
                 format!("two plugins in this build are named `{}`", manifest.id),
@@ -554,9 +564,9 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
     Ok(manifests)
 }
 
-/// Refuse a `plugin.<id>` block that names no plugin in the build.
+/// Refuse a top-level plugin entry that names no plugin in the build.
 ///
-/// Silently ignoring it would make `plugin.jobs.disabled = true` look applied in a
+/// Silently ignoring it would make `jobs.disabled = true` look applied in a
 /// build without the jobs plugin, and the feature would then appear in a session the
 /// moment it was linked in.
 fn check_configured_ids(
@@ -570,23 +580,29 @@ fn check_configured_ids(
         }
         return Err(PluginError::new(
             format!("no plugin in this build is named `{name}`"),
-            match known.is_empty() {
-                true => "this build installs no plugins".to_owned(),
-                false => format!("the plugins in this build are: {}", known.join(", ")),
-            },
+            format!(
+                "check the top-level key; core settings are {}; plugins in this build: {}",
+                crate::config::CORE_ROOTS.join(", "),
+                match known.is_empty() {
+                    true => "none".to_owned(),
+                    false => known.join(", "),
+                }
+            ),
         ));
     }
     Ok(())
 }
 
-/// The keys inside `plugin.<id>` that belong to the host rather than the plugin.
+/// The keys inside a plugin entry that belong to the host rather than the plugin.
 ///
-/// The config schema validates them and servo reads them, so they are removed
-/// before a plugin sees its settings. A plugin that derives its own type with
-/// `deny_unknown_fields` would otherwise refuse a config that is valid.
-const RESERVED: &[&str] = &["disabled", "hook_timeout_s"];
+/// The config schema validates them, so they are removed before a plugin sees its
+/// settings. `command` and `args` stay reserved for the future subprocess host
+/// (`F53`/`S142`); the schema rejects them until that host exists. A plugin that
+/// derives its own type with `deny_unknown_fields` would otherwise refuse a config
+/// that is valid.
+const RESERVED: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
 
-/// The plugin's own settings: `plugin.<id>` minus the keys the host reserved.
+/// The plugin's own settings: its top-level block minus the keys the host reserved.
 fn scoped_settings(settings: &PluginSettings, id: &str) -> Map<String, Value> {
     let mut scoped = settings.get(id).cloned().unwrap_or_default();
     for key in RESERVED {
@@ -614,7 +630,7 @@ fn is_enabled(
         return Err(PluginError::new(
             format!("the `{}` plugin cannot be disabled", manifest.id),
             format!(
-                "remove `plugin.{}.disabled`; this build needs that plugin to start a \
+                "remove `{}.disabled`; this build needs that plugin to start a \
                  session",
                 manifest.id
             ),
@@ -854,7 +870,7 @@ mod tests {
         }
     }
 
-    /// A `plugin.<id>` table, built the way the config layer builds it: an entry
+    /// A top-level plugin table, built the way the config layer builds it: an entry
     /// that is not an object is dropped, not reported.
     fn settings(json: &str) -> PluginSettings {
         let value: Value = serde_json::from_str(json).expect("test settings are JSON");
@@ -942,7 +958,7 @@ mod tests {
             error.problem().contains("`core` plugin cannot be disabled"),
             "{error}"
         );
-        assert!(error.hint().contains("plugin.core.disabled"), "{error}");
+        assert!(error.hint().contains("core.disabled"), "{error}");
     }
 
     #[test]
@@ -995,9 +1011,64 @@ mod tests {
     }
 
     #[test]
+    fn plugin_ids_cannot_collide_with_current_planned_or_legacy_roots() {
+        for id in [
+            "model",
+            "permissions",
+            "session",
+            "theme",
+            "prompt",
+            "executor",
+            "keybinds",
+            "plugin",
+            "plugins",
+        ] {
+            let plugins = arced(vec![TestPlugin::new(id)]);
+            let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+            assert!(
+                error
+                    .problem()
+                    .contains("collides with a reserved core config key"),
+                "{id}: {error}"
+            );
+        }
+
+        PluginSet::load(&arced(vec![TestPlugin::new("tui")]), &settings("{}"), &[])
+            .expect("`tui` is the documented shared-root exception");
+    }
+
+    #[test]
+    fn host_tui_settings_are_refused_when_the_tui_plugin_is_absent() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let error = PluginSet::load(
+            &plugins,
+            &settings(r#"{"tui": {"disabled": true, "bash_verbosity": "command"}}"#),
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .problem()
+                .contains("no plugin in this build is named `tui`"),
+            "{error}"
+        );
+
+        let with_tui = arced(vec![TestPlugin::new("core"), TestPlugin::new("tui")]);
+        PluginSet::load(
+            &with_tui,
+            &settings(r#"{"tui": {"disabled": true, "hook_timeout_s": 5}}"#),
+            &[],
+        )
+        .expect("a build that links `tui` owns the host settings");
+    }
+
+    #[test]
     fn an_empty_build_names_no_plugins_to_configure() {
         let error = PluginSet::load(&[], &settings(r#"{"seats": {}}"#), &[]).unwrap_err();
-        assert!(error.hint().contains("installs no plugins"), "{error}");
+        assert!(
+            error.hint().contains("plugins in this build: none"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1040,7 +1111,7 @@ mod tests {
             error.problem().contains("`jobs` plugin could not register"),
             "{error}"
         );
-        assert!(error.hint().contains("plugin.jobs"), "{error}");
+        assert!(error.hint().contains("`jobs` entry"), "{error}");
     }
 
     #[test]

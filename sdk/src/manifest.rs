@@ -13,7 +13,7 @@ pub const API_VERSION: u32 = 1;
 /// A plugin's identity, and the priority its contributions run at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Manifest {
-    /// Unique id, `^[a-z][a-z0-9-]{1,31}$`. It is the config key (`plugin.<id>`),
+    /// Unique id, `^[a-z][a-z0-9-]{1,31}$`. It is the top-level config key (`<id>`),
     /// the name the log uses, and the tag on every contribution the plugin adds.
     pub id: &'static str,
     /// The plugin's own version, semver. Recorded in `session.created` so a stored
@@ -50,7 +50,7 @@ impl Manifest {
     /// 2 to 32 characters.
     ///
     /// Lower-case words joined by single hyphens, the whole thing starting with a
-    /// letter. The id is a config key (`plugin.<id>`) and a directory name, so it
+    /// letter. The id is a top-level config key (`<id>`) and a directory name, so it
     /// stays something a person can type on a command line without quoting it, and
     /// hyphen-separated words keep it readable rather than a run of letters.
     #[must_use]

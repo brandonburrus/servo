@@ -73,7 +73,7 @@ pub(crate) struct RunArgs {
     /// What a command block says: `description`, `command`, or `output`.
     ///
     /// `None` is a flag that was not given, which is not the same as a flag that
-    /// asked for the default: `tui.commands` is the setting between the two, and
+    /// asked for the default: `tui.bash_verbosity` is the setting between the two, and
     /// `--commands` is what overrides it.
     pub commands: Option<CommandLevel>,
     /// `-m/--model`, which outranks the config layers.
@@ -722,7 +722,7 @@ mod tests {
         };
         assert_eq!(args.commands, Some(CommandLevel::Output));
 
-        // A flag that was not given leaves the level unset, so `tui.commands` is
+        // A flag that was not given leaves the level unset, so `tui.bash_verbosity` is
         // what decides it rather than the flag's own default winning silently.
         let command = parse_args(&["run", "x"]).unwrap();
         let Command::Run(args) = command else {

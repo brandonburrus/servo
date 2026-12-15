@@ -215,7 +215,7 @@ fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> Exi
         return match plugins::owner(id).ok().flatten() {
             Some(plugin) => missing(
                 &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
-                &format!("remove `plugin.{plugin}.disabled` to start it"),
+                &format!("remove `{plugin}.disabled` to start it"),
             ),
             None => missing(problem, hint),
         };

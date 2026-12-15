@@ -1,0 +1,690 @@
+//! Turn one merged, schema-checked tree into typed settings.
+//!
+//! Every semantic check lives here, and every failure attaches the file that
+//! supplied the offending value when one did.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+use servo_agent_sdk::CommandLevel;
+
+use super::error::ConfigError;
+use super::files::{KeyPath, Origins};
+use super::schema::CORE_ROOTS;
+use super::{
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, BudgetsConfig,
+    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, LogLevel, LoggingConfig, OtlpConfig, OtlpProtocol,
+    ProviderConfig, RESERVED_HEADERS, SandboxConfig, TelemetryConfig, TuiConfig,
+};
+
+/// Everything except model selection, shared by every config loader.
+pub(super) struct Settings {
+    pub providers: BTreeMap<String, ProviderConfig>,
+    pub sandbox: SandboxConfig,
+    pub bash: BashConfig,
+    pub budgets: BudgetsConfig,
+    pub tui: TuiConfig,
+    pub plugins: BTreeMap<String, Map<String, Value>>,
+    pub telemetry: TelemetryConfig,
+    pub logging: LoggingConfig,
+}
+
+pub(super) fn extract(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<Settings, ConfigError> {
+    Ok(Settings {
+        providers: extract_providers(merged, origins)?,
+        sandbox: extract_sandbox(merged, origins)?,
+        bash: extract_bash(merged, origins)?,
+        budgets: extract_budgets(merged, origins)?,
+        tui: extract_tui(merged, origins)?,
+        plugins: extract_plugins(merged),
+        telemetry: extract_telemetry(merged, origins)?,
+        logging: extract_logging(merged, origins, env)?,
+    })
+}
+
+/// Validate every provider's API eagerly, then read its fields.
+fn extract_providers(
+    merged: &Value,
+    origins: &Origins,
+) -> Result<BTreeMap<String, ProviderConfig>, ConfigError> {
+    let Some(providers) = merged.get("providers").and_then(Value::as_object) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut result = BTreeMap::new();
+    for (name, value) in providers {
+        let field =
+            |key: &str| -> KeyPath { vec!["providers".to_owned(), name.clone(), key.to_owned()] };
+        let api = string_field(value, "api", origins, &field("api"))?
+            .unwrap_or_else(|| DEFAULT_API.to_owned());
+        if !AVAILABLE_APIS.contains(&api.as_str()) {
+            let hint = if api == "messages" {
+                "the Anthropic-compatible `messages` encoder is planned with the Anthropic provider \
+                 plugin (F13 / S361); this build implements chat-completions only"
+            } else {
+                return Err(located(
+                    origins,
+                    &field("api"),
+                    format!(
+                        "providers.{name}.api is `{api}`, which no encoder in this build implements"
+                    ),
+                    format!("use one of: {}", AVAILABLE_APIS.join(", ")),
+                ));
+            };
+            return Err(located(
+                origins,
+                &field("api"),
+                format!(
+                    "providers.{name}.api is `{api}`, which no encoder in this build implements"
+                ),
+                hint,
+            ));
+        }
+        let base_url = string_field(value, "base_url", origins, &field("base_url"))?;
+        let api_key_env = string_field(value, "api_key_env", origins, &field("api_key_env"))?;
+        let extra_body = match value.get("extra_body") {
+            None => Map::new(),
+            Some(Value::Object(map)) => map.clone(),
+            Some(_) => {
+                return Err(wrong_type(
+                    origins,
+                    &field("extra_body"),
+                    "providers extra_body",
+                    "an object",
+                ));
+            }
+        };
+        let mut headers = BTreeMap::new();
+        if let Some(configured) = value.get("headers") {
+            let Some(configured) = configured.as_object() else {
+                return Err(wrong_type(
+                    origins,
+                    &field("headers"),
+                    "provider headers",
+                    "an object",
+                ));
+            };
+            for (header, header_value) in configured {
+                let Some(header_value) = header_value.as_str() else {
+                    return Err(wrong_type(
+                        origins,
+                        &field("headers"),
+                        &format!("providers.{name}.headers.{header}"),
+                        "a string",
+                    ));
+                };
+                let header = header.to_ascii_lowercase();
+                if RESERVED_HEADERS.contains(&header.as_str()) {
+                    return Err(located(
+                        origins,
+                        &field("headers"),
+                        format!(
+                            "provider `{name}` sets the {header} header, which servo sets itself"
+                        ),
+                        format!(
+                            "remove providers.{name}.headers.{header}; servo sends authorization, \
+                             content-type, and accept, and a different auth scheme is not supported yet"
+                        ),
+                    ));
+                }
+                headers.insert(header, header_value.to_owned());
+            }
+        }
+        result.insert(
+            name.clone(),
+            ProviderConfig {
+                api,
+                base_url,
+                api_key_env,
+                extra_body,
+                headers,
+            },
+        );
+    }
+    Ok(result)
+}
+
+fn extract_sandbox(merged: &Value, origins: &Origins) -> Result<SandboxConfig, ConfigError> {
+    let sandbox = merged.get("sandbox");
+    let mode = match sandbox {
+        None => DEFAULT_SANDBOX_MODE.to_owned(),
+        Some(value) => match string_field(value, "mode", origins, &key("sandbox.mode"))? {
+            Some(mode) => mode,
+            None => DEFAULT_SANDBOX_MODE.to_owned(),
+        },
+    };
+    if !AVAILABLE_SANDBOX_MODES.contains(&mode.as_str()) {
+        return Err(located(
+            origins,
+            &key("sandbox.mode"),
+            format!("sandbox.mode is `{mode}`, which no executor in this build implements"),
+            format!("use one of: {}", AVAILABLE_SANDBOX_MODES.join(", ")),
+        ));
+    }
+    Ok(SandboxConfig { mode })
+}
+
+fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigError> {
+    let mut tui = TuiConfig::default();
+    if let Some(block) = merged.get("tui")
+        && let Some(level) =
+            string_field(block, "bash_verbosity", origins, &key("tui.bash_verbosity"))?
+    {
+        tui.bash_verbosity = CommandLevel::parse(&level).ok_or_else(|| {
+            located(
+                origins,
+                &key("tui.bash_verbosity"),
+                format!("tui.bash_verbosity is `{level}`, which is not a command level"),
+                format!(
+                    "use one of: {}",
+                    CommandLevel::ALL
+                        .iter()
+                        .map(|level| level.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+        })?;
+    }
+    Ok(tui)
+}
+
+fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigError> {
+    let mut bash = BashConfig::default();
+    if let Some(block) = merged.get("bash") {
+        if let Some(value) = integer_field(
+            block,
+            "default_timeout_s",
+            origins,
+            &key("bash.default_timeout_s"),
+        )? {
+            bash.default_timeout_s = value;
+        }
+        if let Some(value) =
+            integer_field(block, "max_timeout_s", origins, &key("bash.max_timeout_s"))?
+        {
+            bash.max_timeout_s = value;
+        }
+        if let Some(value) = integer_field(
+            block,
+            "inline_output_bytes",
+            origins,
+            &key("bash.inline_output_bytes"),
+        )? {
+            bash.inline_output_bytes = usize::try_from(value).map_err(|_| {
+                located(
+                    origins,
+                    &key("bash.inline_output_bytes"),
+                    "bash.inline_output_bytes does not fit on this platform",
+                    "lower bash.inline_output_bytes",
+                )
+            })?;
+        }
+        if let Some(value) = integer_field(
+            block,
+            "inline_output_lines",
+            origins,
+            &key("bash.inline_output_lines"),
+        )? {
+            bash.inline_output_lines = usize::try_from(value).map_err(|_| {
+                located(
+                    origins,
+                    &key("bash.inline_output_lines"),
+                    "bash.inline_output_lines does not fit on this platform",
+                    "lower bash.inline_output_lines",
+                )
+            })?;
+        }
+        if let Some(values) = block.get("env_strip") {
+            let Some(values) = values.as_array() else {
+                return Err(wrong_type(
+                    origins,
+                    &key("bash.env_strip"),
+                    "bash.env_strip",
+                    "an array of strings",
+                ));
+            };
+            bash.env_strip = values
+                .iter()
+                .map(|value| {
+                    value.as_str().map(str::to_owned).ok_or_else(|| {
+                        wrong_type(
+                            origins,
+                            &key("bash.env_strip"),
+                            "bash.env_strip",
+                            "an array of strings",
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+        }
+    }
+    if bash.max_timeout_s == 0 {
+        return Err(located(
+            origins,
+            &key("bash.max_timeout_s"),
+            "bash.max_timeout_s is 0, which would kill every command immediately",
+            "set it to the longest a command may run, in seconds",
+        ));
+    }
+    if bash.default_timeout_s == 0 {
+        return Err(located(
+            origins,
+            &key("bash.default_timeout_s"),
+            "bash.default_timeout_s is 0, which would kill every command immediately",
+            "set it to the timeout a command gets when the model does not name one",
+        ));
+    }
+    if bash.default_timeout_s > bash.max_timeout_s {
+        return Err(located(
+            origins,
+            &key("bash.default_timeout_s"),
+            format!(
+                "bash.default_timeout_s ({}) is larger than bash.max_timeout_s ({})",
+                bash.default_timeout_s, bash.max_timeout_s
+            ),
+            "raise bash.max_timeout_s, or lower bash.default_timeout_s",
+        ));
+    }
+    if bash.inline_output_bytes == 0 || bash.inline_output_lines == 0 {
+        let failed = if bash.inline_output_bytes == 0 {
+            key("bash.inline_output_bytes")
+        } else {
+            key("bash.inline_output_lines")
+        };
+        return Err(located(
+            origins,
+            &failed,
+            "bash.inline_output_bytes and bash.inline_output_lines must be at least 1",
+            "a zero budget would return no output at all",
+        ));
+    }
+    Ok(bash)
+}
+
+fn extract_budgets(merged: &Value, origins: &Origins) -> Result<BudgetsConfig, ConfigError> {
+    let mut budgets = BudgetsConfig::default();
+    if let Some(block) = merged.get("budgets")
+        && let Some(value) = integer_field(
+            block,
+            "system_prompt_warn_limit",
+            origins,
+            &key("budgets.system_prompt_warn_limit"),
+        )?
+    {
+        budgets.system_prompt_warn_limit = value;
+    }
+    if budgets.system_prompt_warn_limit == 0 {
+        return Err(located(
+            origins,
+            &key("budgets.system_prompt_warn_limit"),
+            "budgets.system_prompt_warn_limit is 0, which would report every session as over budget",
+            "set it to the token budget the system prompt should stay under",
+        ));
+    }
+    Ok(budgets)
+}
+
+fn extract_logging(
+    merged: &Value,
+    origins: &Origins,
+    env: &BTreeMap<String, String>,
+) -> Result<LoggingConfig, ConfigError> {
+    let logging = merged.get("logging");
+    let include_content = match logging {
+        None => false,
+        Some(value) => bool_field(
+            value,
+            "include_content",
+            origins,
+            &key("logging.include_content"),
+        )?
+        .unwrap_or(false),
+    };
+    let override_level = env
+        .get("SERVO_LOG_LEVEL")
+        .map(String::as_str)
+        .filter(|value| !value.is_empty());
+    let level = if let Some(value) = override_level {
+        LogLevel::parse(value).ok_or_else(|| {
+            ConfigError::env(
+                "SERVO_LOG_LEVEL",
+                format!("must be one of: {}", AVAILABLE_LOG_LEVELS.join(", ")),
+                "set $SERVO_LOG_LEVEL to a valid log level, or unset it to use logging.level",
+            )
+        })?
+    } else {
+        let configured = match logging {
+            None => None,
+            Some(value) => string_field(value, "level", origins, &key("logging.level"))?,
+        };
+        match configured {
+            Some(value) => LogLevel::parse(&value).ok_or_else(|| {
+                located(
+                    origins,
+                    &key("logging.level"),
+                    format!("logging.level is `{value}`, which is not a valid log level"),
+                    format!(
+                        "set logging.level to one of: {}",
+                        AVAILABLE_LOG_LEVELS.join(", ")
+                    ),
+                )
+            })?,
+            None => LogLevel::Info,
+        }
+    };
+    Ok(LoggingConfig {
+        level,
+        include_content,
+    })
+}
+
+fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfig, ConfigError> {
+    let Some(telemetry) = merged.get("telemetry") else {
+        return Ok(TelemetryConfig::default());
+    };
+    let Some(otlp) = telemetry.get("otlp") else {
+        return Ok(TelemetryConfig::default());
+    };
+    if !otlp.is_object() {
+        return Err(wrong_type(
+            origins,
+            &key("telemetry.otlp"),
+            "telemetry.otlp",
+            "an object",
+        ));
+    }
+    let endpoint = string_field(otlp, "endpoint", origins, &key("telemetry.otlp.endpoint"))?
+        .ok_or_else(|| {
+            located(
+                origins,
+                &key("telemetry.otlp"),
+                "telemetry.otlp.endpoint is required when telemetry.otlp is set",
+                "set telemetry.otlp.endpoint to an http:// or https:// collector URL, or remove \
+                 telemetry.otlp to disable tracing",
+            )
+        })?;
+    let url = reqwest::Url::parse(&endpoint).map_err(|_| {
+        located(
+            origins,
+            &key("telemetry.otlp.endpoint"),
+            "telemetry.otlp.endpoint is not a valid absolute URL",
+            "set telemetry.otlp.endpoint to an http:// or https:// collector URL",
+        )
+    })?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(located(
+            origins,
+            &key("telemetry.otlp.endpoint"),
+            "telemetry.otlp.endpoint must use http:// or https://",
+            "set telemetry.otlp.endpoint to an http:// or https:// collector URL",
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(located(
+            origins,
+            &key("telemetry.otlp.endpoint"),
+            "telemetry.otlp.endpoint must not include credentials",
+            "remove the userinfo from telemetry.otlp.endpoint; put authentication in the \
+             collector or your network configuration",
+        ));
+    }
+    let protocol = match string_field(otlp, "protocol", origins, &key("telemetry.otlp.protocol"))?
+        .as_deref()
+    {
+        Some("grpc") => OtlpProtocol::Grpc,
+        Some("http") => OtlpProtocol::Http,
+        Some(_) => {
+            return Err(located(
+                origins,
+                &key("telemetry.otlp.protocol"),
+                "telemetry.otlp.protocol must be `grpc` or `http`",
+                "set telemetry.otlp.protocol to `grpc` or `http`, or remove it to infer from \
+                 the endpoint",
+            ));
+        }
+        None if url.path().ends_with("/v1/traces") => OtlpProtocol::Http,
+        None => OtlpProtocol::Grpc,
+    };
+    if protocol == OtlpProtocol::Grpc
+        && ((!url.path().is_empty() && url.path() != "/")
+            || url.query().is_some()
+            || url.fragment().is_some())
+    {
+        return Err(located(
+            origins,
+            &key("telemetry.otlp.endpoint"),
+            "telemetry.otlp.endpoint for gRPC must not carry a path, query, or fragment",
+            "use an authority such as http://localhost:4317, or set telemetry.otlp.protocol to \
+             `http` and give the full traces URL",
+        ));
+    }
+    let include_content = bool_field(
+        otlp,
+        "include_content",
+        origins,
+        &key("telemetry.otlp.include_content"),
+    )?
+    .unwrap_or(false);
+    Ok(TelemetryConfig {
+        otlp: Some(OtlpConfig {
+            endpoint,
+            protocol,
+            include_content,
+        }),
+    })
+}
+
+/// All top-level plugin/built-in entries. For the shared `tui` block only the
+/// host-owned keys enter the plugin table; presentation keys stay core-owned.
+fn extract_plugins(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
+    let Some(root) = merged.as_object() else {
+        return BTreeMap::new();
+    };
+    let mut plugins = BTreeMap::new();
+    for (id, value) in root {
+        if id == "tui" {
+            let Some(block) = value.as_object() else {
+                continue;
+            };
+            let host: Map<String, Value> = block
+                .iter()
+                .filter(|(key, _)| matches!(key.as_str(), "disabled" | "hook_timeout_s"))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            if !host.is_empty() {
+                plugins.insert(id.clone(), host);
+            }
+            continue;
+        }
+        if CORE_ROOTS.contains(&id.as_str()) {
+            continue;
+        }
+        // The schema has already rejected legacy and planned roots; whatever
+        // remains is an opaque plugin entry, including external `command`/`args`.
+        if let Some(settings) = value.as_object() {
+            plugins.insert(id.clone(), settings.clone());
+        }
+    }
+    plugins
+}
+
+fn key(path: &str) -> KeyPath {
+    path.split('.').map(str::to_owned).collect()
+}
+
+/// Report a value that does not have the type the schema promised.
+fn wrong_type(origins: &Origins, path: &KeyPath, display: &str, wanted: &str) -> ConfigError {
+    located(
+        origins,
+        path,
+        format!("sets {display} to a value where {wanted} is expected"),
+        format!("write {display} as {wanted}"),
+    )
+}
+
+fn string_field(
+    value: &Value,
+    field: &str,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<String>, ConfigError> {
+    match value.get(field) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(wrong_type(origins, path, &join_path(path), "a string")),
+    }
+}
+
+fn integer_field(
+    value: &Value,
+    field: &str,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<u64>, ConfigError> {
+    match value.get(field) {
+        None => Ok(None),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| wrong_type(origins, path, &join_path(path), "a whole number")),
+        Some(_) => Err(wrong_type(
+            origins,
+            path,
+            &join_path(path),
+            "a whole number",
+        )),
+    }
+}
+
+fn bool_field(
+    value: &Value,
+    field: &str,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Option<bool>, ConfigError> {
+    match value.get(field) {
+        None => Ok(None),
+        Some(Value::Bool(flag)) => Ok(Some(*flag)),
+        Some(_) => Err(wrong_type(origins, path, &join_path(path), "true or false")),
+    }
+}
+
+fn join_path(path: &KeyPath) -> String {
+    path.join(".")
+}
+
+/// Attach the source that supplied `path`, or its nearest containing block for a
+/// missing key, to a semantic error.
+fn located(
+    origins: &Origins,
+    path: &KeyPath,
+    problem: impl Into<String>,
+    hint: impl Into<String>,
+) -> ConfigError {
+    let mut candidate = path.clone();
+    loop {
+        if let Some(source) = origins.get(&candidate) {
+            return ConfigError::file(source, problem, hint);
+        }
+        if candidate.pop().is_none() {
+            return ConfigError::global(problem, hint);
+        }
+    }
+}
+
+/// Resolve one endpoint using the environment overrides when it is the selected
+/// default provider, and require it to be complete and its key variable set.
+pub(super) fn endpoint_for(
+    name: &str,
+    providers: &mut BTreeMap<String, ProviderConfig>,
+    env: &BTreeMap<String, String>,
+    apply_env_overrides: bool,
+) -> Result<Endpoint, ConfigError> {
+    let defined = providers.contains_key(name);
+    let provider = providers.entry(name.to_owned()).or_default();
+    if apply_env_overrides {
+        fn set(target: &mut Option<String>, env: &BTreeMap<String, String>, name: &str) {
+            if let Some(value) = env.get(name).filter(|value| !value.is_empty()) {
+                *target = Some(value.clone());
+            }
+        }
+        set(&mut provider.base_url, env, "SERVO_BASE_URL");
+        set(&mut provider.api_key_env, env, "SERVO_API_KEY_ENV");
+    }
+    if !AVAILABLE_APIS.contains(&provider.api.as_str()) {
+        return Err(ConfigError::global(
+            format!(
+                "provider `{name}` uses api `{}`, which this build does not implement",
+                provider.api
+            ),
+            format!("use one of: {}", AVAILABLE_APIS.join(", ")),
+        ));
+    }
+    let missing = |field: &str, env_var: &str, hint_path: &str| match (defined, apply_env_overrides)
+    {
+        (true, true) => ConfigError::global(
+            format!("provider `{name}` has no {field}"),
+            format!("set {hint_path} in ~/.servo/config.json, or set {env_var}"),
+        ),
+        (true, false) => ConfigError::global(
+            format!("provider `{name}` has no {field}"),
+            format!("set {hint_path} in ~/.servo/config.json"),
+        ),
+        (false, true) => ConfigError::global(
+            format!("provider `{name}` is not defined, and {env_var} is not set"),
+            format!("add {hint_path} to ~/.servo/config.json, or set {env_var}"),
+        ),
+        (false, false) => ConfigError::global(
+            format!("provider `{name}` is not defined"),
+            format!("add {hint_path} to ~/.servo/config.json"),
+        ),
+    };
+    let base_url = provider.base_url.clone().ok_or_else(|| {
+        missing(
+            "base_url",
+            "SERVO_BASE_URL",
+            &format!("providers.{name}.base_url"),
+        )
+    })?;
+    let api_key_env = provider.api_key_env.clone().ok_or_else(|| {
+        missing(
+            "api_key_env",
+            "SERVO_API_KEY_ENV",
+            &format!("providers.{name}.api_key_env"),
+        )
+    })?;
+    match env.get(&api_key_env) {
+        Some(value) if !value.is_empty() => {}
+        Some(_) => {
+            return Err(ConfigError::env(
+                &api_key_env,
+                format!("is empty, but providers.{name}.api_key_env names it"),
+                format!(
+                    "export {api_key_env} with your key, or point \
+                     providers.{name}.api_key_env at a variable that is set"
+                ),
+            ));
+        }
+        None => {
+            return Err(ConfigError::env(
+                &api_key_env,
+                format!("is not set, but providers.{name}.api_key_env names it"),
+                format!(
+                    "export {api_key_env} with your key, or point \
+                     providers.{name}.api_key_env at a variable that is set"
+                ),
+            ));
+        }
+    }
+    Ok(Endpoint {
+        api: provider.api.clone(),
+        base_url,
+        api_key_env,
+        extra_body: provider.extra_body.clone(),
+        headers: provider.headers.clone(),
+    })
+}

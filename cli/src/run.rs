@@ -25,14 +25,14 @@ use crate::telemetry::TelemetryCell;
 
 use crate::version::VERSION as SERVO_VERSION;
 
-/// The level a run shows: the flag when it was given, and `tui.commands` when it
+/// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
 ///
 /// The flag's own default is not a third answer. `--commands description` and no
 /// flag at all are different requests, and only the first of them outranks the
 /// setting the terminal surface reads from the same file.
 fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
-    flag.unwrap_or(tui.commands)
+    flag.unwrap_or(tui.bash_verbosity)
 }
 
 /// Run one task and return the exit code it earned.
@@ -594,13 +594,13 @@ mod tests {
     };
     use servo_agent_sdk::{CallId, Message, TurnReason};
 
-    /// A run with no `--commands` shows what `tui.commands` asked for, and a run
+    /// A run with no `--commands` shows what `tui.bash_verbosity` asked for, and a run
     /// that was given the flag shows that instead. The flag's default is not an
     /// answer of its own, so it cannot stand in for a setting nobody overrode.
     #[test]
     fn the_command_level_is_the_flag_or_the_setting_and_never_the_flag_default() {
         let configured = TuiConfig {
-            commands: CommandLevel::Output,
+            bash_verbosity: CommandLevel::Output,
         };
         assert_eq!(
             command_level(None, &configured),

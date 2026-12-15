@@ -18,6 +18,7 @@ use crate::sessions;
 use crate::table::{printable, printable_lines};
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
+/// Version 2 renamed `soft_budget_tokens` to `system_prompt_warn_limit`.
 pub(crate) fn report(
     prompt: &Prompt,
     tools: &[ToolDefinition],
@@ -55,8 +56,8 @@ pub(crate) fn report(
         })
         .collect();
     serde_json::json!({
-        "schema_version": 1,
-        "soft_budget_tokens": prompt.soft_budget_tokens(),
+        "schema_version": 2,
+        "system_prompt_warn_limit": prompt.system_prompt_warn_limit(),
         "base_budget_tokens": BASE_PROMPT_MAX_TOKENS,
         "base_tokens": prompt.base_tokens(),
         "total_tokens": prompt.total_tokens(),
@@ -99,10 +100,10 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
     }
     let _ = writeln!(
         out,
-        "\nprompt total: {} tok (base budget {}, soft budget {})",
+        "\nprompt total: {} tok (base budget {}, system_prompt_warn_limit {})",
         prompt.total_tokens(),
         BASE_PROMPT_MAX_TOKENS,
-        prompt.soft_budget_tokens()
+        prompt.system_prompt_warn_limit()
     );
     if let Some(warning) = prompt.budget_warning() {
         let _ = writeln!(out, "warning: {warning}");
@@ -391,7 +392,11 @@ mod tests {
     fn the_json_report_carries_the_budget_numbers_the_check_reads() {
         let (prompt, tools, commands) = sample();
         let report = report(&prompt, &tools, &commands);
-        assert_eq!(report["schema_version"], 1);
+        assert_eq!(report["schema_version"], 2);
+        assert_eq!(
+            report["system_prompt_warn_limit"],
+            prompt.system_prompt_warn_limit()
+        );
         assert_eq!(report["base_budget_tokens"], BASE_PROMPT_MAX_TOKENS);
         assert_eq!(report["base_tokens"], prompt.base_tokens());
         assert_eq!(report["total_tokens"], prompt.total_tokens());

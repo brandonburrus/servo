@@ -40,9 +40,10 @@ in either. The trace holds only lines written under the `servo_agent_tui` target
 at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
 harness does not cover it.
 
-The CLI reports the model-facing budgets (base prompt ≤400 tokens, soft
-total 2000) through `servo session inspect --system-prompt --json`. It warns
-on the soft limit. Wiring the base budget into `task verify` is separate work.
+The CLI reports the model-facing prompt budget (base prompt ≤400 tokens) through
+`servo session inspect --system-prompt --json`. It warns when the total exceeds
+`budgets.system_prompt_warn_limit` (default `4000`) without trimming context.
+Wiring the base budget into `task verify` is separate work.
 
 ## Failure Modes
 
@@ -63,7 +64,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 | Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
-| Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
+| Prompt over soft budget | Estimate > `budgets.system_prompt_warn_limit` (default 4000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
 | OTLP exporter down | Exporter error, timeout, or redirect | One bounded warning for the process, export stops, and the session continues (`F16`). A stalled export never blocks observation; a full queue drops spans. | — |
 | Local log cannot be written | Directory, lock, open, write, rotate, or prune failure | One fixed warning for the process (`logging.file`), the file sink latches off, and the session, turn, or tool continues (`F104`). The warning never triggers another log write attempt. | Free space or fix the log path and restart |
@@ -89,7 +90,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 - **Plugins:**
   - Compiled-in plugins are trusted code.
   - The planned external plugin host trusts plugins listed in global config.
-  - Project-level config cannot define provider endpoints or change the sandbox (user-only keys). Letting it register commands or external plugins requires trusting the directory once.
+  - Project-level config cannot define provider endpoints or capabilities, change the sandbox, telemetry, logging, or `experimental`, or define any plugin/built-in top-level entry (except TUI presentation preferences). Letting it register commands or external plugins requires trusting the directory once.
 
 ## Testing Strategy
 
