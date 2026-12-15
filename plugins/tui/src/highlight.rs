@@ -30,6 +30,7 @@ enum Lang {
     Python,
     Json,
     Rust,
+    CSharp,
     Toml,
     Plain,
     Other,
@@ -44,6 +45,7 @@ impl Lang {
             "Python" => Lang::Python,
             "JSON" => Lang::Json,
             "Rust" => Lang::Rust,
+            "C#" => Lang::CSharp,
             "TOML" => Lang::Toml,
             "Plain Text" => Lang::Plain,
             _ => Lang::Other,
@@ -62,11 +64,16 @@ pub(crate) fn lines(
     language: &str,
     source: &[String],
 ) -> Vec<Option<Vec<Styled>>> {
-    let syntax = if language.is_empty() {
+    let lower = language.to_ascii_lowercase();
+    let token = match lower.as_str() {
+        "csharp" | "c_sharp" | "c-sharp" => "cs",
+        _ => lower.as_str(),
+    };
+    let syntax = if token.is_empty() {
         syntaxes.find_syntax_plain_text()
     } else {
         syntaxes
-            .find_syntax_by_token(language)
+            .find_syntax_by_token(token)
             .unwrap_or_else(|| syntaxes.find_syntax_plain_text())
     };
     let lang = Lang::of(&syntax.name);
@@ -109,6 +116,53 @@ fn push_chunk(
 ) {
     let text = &line[start..end];
     let group = classify(lang, text.trim(), stack.as_slice(), line, start, end);
+    if group != Group::Normal {
+        out.push(Styled {
+            text: text.to_owned(),
+            group,
+        });
+        return;
+    }
+    let mut segment = 0;
+    let mut kind = None;
+    for (index, ch) in text.char_indices() {
+        let next = segment_kind(ch);
+        if let Some(current) = kind {
+            if current != next {
+                push_segment(out, stack, line, start + segment, start + index, lang);
+                segment = index;
+                kind = Some(next);
+            }
+        } else {
+            kind = Some(next);
+            segment = index;
+        }
+    }
+    if kind.is_some() {
+        push_segment(out, stack, line, start + segment, end, lang);
+    }
+}
+
+fn segment_kind(ch: char) -> u8 {
+    if ch.is_whitespace() {
+        0
+    } else if ch.is_alphanumeric() || ch == '_' || ch == '$' {
+        1
+    } else {
+        2
+    }
+}
+
+fn push_segment(
+    out: &mut Vec<Styled>,
+    stack: &ScopeStack,
+    line: &str,
+    start: usize,
+    end: usize,
+    lang: Lang,
+) {
+    let text = &line[start..end];
+    let group = classify(lang, text, stack.as_slice(), line, start, end);
     out.push(Styled {
         text: text.to_owned(),
         group,
@@ -204,9 +258,6 @@ fn classify(
         return Group::String;
     }
     if has("constant.numeric") {
-        if lang == Lang::Python && has("constant.numeric.float") {
-            return Group::Normal;
-        }
         return Group::Constant;
     }
 
@@ -216,6 +267,7 @@ fn classify(
         }
         Lang::Python => classify_python(token, stack, line, start, end),
         Lang::Rust => classify_rust(token, stack, line, end),
+        Lang::CSharp => classify_csharp(token, stack, line, end),
         Lang::Json => classify_json(token, stack),
         Lang::Toml => classify_toml(token, stack),
         Lang::Plain | Lang::Other => classify_other(token, stack),
@@ -260,7 +312,11 @@ fn classify_script(
             _ => Group::Keyword,
         };
     }
-    if has("keyword.operator.new") || has("keyword.operator.word") || has("keyword.other") {
+    if has("keyword.operator.new")
+        || has("keyword.operator.word")
+        || has("keyword.operator.expression")
+        || has("keyword.other")
+    {
         return Group::Keyword;
     }
     if has("keyword.operator") {
@@ -516,6 +572,78 @@ fn classify_rust(token: &str, stack: &[Scope], line: &str, end: usize) -> Group 
     }
     if has("meta.path") && ident {
         return Group::Type;
+    }
+    if has("punctuation") {
+        return Group::Delimiter;
+    }
+    if ident {
+        if followed_by_call(line, end) {
+            return Group::Function;
+        }
+        return if starts_upper(token) {
+            Group::Type
+        } else {
+            Group::Variable
+        };
+    }
+    if is_punctuation(token) {
+        return Group::Delimiter;
+    }
+    Group::Normal
+}
+
+fn classify_csharp(token: &str, stack: &[Scope], line: &str, end: usize) -> Group {
+    let has = |prefix: &str| has_scope(stack, prefix);
+    let ident = is_ident(token);
+
+    if has("keyword.operator.logical")
+        || has("keyword.operator.word")
+        || has("keyword.operator.expression")
+        || has("keyword.other")
+    {
+        return Group::Keyword;
+    }
+    if has("keyword.operator") {
+        return Group::Delimiter;
+    }
+    if has("storage.modifier") {
+        return Group::Keyword;
+    }
+    if has("storage.type") {
+        if has("storage.type.class")
+            || has("storage.type.struct")
+            || has("storage.type.interface")
+            || has("storage.type.enum")
+            || has("storage.type.record")
+            || has("storage.type.namespace")
+            || has("storage.type.delegate")
+            || has("storage.type.function")
+        {
+            return Group::Keyword;
+        }
+        return Group::Type;
+    }
+    if has("keyword") {
+        return Group::Keyword;
+    }
+    if has("entity.name.function") || has("support.function") || has("variable.function") {
+        return Group::Function;
+    }
+    if has("entity.name.type")
+        || has("entity.name.class")
+        || has("entity.name.struct")
+        || has("entity.name.interface")
+        || has("entity.name.enum")
+        || has("entity.other.inherited-class")
+        || has("support.type")
+    {
+        return Group::Type;
+    }
+    if has("constant.language") {
+        return Group::Constant;
+    }
+    if has("variable") {
+        return Group::Variable;
     }
     if has("punctuation") {
         return Group::Delimiter;
@@ -844,6 +972,12 @@ mod tests {
         assert_group("ts", console, "42", Group::Constant);
         assert_group("ts", console, "true", Group::Keyword);
         assert_group("ts", console, "undefined", Group::Keyword);
+
+        let operators = "for (const x of xs) {}\nif (x instanceof Foo) { return typeof x in xs; }";
+        assert_group("ts", operators, "of", Group::Keyword);
+        assert_group("ts", operators, "instanceof", Group::Keyword);
+        assert_group("ts", operators, "typeof", Group::Keyword);
+        assert_group("ts", operators, "in", Group::Keyword);
     }
 
     #[test]
@@ -993,9 +1127,9 @@ mod tests {
         assert_group("python", fetch, "httpx", Group::Variable);
         assert_group("python", fetch, "AsyncClient", Group::Type);
         assert_group("python", fetch, "timeout", Group::Variable);
-        assert_group("python", fetch, "10", Group::Normal);
-        assert_group("python", fetch, ".", Group::Delimiter);
-        assert_group("python", fetch, "0", Group::Normal);
+        assert_group("python", fetch, "10", Group::Constant);
+        assert_group_nth("python", fetch, ".", 1, Group::Constant);
+        assert_group("python", fetch, "0", Group::Constant);
         assert_group("python", fetch, "as", Group::Keyword);
         assert_group("python", fetch, "client", Group::Variable);
 
@@ -1031,6 +1165,15 @@ mod tests {
         assert_group("python", main, "if", Group::Keyword);
         assert_group("python", main, "__name__", Group::Type);
         assert_group("python", main, "__main__", Group::String);
+
+        let numbers = "count = 42\nratio = 3.14\nlarge = 1e5\nhex = 0xff";
+        assert_group("python", numbers, "42", Group::Constant);
+        assert_group("python", numbers, "3", Group::Constant);
+        assert_group("python", numbers, ".", Group::Constant);
+        assert_group("python", numbers, "14", Group::Constant);
+        assert_group("python", numbers, "1e5", Group::Constant);
+        assert_group("python", numbers, "0x", Group::Constant);
+        assert_group("python", numbers, "ff", Group::Constant);
     }
 
     #[test]
@@ -1080,6 +1223,43 @@ mod tests {
         let comment = "    // comment";
         assert_group("rust", comment, "//", Group::Comment);
         assert_group("rust", comment, "comment", Group::Comment);
+
+        let types = "pub struct Priority { name: String, level: u8 }\nfn compare(p: Priority) -> Result<String, Error> { let v: Vec<Priority> = vec![]; }";
+        assert_every_group("rust", types, "Priority", Group::Type);
+        assert_every_group("rust", types, "String", Group::Type);
+        assert_group("rust", types, "Error", Group::Type);
+        assert_group("rust", types, "Vec", Group::Type);
+        assert_group("rust", types, "u8", Group::Type);
+    }
+
+    #[test]
+    fn csharp_matches_the_editor_captures() {
+        let sample = "using System;\npublic sealed class Priority : IComparable<Priority> {\n    public string Name { get; init; } = \"ready\";\n    public async Task<Priority> RunAsync(int count) {\n        var value = count + 1;\n        return value;\n    }\n}";
+        for language in ["cs", "c#", "csharp"] {
+            assert_group(language, sample, "using", Group::Keyword);
+            assert_group(language, sample, "System", Group::Type);
+            assert_group(language, sample, "public", Group::Keyword);
+            assert_group(language, sample, "sealed", Group::Keyword);
+            assert_group(language, sample, "class", Group::Keyword);
+            assert_group(language, sample, "Priority", Group::Type);
+            assert_group(language, sample, "IComparable", Group::Type);
+            assert_group(language, sample, "string", Group::Type);
+            assert_group(language, sample, "Name", Group::Variable);
+            assert_group(language, sample, "async", Group::Keyword);
+            assert_group(language, sample, "Task", Group::Type);
+            assert_group(language, sample, "RunAsync", Group::Function);
+            assert_group(language, sample, "int", Group::Type);
+            assert_group(language, sample, "count", Group::Variable);
+            assert_group(language, sample, "var", Group::Type);
+            assert_group(language, sample, "value", Group::Variable);
+            assert_group(language, sample, "return", Group::Keyword);
+            assert_group(language, sample, "1", Group::Constant);
+            assert_group(language, sample, "ready", Group::String);
+        }
+
+        let comment = "// comment";
+        assert_group("csharp", comment, "//", Group::Comment);
+        assert_group("csharp", comment, "comment", Group::Comment);
     }
 
     #[test]
