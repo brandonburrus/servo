@@ -70,7 +70,7 @@ flowchart LR
   U[Owner] -->|keys| TUI[servo TUI<br/>plugin]
   U -->|servo run| RUN[headless runner]
   H[Harbor / scripts] -->|servo run --json| RUN
-  DESK[Desktop app, planned] -->|servo serve --stdio<br/>JSON-RPC| SERVE[serve frontend, planned]
+  DESK[Desktop app, planned] -->|wire-protocol RPC<br/>transport TBD| SERVE[serve frontend, planned]
   TUI --> CORE
   RUN --> CORE
   SERVE --> CORE
@@ -95,7 +95,7 @@ flowchart LR
 
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
-| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher and `serve` methods, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
+| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
 | `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
@@ -130,11 +130,11 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 The specs live in [tech/protocols.md](tech/protocols.md):
 - **Dispatcher protocol:** JSON-RPC 2.0 over NDJSON on the Unix socket. Methods are `command.invoke` with streamed `command.output` notifications.
 - **Event schema** in the log and on the broadcast channel.
-- **Serve protocol** (planned): `servo serve --stdio`.
+- **Session RPC protocol** (planned): exposes session operations over a wire-protocol RPC whose transport, framing, and wire format are chosen later; clients do not depend on stdio.
 - **External plugin protocol** (planned): JSON-RPC over the plugin subprocess's stdio.
 
 The SDK and log have serializable types with individual round-trip tests.
-The complete `serve` method types and end-to-end JSON-RPC loopback are
+The complete session RPC operation types and in-process transport loopback are
 planned, not an existing out-of-process session transport.
 
 ## Decisions

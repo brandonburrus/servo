@@ -19,7 +19,7 @@ Servo has several surfaces: a CLI/TUI now, a desktop app and possibly ACP and a 
 
 ## Decision
 
-Each running session (with its children) lives in one `servo` process: the TUI, `servo run`, or `servo serve --stdio` spawned by the desktop app. Sessions are shared through the on-disk store, and an exclusive file lock ensures a single writer.
+Each running session (with its children) lives in one `servo` process: the TUI, `servo run`, or a serve frontend spawned by the desktop app. Sessions are shared through the on-disk store, and an exclusive file lock ensures a single writer.
 
 ## Alternatives Considered
 
@@ -34,7 +34,7 @@ Each running session (with its children) lives in one `servo` process: the TUI, 
 
 ## Consequences
 
-- **Easier**: The desktop app spawns `servo serve --stdio` per session and reuses the CLI's store.
+- **Easier**: The desktop app spawns a serve frontend per session over the planned session RPC and reuses the CLI's store.
 - **Harder**: Cross-session features (a global job list, notifications when a session finishes) must read the store, not ask a server. A listing takes no lock, so it can meet a session it cannot read: it reports that session and lists the rest, which scopes store damage to the session that has it rather than to the whole command.
 - **Follow-ups**: Lock semantics and read-only open; a follow-mode reader if the desktop needs live views of CLI sessions.
 
