@@ -16,7 +16,7 @@ the topic that owns the contract you are changing.
 
 * [Surfaces](surfaces.md) - The CLI command surface and the frontend contract: headless, headless frontend, TUI, and the planned serve frontend.
 * [Plugin system](plugin-system.md) - The `servo-agent-sdk` plugin contract: plugin lifecycle, contributions, hook points and ordering, and how the built-in plugins use it.
-* [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned serve protocol, and the external plugin protocol.
+* [Protocols](protocols.md) - Wire and log formats: the dispatcher protocol, the event schema, the planned session RPC protocol, and the external plugin protocol.
 * [Extension design notes](extensions.md) - How planned capabilities map onto the existing seams: commands, hooks, executors, providers, and the session API.
 
 ## Delivery
