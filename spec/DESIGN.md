@@ -133,7 +133,8 @@ upwards. Model prose is the document. Your own words are a turn: a green `◆` a
 words on a band that is exactly those words, so the turn reads as one block
 without becoming a panel. A command is a `$` and what it was for, the
 command under a `↳`, and a mark on its right edge that says how it ended. Every
-block is separated from the next by a blank row at the page's own background. The field you type
+block is separated from the next by a blank row at the page's own background, except
+successive command blocks at the `description` level, which sit together as a list. The field you type
 into, fenced code blocks and tables share one rounded grammar; the field is the
 brightest of the three because it is the one thing you look at while you wait,
 and a reply's frames sit a step quieter.
@@ -361,8 +362,8 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   of pad: a one-line turn is one banded row and grows only when the words wrap.
   The blank rows that separate it from the blocks around it are drawn outside
   the band, so the band never reads as a panel and the page keeps its rhythm.
-  Exactly one blank row sits between any two blocks, and the band contributes
-  none of it.
+  Exactly one blank row sits between any two blocks, except successive command
+  blocks at `description`, and the band contributes none of it.
 - **A line that did not run turns red.** The `◆` takes `ALERT` and the text stays
   on the band when the line it carried failed — a `/clear` this build does not
   have, a command that panicked. The turn's own block carries the outcome, set in
@@ -687,7 +688,10 @@ inferred from the words, and the two never trade places.
   thought is not asking to turn the transcript into a log.
 - **Level:** `tui.commands` = `description`, `command` (default) or `output`;
   `--commands LEVEL` overrides it. A failure always shows its output, because the
-  output is the failure.
+  output is the failure. At `description`, successive command blocks sit directly
+  against one another with no blank row between them: with the command hidden
+  they are a list of the model's labels, and the page keeps its blank rows around
+  turns, replies, notes, and the calls' neighbours at other levels.
 
 ### The readout, the title row and the status row
 
@@ -876,7 +880,8 @@ exactly.
 - **Do** leave exactly one blank row above and below every block, from the one
   helper that draws them, so the transcript can be skimmed rather than read. No
   block adds a row of its own: the band a turn sits on is its words, so a turn
-  is separated by the same row as a reply or a command.
+  is separated by the same row as a reply or a command. Consecutive command
+  blocks at `description` are the one exception and sit together as a list.
 - **Do** measure in display cells, and wrap what must be finished reading while
   clipping only metadata, with `…`.
 

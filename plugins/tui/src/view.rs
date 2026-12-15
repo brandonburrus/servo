@@ -922,17 +922,24 @@ impl Rendered {
             dirty.min(self.blocks.len()).min(blocks.len())
         };
         self.blocks.truncate(from);
+        let mut previous = (0..from)
+            .rev()
+            .find(|&index| !self.blocks[index].is_empty())
+            .map(|index| &blocks[index]);
         for (index, block) in blocks.iter().enumerate().skip(from) {
             let mut lines = Vec::new();
-            spaced(
+            if spaced(
                 &mut lines,
                 block,
+                previous,
                 width,
                 ink,
                 commands,
                 live,
                 expanded == Some(index),
-            );
+            ) {
+                previous = Some(block);
+            }
             self.blocks.push(lines);
         }
         &self.blocks
@@ -944,7 +951,8 @@ const DOCK_SHOWN: usize = 2;
 
 /// The rows between a block and its neighbours.
 ///
-/// One, everywhere, and it is the whole of the separation. A block's own air lives
+/// One, everywhere except between successive command blocks at the `description`
+/// level, and it is the whole of the separation. A block's own air lives
 /// inside the block — a turn's band is its words and nothing else — so no two
 /// neighbours can both add a row and leave two, and a turn is no looser a unit
 /// than a reply or a command.
@@ -1354,17 +1362,23 @@ fn lead(mark: char, style: Style) -> Vec<Span<'static>> {
 /// block owns the rows above itself, so two neighbours cannot both add a gap and
 /// leave two; and no block draws a gap of its own, so the rhythm cannot drift
 /// block by block. A turn's band is its words, which is why a band is followed by
-/// the same single row as anything else.
+/// the same single row as anything else. Successive command blocks at the
+/// `description` level are the one exception: with the command hidden, they are
+/// a list of labels and sit against one another with no blank row between them.
+///
+/// Returns whether the block drew any rows, so the caller can find the block
+/// before the next one without an empty reply resetting the rhythm.
 #[allow(clippy::too_many_arguments)]
 fn spaced(
     out: &mut Vec<Line<'static>>,
     block: &Block,
+    previous: Option<&Block>,
     width: usize,
     ink: Ink,
     commands: CommandLevel,
     live: usize,
     expanded: bool,
-) {
+) -> bool {
     // The block is drawn where it is going to be kept, so the gap can be decided
     // from what it actually drew. A block with no rows of its own is not a block:
     // a gap above nothing would be a second blank row where its neighbours only
@@ -1372,15 +1386,20 @@ fn spaced(
     let mut lines = Vec::new();
     block_lines(&mut lines, block, width, ink, commands, live, expanded);
     if lines.is_empty() {
-        return;
+        return false;
     }
+    let adjacent = commands == CommandLevel::Description
+        && matches!(block, Block::Tool(_))
+        && matches!(previous, Some(Block::Tool(_)));
+    let gap = if adjacent { 0 } else { BLOCK_GAP };
     // The first block of a transcript draws its row too: the transcript is
     // bottom-anchored, so that row scrolls away rather than leaving the opening
     // block against the title row.
-    for _ in 0..BLOCK_GAP {
+    for _ in 0..gap {
         out.push(Line::default());
     }
     out.extend(lines);
+    true
 }
 
 /// The rows a block starts with that say nothing: the gap `spaced` puts above it.
@@ -3481,6 +3500,71 @@ mod tests {
                     text[beyond]
                 );
             }
+        }
+    }
+
+    /// At `description`, successive calls are a list of labels rather than
+    /// separate evidence blocks: no blank row sits between them, while an empty
+    /// reply between two calls does not reset the rhythm and a reply keeps its
+    /// own row on either side.
+    #[test]
+    fn description_level_joins_successive_tool_calls_without_a_blank_row() {
+        let reply = |text: &str| Block::Reply {
+            reasoning: String::new(),
+            text: text.to_owned(),
+            running: false,
+            thought: None,
+            thinking: false,
+        };
+        let call = |name: &str| {
+            let mut tool = finished("");
+            tool.description = name.to_owned();
+            Block::Tool(tool)
+        };
+        let blocks = vec![
+            call("first"),
+            reply(""),
+            call("second"),
+            reply("done"),
+            call("third"),
+        ];
+        for (level, joined) in [
+            (CommandLevel::Description, true),
+            (CommandLevel::Command, false),
+            (CommandLevel::Output, false),
+        ] {
+            let mut rendered = Rendered::default();
+            let rows = rendered
+                .lines(&blocks, 60, 0, ink(), level, 8, None)
+                .iter()
+                .flatten()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            let at = |needle: &str| {
+                rows.iter()
+                    .position(|row| row.contains(needle))
+                    .unwrap_or_else(|| panic!("{needle} is drawn: {rows:?}"))
+            };
+            let first = at("first");
+            let second = at("second");
+            let done = at("done");
+            let third = at("third");
+            assert_eq!(
+                rows[second - 1].trim().is_empty(),
+                !joined,
+                "{level:?}: successive command rows: {rows:?}"
+            );
+            if joined {
+                assert_eq!(second, first + 1, "{level:?}: calls touch: {rows:?}");
+            }
+            assert!(
+                rows[done - 1].trim().is_empty(),
+                "{level:?}: a reply keeps its gap: {rows:?}"
+            );
+            assert!(
+                rows[third - 1].trim().is_empty(),
+                "{level:?}: a call after a reply keeps its gap: {rows:?}"
+            );
         }
     }
 
