@@ -70,9 +70,12 @@ either file, and neither has a project-level override.
 ### Top-level plugin entries and safe project config
 
 Plugins and built-ins are top-level entries keyed by id, with no `plugin`/`plugins`
-wrapper and no `external` marker. External entries use host-owned `command` and
-`args` directly. Core reserves and strips `disabled`, `hook_timeout_s`, `command`,
-and `args`, and rejects plugin ids that collide with core roots.
+wrapper and no `external` marker. Core reserves and strips `disabled` and
+`hook_timeout_s` before a plugin sees its settings; external entries will use
+host-owned `command` and `args` directly, and are rejected with a hint naming
+`F53`/`S142` until the subprocess host exists. Plugin ids colliding with current,
+planned, or legacy core roots are rejected, preserving the documented `tui` shared
+root exception.
 
 Project config may not set any plugin/built-in block, `experimental`, endpoint
 credentials/URLs/headers, sandbox, telemetry, logging, `bash.env_strip`, or

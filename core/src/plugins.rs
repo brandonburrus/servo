@@ -533,7 +533,7 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
                  characters, starting with a letter",
             ));
         }
-        if manifest.id != "tui" && crate::config::CORE_ROOTS.contains(&manifest.id) {
+        if manifest.id != "tui" && crate::config::is_reserved_root(manifest.id) {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin id collides with a reserved core config key",
@@ -575,9 +575,7 @@ fn check_configured_ids(
 ) -> std::result::Result<(), PluginError> {
     let known: Vec<&str> = manifests.iter().map(|manifest| manifest.id).collect();
     for name in settings.keys() {
-        // TUI presentation is a shared core block, so a build without the TUI
-        // linked still accepts it.
-        if name == "tui" || known.contains(&name.as_str()) {
+        if known.contains(&name.as_str()) {
             continue;
         }
         return Err(PluginError::new(
@@ -597,9 +595,11 @@ fn check_configured_ids(
 
 /// The keys inside a plugin entry that belong to the host rather than the plugin.
 ///
-/// The config schema validates them and servo reads them, so they are removed
-/// before a plugin sees its settings. A plugin that derives its own type with
-/// `deny_unknown_fields` would otherwise refuse a config that is valid.
+/// The config schema validates them, so they are removed before a plugin sees its
+/// settings. `command` and `args` stay reserved for the future subprocess host
+/// (`F53`/`S142`); the schema rejects them until that host exists. A plugin that
+/// derives its own type with `deny_unknown_fields` would otherwise refuse a config
+/// that is valid.
 const RESERVED: &[&str] = &["disabled", "hook_timeout_s", "command", "args"];
 
 /// The plugin's own settings: its top-level block minus the keys the host reserved.
@@ -1008,6 +1008,58 @@ mod tests {
         let error = PluginSet::load(&plugins, &settings(r#"{"seats": {}}"#), &[]).unwrap_err();
         assert!(error.problem().contains("no plugin"), "{error}");
         assert!(error.hint().contains("core"), "{error}");
+    }
+
+    #[test]
+    fn plugin_ids_cannot_collide_with_current_planned_or_legacy_roots() {
+        for id in [
+            "model",
+            "permissions",
+            "session",
+            "theme",
+            "prompt",
+            "executor",
+            "keybinds",
+            "plugin",
+            "plugins",
+        ] {
+            let plugins = arced(vec![TestPlugin::new(id)]);
+            let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+            assert!(
+                error
+                    .problem()
+                    .contains("collides with a reserved core config key"),
+                "{id}: {error}"
+            );
+        }
+
+        PluginSet::load(&arced(vec![TestPlugin::new("tui")]), &settings("{}"), &[])
+            .expect("`tui` is the documented shared-root exception");
+    }
+
+    #[test]
+    fn host_tui_settings_are_refused_when_the_tui_plugin_is_absent() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let error = PluginSet::load(
+            &plugins,
+            &settings(r#"{"tui": {"disabled": true, "bash_verbosity": "command"}}"#),
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .problem()
+                .contains("no plugin in this build is named `tui`"),
+            "{error}"
+        );
+
+        let with_tui = arced(vec![TestPlugin::new("core"), TestPlugin::new("tui")]);
+        PluginSet::load(
+            &with_tui,
+            &settings(r#"{"tui": {"disabled": true, "hook_timeout_s": 5}}"#),
+            &[],
+        )
+        .expect("a build that links `tui` owns the host settings");
     }
 
     #[test]

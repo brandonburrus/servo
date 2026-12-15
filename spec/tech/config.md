@@ -185,8 +185,9 @@ The setting arrives with background jobs (`F33`).
   `tui.components.titleline` / `tui.components.statusline` (each with `left`,
   `center`, and `right` segment arrays); they are rejected with hints until their
   slices ship. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
-  stripped before the TUI plugin reads its settings, and a build without the TUI
-  linked still accepts `tui.bash_verbosity`.
+  stripped before the TUI plugin reads its settings; presentation-only `tui` config
+  is not passed to plugin settings, so a build without the TUI plugin linked still
+  accepts `tui.bash_verbosity`, while those host-owned keys require the TUI plugin.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
     `SERVO_HOME` is set). There is no `keybinds` config key and no project-level
@@ -201,11 +202,14 @@ The setting arrives with background jobs (`F33`).
   directly at the root: `jobs`, `mcp`, `budgeting`, `context`, `compaction`, `hooks`,
   `agent-files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
   no `external` marker; an external plugin entry uses host-owned `command` and
-  `args` directly. Core reserves and strips `disabled`, `hook_timeout_s`, `command`,
-  and `args` before the plugin reads its settings; the plugin validates the rest. A
-  plugin id that collides with a core root is rejected. An id that is not compiled
-  into the build is an error listing the installed plugins and the core keys, so a
-  typo cannot silently leave a plugin enabled.
+  `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
+  entry setting either field is rejected with a hint naming that ownership. Core
+  validates and strips `disabled` and `hook_timeout_s` before the plugin reads its
+  settings; the plugin validates the rest. A plugin id that collides with a current,
+  planned, or legacy core root is rejected (the documented `tui` shared root is the
+  exception). An id that is not compiled into the build is an error listing the
+  installed plugins and the core keys, so a typo cannot silently leave a plugin
+  enabled.
 - **Experimental and planned keys.** `experimental` is an opaque object accepted
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
@@ -379,7 +383,8 @@ Future domains, owned by existing roadmap slices, are:
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
   of the resolved model's context window, used only when `auto` is true),
   `hooks.handlers`, `agent-files.files` / `agent-files.nested`, MCP servers, and
-  external plugins declared directly with `command` and `args`.
+  external plugins declared directly with `command` and `args` (`F53`/`S142`,
+  rejected until the subprocess host exists).
 - **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in
   `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
   and `tui.components.titleline`/`statusline` segments. `tui.submit_while_running`

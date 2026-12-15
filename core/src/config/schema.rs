@@ -30,6 +30,24 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
 /// They are rejected today with hints instead of being mistaken for plugin ids.
 pub(crate) const PLANNED_CORE_ROOTS: &[&str] = &["permissions", "session", "theme"];
 
+/// Removed or renamed roots that get their relocation hint instead of a plugin
+/// lookup.
+const LEGACY_ROOTS: &[&str] = &["prompt", "log", "reasoning", "keybinds", "executor"];
+
+/// Replaced wrapper forms that get a relocation hint in every config layer.
+const WRAPPER_ROOTS: &[&str] = &["plugin", "plugins"];
+
+/// Whether a top-level key belongs to core config (current, planned, or legacy)
+/// rather than a plugin id.
+///
+/// The one documented shared root is `tui`, which a plugin may still claim.
+pub(crate) fn is_reserved_root(key: &str) -> bool {
+    CORE_ROOTS.contains(&key)
+        || PLANNED_CORE_ROOTS.contains(&key)
+        || LEGACY_ROOTS.contains(&key)
+        || WRAPPER_ROOTS.contains(&key)
+}
+
 /// The allowed shape of one key's value.
 ///
 /// Static and recursive so the whole tree is one `const`, and the error message
@@ -61,12 +79,8 @@ static PROVIDER: Node = Node::Object(&[
 
 /// Top-level plugin/built-in entry: host-reserved keys are typed here, the rest
 /// of the block belongs to the plugin.
-static PLUGIN: Node = Node::OpenObject(&[
-    ("disabled", Node::Bool),
-    ("hook_timeout_s", Node::Integer),
-    ("command", Node::String),
-    ("args", Node::Strings),
-]);
+static PLUGIN: Node =
+    Node::OpenObject(&[("disabled", Node::Bool), ("hook_timeout_s", Node::Integer)]);
 
 static TUI: Node = Node::Object(&[
     ("bash_verbosity", Node::String),
@@ -116,7 +130,7 @@ pub(super) fn check_layer(
 
     // Legacy wrapper forms get a relocation hint in every layer, project
     // included; they are not a user-only security question.
-    for legacy in ["plugin", "plugins"] {
+    for &legacy in WRAPPER_ROOTS {
         if root.contains_key(legacy) {
             return Err(unknown_key("", legacy, &[], source));
         }
@@ -164,7 +178,10 @@ fn walk_root(
     for (key, value) in root {
         let node = match key.as_str() {
             "model" => &MODEL,
-            "providers" => return walk_map(value, &PROVIDER, "providers", source),
+            "providers" => {
+                walk_map(value, &PROVIDER, "providers", source)?;
+                continue;
+            }
             "budgets" => &BUDGETS,
             "bash" => &BASH,
             "sandbox" => &SANDBOX,
@@ -177,18 +194,42 @@ fn walk_root(
             }
             // Planned core roots, keybinds, and a relocated reasoning root are
             // rejected with hints, never treated as plugin ids.
-            key if PLANNED_CORE_ROOTS.contains(&key)
-                || matches!(
-                    key,
-                    "prompt" | "log" | "reasoning" | "keybinds" | "executor"
-                ) =>
-            {
+            key if PLANNED_CORE_ROOTS.contains(&key) || LEGACY_ROOTS.contains(&key) => {
                 return Err(unknown_key("", key, &[], source));
             }
             // Every other root is a plugin/built-in entry keyed by id.
-            _ => &PLUGIN,
+            _ => {
+                reject_subprocess_fields(key, value, source)?;
+                &PLUGIN
+            }
         };
         walk(value, node, key, source)?;
+    }
+    Ok(())
+}
+
+/// Refuse host-owned external plugin fields until the subprocess host exists.
+///
+/// The plugin host never reads `command` or `args` today, so accepting them
+/// would silently run the in-process plugin with that id instead of the program
+/// the config names.
+fn reject_subprocess_fields(
+    plugin: &str,
+    value: &Value,
+    source: &std::path::Path,
+) -> Result<(), ConfigError> {
+    let Some(block) = value.as_object() else {
+        return Ok(());
+    };
+    for field in ["command", "args"] {
+        if block.contains_key(field) {
+            return Err(ConfigError::file(
+                source,
+                format!("sets {plugin}.{field}, which this build does not read"),
+                "`command` and `args` are host-owned external plugin fields planned for \
+                 F53 / S142; remove the field until the subprocess host exists",
+            ));
+        }
     }
     Ok(())
 }
@@ -221,6 +262,9 @@ fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, b
         match root_key.as_str() {
             "model" | "budgets" | "bash" | "sandbox" | "providers" | "tui" | "telemetry"
             | "logging" => {}
+            // Removed or renamed roots reach the shape walk so their relocation
+            // hint wins over a misleading user-only message.
+            key if LEGACY_ROOTS.contains(&key) => continue,
             // experimental, planned user-only roots, and all plugin/built-in
             // blocks are user-only before shape validation.
             _ => return Some((root_key.clone(), true)),
@@ -273,12 +317,13 @@ fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, b
             }
             "tui" => {
                 if let Some(tui) = value.as_object() {
-                    // Rendering keys stay project-allowed; host controls and turn
-                    // delivery settings that belong to plugins are user-only.
-                    for (key, _) in tui {
-                        if !matches!(
+                    // Only host-owned controls are user-only here; rendering keys
+                    // and renamed or misspelled keys go to the shape walk for their
+                    // real hint.
+                    for key in tui.keys() {
+                        if matches!(
                             key.as_str(),
-                            "bash_verbosity" | "components" | "transcript_verbosity"
+                            "disabled" | "hook_timeout_s" | "submit_while_running"
                         ) {
                             return Some((format!("tui.{key}"), true));
                         }
@@ -700,6 +745,114 @@ mod tests {
             "{}",
             unknown.hint()
         );
+    }
+
+    #[test]
+    fn roots_after_providers_are_still_validated() {
+        let planned = user(json!({ "providers": {}, "session": {} }))
+            .expect_err("a planned root after providers is still rejected");
+        assert_eq!(
+            planned.problem(),
+            "sets session, which this build does not read"
+        );
+        assert!(planned.hint().contains("F101"), "{}", planned.hint());
+
+        let unknown = user(json!({ "providers": {}, "tui": { "layout": "compact" } }))
+            .expect_err("an unknown TUI key after providers is still rejected");
+        assert_eq!(
+            unknown.problem(),
+            "sets tui.layout, which this build does not read"
+        );
+
+        let project = check(json!({ "providers": {}, "tui": null }))
+            .expect_err("a project file cannot erase the user TUI block with null");
+        assert_eq!(
+            project.problem(),
+            "sets tui to null, where an object is expected"
+        );
+    }
+
+    #[test]
+    fn external_plugin_fields_are_rejected_until_the_subprocess_host_exists() {
+        for (field, value) in [
+            ("command", json!("servo-plugin-hello")),
+            ("args", json!([])),
+        ] {
+            let mut entry = serde_json::Map::new();
+            entry.insert(field.to_owned(), value);
+            let error = user(json!({ "headless": Value::Object(entry) }))
+                .expect_err("external host fields are not read yet");
+            assert_eq!(
+                error.problem(),
+                format!("sets headless.{field}, which this build does not read")
+            );
+            assert!(error.hint().contains("F53"), "{}", error.hint());
+            assert!(error.hint().contains("S142"), "{}", error.hint());
+        }
+
+        user(json!({ "headless": { "disabled": true, "hook_timeout_s": 5 } }))
+            .expect("host controls are still accepted");
+    }
+
+    #[test]
+    fn a_project_removed_root_gets_its_relocation_hint() {
+        for root in ["prompt", "log", "reasoning", "keybinds", "executor"] {
+            let error = check(json!({ root: "x" })).expect_err("removed root in a project file");
+            assert_eq!(
+                error.problem(),
+                format!("sets {root}, which this build does not read")
+            );
+        }
+
+        let error = check(json!({ "prompt": { "min_turns": 4 } }))
+            .expect_err("prompt is removed in every layer");
+        assert!(
+            error.hint().contains("budgets.system_prompt_warn_limit"),
+            "{}",
+            error.hint()
+        );
+
+        check(json!({ "budgets": { "system_prompt_warn_limit": 4000 } }))
+            .expect("the replacement key is project-settable");
+    }
+
+    #[test]
+    fn a_project_tui_rename_or_typo_gets_the_shape_hint_not_user_only() {
+        let rename = check(json!({ "tui": { "commands": "command" } }))
+            .expect_err("tui.commands was renamed");
+        assert_eq!(
+            rename.problem(),
+            "sets tui.commands, which this build does not read"
+        );
+        assert!(
+            rename.hint().contains("bash_verbosity"),
+            "{}",
+            rename.hint()
+        );
+
+        let typo =
+            check(json!({ "tui": { "layout": "compact" } })).expect_err("tui.layout is unknown");
+        assert_eq!(
+            typo.problem(),
+            "sets tui.layout, which this build does not read"
+        );
+        assert!(
+            typo.hint().contains("tui.bash_verbosity"),
+            "{}",
+            typo.hint()
+        );
+
+        check(json!({ "tui": { "bash_verbosity": "command" } }))
+            .expect("rendering keys stay project-settable");
+
+        for key in ["disabled", "hook_timeout_s", "submit_while_running"] {
+            let error = check(json!({ "tui": { key: true } }))
+                .expect_err("host-owned TUI controls are user-only");
+            assert_eq!(
+                error.problem(),
+                format!("sets tui.{key}, which only user config may set")
+            );
+        }
     }
 
     #[test]

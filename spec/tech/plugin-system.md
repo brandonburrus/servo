@@ -179,7 +179,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **The host mints the context.** `SessionState` is the host's handle on a session's map, and `SessionState::ctx(session, cwd, plugin)` is the only way to build one. A plugin cannot ask for a context tagged as another plugin, so isolation is a property of the type rather than of a convention a plugin follows.
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
-**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry, plus `command` and `args` for an external plugin; an external plugin uses the same top-level shape (no TOML `[[external]]` table). Project registration waits for the project trust contract and remains user-only until then.
+**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project registration waits for the project trust contract and remains user-only until then.
 
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
@@ -402,7 +402,7 @@ Proves the extensibility acceptance criteria. It lives in `servo-agent-fixture-p
   - Invocation is `--json '<object>'`, `--json -` (stdin), or `--<prop> value` flags for top-level scalar properties.
   - Results print text content as-is and non-text content as JSON. MCP errors exit 1.
 - **External (subprocess) plugins:**
-  - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields, matching the JSONC config shape rather than a TOML `[[external]]` table.
+  - Declared in config as a top-level entry keyed by plugin id with host-reserved `command` and `args` fields (rejected with a `F53`/`S142` hint until the subprocess host exists), matching the JSONC config shape rather than a TOML `[[external]]` table.
   - Spawned once per Servo process. After `initialize`, the plugin's manifest is mapped onto the same registry calls, so external plugins can contribute commands, hooks, prompt contributions, and slash commands. Providers, executors, and frontends stay in-process only.
   - Protocol: [protocols.md](protocols.md#external-plugin-protocol).
 - **`@tool` functions:** the Python SDK's decorator turns a typed function into a `CommandSpec`. The docstring's first line becomes the summary and the full docstring plus the signature become the help. Arguments are parsed from flags. Served through the external protocol.

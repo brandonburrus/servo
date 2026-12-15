@@ -21,11 +21,11 @@ mod files;
 mod model;
 mod schema;
 
-pub(crate) use schema::CORE_ROOTS;
+pub(crate) use schema::{CORE_ROOTS, is_reserved_root};
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::CommandLevel;
@@ -643,12 +643,18 @@ pub fn load_with(
         &sources.env,
         true,
     )?;
-    for (explicit, role) in [
-        (summarizer_explicit.is_some(), &roles.summarizer),
-        (decision_explicit.is_some(), &roles.decision),
+    for (role_name, explicit, role) in [
+        (
+            "summarizer",
+            summarizer_explicit.is_some(),
+            &roles.summarizer,
+        ),
+        ("decision", decision_explicit.is_some(), &roles.decision),
     ] {
         if explicit && checked.insert(role.provider.clone()) {
-            extract::endpoint_for(&role.provider, &mut settings.providers, &sources.env, false)?;
+            let origin = origins.get(&vec!["model".to_owned(), role_name.to_owned()]);
+            extract::endpoint_for(&role.provider, &mut settings.providers, &sources.env, false)
+                .map_err(|error| role_error(error, role_name, origin.map(PathBuf::as_path)))?;
         }
     }
 
@@ -687,24 +693,54 @@ fn resolve_file_role(
         Some(file) => format!("{} (model.{role})", file.display()),
         None => format!("model.{role}"),
     };
-    let resolved =
-        model::resolve(value, providers, env_provides, &label).map_err(|error| match &origin {
-            Some(file) => ConfigError::file(file, error.problem(), error.hint()),
-            None => error,
-        })?;
+    let resolve = |env_provides: bool| match role {
+        "default" => model::resolve(value, providers, env_provides, &label),
+        _ => model::resolve_role(value, providers, env_provides, &label),
+    };
+    let resolved = resolve(env_provides).map_err(|error| match &origin {
+        Some(file) => ConfigError::file(file, error.problem(), error.hint()),
+        None => error,
+    })?;
     let env_accepts = match default_provider {
         None => env_provides,
         Some(default) => env_provides && resolved.provider == default,
     };
     if !providers.contains_key(&resolved.provider) && !env_accepts {
-        let error =
-            model::resolve(value, providers, false, &label).expect_err("undefined provider");
+        let error = resolve(false).expect_err("undefined provider");
         return Err(match &origin {
             Some(file) => ConfigError::file(file, error.problem(), error.hint()),
             None => error,
         });
     }
     Ok(resolved)
+}
+
+/// Attach the role that selected a provider and the file that set the role to an
+/// endpoint or credential error.
+///
+/// A credential error keeps its `$VAR` source, because that variable is what the
+/// reader has to set, and names the role and file in the problem instead.
+fn role_error(error: ConfigError, role: &str, origin: Option<&Path>) -> ConfigError {
+    let role_key = format!("model.{role}");
+    match (error.source(), origin) {
+        (Some(source), Some(file)) => ConfigError::global(
+            format!("{} ({role_key} in {})", error.problem(), file.display()),
+            error.hint(),
+        )
+        .with_source(source),
+        (Some(source), None) => {
+            ConfigError::global(format!("{} ({role_key})", error.problem()), error.hint())
+                .with_source(source)
+        }
+        (None, Some(file)) => ConfigError::file(
+            file,
+            format!("{role_key}: {}", error.problem()),
+            error.hint(),
+        ),
+        (None, None) => {
+            ConfigError::global(format!("{role_key}: {}", error.problem()), error.hint())
+        }
+    }
 }
 
 /// The keys a rendered prompt depends on.
@@ -1855,6 +1891,169 @@ mod tests {
         let config = load(&sources, None).expect("a budget of one or more is fine");
         assert_eq!(config.bash.inline_output_bytes, 4096);
         assert_eq!(config.bash.inline_output_lines, 40);
+    }
+
+    #[test]
+    fn a_zero_inline_output_lines_limit_names_the_file_that_set_it() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "bash": {"inline_output_bytes": 4096}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+            ),
+            (".servo.json", r#"{"bash": {"inline_output_lines": 0}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let refused = error(&sources, None);
+        assert_eq!(
+            refused.source(),
+            Some(dir.path().join(".servo.json").to_string_lossy().as_ref()),
+            "the project file set the zero line limit, not the user file that set bytes"
+        );
+    }
+
+    #[test]
+    fn a_distinct_role_provider_missing_a_field_does_not_suggest_default_env_overrides() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}, "other": {"api_key_env": "OTHER_KEY"}}}"#,
+            ),
+            (".servo.json", r#"{"model": {"summarizer": "other/gpt-5"}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let missing = error(&sources, None);
+        assert!(
+            missing.problem().contains("model.summarizer"),
+            "{}",
+            missing.problem()
+        );
+        assert!(
+            missing
+                .problem()
+                .contains("provider `other` has no base_url"),
+            "{}",
+            missing.problem()
+        );
+        assert_eq!(
+            missing.source(),
+            Some(dir.path().join(".servo.json").to_string_lossy().as_ref())
+        );
+        assert!(missing.hint().contains("providers.other.base_url"));
+        assert!(
+            !missing.hint().contains("SERVO_BASE_URL"),
+            "{}",
+            missing.hint()
+        );
+
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}, "other": {"base_url": "u"}}}"#,
+            ),
+            (".servo.json", r#"{"model": {"decision": "other/gpt-5"}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let missing = error(&sources, None);
+        assert!(
+            missing.problem().contains("model.decision"),
+            "{}",
+            missing.problem()
+        );
+        assert!(missing.hint().contains("providers.other.api_key_env"));
+        assert!(
+            !missing.hint().contains("SERVO_API_KEY_ENV"),
+            "{}",
+            missing.hint()
+        );
+    }
+
+    #[test]
+    fn a_distinct_role_credential_failure_names_the_role_and_file_and_keeps_the_env_source() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}, "other": {"base_url": "u", "api_key_env": "OTHER_KEY"}}}"#,
+            ),
+            (".servo.json", r#"{"model": {"decision": "other/gpt-5"}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let missing = error(&sources, None);
+        assert_eq!(missing.source(), Some("$OTHER_KEY"));
+        assert!(
+            missing
+                .problem()
+                .contains("is not set, but providers.other.api_key_env names it"),
+            "{}",
+            missing.problem()
+        );
+        assert!(
+            missing.problem().contains("model.decision"),
+            "{}",
+            missing.problem()
+        );
+        assert!(
+            missing
+                .problem()
+                .contains(&dir.path().join(".servo.json").to_string_lossy().to_string()),
+            "{}",
+            missing.problem()
+        );
+    }
+
+    #[test]
+    fn an_undefined_secondary_role_provider_asks_for_config_not_default_env_overrides() {
+        for (role, model_value) in [
+            ("summarizer", "anthropic/claude-sonnet-5"),
+            ("decision", "anthropic/claude-sonnet-5"),
+        ] {
+            let dir = tree(&[
+                (
+                    "home/config.json",
+                    r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+                ),
+                (
+                    ".servo.json",
+                    &json!({"model": {role: model_value}}).to_string(),
+                ),
+            ]);
+            let sources = Sources::new(dir.path())
+                .with_user_config(dir.path().join("home/config.json"))
+                .with_env("K", "v")
+                .with_env("SERVO_BASE_URL", "https://proxy.test/v1")
+                .with_env("SERVO_API_KEY_ENV", "K");
+            let undefined_role = error(&sources, None);
+            assert!(
+                undefined_role
+                    .problem()
+                    .contains("provider `anthropic`, which is not defined"),
+                "{}",
+                undefined_role.problem()
+            );
+            assert!(
+                undefined_role.problem().contains(role),
+                "{}",
+                undefined_role.problem()
+            );
+            assert!(undefined_role.hint().contains("providers.anthropic"));
+            assert!(
+                !undefined_role.hint().contains("SERVO_BASE_URL"),
+                "{}",
+                undefined_role.hint()
+            );
+            assert!(
+                !undefined_role.hint().contains("SERVO_API_KEY_ENV"),
+                "{}",
+                undefined_role.hint()
+            );
+        }
     }
 
     /// A provider that is defined but incomplete says which field is missing and

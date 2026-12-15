@@ -290,9 +290,14 @@ fn extract_bash(merged: &Value, origins: &Origins) -> Result<BashConfig, ConfigE
         ));
     }
     if bash.inline_output_bytes == 0 || bash.inline_output_lines == 0 {
+        let failed = if bash.inline_output_bytes == 0 {
+            key("bash.inline_output_bytes")
+        } else {
+            key("bash.inline_output_lines")
+        };
         return Err(located(
             origins,
-            &key("bash.inline_output_bytes"),
+            &failed,
             "bash.inline_output_bytes and bash.inline_output_lines must be at least 1",
             "a zero budget would return no output at all",
         ));
@@ -619,14 +624,23 @@ pub(super) fn endpoint_for(
             format!("use one of: {}", AVAILABLE_APIS.join(", ")),
         ));
     }
-    let missing = |field: &str, env_var: &str, hint_path: &str| match defined {
-        true => ConfigError::global(
+    let missing = |field: &str, env_var: &str, hint_path: &str| match (defined, apply_env_overrides)
+    {
+        (true, true) => ConfigError::global(
             format!("provider `{name}` has no {field}"),
             format!("set {hint_path} in ~/.servo/config.json, or set {env_var}"),
         ),
-        false => ConfigError::global(
+        (true, false) => ConfigError::global(
+            format!("provider `{name}` has no {field}"),
+            format!("set {hint_path} in ~/.servo/config.json"),
+        ),
+        (false, true) => ConfigError::global(
             format!("provider `{name}` is not defined, and {env_var} is not set"),
             format!("add {hint_path} to ~/.servo/config.json, or set {env_var}"),
+        ),
+        (false, false) => ConfigError::global(
+            format!("provider `{name}` is not defined"),
+            format!("add {hint_path} to ~/.servo/config.json"),
         ),
     };
     let base_url = provider.base_url.clone().ok_or_else(|| {
