@@ -1,21 +1,38 @@
 ---
+import Icon from './Icon.astro';
+import VersionSwitcher from './VersionSwitcher.astro';
 import { manifest } from '../lib/site';
+import { versionOptions, type VersionOption } from '../lib/nav';
+
+interface Props {
+  version?: string;
+  options?: VersionOption[];
+}
+
+const { version = manifest.current, options } = Astro.props;
+const switcherOptions = options ?? versionOptions(manifest, version, 'home', new Map());
 ---
 
 <footer class="site-footer" data-pagefind-ignore="all">
   <div class="footer-inner">
     <div class="footer-brand">
-      <span class="wordmark"><span class="wordmark-mark" aria-hidden="true">◆</span> servo</span>
-      <p>A personal AI coding agent harness. 0.1.0 is the current release.</p>
+      <a class="wordmark" href="/" aria-label="Servo home">
+        <span class="wordmark-mark"><Icon name="nut" size={20} /></span>
+        <span>servo</span>
+      </a>
+      <p>A personal AI coding agent harness you run locally.</p>
     </div>
     <nav class="footer-links" aria-label="Footer">
-      <a href="/docs/">Docs</a>
-      <a href="/docs/start/install/">Install</a>
-      <a href="/versions/">Versions</a>
-      <a href="/changelog/">Changelog</a>
-      <a href="https://github.com/brandonburrus/servo">GitHub</a>
-      <a href="https://docs.rs/servo-agent-sdk/">SDK on docs.rs</a>
-      <span>Edition {manifest.current}</span>
+      <a href="/docs/"><Icon name="book" size={16} /> Docs</a>
+      <a href="/docs/start/install/"><Icon name="rocket" size={16} /> Install</a>
+      <a href="/versions/"><Icon name="history" size={16} /> Versions</a>
+      <a href="/changelog/"><Icon name="list-details" size={16} /> Changelog</a>
+      <a href="https://github.com/brandonburrus/servo"><Icon name="brand-github" size={16} /> GitHub</a>
+      <a href="https://docs.rs/servo-agent-sdk/"><Icon name="package" size={16} /> SDK on docs.rs</a>
     </nav>
+    <div class="footer-version">
+      <p class="footer-label">Docs version</p>
+      <VersionSwitcher options={switcherOptions} activeVersion={version} />
+    </div>
   </div>
 </footer>

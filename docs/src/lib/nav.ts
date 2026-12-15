@@ -7,6 +7,9 @@ import {
   groupNav,
   normalizeSlug,
   parseVersionedEntryId,
+  AREA_DESCRIPTIONS,
+  AREA_ICONS,
+  AREA_SHORT_LABELS,
   routeFor,
   switchVersionTarget,
   type Manifest,
@@ -104,10 +107,34 @@ export function versionOptions(
     .filter((release) => release.version === manifest.current || release.archived)
     .map((release) => ({
       version: release.version,
-      label: release.version === manifest.current ? `${release.version} (current)` : release.version,
+      label: release.version === manifest.current ? `Latest (${release.version})` : release.version,
       href: switchVersionTarget(manifest, release.version, slug, slugs.get(release.version) ?? []),
       current: release.version === activeVersion,
     }));
+}
+
+export interface AreaLink {
+  area: string;
+  label: string;
+  icon: string;
+  description: string;
+  href: string;
+}
+
+export async function docsAreaLinks(): Promise<AreaLink[]> {
+  const entries = await latestEntries();
+  const base = baseForVersion(manifest, manifest.current);
+  return navGroups(entries, base).map((group) => ({
+    area: group.area,
+    label: AREA_SHORT_LABELS[group.area] ?? group.label,
+    icon: AREA_ICONS[group.area] ?? 'file-text',
+    description: AREA_DESCRIPTIONS[group.area] ?? '',
+    href: group.items[0]?.href ?? base,
+  }));
+}
+
+export function activeArea(groups: NavGroup[], slug: string): string | undefined {
+  return groups.find((group) => group.items.some((item) => item.slug === slug))?.area;
 }
 
 export function baseFor(manifest: Manifest, version: string): string {

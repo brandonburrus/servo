@@ -1,22 +1,24 @@
 ---
+import Icon from './Icon.astro';
+
 interface Props {
   type?: 'note' | 'tip' | 'warning' | 'planned' | 'archived';
   label?: string;
 }
 
 const { type = 'note', label } = Astro.props;
-const defaults: Record<string, { glyph: string; label: string }> = {
-  note: { glyph: '?', label: 'Note' },
-  tip: { glyph: '◆', label: 'Tip' },
-  warning: { glyph: '!', label: 'Warning' },
-  planned: { glyph: '~', label: 'Not in 0.1.0' },
-  archived: { glyph: '◌', label: 'Archived' },
+const defaults: Record<string, { icon: string; label: string }> = {
+  note: { icon: 'info-circle', label: 'Note' },
+  tip: { icon: 'bulb', label: 'Tip' },
+  warning: { icon: 'alert-triangle', label: 'Warning' },
+  planned: { icon: 'clock', label: 'Not yet available' },
+  archived: { icon: 'archive', label: 'Archived' },
 };
 const meta = defaults[type] ?? defaults.note;
 const text = label ?? meta.label;
 ---
 
 <aside class:list={['callout', `callout--${type}`]} role={type === 'warning' ? 'note' : undefined}>
-  <div class="callout-label"><span class="glyph" aria-hidden="true">{meta.glyph}</span>{text}</div>
+  <div class="callout-label"><span class="glyph"><Icon name={meta.icon} size={16} /></span>{text}</div>
   <div class="callout-body"><slot /></div>
 </aside>

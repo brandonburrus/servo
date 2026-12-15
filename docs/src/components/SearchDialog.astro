@@ -1,4 +1,5 @@
 ---
+import Icon from './Icon.astro';
 import { allReleases, releaseLabel } from '../lib/versioning';
 import { manifest } from '../lib/site';
 
@@ -7,27 +8,39 @@ const releases = allReleases(manifest);
 
 <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
   <div class="search-bar">
-    <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="m10.25 10.25 3 3" stroke-linecap="round"></path></svg>
+    <Icon name="search" size={18} class="search-icon" />
     <label class="sr-only" for="search-input">Search documentation</label>
-    <input class="search-input" id="search-input" type="search" placeholder="Search docs, guides, reference…" autocomplete="off" spellcheck="false" />
-    <button type="button" class="search-close" id="search-close">Esc</button>
+    <input
+      class="search-input"
+      id="search-input"
+      type="search"
+      placeholder="Search docs, guides, and reference"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <button type="button" class="search-close" id="search-close" aria-label="Close search">
+      <Icon name="x" size={15} />
+      <span>Esc</span>
+    </button>
   </div>
   <div class="search-filters">
-    <label for="search-version">Edition</label>
+    <label for="search-version">Version</label>
     <select id="search-version">
-      <option value="all">All editions</option>
+      <option value="all">All versions</option>
       {releases.map((release) => (
-        <option value={release.version}>{releaseLabel(manifest, release)}</option>
+        <option value={release.version} selected={release.version === manifest.current}>
+          {releaseLabel(manifest, release)}
+        </option>
       ))}
     </select>
     <span id="search-count" aria-live="polite"></span>
   </div>
   <div class="search-results" id="search-results">
-    <p class="search-status">Type to search the documentation.</p>
+    <p class="search-status">Type to search the docs.</p>
   </div>
   <div class="search-footer" aria-hidden="true">
-    <span>↑ ↓ move</span>
-    <span>↵ open</span>
-    <span>Esc close</span>
+    <span><kbd>Up</kbd><kbd>Down</kbd> move</span>
+    <span><kbd>Enter</kbd> open</span>
+    <span><kbd>Esc</kbd> close</span>
   </div>
 </dialog>

@@ -1,49 +1,75 @@
 ---
-import { manifest } from '../lib/site';
+import Icon from './Icon.astro';
+import { docsAreaLinks } from '../lib/nav';
 
 interface Props {
-  activeNav?: 'docs' | 'versions' | 'changelog' | null;
+  activeArea?: string;
 }
 
-const { activeNav = null } = Astro.props;
-const current = manifest.current;
+const { activeArea } = Astro.props;
+const areas = await docsAreaLinks();
 ---
 
 <header class="site-header" data-pagefind-ignore="all">
   <div class="header-inner">
     <a class="wordmark" href="/" aria-label="Servo home">
-      <span><span class="wordmark-mark" aria-hidden="true">◆</span> servo</span>
-      <span class="wordmark-edition">{current}</span>
+      <span class="wordmark-mark"><Icon name="nut" size={20} /></span>
+      <span>servo</span>
     </a>
-    <nav class="header-nav" aria-label="Primary">
-      <a href="/docs/" aria-current={activeNav === 'docs' ? 'page' : undefined}>Docs</a>
-      <a href="/versions/" aria-current={activeNav === 'versions' ? 'page' : undefined}>Versions</a>
-      <a href="/changelog/" aria-current={activeNav === 'changelog' ? 'page' : undefined}>Changelog</a>
+    <nav class="header-nav" aria-label="Documentation">
+      {areas.map((area) => (
+        <a href={area.href} aria-current={activeArea === area.area ? 'page' : undefined}>{area.label}</a>
+      ))}
     </nav>
     <div class="header-tools">
-      <button type="button" class="search-trigger" id="search-trigger" aria-label="Search documentation" aria-haspopup="dialog" aria-controls="search-dialog">
-        <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.25"></circle><path d="m10.25 10.25 3 3" stroke-linecap="round"></path></svg>
+      <button
+        type="button"
+        class="search-trigger"
+        id="search-trigger"
+        aria-label="Search documentation"
+        aria-haspopup="dialog"
+        aria-controls="search-dialog"
+      >
+        <Icon name="search" size={16} />
         <span class="search-trigger-label">Search</span>
         <kbd>/</kbd>
       </button>
       <button type="button" class="icon-button theme-toggle" id="theme-toggle" aria-label="Switch to dark theme">
-        <span class="theme-glyph" aria-hidden="true">◌</span>
+        <span class="theme-glyph" aria-hidden="true">
+          <Icon name="sun" size={17} class="theme-icon theme-icon--sun" />
+          <Icon name="moon" size={17} class="theme-icon theme-icon--moon" />
+        </span>
         <span class="theme-label">Dark</span>
       </button>
       <a class="icon-button header-github" href="https://github.com/brandonburrus/servo" aria-label="Servo on GitHub">
-        <span aria-hidden="true">↗</span>
+        <Icon name="brand-github" size={18} />
       </a>
-      <button type="button" class="menu-toggle" id="menu-toggle" aria-label="Open navigation" aria-expanded="false" aria-controls="mobile-nav">
-        <span aria-hidden="true">≡</span>
+      <button
+        type="button"
+        class="menu-toggle"
+        id="menu-toggle"
+        aria-label="Open navigation"
+        aria-expanded="false"
+        aria-controls="mobile-nav"
+      >
+        <Icon name="menu-2" size={19} class="menu-icon menu-icon--open" />
+        <Icon name="x" size={19} class="menu-icon menu-icon--close" />
       </button>
     </div>
   </div>
   <div class="mobile-nav" id="mobile-nav" data-open="false">
-    <nav aria-label="Primary mobile">
-      <a href="/docs/">Docs <span aria-hidden="true">→</span></a>
-      <a href="/versions/">Versions <span aria-hidden="true">→</span></a>
-      <a href="/changelog/">Changelog <span aria-hidden="true">→</span></a>
-      <a href="https://github.com/brandonburrus/servo">GitHub <span aria-hidden="true">↗</span></a>
+    <nav class="mobile-nav-primary" aria-label="Documentation">
+      {areas.map((area) => (
+        <a href={area.href} aria-current={activeArea === area.area ? 'page' : undefined}>
+          <span class="mobile-link-label"><Icon name={area.icon} size={17} /> {area.label}</span>
+          <Icon name="chevron-right" size={16} />
+        </a>
+      ))}
+    </nav>
+    <nav class="mobile-nav-secondary" aria-label="More">
+      <a href="/versions/"><Icon name="history" size={16} /> Versions</a>
+      <a href="/changelog/"><Icon name="list-details" size={16} /> Changelog</a>
+      <a href="https://github.com/brandonburrus/servo"><Icon name="brand-github" size={16} /> GitHub</a>
     </nav>
   </div>
 </header>

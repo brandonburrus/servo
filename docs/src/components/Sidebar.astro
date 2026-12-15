@@ -1,48 +1,43 @@
 ---
+import Icon from './Icon.astro';
 import type { NavGroup } from '../lib/versioning';
-import { AREA_NOTES } from '../lib/versioning';
-import type { VersionOption } from '../lib/nav';
-import VersionSwitcher from './VersionSwitcher.astro';
 
 interface Props {
-  version: string;
   base: string;
   groups: NavGroup[];
   activeSlug: string;
   homeTitle: string;
-  options: VersionOption[];
 }
 
-const { version, base, groups, activeSlug, homeTitle, options } = Astro.props;
+const { base, groups, activeSlug, homeTitle } = Astro.props;
 const isHome = activeSlug === 'home';
 ---
 
 <aside class="docs-sidebar" aria-label="Documentation index" data-pagefind-ignore="all">
   <div class="sidebar-head">
-    <p class="sidebar-edition">Running index</p>
-    <VersionSwitcher options={options} activeVersion={version} />
-    <button type="button" class="sidebar-toggle" id="docs-menu-toggle" aria-expanded="false" aria-controls="docs-sidebar-body">
+    <a class="sidebar-home-link" href={base} aria-current={isHome ? 'page' : undefined}>
+      <span class="sidebar-home-icon"><Icon name="book" size={16} /></span>
+      <span>{homeTitle}</span>
+    </a>
+    <button
+      type="button"
+      class="sidebar-toggle"
+      id="docs-menu-toggle"
+      aria-expanded="false"
+      aria-controls="docs-sidebar-body"
+    >
       <span>Browse</span>
-      <span aria-hidden="true">≡</span>
+      <Icon name="menu-2" size={16} />
     </button>
   </div>
   <div class="sidebar-body" id="docs-sidebar-body">
-    <a class="sidebar-home-link" href={base} aria-current={isHome ? 'page' : undefined}>
-      <span aria-hidden="true">{isHome ? '◆' : '→'}</span>
-      {homeTitle}
-    </a>
     {groups.map((group) => (
       <div class="sidebar-group">
-        <p class="sidebar-group-label">
-          <span>{group.label}</span>
-          <span aria-hidden="true">／</span>
-        </p>
-        {AREA_NOTES[group.area] && <span class="sidebar-group-note">{AREA_NOTES[group.area]}</span>}
+        <p class="sidebar-group-label">{group.label}</p>
         <ul>
           {group.items.map((item) => (
             <li>
               <a href={item.href} aria-current={activeSlug === item.slug ? 'page' : undefined}>
-                <span class="item-glyph" aria-hidden="true">◆</span>
                 <span>{item.title}</span>
               </a>
             </li>

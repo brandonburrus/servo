@@ -30,14 +30,37 @@ export const AREA_ORDER = ['start', 'concepts', 'builders', 'guides', 'recipes',
 export const AREA_LABELS: Record<string, string> = {
   start: 'Start here',
   concepts: 'Concepts',
-  builders: 'Builder area',
+  builders: 'Builders',
   guides: 'Guides',
   recipes: 'Recipes',
   reference: 'Reference',
 };
 
-export const AREA_NOTES: Record<string, string> = {
-  builders: 'For plugin and frontend authors',
+export const AREA_SHORT_LABELS: Record<string, string> = {
+  start: 'Start',
+  concepts: 'Concepts',
+  builders: 'Builders',
+  guides: 'Guides',
+  recipes: 'Recipes',
+  reference: 'Reference',
+};
+
+export const AREA_ICONS: Record<string, string> = {
+  start: 'rocket',
+  concepts: 'compass',
+  builders: 'code',
+  guides: 'book',
+  recipes: 'tools',
+  reference: 'list-details',
+};
+
+export const AREA_DESCRIPTIONS: Record<string, string> = {
+  start: 'Install Servo, connect a provider, and run your first session.',
+  concepts: 'Sessions, the bash tool, providers, config, and plugins.',
+  builders: 'The fixed loop, crate boundaries, event log, and plugin SDK.',
+  guides: 'Walkthroughs for providers, headless scripts, hooks, and plugins.',
+  recipes: 'Copy-paste configs, scripts, and common tasks.',
+  reference: 'CLI commands, config keys, protocol formats, and SDK API.',
 };
 
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -167,7 +190,7 @@ export function docsRsAvailable(release: Release): boolean {
 }
 
 export function releaseLabel(manifest: Manifest, release: Release): string {
-  return release.version === manifest.current ? `${release.version} (current)` : release.version;
+  return release.version === manifest.current ? `Latest (${release.version})` : release.version;
 }
 
 export function formatDate(iso: string): string {

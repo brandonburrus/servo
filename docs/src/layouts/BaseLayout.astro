@@ -4,12 +4,14 @@ import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
 import SearchDialog from '../components/SearchDialog.astro';
 import { manifest } from '../lib/site';
+import type { VersionOption } from '../lib/nav';
 
 interface Props {
   title: string;
   description: string;
   version?: string;
-  activeNav?: 'docs' | 'versions' | 'changelog' | null;
+  options?: VersionOption[];
+  activeArea?: string;
   noindex?: boolean;
   pagefind?: boolean;
   canonicalPath?: string;
@@ -19,7 +21,8 @@ const {
   title,
   description,
   version = manifest.current,
-  activeNav = null,
+  options,
+  activeArea,
   noindex = false,
   pagefind = true,
   canonicalPath,
@@ -29,17 +32,17 @@ const site = Astro.site ?? new URL('https://getservo.dev');
 const path = canonicalPath ?? Astro.url.pathname;
 const normalizedPath = path.endsWith('/') || path.includes('.') ? path : `${path}/`;
 const canonical = new URL(normalizedPath, site).toString();
-const pageTitle = title === 'Servo' ? 'Servo — a personal coding agent harness' : `${title} — Servo docs`;
+const pageTitle = title === 'Servo' ? 'Servo: a personal coding agent harness' : `${title} | Servo docs`;
 const ogImage = new URL('/og/default.png', site).toString();
 ---
 
 <!--
-  DIRECTION CONTRACT — public documentation site
-  THESIS: A field manual for a quiet machine — warm paper, deep ink, one-pixel rules, and typography that carries the product's restraint.
-  OWN-WORLD: Not a marketing page and not a generic docs theme. Newsreader sets the reading surface, IBM Plex Mono marks commands and metadata, Instrument Sans carries controls; no cards, gradients, or shadows.
-  STORY: The visitor understands what Servo is, installs it, completes a first session, and looks up exact 0.1.0 behavior, including previous editions.
-  FIRST VIEWPORT: Asymmetric cover with oversized display, a narrow field note, and a real transcript figure — no hero metrics or decorative chrome.
-  FORM: Read mode with one Persuade beat on `/`; asymmetric grid, 68ch measure, running-index sidebar, edition-stamp version indicator, motion only where it serves focus, search, and navigation.
+  DIRECTION CONTRACT: public documentation site
+  THESIS: Soft, tactile docs. Cool neutral panels, a teal accent, rounded corners, and paired light and dark shadows give the site a gentle semi-neumorphic feel without losing readable contrast.
+  OWN-WORLD: Instrument Sans carries headings, prose, navigation, and controls. IBM Plex Mono is reserved for commands, code, and literal output. Tabler outline icons mark every control and section. No serif display type, no decorative gradients, no glass effects.
+  STORY: The visitor sees what Servo is, installs it, reads the docs by area, and can switch to an older release from the footer.
+  FIRST VIEWPORT: A clean landing hero with the nut mark, a plain headline, install command, and a real transcript. Docs pages lead with readable prose and a compact sidebar.
+  FORM: Read mode across the docs; one clean landing page with animated reveals and restrained hover motion. The version switcher lives in the footer and defaults to the latest docs.
 -->
 <!doctype html>
 <html lang="en">
@@ -52,8 +55,8 @@ const ogImage = new URL('/og/default.png', site).toString();
     {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/favicon-180.png" />
-    <meta name="theme-color" content="#fdf6e3" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#201d26" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eef1f6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#151920" media="(prefers-color-scheme: dark)" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Servo" />
     <meta property="og:title" content={pageTitle} />
@@ -62,7 +65,7 @@ const ogImage = new URL('/og/default.png', site).toString();
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Servo documentation — a field manual for a quiet machine" />
+    <meta property="og:image:alt" content="Servo documentation for a personal coding agent harness" />
     <meta name="twitter:card" content="summary_large_image" />
     <script is:inline>
       try {
@@ -76,7 +79,7 @@ const ogImage = new URL('/og/default.png', site).toString();
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
-    <SiteHeader activeNav={activeNav} />
+    <SiteHeader activeArea={activeArea} />
     <main
       id="main"
       data-pagefind-body={pagefind ? '' : undefined}
@@ -85,7 +88,7 @@ const ogImage = new URL('/og/default.png', site).toString();
     >
       <slot />
     </main>
-    <SiteFooter />
+    <SiteFooter version={version} options={options} />
     <SearchDialog />
     <script type="module" src="/site.js"></script>
   </body>

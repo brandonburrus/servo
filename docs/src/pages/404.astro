@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
 ---
 
 <BaseLayout
@@ -10,15 +11,15 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 >
   <div class="standalone not-found">
     <p class="not-found-code" aria-hidden="true">404</p>
-    <h1>That page is not in this manual.</h1>
+    <h1>That page does not exist.</h1>
     <p>
-      The link may be from an older edition, or the page may have moved. Try the
-      current documentation, the version archive, or search.
+      The link may point to an older version of the docs, or the page may have moved. Try the current docs,
+      the version archive, or search.
     </p>
     <p class="not-found-links">
-      <a href="/docs/">Current docs</a>
-      <a href="/versions/">All versions</a>
-      <a href="/changelog/">Changelog</a>
+      <a href="/docs/"><Icon name="book" size={16} /> Current docs</a>
+      <a href="/versions/"><Icon name="history" size={16} /> All versions</a>
+      <a href="/changelog/"><Icon name="list-details" size={16} /> Changelog</a>
     </p>
   </div>
 </BaseLayout>

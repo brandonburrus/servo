@@ -3,7 +3,6 @@ const root = document.documentElement;
 /* ---------- Theme ---------- */
 const themeButton = document.getElementById('theme-toggle');
 const themeLabel = themeButton?.querySelector('.theme-label');
-const themeGlyph = themeButton?.querySelector('.theme-glyph');
 
 function currentTheme() {
   if (root.dataset.theme === 'dark' || root.dataset.theme === 'light') return root.dataset.theme;
@@ -14,7 +13,6 @@ function reflectTheme(theme) {
   if (!themeButton) return;
   const next = theme === 'dark' ? 'light' : 'dark';
   if (themeLabel) themeLabel.textContent = next === 'dark' ? 'Dark' : 'Light';
-  if (themeGlyph) themeGlyph.textContent = theme === 'dark' ? '◆' : '◌';
   themeButton.setAttribute('aria-label', `Switch to ${next} theme`);
 }
 
@@ -85,20 +83,46 @@ document.addEventListener('keydown', (event) => {
 });
 
 /* ---------- Copy buttons ---------- */
+const COPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon copy-icon" aria-hidden="true"><path d="M8 8m0 2a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z" /><path d="M16 8v-2a2 2 0 0 0 -2 -2h-8a2 2 0 0 0 -2 2v8a2 2 0 0 0 2 2h2" /></svg>';
+const CHECK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon check-icon" aria-hidden="true"><path d="M5 12l5 5l10 -10" /></svg>';
+
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function flashCopied(button) {
+  button.dataset.copied = 'true';
+  const label = button.querySelector('.copy-label');
+  if (label) label.textContent = 'Copied';
+  clearTimeout(button._copyTimer);
+  button._copyTimer = setTimeout(() => {
+    button.dataset.copied = 'false';
+    if (label) label.textContent = 'Copy';
+  }, 1600);
+}
+
+for (const button of document.querySelectorAll('[data-copy-text]')) {
+  button.addEventListener('click', async () => {
+    const copied = await writeClipboard(button.dataset.copyText ?? '');
+    if (copied) flashCopied(button);
+  });
+}
+
 for (const pre of document.querySelectorAll('pre[data-code-block]')) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'copy-button';
-  button.textContent = 'Copy';
+  button.innerHTML = `${COPY_ICON}${CHECK_ICON}<span class="copy-label">Copy</span>`;
   button.setAttribute('aria-label', 'Copy code to clipboard');
-  let timer;
   button.addEventListener('click', async () => {
     const code = pre.querySelector('code')?.innerText ?? pre.innerText;
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(code);
-      copied = true;
-    } catch (error) {
+    let copied = await writeClipboard(code);
+    if (!copied) {
       const selection = window.getSelection();
       const range = document.createRange();
       const target = pre.querySelector('code') ?? pre;
@@ -107,16 +131,33 @@ for (const pre of document.querySelectorAll('pre[data-code-block]')) {
       selection?.addRange(range);
       copied = true;
     }
-    if (!copied) return;
-    button.dataset.copied = 'true';
-    button.textContent = 'Copied';
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      button.dataset.copied = 'false';
-      button.textContent = 'Copy';
-    }, 1600);
+    if (copied) flashCopied(button);
   });
   pre.appendChild(button);
+}
+
+/* ---------- Progressive reveals ---------- */
+const reveals = Array.from(document.querySelectorAll('.reveal'));
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+if (reveals.length && !reduceMotion.matches && 'IntersectionObserver' in window) {
+  root.dataset.motion = 'on';
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.dataset.revealed = 'true';
+        observer.unobserve(entry.target);
+      }
+    },
+    { rootMargin: '0px 0px -8% 0px', threshold: 0.08 },
+  );
+  for (const element of reveals) observer.observe(element);
+  reduceMotion.addEventListener?.('change', (event) => {
+    if (!event.matches) return;
+    delete root.dataset.motion;
+    observer.disconnect();
+  });
 }
 
 /* ---------- Table of contents active section ---------- */
@@ -216,8 +257,8 @@ function renderResults(items, query) {
     const p = document.createElement('p');
     p.className = 'search-status';
     p.textContent = versionSelect?.value === 'all'
-      ? `No pages match “${query}”.`
-      : `No pages match “${query}” in the ${versionSelect?.value} edition. Try All editions.`;
+      ? `No pages match "${query}".`
+      : `No pages match "${query}" in ${versionSelect?.value} docs. Try All versions.`;
     resultsEl.appendChild(p);
     return;
   }
@@ -231,7 +272,7 @@ function renderResults(items, query) {
 
     const title = document.createElement('span');
     title.className = 'search-result-title';
-    title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+—\s+Servo docs$/, '');
+    title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+\|\s+Servo docs$/, '');
 
     const version = document.createElement('span');
     version.className = 'search-result-version';
@@ -251,10 +292,10 @@ async function runSearch() {
   const query = input?.value.trim() ?? '';
   const token = ++searchToken;
   if (!query) {
-    setStatus('Type to search the documentation.');
+    setStatus('Type to search the docs.');
     return;
   }
-  setStatus('Searching…');
+  setStatus('Searching...');
   try {
     const pf = await loadPagefind();
     if (token !== searchToken) return;

@@ -1,0 +1,117 @@
+---
+import alertTriangle from '@tabler/icons/outline/alert-triangle.svg?raw';
+import archive from '@tabler/icons/outline/archive.svg?raw';
+import arrowLeft from '@tabler/icons/outline/arrow-left.svg?raw';
+import arrowRight from '@tabler/icons/outline/arrow-right.svg?raw';
+import arrowUpRight from '@tabler/icons/outline/arrow-up-right.svg?raw';
+import book from '@tabler/icons/outline/book.svg?raw';
+import brandGithub from '@tabler/icons/outline/brand-github.svg?raw';
+import bug from '@tabler/icons/outline/bug.svg?raw';
+import bulb from '@tabler/icons/outline/bulb.svg?raw';
+import check from '@tabler/icons/outline/check.svg?raw';
+import chevronDown from '@tabler/icons/outline/chevron-down.svg?raw';
+import chevronLeft from '@tabler/icons/outline/chevron-left.svg?raw';
+import chevronRight from '@tabler/icons/outline/chevron-right.svg?raw';
+import clock from '@tabler/icons/outline/clock.svg?raw';
+import code from '@tabler/icons/outline/code.svg?raw';
+import compass from '@tabler/icons/outline/compass.svg?raw';
+import copy from '@tabler/icons/outline/copy.svg?raw';
+import externalLink from '@tabler/icons/outline/external-link.svg?raw';
+import fileText from '@tabler/icons/outline/file-text.svg?raw';
+import history from '@tabler/icons/outline/history.svg?raw';
+import infoCircle from '@tabler/icons/outline/info-circle.svg?raw';
+import link from '@tabler/icons/outline/link.svg?raw';
+import listDetails from '@tabler/icons/outline/list-details.svg?raw';
+import map2 from '@tabler/icons/outline/map-2.svg?raw';
+import menu2 from '@tabler/icons/outline/menu-2.svg?raw';
+import moon from '@tabler/icons/outline/moon.svg?raw';
+import nut from '@tabler/icons/outline/nut.svg?raw';
+import packageIcon from '@tabler/icons/outline/package.svg?raw';
+import playerPlay from '@tabler/icons/outline/player-play.svg?raw';
+import plug from '@tabler/icons/outline/plug.svg?raw';
+import rocket from '@tabler/icons/outline/rocket.svg?raw';
+import route from '@tabler/icons/outline/route.svg?raw';
+import search from '@tabler/icons/outline/search.svg?raw';
+import sparkles from '@tabler/icons/outline/sparkles.svg?raw';
+import sun from '@tabler/icons/outline/sun.svg?raw';
+import terminal2 from '@tabler/icons/outline/terminal-2.svg?raw';
+import tool from '@tabler/icons/outline/tool.svg?raw';
+import tools from '@tabler/icons/outline/tools.svg?raw';
+import x from '@tabler/icons/outline/x.svg?raw';
+
+const icons = {
+  'alert-triangle': alertTriangle,
+  archive,
+  'arrow-left': arrowLeft,
+  'arrow-right': arrowRight,
+  'arrow-up-right': arrowUpRight,
+  book,
+  'brand-github': brandGithub,
+  bug,
+  bulb,
+  check,
+  'chevron-down': chevronDown,
+  'chevron-left': chevronLeft,
+  'chevron-right': chevronRight,
+  clock,
+  code,
+  compass,
+  copy,
+  'external-link': externalLink,
+  'file-text': fileText,
+  history,
+  'info-circle': infoCircle,
+  link,
+  'list-details': listDetails,
+  'map-2': map2,
+  'menu-2': menu2,
+  moon,
+  'nut': nut,
+  'package': packageIcon,
+  'player-play': playerPlay,
+  plug,
+  rocket,
+  route,
+  search,
+  sparkles,
+  sun,
+  'terminal-2': terminal2,
+  tool,
+  tools,
+  x,
+};
+
+export type IconName = keyof typeof icons;
+
+interface Props {
+  name: string;
+  size?: number;
+  stroke?: number;
+  class?: string;
+  label?: string;
+}
+
+const { name, size = 18, stroke = 1.8, class: className, label } = Astro.props;
+const inner = (icons[name as IconName] ?? '')
+  .replace(/^[\s\S]*?<svg[^>]*>/, '')
+  .replace(/<\/svg>\s*$/, '')
+  .replace(/<path stroke="none" d="M0 0h24v24H0z" fill="none"\s*\/>/, '')
+  .trim();
+---
+
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width={stroke}
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  class:list={['icon', className]}
+  role={label ? 'img' : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : 'true'}
+  set:html={inner}
+/>

@@ -1,12 +1,13 @@
 ---
 import BaseLayout from './BaseLayout.astro';
+import Icon from '../components/Icon.astro';
 import Sidebar from '../components/Sidebar.astro';
 import ArchiveBanner from '../components/ArchiveBanner.astro';
 import PrevNext from '../components/PrevNext.astro';
 import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
-import { assertKnownVersion } from '../lib/versioning';
-import { neighbours, type VersionOption } from '../lib/nav';
+import { assertKnownVersion, formatDate } from '../lib/versioning';
+import { activeArea, neighbours, type VersionOption } from '../lib/nav';
 import type { NavGroup } from '../lib/versioning';
 
 interface Props {
@@ -40,20 +41,20 @@ const {
 const release = assertKnownVersion(manifest, version);
 const isHome = slug === 'home';
 const { previous, next } = neighbours(groups, slug);
-const formattedUpdated = updated ?? release.released;
+const currentArea = activeArea(groups, slug);
+const formattedUpdated = formatDate(updated ?? release.released);
 ---
 
-<BaseLayout title={title} description={description} version={version} activeNav="docs">
+<BaseLayout title={title} description={description} version={version} options={options} activeArea={currentArea}>
   <div class="docs-shell">
-    <Sidebar version={version} base={base} groups={groups} activeSlug={slug} homeTitle="Overview" options={options} />
+    <Sidebar base={base} groups={groups} activeSlug={slug} homeTitle="Docs home" />
     <div class="docs-main">
       <article class="prose">
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}
         <h1>{title}</h1>
         <p class="page-description">{description}</p>
         <div class="page-meta">
-          <span>Edition {version}{archived ? ' · archived' : ''}</span>
-          <span>Updated {formattedUpdated}</span>
+          <span><Icon name="clock" size={14} /> Updated {formattedUpdated}</span>
         </div>
         <slot />
         {!isHome && <PrevNext previous={previous} next={next} />}

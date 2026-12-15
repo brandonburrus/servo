@@ -1,4 +1,6 @@
 ---
+import Icon from './Icon.astro';
+
 interface Props {
   class?: string;
 }
@@ -7,8 +9,8 @@ interface Props {
 <figure class:list={['transcript-figure', Astro.props.class]}>
   <div class="transcript" role="img" aria-label="Example headless run transcript: servo run asks for a test for a comments-only config file, runs a search with bash, then reports the added test.">
     <div class="transcript-bar" aria-hidden="true">
-      <span><span class="glyph">◆</span> servo run --commands output</span>
-      <span>0.1.0</span>
+      <span class="transcript-label"><Icon name="terminal-2" size={15} /> servo run</span>
+      <span class="transcript-tag">example</span>
     </div>
     <pre class="transcript-body" aria-hidden="true"><span class="t-dim">$</span> servo run <span class="t-accent">"Add a test for a comments-only config file"</span>
 <span class="t-dim">$</span> Read the config parser in <span class="t-user">core/src/</span>
@@ -20,5 +22,5 @@ interface Props {
 
 Added <span class="t-accent">comments_only_config_is_empty</span> in core/src/config.rs and ran the new test.</pre>
   </div>
-  <figcaption class="transcript-figcaption"><strong>One task, one tool.</strong> The model asks for a shell command; Servo runs it in the session, streams the result, and records every step in the event log.</figcaption>
+  <figcaption class="transcript-figcaption">The model asks for a shell command. Servo runs it in the session, streams the result, and records every step in the event log.</figcaption>
 </figure>
