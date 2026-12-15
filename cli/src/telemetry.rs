@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use crate::style;
 use servo_agent_core::{Telemetry, TelemetryConfig};
 
 /// Startup failure text, without endpoint or exporter detail.
@@ -50,7 +51,7 @@ impl Drop for SharedCell {
             // a destination here it would be the one warning the process owes
             // and never writes; stderr is the visible surface that remains.
             if let Some(message) = telemetry.take_pending_warning() {
-                eprintln!("warning: {message}");
+                eprintln!("{}", style::stderr(format_args!("warning: {message}")));
             }
         }
     }

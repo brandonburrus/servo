@@ -53,7 +53,7 @@ fn main() -> ExitCode {
     }
     match command {
         Command::Help(topic) => {
-            print!("{}", args::help(topic, access));
+            print!("{}", style::stdout(args::help(topic, access)));
             ExitCode::SUCCESS
         }
         Command::Version => {
@@ -151,7 +151,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     let commands = plugins.index();
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
     for warning in plugins.warnings() {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
@@ -167,7 +167,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     } else {
         print!("{}", inspect::human(&prompt, &tools));
         if let Some(warning) = app::budget_warning(&prompt) {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
         ExitCode::SUCCESS
     }

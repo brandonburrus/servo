@@ -60,6 +60,13 @@ lines start at the margin in the same column, and on a terminal that takes color
 line is red and the `hint:` line is dim; a pipe, `NO_COLOR`, or `TERM=dumb` gets the plain
 text, so a script reads the same bytes it always did.
 
+Inline values in CLI prose — a secret name, command, flag, config key, or example — are written
+with backticks as markup and rendered cyan in the accent role without the ticks; when the stream
+takes no color the ticks are dropped and the words stay plain, so no backtick markup reaches the
+reader. The same rule covers help, errors, hints, warnings, prompts, and a command's success
+lines. The outer tone of an error or hint is restored after each value. JSON and event output are
+never rewritten.
+
 A model failure is the one error that is not a usage error: it exits 1, and the `error:` line is the `model.error` message. When the failure points at a key the person can change, one `hint:` line follows it naming that key — the auth variable for a 401 or 403, `base_url` for a 404 or 405 and for a connect failure, the model for a rejected body. A failure that says nothing about the configuration gets no hint rather than a wrong one. `--json` still writes the log to stdout, and the `error:` and `hint:` lines still go to stderr.
 
 Help discloses progressively, because it is context a model reads and pays for. `servo --help`
@@ -112,7 +119,7 @@ and eval exit codes.
     A reply that already streamed is not drawn again when the turn's answer lands, and `--json`
     records the same deltas and the same final reply whichever mode is asked for.
   - A tool call is one block on stderr, set off by a blank line: `$ <description>`, then `> <command>` per command line. `--commands LEVEL` decides how much of it is drawn — `description` keeps the sentence alone, `command` adds the command and is the default, `output` adds the output indented under the command. A failed call always shows its output and then one `!` line saying how it failed (exit code, signal, timeout, interruption), whatever the level; a call that succeeded says nothing beyond what the level asks for. Nothing else stands in front of the block. `-q/--quiet` keeps the block and drops the output and the progress lines, so a quiet run still says what ran.
-  - The block is drawn in the surface's roles — `$` in the accent, the command with its `>` and the output at the metadata tone, `!` and `error:` in the alert tone, `warning:` in the warn tone — resolved per stream: a stream that is not a terminal, or one under `NO_COLOR`, gets no escape at all, so a redirected log stays plain text and `servo run | tee` reads as it looks. The `error:` and `hint:` pair that ends a failed run is one block in the same tones: the problem loud, the fix dim, the hint at the margin rather than indented under it.
+  - The block is drawn in the surface's roles — `$` in the accent, the command with its `>` and the output at the metadata tone, `!` and `error:` in the alert tone, `warning:` in the warn tone — resolved per stream: a stream that is not a terminal, or one under `NO_COLOR`, gets no escape at all, so a redirected log stays plain text and `servo run | tee` reads as it looks. Inline values in a warning, error, or hint take the accent without their source backticks, restoring the line's tone after each value; plain output drops the ticks. The `error:` and `hint:` pair that ends a failed run is one block in the same tones: the problem loud, the fix dim, the hint at the margin rather than indented under it.
   - `--json` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).

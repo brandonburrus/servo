@@ -16,6 +16,7 @@ use std::io::{self, BufRead as _, IsTerminal as _, Read as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+use crate::style;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use servo_agent_sdk::{
@@ -66,7 +67,7 @@ impl ShimError {
 
     /// One line, the way a command reports its own failure.
     pub(crate) fn print(&self) {
-        eprintln!("servo: {}", self.problem);
+        eprintln!("{}", style::stderr(format_args!("servo: {}", self.problem)));
     }
 }
 

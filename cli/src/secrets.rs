@@ -12,6 +12,7 @@ use servo_agent_core::PluginSet;
 use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
 
 use crate::args::{Fail, SecretArgs};
+use crate::style;
 
 /// Run one `servo secret` form. Usage, configuration, and keychain failures
 /// use the CLI's two-line error and exit 2; a missing secret on `get` exits 1
@@ -73,7 +74,7 @@ fn ls(store: &dyn SecretStore, json: bool, out: &mut dyn Write) -> Result<u8, Fa
         } else {
             name
         };
-        writeln!(out, "{line}").map_err(write_error)?;
+        writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
     }
     out.flush().map_err(write_error)?;
     Ok(0)
@@ -82,7 +83,12 @@ fn ls(store: &dyn SecretStore, json: bool, out: &mut dyn Write) -> Result<u8, Fa
 fn set(store: &dyn SecretStore, name: &str, raw: String, out: &mut dyn Write) -> Result<u8, Fail> {
     let value = SecretValue::new(trim_value(raw)?);
     store.set(name, &value).map_err(store_error)?;
-    writeln!(out, "Stored secret `{name}`.").map_err(write_error)?;
+    writeln!(
+        out,
+        "{}",
+        style::stdout(format_args!("Stored secret `{name}`."))
+    )
+    .map_err(write_error)?;
     out.flush().map_err(write_error)?;
     Ok(0)
 }
@@ -112,7 +118,7 @@ fn rm(store: &dyn SecretStore, name: &str, out: &mut dyn Write) -> Result<u8, Fa
     } else {
         format!("No secret named `{name}`.")
     };
-    writeln!(out, "{line}").map_err(write_error)?;
+    writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
     out.flush().map_err(write_error)?;
     Ok(0)
 }
@@ -143,7 +149,12 @@ fn read_value_from(
     prompt: &mut dyn Write,
 ) -> Result<String, Fail> {
     if tty {
-        write!(prompt, "Enter secret value for `{name}`: ").map_err(write_error)?;
+        write!(
+            prompt,
+            "{}",
+            style::stderr(format_args!("Enter secret value for `{name}`: "))
+        )
+        .map_err(write_error)?;
         prompt.flush().map_err(write_error)?;
     }
     let mut raw = String::new();
@@ -353,6 +364,7 @@ mod tests {
         assert_eq!(value, "sk-live");
         let prompt = String::from_utf8(prompt).unwrap();
         assert!(prompt.contains("provider/openai"), "{prompt}");
+        assert!(!prompt.contains('`'), "{prompt}");
         assert!(prompt.ends_with('\n'), "{prompt}");
     }
 
@@ -390,7 +402,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "Stored secret `provider/openai`.\n"
+            "Stored secret provider/openai.\n"
         );
         assert_eq!(
             store.get("provider/openai").unwrap(),
@@ -421,14 +433,14 @@ mod tests {
         assert_eq!(rm(&store, "provider/openai", &mut out).unwrap(), 0);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "Removed secret `provider/openai`.\n"
+            "Removed secret provider/openai.\n"
         );
 
         let mut out = Vec::new();
         assert_eq!(rm(&store, "provider/openai", &mut out).unwrap(), 0);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "No secret named `provider/openai`.\n"
+            "No secret named provider/openai.\n"
         );
     }
 

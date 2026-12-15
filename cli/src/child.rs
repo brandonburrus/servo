@@ -11,6 +11,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::style;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
@@ -120,7 +121,7 @@ impl ChildSessions {
             Some(&dir),
         )?;
         for warning in prepared.plugins.warnings() {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
 
         let open = Arc::new(
@@ -144,7 +145,7 @@ impl ChildSessions {
             .telemetry
             .resolve(&prepared.config.telemetry, &sensitive);
         if let Some(warning) = telemetry_warning {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
         // What the child is given comes before what it is told it has: its index is
         // rendered from the commands its socket will actually host.

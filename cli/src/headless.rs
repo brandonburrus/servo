@@ -37,7 +37,7 @@ impl Frontend for Headless {
         let here = here()?;
         let opened = open(manager.as_ref(), &start, &here).await?;
         for warning in &opened.warnings {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
         let session = Arc::clone(&opened.session);
         let id = session.id();
@@ -114,7 +114,7 @@ impl Frontend for Headless {
                     eprintln!("{}", style::error(&error));
                 }
                 for warning in warnings(&session).await.into_iter().skip(warned) {
-                    eprintln!("warning: {warning}");
+                    eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
                 }
                 return Ok(1);
             }
@@ -133,7 +133,7 @@ impl Frontend for Headless {
             .await;
         watcher.abort();
         if let Some(unwritten) = unwritten {
-            eprintln!("warning: {unwritten}");
+            eprintln!("{}", style::stderr(format_args!("warning: {unwritten}")));
         }
         // A provider failure ends the turn `Error` and says why only in the log, so
         // one-shot output that stopped at the exit code would leave a caller with
@@ -144,7 +144,7 @@ impl Frontend for Headless {
             }
         }
         for warning in warnings(&session).await.into_iter().skip(warned) {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
         // A close that failed left the log without the `session.ended` a resume
         // reads, so this run's record is short. It is a failure of this run, not of

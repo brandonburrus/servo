@@ -79,7 +79,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // writing to this workspace. It is said here rather than inside the pass so a
     // frontend that draws its own screen can put it where it belongs.
     for line in &recovery {
-        eprintln!("warning: {line}");
+        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
     }
     let resuming = locked.is_some();
     let task = read_task(task)?;
@@ -103,7 +103,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // A torn final record is dropped rather than guessed at, but the run says so:
     // a session that quietly lost its last command is worse than a noisy one.
     if let Some(warning) = torn {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
 
     let spec = assemble::spec(model.as_deref(), stored.as_ref());
@@ -111,7 +111,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref())?;
     let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
     for warning in prepared.plugins.warnings() {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
 
     let open = match stored {
@@ -155,10 +155,10 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         telemetry: TelemetryCell::new(),
     })?;
     for warning in &built.warnings {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
     for warning in &built.shadowed {
-        eprintln!("servo: {warning}");
+        eprintln!("{}", style::stderr(format_args!("servo: {warning}")));
     }
     let mut session = built.session;
     let started_children = built.children;
