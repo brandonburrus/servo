@@ -14,14 +14,13 @@ const installCommand = 'cargo install --git https://github.com/brandonburrus/ser
 >
   <div class="landing-page landing-page--solo">
     <section class="landing-hero" aria-labelledby="landing-title">
-      <span class="landing-mark enter reveal" style="--i: 0"><Icon name="cog" size={34} /></span>
-      <h1 id="landing-title" class="landing-title enter reveal" style="--i: 1">Servo</h1>
-      <p class="landing-tagline enter reveal" style="--i: 2">One tool, infinite possibilities.</p>
-      <p class="landing-lede enter reveal" style="--i: 3">
+      <h1 id="landing-title" class="landing-title enter reveal" style="--i: 0">Servo</h1>
+      <p class="landing-tagline enter reveal" style="--i: 1">One tool, infinite possibilities.</p>
+      <p class="landing-lede enter reveal" style="--i: 2">
         A personal AI coding agent harness with a small, readable core. The model gets one
         <code>bash</code> tool, sessions live on disk, and everything else plugs in around a fixed loop.
       </p>
-      <div class="landing-actions enter reveal" style="--i: 4">
+      <div class="landing-actions enter reveal" style="--i: 3">
         <div class="install-bar">
           <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
           <button
@@ -39,7 +38,7 @@ const installCommand = 'cargo install --git https://github.com/brandonburrus/ser
       </div>
     </section>
 
-    <section class="landing-areas enter reveal" style="--i: 5" aria-label="Documentation">
+    <section class="landing-areas enter reveal" style="--i: 4" aria-label="Documentation">
       {areas.map((area) => (
         <a class="area-card" href={area.href}>
           <span class="area-card-icon"><Icon name={area.icon} size={20} /></span>
