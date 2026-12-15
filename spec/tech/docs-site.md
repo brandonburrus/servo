@@ -106,11 +106,15 @@ Templates mark the article body with `data-pagefind-body` and tag each page with
 its version as a filter and meta value, so results stay within the site and
 show which release a hit belongs to.
 
-The visual direction is recorded in `.impeccable/surfaces/docs.md`: a reading-
-first field manual with a serif text face, monospace for code and metadata,
-1px rules instead of cards, no gradients or shadows, and light/dark themes via
-system preference with a persistent override. The site is plain static HTML,
-CSS, and small scripts; there is no client framework.
+The visual direction is recorded in `.impeccable/surfaces/docs.md`: a
+semi-neumorphic system with Instrument Sans for reading and IBM Plex Mono for
+code and metadata, soft raised cards with paired light and dark shadows, inset
+code wells, and Tabler outline icons throughout. The Tabler `nut` mark is the
+site icon and favicon. The header nav is docs-first, the landing page is a clean
+intro with a rendered transcript, and the version switcher sits in the footer,
+defaulting to the latest release. Light and dark themes follow system preference
+with a persistent override. The site is plain static HTML, CSS, and small
+scripts; there is no client framework.
 
 ## Delivery
 
