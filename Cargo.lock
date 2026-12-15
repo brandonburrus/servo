@@ -2788,6 +2788,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "insta",
+ "jiff",
  "lexopt",
  "serde_json",
  "servo-agent-core",
@@ -2868,6 +2869,7 @@ version = "0.1.0"
 dependencies = [
  "apple-native-keyring-store",
  "async-trait",
+ "jiff",
  "keyring-core",
  "regex",
  "serde_json",

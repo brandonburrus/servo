@@ -22,7 +22,7 @@ plugin. Values never go in config, session logs, or diagnostics.
 
 ```sh
 servo secret set provider/openai   # reads the value from stdin, without echo on a terminal
-servo secret ls                   # names only, never values
+servo secret ls                   # names and last-updated time, never values
 servo secret get provider/openai   # prints the value; refused under SERVO_BASH
 servo secret rm provider/openai
 ```

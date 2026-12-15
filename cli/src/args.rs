@@ -822,10 +822,10 @@ Options:
 const SECRET_HELP: &str = "\
 Usage: servo secret [sub-command]
 
-Manage secrets in the system keychain. Without a sub-command, list their names.
+Manage secrets in the system keychain. Without a sub-command, list them.
 
 Sub-commands:
-  ls [options]       List stored secret names (alias: list)
+  ls [options]       List stored secrets and when each was last updated (alias: list)
   set <name>         Store a value read from stdin, replacing any existing value
   get <name>         Print a secret's value to stdout
   rm <name>          Remove a secret (aliases: remove, delete)
@@ -834,11 +834,12 @@ Sub-commands:
 const SECRET_LS_HELP: &str = "\
 Usage: servo secret ls [options]
 
-List stored secret names, without the keychain prefix and never their values.
+List stored secrets, without the keychain prefix and never their values, with
+when each was last updated as a UTC date and time and how many whole days ago.
 Aliases: `list`.
 
 Options:
-  --json    Print one JSON object per secret
+  --json    Print one JSON object per secret, with its name and update time
 ";
 
 const SECRET_SET_HELP: &str = "\

@@ -8,6 +8,8 @@
 
 use std::fmt;
 
+use serde::Serialize;
+
 use crate::Result;
 
 /// A secret value.
@@ -61,6 +63,18 @@ impl Redaction {
     }
 }
 
+/// A stored secret's logical name and when it was last written.
+///
+/// The store returns these from [`SecretStore::list`]; values are never part of
+/// an entry. A store that cannot report a time leaves `updated_at` absent.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SecretEntry {
+    pub name: String,
+    /// RFC 3339 UTC timestamp of the last write, when the store records one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+}
+
 /// A place named secrets are kept.
 ///
 /// A plugin contributes one through [`Registry::secret_store`](crate::Registry::secret_store).
@@ -79,8 +93,8 @@ pub trait SecretStore: Send + Sync + 'static {
     /// Remove `name`, returning whether an entry existed.
     fn remove(&self, name: &str) -> Result<bool>;
 
-    /// Every logical name this store holds, sorted.
-    fn list(&self) -> Result<Vec<String>>;
+    /// Every logical entry this store holds, sorted by name.
+    fn list(&self) -> Result<Vec<SecretEntry>>;
 }
 
 /// A plugin that scrubs secrets from text before the model sees it.

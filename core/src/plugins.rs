@@ -714,7 +714,7 @@ mod tests {
     use servo_agent_sdk::PromptEnv;
     use servo_agent_sdk::{
         Command, CommandIo, CommandSpec, Error, Frontend, FrontendServices, FrontendStart,
-        Invocation, PromptContribution, Redaction, Redactor, SecretStore, SecretValue,
+        Invocation, PromptContribution, Redaction, Redactor, SecretEntry, SecretStore, SecretValue,
         SessionHandle, SessionManager, SlashCommand,
     };
 
@@ -842,7 +842,7 @@ mod tests {
             Ok(false)
         }
 
-        fn list(&self) -> Result<Vec<String>> {
+        fn list(&self) -> Result<Vec<SecretEntry>> {
             Ok(Vec::new())
         }
     }

@@ -224,12 +224,17 @@ pub trait Frontend: Send + Sync + 'static {
     async fn run(&self, mgr: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8>;
 }
 
+pub struct SecretEntry {
+    pub name: String,                    // logical name, no prefix
+    pub updated_at: Option<String>,      // RFC 3339 UTC of the last write
+}
+
 pub trait SecretStore: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn get(&self, name: &str) -> Result<Option<SecretValue>>;
     fn set(&self, name: &str, value: &SecretValue) -> Result<()>;
     fn remove(&self, name: &str) -> Result<bool>;
-    fn list(&self) -> Result<Vec<String>>;             // sorted logical names
+    fn list(&self) -> Result<Vec<SecretEntry>>;        // sorted by name, never values
 }
 
 pub trait Redactor: Send + Sync + 'static {

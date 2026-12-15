@@ -141,10 +141,10 @@ mod tests {
                 .expose_secret(),
             "sk-test-value"
         );
-        assert_eq!(
-            secret_store.list().expect("list"),
-            vec!["provider/openai".to_owned()]
-        );
+        let listed = secret_store.list().expect("list");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "provider/openai");
+        assert!(listed[0].updated_at.is_some());
     }
 
     fn register_with_store(registry: &mut Registry, store: Arc<KeychainStore>) -> Result<()> {

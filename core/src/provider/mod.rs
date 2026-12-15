@@ -122,7 +122,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use servo_agent_sdk::{Error, Result, SecretStore, SecretValue};
+    use servo_agent_sdk::{Error, Result, SecretEntry, SecretStore, SecretValue};
 
     use crate::config::{KeySource, Sources, load};
     use crate::session::Providers;
@@ -173,13 +173,17 @@ mod tests {
                 .is_some())
         }
 
-        fn list(&self) -> Result<Vec<String>> {
+        fn list(&self) -> Result<Vec<SecretEntry>> {
             Ok(self
                 .entries
                 .lock()
                 .expect("store lock")
                 .keys()
                 .cloned()
+                .map(|name| SecretEntry {
+                    name,
+                    updated_at: None,
+                })
                 .collect())
         }
     }

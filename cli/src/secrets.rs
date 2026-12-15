@@ -67,17 +67,59 @@ fn store_error(error: SdkError) -> Fail {
 }
 
 fn ls(store: &dyn SecretStore, json: bool, out: &mut dyn Write) -> Result<u8, Fail> {
-    let names = store.list().map_err(store_error)?;
-    for name in names {
-        let line = if json {
-            serde_json::json!({ "name": name }).to_string()
-        } else {
-            name
-        };
-        writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
+    ls_at(store, json, out, jiff::Timestamp::now())
+}
+
+fn ls_at(
+    store: &dyn SecretStore,
+    json: bool,
+    out: &mut dyn Write,
+    now: jiff::Timestamp,
+) -> Result<u8, Fail> {
+    let entries = store.list().map_err(store_error)?;
+    if json {
+        for entry in &entries {
+            let line = serde_json::to_string(entry).map_err(|error| {
+                Fail::new(
+                    format!("a secret could not be serialized: {error}"),
+                    "this is a bug in servo",
+                )
+            })?;
+            writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
+        }
+    } else {
+        let rows = entries
+            .iter()
+            .map(|entry| {
+                vec![
+                    entry.name.clone(),
+                    updated_cell(entry.updated_at.as_deref(), now),
+                ]
+            })
+            .collect();
+        let text = crate::table::render(vec!["NAME".to_owned(), "LAST-UPDATED".to_owned()], rows);
+        write!(out, "{text}").map_err(write_error)?;
     }
     out.flush().map_err(write_error)?;
     Ok(0)
+}
+
+/// The date and time of a write in UTC, followed by how many whole days ago it
+/// was. A store without a recorded write time shows `unknown`.
+fn updated_cell(updated_at: Option<&str>, now: jiff::Timestamp) -> String {
+    let Some(raw) = updated_at else {
+        return "unknown".to_owned();
+    };
+    let Ok(updated) = raw.parse::<jiff::Timestamp>() else {
+        return raw.to_owned();
+    };
+    let stamp = updated.strftime("%Y-%m-%d %H:%M UTC");
+    let days = now.duration_since(updated).as_secs().max(0) / 86_400;
+    let age = match days {
+        1 => "1 day ago".to_owned(),
+        days => format!("{days} days ago"),
+    };
+    format!("{stamp} ({age})")
 }
 
 fn set(store: &dyn SecretStore, name: &str, raw: String, out: &mut dyn Write) -> Result<u8, Fail> {
@@ -227,20 +269,27 @@ mod tests {
     use std::io::Cursor;
     use std::sync::{Arc, Mutex};
 
-    use servo_agent_sdk::Result as SdkResult;
+    use servo_agent_sdk::{Result as SdkResult, SecretEntry};
 
     use super::*;
     use crate::plugins;
 
     #[derive(Default)]
     struct MemoryStore {
-        entries: Mutex<BTreeMap<String, String>>,
+        entries: Mutex<BTreeMap<String, (String, Option<String>)>>,
     }
 
     impl MemoryStore {
         fn with(name: &str, value: &str) -> Self {
+            Self::with_updated(name, value, None)
+        }
+
+        fn with_updated(name: &str, value: &str, updated_at: Option<&str>) -> Self {
             Self {
-                entries: Mutex::new(BTreeMap::from([(name.to_owned(), value.to_owned())])),
+                entries: Mutex::new(BTreeMap::from([(
+                    name.to_owned(),
+                    (value.to_owned(), updated_at.map(str::to_owned)),
+                )])),
             }
         }
     }
@@ -256,14 +305,14 @@ mod tests {
                 .lock()
                 .expect("store lock")
                 .get(name)
-                .map(SecretValue::new))
+                .map(|(value, _)| SecretValue::new(value)))
         }
 
         fn set(&self, name: &str, value: &SecretValue) -> SdkResult<()> {
             self.entries
                 .lock()
                 .expect("store lock")
-                .insert(name.to_owned(), value.expose_secret().to_owned());
+                .insert(name.to_owned(), (value.expose_secret().to_owned(), None));
             Ok(())
         }
 
@@ -276,13 +325,16 @@ mod tests {
                 .is_some())
         }
 
-        fn list(&self) -> SdkResult<Vec<String>> {
+        fn list(&self) -> SdkResult<Vec<SecretEntry>> {
             Ok(self
                 .entries
                 .lock()
                 .expect("store lock")
-                .keys()
-                .cloned()
+                .iter()
+                .map(|(name, (_, updated_at))| SecretEntry {
+                    name: name.clone(),
+                    updated_at: updated_at.clone(),
+                })
                 .collect())
         }
     }
@@ -309,7 +361,7 @@ mod tests {
             Ok(false)
         }
 
-        fn list(&self) -> SdkResult<Vec<String>> {
+        fn list(&self) -> SdkResult<Vec<SecretEntry>> {
             Err(SdkError::Invalid("something broke".to_owned()))
         }
     }
@@ -378,18 +430,66 @@ mod tests {
     }
 
     #[test]
-    fn list_prints_names_plainly_or_as_json() {
-        let store = MemoryStore::with("provider/openai", "sk-value");
-        let mut out = Vec::new();
-        assert_eq!(ls(&store, false, &mut out).unwrap(), 0);
-        assert_eq!(String::from_utf8(out).unwrap(), "provider/openai\n");
+    fn list_prints_a_table_with_last_updated_and_json_with_the_timestamp() {
+        let store = MemoryStore::default();
+        {
+            let mut entries = store.entries.lock().expect("store lock");
+            entries.insert(
+                "provider/openai".to_owned(),
+                (
+                    "sk-value".to_owned(),
+                    Some("2026-12-14T12:00:00.000Z".to_owned()),
+                ),
+            );
+            entries.insert(
+                "provider/anthropic".to_owned(),
+                (
+                    "sk-other".to_owned(),
+                    Some("2026-12-10T09:05:00.000Z".to_owned()),
+                ),
+            );
+        }
+        let now = "2026-12-14T16:34:00.000Z".parse().unwrap();
 
         let mut out = Vec::new();
-        assert_eq!(ls(&store, true, &mut out).unwrap(), 0);
+        assert_eq!(ls_at(&store, false, &mut out, now).unwrap(), 0);
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "{\"name\":\"provider/openai\"}\n"
+            "NAME                LAST-UPDATED\n\
+             provider/anthropic  2026-12-10 09:05 UTC (4 days ago)\n\
+             provider/openai     2026-12-14 12:00 UTC (0 days ago)\n"
         );
+
+        let mut out = Vec::new();
+        assert_eq!(ls_at(&store, true, &mut out, now).unwrap(), 0);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\"name\":\"provider/anthropic\",\"updated_at\":\"2026-12-10T09:05:00.000Z\"}\n\
+             {\"name\":\"provider/openai\",\"updated_at\":\"2026-12-14T12:00:00.000Z\"}\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_listing_still_shows_the_table_header() {
+        let store = MemoryStore::default();
+        let mut out = Vec::new();
+        assert_eq!(ls(&store, false, &mut out).unwrap(), 0);
+        assert_eq!(String::from_utf8(out).unwrap(), "NAME  LAST-UPDATED\n");
+    }
+
+    #[test]
+    fn update_times_show_utc_date_time_and_whole_days_ago() {
+        let now = "2026-12-14T16:34:00.000Z".parse().unwrap();
+        assert_eq!(
+            updated_cell(Some("2026-12-13T16:34:00.000Z"), now),
+            "2026-12-13 16:34 UTC (1 day ago)"
+        );
+        assert_eq!(
+            updated_cell(Some("2026-12-14T17:00:00.000Z"), now),
+            "2026-12-14 17:00 UTC (0 days ago)"
+        );
+        assert_eq!(updated_cell(Some("yesterday"), now), "yesterday");
+        assert_eq!(updated_cell(None, now), "unknown");
     }
 
     #[test]
