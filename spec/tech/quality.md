@@ -40,7 +40,7 @@ in either. The trace holds only lines written under the `servo_agent_tui` target
 at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
 harness does not cover it.
 
-The CLI reports the model-facing budgets (base prompt ≤400 tokens, soft
+The CLI reports the model-facing budgets (base prompt ≤100 tokens, soft
 total 2000) through `servo session inspect --system-prompt --json`. It warns
 on the soft limit. Wiring the base budget into `task verify` is separate work.
 

@@ -1,13 +1,17 @@
 [package]
 name = "servo-agent"
-description = "The servo command: argument parsing, plugin wiring, and surface selection"
+description = "Agentic AI harness designed for simplicity, transparency, and extensibility"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
 publish = true
 license = "FSL-1.1-MIT"
+keywords = ["servo", "agent", "ai", "cli", "llm"]
+categories = ["command-line-utilities", "artificial-intelligence"]
 
 [[bin]]
 name = "servo"

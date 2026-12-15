@@ -1,13 +1,17 @@
 [package]
 name = "servo-agent-sdk"
-description = "The plugin contract, wire types, and visual tokens servo shares with its plugins"
+description = "Servo agent harness plugin development kit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
 publish = true
 license = "MIT"
+keywords = ["servo", "agent", "plugin", "sdk", "ai"]
+categories = ["api-bindings", "development-tools"]
 
 [dependencies]
 async-trait.workspace = true

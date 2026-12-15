@@ -31,7 +31,7 @@ The contracts themselves live in the deep dives: [agent loop](tech/agent-loop.md
 The design-relevant requirements are:
 
 - **The core stays small and fixed.** After Terminal MVP, extensions do not change the loop. Optional plugins, including the TUI, can be disabled.
-- **The model-facing surface stays tiny.** The base prompt is ≤400 tokens and there is exactly one tool.
+- **The model-facing surface stays tiny.** The base prompt is ≤100 tokens and there is exactly one tool.
 - **Crash safety.** 100% of sessions killed mid-turn resume with full history.
 - **Byte-exact request reproduction.** Full response inspection without logging credentials; see the [open format question](product/open-questions.md).
 - **Headless operation.** `servo run` is independent of the TUI and is the entry point for evals inside Linux containers.

@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-e2e"
-description = "End-to-end tests that drive the servo binary over real sessions"
+description = "Servo agent harness end-to-end tests that drive the servo binary over real sessions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

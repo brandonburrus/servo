@@ -228,6 +228,6 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 
 The plugin-system spec owns the ordering rule, the duplicate-name and reserved-name errors, the builtin-name warning, and the contribution trait.
 - Budget:
-  - Base contribution: ≤400 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
+  - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
   - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
 - `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. The planned `/system-prompt` brings inspection to the TUI.

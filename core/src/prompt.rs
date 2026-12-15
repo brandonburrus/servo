@@ -17,7 +17,7 @@ use servo_agent_sdk::{Contributions, PromptContribution};
 ///
 /// A test enforces it. The base prompt is the part every session pays for, so it
 /// is the one size that may not drift.
-pub const BASE_PROMPT_MAX_TOKENS: u64 = 400;
+pub const BASE_PROMPT_MAX_TOKENS: u64 = 100;
 
 /// What `prompt.soft_budget_tokens` defaults to.
 pub const SOFT_BUDGET_TOKENS: u64 = 2000;
