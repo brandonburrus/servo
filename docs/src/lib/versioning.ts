@@ -38,7 +38,7 @@ export const SECTION_LABELS: Record<Section, string> = {
 export const SECTION_ICONS: Record<Section, string> = {
   docs: 'book-open',
   guides: 'map',
-  reference: 'library',
+  reference: 'square-code',
 };
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
