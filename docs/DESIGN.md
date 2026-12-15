@@ -55,7 +55,7 @@ Edges and light:
 - Top edge highlight: `inset 0 1px 0 rgba(255, 255, 255, 0.7)` in light mode, `rgba(255, 255, 255, 0.07)` in dark mode.
 - Soft shadow, light: `0 1px 2px rgba(28, 36, 48, 0.05), 0 18px 40px -20px rgba(28, 36, 48, 0.28)`.
 - Soft shadow, dark: `0 1px 0 rgba(255, 255, 255, 0.03), 0 22px 48px -24px rgba(0, 0, 0, 0.7)`.
-- Ambient wash: two large radial fields on the fixed page ground, one teal from `--accent` at 9% light or 13% dark and one cool blue from `--steer` at 7% light or 10% dark. The duotone wash stays on by default. The fields drift on 28 second and 34 second alternate cycles, and they stop under reduced motion.
+- Ambient wash: two large radial fields on the fixed page ground, one teal from `--accent` at 9% light or 13% dark and one cool blue from `--steer` at 7% light or 10% dark. The duotone wash stays on by default. The fields trace slow organic paths on 24 second and 30 second loops, and they stop under reduced motion.
 - Fallback: when `backdrop-filter` is unsupported or the visitor asks for reduced transparency or more contrast, glass surfaces become solid `--surface` with the same border and shadow. Text contrast never depends on the blur.
 
 ## Layering

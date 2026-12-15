@@ -198,7 +198,8 @@ svg {
   left: -18vw;
   top: -26vw;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), transparent);
-  animation: wash-drift-a 28s ease-in-out infinite alternate;
+  animation: wash-drift-a 24s ease-in-out infinite;
+  will-change: transform;
 }
 
 .wash-field--blue {
@@ -209,7 +210,8 @@ svg {
   right: -16vw;
   top: 22vh;
   background: radial-gradient(closest-side, color-mix(in srgb, var(--steer) 24%, transparent), transparent);
-  animation: wash-drift-b 34s ease-in-out infinite alternate;
+  animation: wash-drift-b 30s ease-in-out infinite;
+  will-change: transform;
 }
 
 [data-theme='dark'] .wash-field {
@@ -217,20 +219,28 @@ svg {
 }
 
 @keyframes wash-drift-a {
-  from {
+  0%,
+  100% {
     transform: translate3d(0, 0, 0) scale(1);
   }
-  to {
-    transform: translate3d(7vw, 5vh, 0) scale(1.1);
+  36% {
+    transform: translate3d(5vw, 4vh, 0) scale(1.07);
+  }
+  70% {
+    transform: translate3d(-3vw, 7vh, 0) scale(0.96);
   }
 }
 
 @keyframes wash-drift-b {
-  from {
-    transform: translate3d(0, 0, 0) scale(1.04);
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1.03);
   }
-  to {
-    transform: translate3d(-6vw, -6vh, 0) scale(0.94);
+  40% {
+    transform: translate3d(-6vw, -4vh, 0) scale(0.95);
+  }
+  72% {
+    transform: translate3d(3vw, 5vh, 0) scale(1.08);
   }
 }
 
