@@ -50,8 +50,8 @@ export const AREA_ICONS: Record<string, string> = {
   concepts: 'compass',
   builders: 'code',
   guides: 'book',
-  recipes: 'tools',
-  reference: 'list-details',
+  recipes: 'wrench',
+  reference: 'list-todo',
 };
 
 export const AREA_DESCRIPTIONS: Record<string, string> = {

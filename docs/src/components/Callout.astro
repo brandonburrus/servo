@@ -8,8 +8,8 @@ interface Props {
 
 const { type = 'note', label } = Astro.props;
 const defaults: Record<string, { icon: string; label: string }> = {
-  note: { icon: 'info-circle', label: 'Note' },
-  tip: { icon: 'bulb', label: 'Tip' },
+  note: { icon: 'info', label: 'Note' },
+  tip: { icon: 'lightbulb', label: 'Tip' },
   warning: { icon: 'alert-triangle', label: 'Warning' },
   planned: { icon: 'clock', label: 'Not yet available' },
   archived: { icon: 'archive', label: 'Archived' },

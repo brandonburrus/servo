@@ -1,7 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <rect width="64" height="64" rx="16" fill="#1a202a"/>
-  <g transform="translate(5 5) scale(2.25)" fill="none" stroke="#45d3c2" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M19 6.84a2.007 2.007 0 0 1 1 1.754v6.555c0 .728 -.394 1.4 -1.03 1.753l-6 3.844a1.995 1.995 0 0 1 -1.94 0l-6 -3.844a2.006 2.006 0 0 1 -1.03 -1.752v-6.557c0 -.728 .394 -1.399 1.03 -1.753l6 -3.582a2.049 2.049 0 0 1 2 0l6 3.582h-.03"/>
-    <path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/>
+  <g transform="translate(6.8 6.8) scale(2.1)" fill="none" stroke="#31b6a7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M11 10.27 7 3.34" />
+    <path d="m11 13.73-4 6.93" />
+    <path d="M12 22v-2" />
+    <path d="M12 2v2" />
+    <path d="M14 12h8" />
+    <path d="m17 20.66-1-1.73" />
+    <path d="m17 3.34-1 1.73" />
+    <path d="M2 12h2" />
+    <path d="m20.66 17-1.73-1" />
+    <path d="m20.66 7-1.73 1" />
+    <path d="m3.34 17 1.73-1" />
+    <path d="m3.34 7 1.73 1" />
+    <circle cx="12" cy="12" r="2" />
+    <circle cx="12" cy="12" r="8" />
   </g>
 </svg>

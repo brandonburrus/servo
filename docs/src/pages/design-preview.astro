@@ -3,6 +3,14 @@ import '@fontsource-variable/instrument-sans/index.css';
 import '@fontsource/ibm-plex-mono/400.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/ibm-plex-mono/600.css';
+import '@fontsource-variable/bricolage-grotesque/index.css';
+import '@fontsource-variable/dm-sans/index.css';
+import '@fontsource-variable/geist/index.css';
+import '@fontsource-variable/geist-mono/index.css';
+import '@fontsource-variable/jetbrains-mono/index.css';
+import '@fontsource-variable/manrope/index.css';
+import '@fontsource/dm-mono/400.css';
+import '@fontsource/dm-mono/500.css';
 import Icon from '../components/Icon.astro';
 import PreviewFooter from '../components/preview/PreviewFooter.astro';
 import PreviewHeader from '../components/preview/PreviewHeader.astro';
@@ -18,7 +26,7 @@ const tokens = [
   { name: 'prose', role: 'Body text', light: '#1c2430', dark: '#e7ecf3' },
   { name: 'dim', role: 'Secondary text', light: '#566173', dark: '#a3adbc' },
   { name: 'faint', role: 'Metadata', light: '#6c7788', dark: '#929cab' },
-  { name: 'accent', role: 'Action and focus', light: '#0e746b', dark: '#45d3c2' },
+  { name: 'accent', role: 'Action and focus', light: '#0e746b', dark: '#31b6a7' },
   { name: 'accent-soft', role: 'Accent wash', light: '#cfe6e2', dark: '#1e3d3d' },
   { name: 'on-accent', role: 'Text on accent', light: '#f3fbf9', dark: '#0c1a1a' },
   { name: 'rule', role: 'Hairline', light: '#d3dae4', dark: '#2a333f' },
@@ -31,13 +39,14 @@ const tokens = [
 ];
 
 const iconSpecs = [
+  { name: 'cog', role: 'Brand mark' },
   { name: 'rocket', role: 'Start here' },
   { name: 'compass', role: 'Concepts' },
   { name: 'code', role: 'Builders' },
   { name: 'book', role: 'Guides' },
-  { name: 'tools', role: 'Recipes' },
-  { name: 'list-details', role: 'Reference' },
-  { name: 'terminal-2', role: 'Bash and runs' },
+  { name: 'wrench', role: 'Recipes' },
+  { name: 'list-todo', role: 'Reference' },
+  { name: 'square-terminal', role: 'Bash and runs' },
   { name: 'plug', role: 'Providers' },
   { name: 'package', role: 'Plugins and SDK' },
   { name: 'route', role: 'Sessions' },
@@ -49,10 +58,18 @@ const iconSpecs = [
   { name: 'copy', role: 'Copy' },
   { name: 'check', role: 'Done' },
   { name: 'alert-triangle', role: 'Warning' },
-  { name: 'bulb', role: 'Tip' },
+  { name: 'lightbulb', role: 'Tip' },
   { name: 'file-text', role: 'Page' },
   { name: 'link', role: 'Link' },
-  { name: 'menu-2', role: 'Menu' },
+  { name: 'menu', role: 'Menu' },
+];
+
+const fontPairs = [
+  { id: 'instrument', name: 'Instrument', faces: 'Instrument Sans / IBM Plex Mono', note: 'Current, neutral humanist' },
+  { id: 'geist', name: 'Geist', faces: 'Geist / Geist Mono', note: 'Crisp and technical' },
+  { id: 'dm', name: 'DM Sans', faces: 'DM Sans / JetBrains Mono', note: 'Warm geometric' },
+  { id: 'manrope', name: 'Manrope', faces: 'Manrope / DM Mono', note: 'Soft and rounded' },
+  { id: 'bricolage', name: 'Bricolage', faces: 'Bricolage Grotesque / Instrument Sans', note: 'Expressive display' },
 ];
 
 const searchResults = [
@@ -60,7 +77,7 @@ const searchResults = [
   { title: 'How a session runs', area: 'Concepts', icon: 'route', href: '/docs/concepts/sessions-and-transcripts/' },
   { title: 'Configuration and trust', area: 'Concepts', icon: 'file-text', href: '/docs/concepts/configuration-and-trust/' },
   { title: 'Build a plugin', area: 'Guides', icon: 'package', href: '/docs/guides/build-a-plugin/' },
-  { title: 'CLI commands', area: 'Reference', icon: 'terminal-2', href: '/docs/reference/cli/' },
+  { title: 'CLI commands', area: 'Reference', icon: 'square-terminal', href: '/docs/reference/cli/' },
   { title: 'Plugin SDK API', area: 'Reference', icon: 'code', href: '/docs/reference/sdk/' },
 ];
 ---
@@ -72,19 +89,21 @@ const searchResults = [
   data-reading="glass"
   data-wash="on"
   data-footer="glass"
-  data-highlight="on"
+  data-font-pair="instrument"
 >
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/favicon-180.png" />
     <title>Design preview | Servo docs</title>
     <script is:inline>
       try {
         const saved = JSON.parse(localStorage.getItem('servo-docs-preview') || '{}');
         const root = document.documentElement;
         if (saved.theme === 'dark' || saved.theme === 'light') root.dataset.theme = saved.theme;
-        for (const key of ['reading', 'wash', 'footer', 'highlight']) {
+        for (const key of ['reading', 'wash', 'footer', 'fontPair']) {
           if (saved[key]) root.dataset[key] = saved[key];
         }
       } catch {}
@@ -97,9 +116,9 @@ const searchResults = [
     </div>
 
     <div class="review-shell">
-      <div class="review-bar glass-chrome">
+      <div class="review-bar glass-chrome" data-settings="closed">
         <div class="review-brand">
-          <span class="nut-tile"><Icon name="nut" size={20} /></span>
+          <span class="brand-tile"><Icon name="cog" size={20} /></span>
           <span class="review-name">Servo docs</span>
           <span class="review-sep" aria-hidden="true"></span>
           <span class="review-note">Glass direction, live mockup</span>
@@ -113,11 +132,14 @@ const searchResults = [
               <Icon name="moon" size={14} /> Dark
             </button>
           </div>
-          <button type="button" class="btn btn--small" data-replay>
-            <Icon name="player-play" size={13} /> Replay motion
+          <button type="button" class="btn btn--small review-replay" data-replay aria-label="Replay motion">
+            <Icon name="play" size={13} /><span class="btn-label">Replay motion</span>
           </button>
         </div>
-        <div class="review-options">
+        <button type="button" class="review-toggle" aria-expanded="false" aria-controls="review-options">
+          <span>Review settings</span><Icon name="chevron-down" size={15} />
+        </button>
+        <div class="review-options" id="review-options">
           <div class="option-group">
             <span class="option-label">Reading pane</span>
             <div class="segmented" role="group" aria-label="Reading pane">
@@ -140,10 +162,16 @@ const searchResults = [
             </div>
           </div>
           <div class="option-group">
-            <span class="option-label">Landing highlight</span>
-            <div class="segmented" role="group" aria-label="Landing highlight">
-              <button type="button" data-option="highlight" data-value="on" aria-pressed="true">On</button>
-              <button type="button" data-option="highlight" data-value="off" aria-pressed="false">Off</button>
+            <span class="option-label">Font pair</span>
+            <div class="segmented" role="group" aria-label="Font pair">
+              {fontPairs.map((pair) => (
+                <button
+                  type="button"
+                  data-option="fontPair"
+                  data-value={pair.id}
+                  aria-pressed={pair.id === 'instrument' ? 'true' : 'false'}
+                >{pair.name}</button>
+              ))}
             </div>
           </div>
         </div>
@@ -158,9 +186,9 @@ const searchResults = [
           open options in the bar above. Copy buttons, search, the version menu, and the mobile menu work too.
         </p>
         <div class="opening-facts">
-          <span><Icon name="check" size={15} /> Current theme colors, untouched</span>
-          <span><Icon name="check" size={15} /> Tabler outline icons, including the nut mark</span>
-          <span><Icon name="check" size={15} /> Instrument Sans with IBM Plex Mono for code</span>
+          <span><Icon name="check" size={15} /> Theme colors, with deeper cyan in dark mode</span>
+          <span><Icon name="check" size={15} /> Lucide outline icons, with the cog mark</span>
+          <span><Icon name="check" size={15} /> Five sans-serif font pairs to compare</span>
         </div>
       </section>
 
@@ -184,7 +212,7 @@ const searchResults = [
             <div class="landing-page">
               <section class="mock-hero">
                 <div class="mock-hero-copy">
-                  <h3 class="landing-title">A coding agent that <span class="hl">shows its work.</span></h3>
+                  <h3 class="landing-title">A coding agent that shows its work.</h3>
                   <p class="landing-lede">
                     Servo runs on your machine, keeps one bash tool, and records every step in a session log you
                     can resume and inspect.
@@ -198,7 +226,7 @@ const searchResults = [
                     </a>
                   </div>
                   <div class="install-bar">
-                    <Icon name="terminal-2" size={16} />
+                    <Icon name="square-terminal" size={16} />
                     <code>cargo install --git https://github.com/brandonburrus/servo servo-agent</code>
                     <button
                       type="button"
@@ -217,7 +245,7 @@ const searchResults = [
 
               <section class="mock-capabilities" aria-label="Capabilities">
                 <div class="capability enter" style="--i:0">
-                  <span class="capability-icon"><Icon name="terminal-2" size={18} /></span>
+                  <span class="capability-icon"><Icon name="square-terminal" size={18} /></span>
                   <h4>One bash tool</h4>
                   <p>Every action the model takes goes through one shell tool. Commands are discovered, not bolted on.</p>
                 </div>
@@ -272,7 +300,7 @@ const searchResults = [
                     <Icon name="chevron-right" size={15} class="directory-chevron" />
                   </a>
                   <a class="directory-item enter" href="/docs/recipes/" style="--i:4">
-                    <span class="directory-icon"><Icon name="tools" size={17} /></span>
+                    <span class="directory-icon"><Icon name="wrench" size={17} /></span>
                     <span class="directory-copy">
                       <span class="directory-title">Recipes</span>
                       <span class="directory-desc">Copy-paste configs, scripts, and common tasks.</span>
@@ -280,7 +308,7 @@ const searchResults = [
                     <Icon name="chevron-right" size={15} class="directory-chevron" />
                   </a>
                   <a class="directory-item enter" href="/docs/reference/cli/" style="--i:5">
-                    <span class="directory-icon"><Icon name="list-details" size={17} /></span>
+                    <span class="directory-icon"><Icon name="list-todo" size={17} /></span>
                     <span class="directory-copy">
                       <span class="directory-title">Reference</span>
                       <span class="directory-desc">CLI commands, config keys, protocol formats, and SDK API.</span>
@@ -323,17 +351,17 @@ const searchResults = [
                   <p class="sidebar-label">Start here</p>
                   <a href="/docs/start/install/"><Icon name="rocket" size={14} /> Install Servo</a>
                   <a href="/docs/start/provider-and-model-setup/"><Icon name="plug" size={14} /> Provider setup</a>
-                  <a href="/docs/start/first-headless-run/"><Icon name="terminal-2" size={14} /> First headless run</a>
+                  <a href="/docs/start/first-headless-run/"><Icon name="square-terminal" size={14} /> First headless run</a>
                   <p class="sidebar-label">Concepts</p>
                   <a href="/docs/concepts/sessions-and-transcripts/"><Icon name="route" size={14} /> How a session runs</a>
-                  <a href="/docs/concepts/single-bash-tool/"><Icon name="terminal-2" size={14} /> The bash tool</a>
+                  <a href="/docs/concepts/single-bash-tool/"><Icon name="square-terminal" size={14} /> The bash tool</a>
                   <a href="/docs/concepts/providers-and-models/"><Icon name="plug" size={14} /> Providers and models</a>
                   <a href="/docs/concepts/configuration-and-trust/" aria-current="page">
                     <Icon name="file-text" size={14} /> Configuration and trust
                   </a>
                   <a href="/docs/concepts/plugins/"><Icon name="package" size={14} /> Plugins</a>
                   <p class="sidebar-label">Reference</p>
-                  <a href="/docs/reference/cli/"><Icon name="terminal-2" size={14} /> CLI commands</a>
+                  <a href="/docs/reference/cli/"><Icon name="square-terminal" size={14} /> CLI commands</a>
                   <a href="/docs/reference/config/"><Icon name="file-text" size={14} /> Config keys</a>
                   <a href="/docs/reference/sdk/"><Icon name="code" size={14} /> Plugin SDK API</a>
                 </nav>
@@ -374,7 +402,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
                   </figure>
 
                   <div class="callout">
-                    <span class="callout-icon"><Icon name="bulb" size={16} /></span>
+                    <span class="callout-icon"><Icon name="lightbulb" size={16} /></span>
                     <div class="callout-body">
                       <span class="callout-title">Tip</span>
                       <span class="callout-text">
@@ -506,7 +534,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
           <div class="glass-stage">
             <div class="stage-wash" aria-hidden="true"></div>
             <div class="stage-chrome glass-chrome">
-              <span class="nut-tile nut-tile--sm"><Icon name="nut" size={16} /></span>
+              <span class="brand-tile brand-tile--sm"><Icon name="cog" size={16} /></span>
               <span class="stage-brand">servo</span>
               <span class="stage-nav">Start here · Concepts · Builders</span>
               <span class="stage-search"><Icon name="search" size={13} /> Search <kbd>/</kbd></span>
@@ -516,12 +544,12 @@ workspace = <span class="c-str">"ask"</span></code></pre>
               <span class="stage-line stage-line--long"></span>
               <span class="stage-line"></span>
               <span class="stage-line stage-line--short"></span>
-              <span class="stage-code"><Icon name="terminal-2" size={13} /> $ servo config show</span>
+              <span class="stage-code"><Icon name="square-terminal" size={13} /> $ servo config show</span>
             </div>
             <div class="stage-floating glass-floating">
               <div class="stage-float-head"><Icon name="search" size={14} /> Search docs</div>
               <div class="stage-result stage-result--active"><Icon name="file-text" size={13} /> Configuration and trust</div>
-              <div class="stage-result"><Icon name="terminal-2" size={13} /> CLI commands</div>
+              <div class="stage-result"><Icon name="square-terminal" size={13} /> CLI commands</div>
             </div>
           </div>
           <div class="stage-legend">
@@ -543,8 +571,8 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         <div class="specimen-block">
           <h3 class="spec-title">Type</h3>
           <p class="spec-note">
-            Instrument Sans sets headings, body, and controls. IBM Plex Mono is reserved for code, commands, and
-            literal output.
+            One sans-serif face sets headings, body, and controls, paired with a mono face for code, commands, and
+            literal output. Five pairs are shown below. Pick one here or with Font pair above.
           </p>
           <div class="type-sheet glass-reading">
             <div class="type-main">
@@ -557,22 +585,50 @@ workspace = <span class="c-str">"ask"</span></code></pre>
             </div>
             <dl class="type-specs">
               <div>
+                <dt>Selected pair</dt>
+                <dd data-pair-label>Instrument Sans + IBM Plex Mono</dd>
+              </div>
+              <div>
                 <dt>Landing title</dt>
-                <dd>Instrument Sans 650, clamp 2.75rem to 4.25rem, line-height 1.05, tracking -0.03em</dd>
+                <dd>Display face at 650, clamp 2.75rem to 4.25rem, line-height 1.05, tracking -0.03em</dd>
               </div>
               <div>
                 <dt>Body</dt>
-                <dd>Instrument Sans 400, 1rem, line-height 1.65, measure 69ch</dd>
+                <dd>Body face at 400, 1rem, line-height 1.65, measure 69ch</dd>
               </div>
               <div>
                 <dt>Code and metadata</dt>
-                <dd>IBM Plex Mono 400 to 500, 0.85rem</dd>
+                <dd>Mono face at 400 to 500, 0.85rem</dd>
               </div>
               <div>
                 <dt>Radius</dt>
                 <dd>10px small controls, 14px buttons and wells, 22px sheets, 999px copy pills only</dd>
               </div>
             </dl>
+          </div>
+          <div class="font-pair-grid" aria-label="Font pair samples">
+            {fontPairs.map((pair) => (
+              <button
+                type="button"
+                class="font-pair-card glass-reading"
+                data-pair={pair.id}
+                data-option="fontPair"
+                data-value={pair.id}
+                aria-pressed={pair.id === 'instrument' ? 'true' : 'false'}
+              >
+                <span class="pair-head">
+                  <span class="pair-meta">
+                    <span class="pair-name">{pair.name}</span>
+                    <span class="pair-note">{pair.note}</span>
+                  </span>
+                  <span class="pair-check" aria-hidden="true"><Icon name="check" size={13} /></span>
+                </span>
+                <span class="pair-faces">{pair.faces}</span>
+                <span class="pair-display">Shows its work.</span>
+                <span class="pair-body">One bash tool, a fixed loop, and a session log you can read.</span>
+                <span class="pair-mono">$ servo run</span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -594,7 +650,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
                 <span class="motion-pill enter" style="--i:2"><Icon name="check" size={14} /> Settle</span>
               </div>
               <button type="button" class="btn btn--small" data-replay>
-                <Icon name="player-play" size={13} /> Replay motion
+                <Icon name="play" size={13} /> Replay motion
               </button>
               <div class="motion-tokens">
                 <code>--dur-fast 160ms</code>
@@ -611,14 +667,14 @@ workspace = <span class="c-str">"ask"</span></code></pre>
                   <Icon name="rocket" size={15} /> Read the docs
                 </a>
                 <a class="btn" href="/docs/guides/headless-scripting/">
-                  <Icon name="terminal-2" size={15} /> Headless guide
+                  <Icon name="square-terminal" size={15} /> Headless guide
                 </a>
                 <button class="btn" type="button" disabled>
                   <Icon name="clock" size={15} /> Disabled
                 </button>
               </div>
               <div class="callout">
-                <span class="callout-icon"><Icon name="bulb" size={16} /></span>
+                <span class="callout-icon"><Icon name="lightbulb" size={16} /></span>
                 <div class="callout-body">
                   <span class="callout-title">Tip</span>
                   <span class="callout-text">Glass stays on chrome and floating layers. Prose sits on the strongest pane.</span>
@@ -634,7 +690,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
               <div class="state-row">
                 <span class="state-chip"><Icon name="check" size={14} /> Done</span>
                 <span class="state-chip state-chip--warn"><Icon name="clock" size={14} /> Queued</span>
-                <span class="state-chip state-chip--steer"><Icon name="info-circle" size={14} /> Steered</span>
+                <span class="state-chip state-chip--steer"><Icon name="info" size={14} /> Steered</span>
                 <span class="state-chip state-chip--alert"><Icon name="alert-triangle" size={14} /> Failed</span>
               </div>
             </div>
@@ -644,20 +700,20 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         <div class="specimen-block">
           <h3 class="spec-title">Icons and brand</h3>
           <p class="spec-note">
-            Tabler outline at 1.75 stroke. The nut mark is the brand mark, the site icon, and the favicon. Every docs
-            area and every control has its own icon.
+            Lucide outline at 1.75 stroke, with the GitHub mark kept as a solid brand path. The cog mark is the brand
+            mark, the site icon, and the favicon. Every docs area and every control has its own icon.
           </p>
           <div class="icon-sheet glass-reading">
             <div class="brand-lockup">
               <div class="brand-mark-wrap">
-                <span class="nut-tile nut-tile--lg"><Icon name="nut" size={28} /></span>
+                <span class="brand-tile brand-tile--lg"><Icon name="cog" size={28} /></span>
                 <div class="brand-copy">
-                  <strong>Nut is the mark</strong>
-                  <p>One outline icon reused at header, tile, and favicon sizes so the brand never drifts.</p>
+                  <strong>Cog is the mark</strong>
+                  <p>One Lucide cog reused at header, tile, and favicon sizes so the brand never drifts.</p>
                 </div>
               </div>
               <div class="favicon-spec">
-                <span class="favicon-tile"><Icon name="nut" size={18} /></span>
+                <span class="favicon-tile"><Icon name="cog" size={18} /></span>
                 <span>Favicon 32px</span>
               </div>
             </div>
@@ -678,7 +734,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         <header class="section-head">
           <h2>What to keep and what to drop</h2>
           <p>
-            The rules that keep glass quiet, plus the five questions from the paper. Four of them switch live from the
+            The rules that keep glass quiet, plus the four questions from the paper. All four switch live from the
             bar at the top.
           </p>
         </header>
@@ -709,11 +765,11 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         </div>
 
         <div class="questions glass-reading" id="questions">
-          <h3>Five questions for review</h3>
+          <h3>Four questions for review</h3>
           <ol>
             <li>
-              <strong>Typography.</strong> Keep Instrument Sans for everything, or try a different sans-serif for the
-              display line while keeping it for body?
+              <strong>Font pair.</strong> Which of the five pairs should the docs use? Compare them in Type or switch
+              them with Font pair above.
             </li>
             <li>
               <strong>Ambient wash.</strong> Is the subtle two-field wash the right amount, or should the ground stay
@@ -727,13 +783,9 @@ workspace = <span class="c-str">"ask"</span></code></pre>
               <strong>Footer.</strong> Quiet glass band, or a solid surface with a hairline top border? Switch it with
               Footer above.
             </li>
-            <li>
-              <strong>Landing highlight.</strong> Keep the soft teal wash behind the key phrase, or drop it for a plain
-              headline? Switch it with Landing highlight above.
-            </li>
           </ol>
           <p class="questions-foot">
-            Toggles here only change this mockup. Once you approve a direction, the chosen values move into the real
+            Options here only change this mockup. Once you approve a direction, the chosen values move into the real
             stylesheet, components, favicon, and social card.
           </p>
         </div>
@@ -787,6 +839,27 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         } catch {}
       };
 
+      const pairNames: Record<string, string> = {
+        instrument: 'Instrument Sans + IBM Plex Mono',
+        geist: 'Geist + Geist Mono',
+        dm: 'DM Sans + JetBrains Mono',
+        manrope: 'Manrope + DM Mono',
+        bricolage: 'Bricolage Grotesque + Instrument Sans',
+      };
+      const pairLabel = document.querySelector<HTMLElement>('[data-pair-label]');
+      const syncPairLabel = () => {
+        if (pairLabel) pairLabel.textContent = pairNames[root.dataset.fontPair || ''] ?? pairNames.instrument;
+      };
+
+      const reviewBar = document.querySelector<HTMLElement>('.review-bar');
+      const reviewToggle = document.querySelector<HTMLButtonElement>('.review-toggle');
+      reviewToggle?.addEventListener('click', () => {
+        if (!reviewBar) return;
+        const open = reviewBar.dataset.settings !== 'open';
+        reviewBar.dataset.settings = open ? 'open' : 'closed';
+        reviewToggle.setAttribute('aria-expanded', String(open));
+      });
+
       const applyTheme = (theme: string) => {
         root.dataset.theme = theme;
         document.querySelectorAll<HTMLButtonElement>('[data-theme-set]').forEach((button) => {
@@ -800,6 +873,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         document.querySelectorAll<HTMLButtonElement>(`[data-option="${name}"]`).forEach((button) => {
           button.setAttribute('aria-pressed', String(button.dataset.value === value));
         });
+        if (name === 'fontPair') syncPairLabel();
         writeStore({ [name]: value });
       };
 
@@ -825,6 +899,7 @@ workspace = <span class="c-str">"ask"</span></code></pre>
         });
       };
       syncControls();
+      syncPairLabel();
 
       const replayMotion = () => {
         document.querySelectorAll<HTMLElement>('[data-motion-scope]').forEach((scope) => {
