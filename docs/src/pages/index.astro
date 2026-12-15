@@ -43,7 +43,7 @@ const installCommand = 'cargo install servo-agent';
         <a class="area-card" href={area.href}>
           <span class="area-card-icon"><Icon name={area.icon} size={20} /></span>
           <span class="area-card-copy">
-            <strong>{area.label}</strong>
+            <strong>{area.section === 'docs' ? 'Documentation' : area.label}</strong>
             <span>{area.description}</span>
           </span>
           <Icon name="arrow-up-right" size={17} class="area-card-arrow" />

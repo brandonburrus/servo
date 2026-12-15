@@ -42,9 +42,9 @@ export const SECTION_ICONS: Record<Section, string> = {
 };
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
-  docs: 'What Servo is, how it works, and the ideas behind the design.',
-  guides: 'Task-focused walkthroughs that get a job done.',
-  reference: 'The complete manual for commands, configuration, protocol, and SDK.',
+  docs: 'Get started with the Servo Agent Harness.',
+  guides: 'Practical how-to walkthroughs for effective usage.',
+  reference: 'Complete reference manual for the SDK and CLI.',
 };
 
 export const DOC_GROUP_ORDER = ['start', 'concepts', 'architecture'] as const;
