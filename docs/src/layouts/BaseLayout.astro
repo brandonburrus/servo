@@ -15,6 +15,7 @@ interface Props {
   noindex?: boolean;
   pagefind?: boolean;
   canonicalPath?: string;
+  hideHeader?: boolean;
 }
 
 const {
@@ -26,6 +27,7 @@ const {
   noindex = false,
   pagefind = true,
   canonicalPath,
+  hideHeader = false,
 } = Astro.props;
 
 const site = Astro.site ?? new URL('https://getservo.dev');
@@ -75,7 +77,7 @@ const ogImage = new URL('/og/default.png', site).toString();
       <div class="wash-field wash-field--blue"></div>
     </div>
     <a class="skip-link" href="#main">Skip to content</a>
-    <SiteHeader activeArea={activeArea} />
+    {!hideHeader && <SiteHeader activeArea={activeArea} />}
     <main
       id="main"
       data-pagefind-body={pagefind ? '' : undefined}

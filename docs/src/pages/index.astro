@@ -11,6 +11,7 @@ const installCommand = 'cargo install servo-agent';
   title="Servo"
   description="Servo is a personal AI coding agent harness: one bash tool, durable sessions, and a fixed loop you can read."
   pagefind={true}
+  hideHeader={true}
 >
   <div class="landing-page landing-page--solo">
     <section class="landing-hero" aria-labelledby="landing-title">
@@ -19,11 +20,7 @@ const installCommand = 'cargo install servo-agent';
         <p class="landing-tagline enter reveal" style="--i: 1">One tool, infinite possibilities.</p>
       </div>
       <div class="landing-details">
-        <p class="landing-lede enter reveal" style="--i: 2">
-          A personal AI coding agent harness with a small, readable core. The model gets one
-          <code>bash</code> tool, sessions live on disk, and everything else plugs in around a fixed loop.
-        </p>
-        <div class="landing-actions enter reveal" style="--i: 3">
+        <div class="landing-actions enter reveal" style="--i: 2">
           <div class="install-bar">
             <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
             <button
@@ -38,11 +35,12 @@ const installCommand = 'cargo install servo-agent';
             </button>
           </div>
           <a class="button button--primary" href="/docs/">Read the docs <Icon name="arrow-right" size={17} /></a>
+          <a class="button" href="https://github.com/brandonburrus/servo"><Icon name="brand-github" size={17} /> GitHub</a>
         </div>
       </div>
     </section>
 
-    <section class="landing-areas enter reveal" style="--i: 4" aria-label="Documentation">
+    <section class="landing-areas enter reveal" style="--i: 3" aria-label="Documentation">
       {areas.map((area) => (
         <a class="area-card" href={area.href}>
           <span class="area-card-icon"><Icon name={area.icon} size={20} /></span>

@@ -108,7 +108,7 @@ Lucide outline icons at `1.75` stroke and sizes `16`, `18`, `20`, and `24`. Ever
 ## Components
 
 - Header: sticky chrome glass, `68px` tall. Left is the cog tile and wordmark. The three docs sections, Docs, Guides, and Reference, sit in one flat row. Search, theme toggle, and GitHub sit on the right. No product tab switcher.
-- Landing cover: an oversized Servo title and short tagline centered in the opening viewport. The lede, install command in a glass command bar with a copy pill, primary button to the docs, and three glass cards for Docs, Guides, and Reference sit below the fold. No version-pinned framing on the cover.
+- Landing cover: no site header. An oversized Servo title and short tagline center in the viewport with the install command in a glass command bar with a copy pill, a primary button to the docs, and a GitHub button below them. Three glass cards for Docs, Guides, and Reference anchor the bottom of the viewport. No version-pinned framing on the cover.
 - Docs shell: three columns, `15.5rem` sidebar, fluid article, `13rem` table of contents. The sidebar is a section-scoped running index, grouped under Start here, Concepts, and Architecture for Docs, with the current page in `--selected` and a teal marker. The article sheet uses reading glass. The table of contents is quiet, with an accent marker on the active heading.
 - Code blocks: `--band` well inside the article, `14px` radius, hairline border, top bar for filename or language, and a glass copy pill. Syntax colors come from the theme tokens.
 - Callouts: `--accent-soft`, `--warn`, `--steer`, or neutral tint, a hairline border, and an icon tile. They stay solid inside prose and do not blur.

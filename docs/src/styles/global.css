@@ -667,9 +667,11 @@ svg {
 .landing-page {
   position: relative;
   z-index: 1;
+  width: 100%;
   max-width: 1080px;
+  min-height: 100svh;
   margin: 0 auto;
-  padding: 0 32px 84px;
+  padding: 32px 32px 28px;
 }
 
 .landing-page--solo {
@@ -680,9 +682,11 @@ svg {
 }
 
 .landing-hero {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   width: 100%;
   max-width: 720px;
 }
@@ -693,7 +697,6 @@ svg {
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: calc(100svh - var(--header-h));
 }
 
 .landing-title {
@@ -718,20 +721,7 @@ svg {
   flex-direction: column;
   align-items: center;
   width: 100%;
-  padding-top: clamp(24px, 4vh, 40px);
-}
-
-.landing-lede {
-  margin: 0;
-  max-width: 56ch;
-  font-size: 1rem;
-  line-height: 1.62;
-  color: var(--dim);
-  text-wrap: pretty;
-}
-
-.landing-lede code {
-  color: var(--prose);
+  padding-top: 34px;
 }
 
 .landing-actions {
@@ -740,7 +730,6 @@ svg {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-top: 38px;
 }
 
 .install-bar {
@@ -775,7 +764,7 @@ svg {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
-  margin-top: 80px;
+  margin-top: 28px;
   text-align: left;
 }
 
@@ -2444,7 +2433,7 @@ svg {
   }
 
   .landing-page {
-    padding: 0 18px 60px;
+    padding: 24px 18px 20px;
   }
 
   .landing-actions {
