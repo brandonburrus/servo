@@ -344,9 +344,11 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   row that says older rows are folded. The newest rows are kept because that is
   the end that is moving. The limit is measured against the whole terminal, not
   the transcript, so growing the prompt does not reflow rows a reader is
-  watching. Once a block settles it folds to its compact finished form; `Ctrl+O`
-  shows one expanded block in full, with no clamp, and the viewport is what keeps
-  it on screen.
+  watching. A live thought also lays out only a bounded tail of its reasoning,
+  and its heading clock moves on the row already built, so a long thought does
+  not make every tick cost its whole history. Once a block settles it folds to
+  its compact finished form; `Ctrl+O` shows one expanded block in full, with no
+  clamp, and the viewport is what keeps it on screen.
 - **One expanded block at a time.** `Ctrl+O` targets the newest expandable block
   the visible window holds — a command block or a reply's finished thought —
   opening it and closing whatever was open, because a reader asking for detail is

@@ -98,15 +98,7 @@ impl Shared {
         if screen.reclaim() {
             terminal.clear().map_err(terminal_error)?;
         }
-        let mut settled = view::Settled {
-            top: app.scroll,
-            follow: app.follow,
-            height: app.viewport,
-            command: app.command,
-            frozen: app.frozen.clone(),
-            unseen: app.unseen,
-            high: app.frozen_high,
-        };
+        let mut settled = view::Settled::default();
         // A frame in an untraced run is not timed at all: two clock reads and a
         // lock per frame to measure something nobody subscribed to is a cost the
         // sixty-first of the second pays for the first.

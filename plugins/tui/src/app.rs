@@ -127,6 +127,11 @@ pub(crate) struct Tool {
     pub(crate) exit: Option<i32>,
     pub(crate) duration_ms: Option<u64>,
     pub(crate) output_bytes: Option<u64>,
+    /// How many line breaks the output has streamed so far.
+    ///
+    /// The tail keeps only the newest bytes, so its own newline count stops
+    /// growing once the window fills even though the output has not.
+    pub(crate) output_newlines: u64,
     /// How many logical lines the finished output had, as the executor counted
     /// them. `None` while the command is still running or was built by a test.
     pub(crate) output_lines: Option<u64>,
@@ -429,6 +434,11 @@ impl App {
     }
 
     /// Move the clock on the thought being streamed, if one is.
+    ///
+    /// The row that carries it is patched by the view, the same way the running
+    /// turn's mark is: the clock moves on every tick, but nothing in the block's
+    /// body does, and rebuilding a long thought to change four characters on its
+    /// heading is work the transcript cannot afford.
     fn tick_thought(&mut self, thought: Duration) {
         let Some(at) = self.reply else {
             return;
@@ -437,7 +447,6 @@ impl App {
             return;
         };
         *clock = Some(thought);
-        self.mark(at);
     }
 
     /// Close the thought's window, keeping the time it measured.
@@ -836,6 +845,7 @@ impl App {
                     exit: None,
                     duration_ms: None,
                     output_bytes: None,
+                    output_newlines: 0,
                     output_lines: None,
                     output_head: String::new(),
                     output_path: None,
@@ -868,6 +878,7 @@ impl App {
                 // output is the size it all came to.
                 let seen = tool.output_bytes.unwrap_or(0) + data.len() as u64;
                 tool.output_bytes = Some(seen);
+                tool.output_newlines += data.bytes().filter(|byte| *byte == b'\n').count() as u64;
                 // Cut the way a finished result is cut, so a line that ends on
                 // the window's edge is not what is left of the output.
                 if tool.output.len() > TAIL {
@@ -930,13 +941,12 @@ impl App {
                 } else {
                     None
                 };
-                // A result core could not keep inline whole is a capture plus a
-                // note, and a single line past the budget leaves the note as the
-                // only inline text: collapsing to it would show the notice where
-                // the streamed preview was. The capture is the output, so a bounded
-                // tail of it is what a collapsed block draws -- read only when the
-                // note is all there is, so a hook's rewrite and a binary's summary
-                // stay the text they were written as.
+                // A result core could not keep inline whole is a capture with an
+                // omission note leading its inline text: a first line past the
+                // budget leaves the note followed by the preserved tail. The capture
+                // is the output, so a bounded tail of it is what a collapsed block
+                // draws -- read only when the note leads, so a hook's rewrite and a
+                // binary's summary stay the text they were written as.
                 let collapsed = || match (captured, is_omission(&output_inline)) {
                     (true, true) => tool
                         .output_path
@@ -1201,6 +1211,7 @@ impl App {
                     exit: None,
                     duration_ms: None,
                     output_bytes: None,
+                    output_newlines: 0,
                     output_lines: None,
                     output_head: String::new(),
                     output_path: None,
@@ -1254,13 +1265,18 @@ impl App {
         // gone yet.
         going.sort_unstable_by(|a, b| b.cmp(a));
         for at in going {
-            self.blocks.remove(at);
-            // Every row below the one that went is a row higher now.
-            self.reply = self
-                .reply
-                .map(|reply| if reply > at { reply - 1 } else { reply });
-            self.mark(at);
+            self.remove_block(at);
         }
+    }
+
+    /// Take one block out, keeping every saved block index naming its own block.
+    fn remove_block(&mut self, at: usize) {
+        self.blocks.remove(at);
+        self.reply = shifted(self.reply, at);
+        self.expanded_reply = shifted(self.expanded_reply, at);
+        self.command = shifted(self.command, at);
+        self.mark(at);
+        self.refresh_frozen();
     }
 
     /// The reply is over: it keeps its text, and the next one gets its own block.
@@ -1291,8 +1307,7 @@ impl App {
         }
         self.mark(at);
         if at + 1 == self.blocks.len() {
-            self.mark(at);
-            self.blocks.remove(at);
+            self.remove_block(at);
         } else if let Some(Block::Reply {
             text,
             reasoning,
@@ -1311,6 +1326,13 @@ impl App {
             *thought = None;
             *thinking = false;
             *running = false;
+            // A reply with no reasoning is not open to `Ctrl+O` any more.
+            if self.expanded_reply == Some(at) {
+                self.expanded_reply = None;
+            }
+            if self.command == Some(at) {
+                self.command = None;
+            }
         }
     }
 
@@ -1871,6 +1893,20 @@ impl App {
     }
 }
 
+/// The index a saved block target has after the block at `removed` went.
+///
+/// Targets are the live vector's indices, so a block below the one that went is
+/// one row higher now, and a target on the block that went has nothing left to
+/// name. Leaving it unchanged is how `Ctrl+O` used to open the block that moved
+/// into its place.
+fn shifted(target: Option<usize>, removed: usize) -> Option<usize> {
+    match target {
+        Some(target) if target > removed => Some(target - 1),
+        Some(target) if target == removed => None,
+        target => target,
+    }
+}
+
 /// Where the surface was started, with the home directory folded to `~`.
 ///
 /// The title row is the only place the surface says which checkout it is looking
@@ -1928,15 +1964,19 @@ fn branch_at(dir: &Path) -> Option<String> {
     None
 }
 
-/// Whether `text` is core's omission note and nothing else.
+/// Whether `text` begins with core's omission note.
 ///
 /// When a result does not fit inline, `core` keeps a note in the log's place of
-/// it -- `[… N lines / M bytes omitted; full output: ...]`. A result that had
-/// something to show keeps it beside the note, so only a note on its own means
-/// there is no inline output to draw.
+/// it -- `[… N lines / M bytes omitted; full output: ...]`. The note is a row of
+/// its own, so a first line that is one means the inline text starts with what
+/// `core` left out rather than with the output: a single line past the budget
+/// leaves the note and the preserved tail, not a first line to preview.
 fn is_omission(text: &str) -> bool {
-    let text = text.trim();
-    text.starts_with("[… ") && text.ends_with(']') && text.contains(" omitted")
+    let Some(line) = text.lines().next() else {
+        return false;
+    };
+    let line = line.trim();
+    line.starts_with("[… ") && line.ends_with(']') && line.contains(" omitted")
 }
 
 /// The end of a file, at most `max` bytes, cut at a line break, and whether that
@@ -2817,6 +2857,33 @@ mod tests {
         );
     }
 
+    /// The thought's clock moves every tick, but the thought behind it does not.
+    /// Marking the reply dirty for a four-character clock made every tick parse
+    /// and lay out the whole accumulated reasoning again.
+    #[test]
+    fn a_thoughts_clock_tick_does_not_rebuild_the_reply() {
+        let mut app = app();
+        app.apply(event(EventPayload::TurnStarted {
+            turn_id: TurnId::from("t1".to_owned()),
+        }));
+        app.apply(thought("Let me look."));
+        app.settle(crate::view::Settled {
+            top: 0,
+            follow: true,
+            height: 0,
+            command: None,
+            frozen: None,
+            unseen: 0,
+            high: 0,
+        });
+        let settled = app.dirty;
+        app.spin();
+        assert_eq!(
+            app.dirty, settled,
+            "the clock moved without the block's body changing"
+        );
+    }
+
     /// A turn thinks again after it has answered, and the second thought gets a
     /// window of its own. The row over the reasoning says what is happening: a
     /// thought left closed over the second one would report the first one's number
@@ -3301,6 +3368,53 @@ last line\n",
             tool.output
         );
         assert!(tool.output.len() <= TAIL);
+    }
+
+    /// A first line longer than the inline budget leaves the note followed by the
+    /// tail core preserved. The note is then the first inline line, not the whole
+    /// inline text, and it is not the output's first line: the preview row reads
+    /// the capture's head instead of naming the capture it came from.
+    #[test]
+    fn a_note_before_the_preserved_tail_does_not_become_the_output_head() {
+        let path = std::env::temp_dir().join(format!(
+            "servo-agent-tui-capture-head-{}",
+            std::process::id()
+        ));
+        let body = format!("the real first line\nlast line\n{}\n", "y".repeat(TAIL));
+        std::fs::write(&path, &body).expect("the capture is written");
+        let note = format!(
+            "[… 1 lines / {} bytes omitted; full output: {}]",
+            body.len(),
+            path.display()
+        );
+        let mut app = app();
+        app.apply(started("c1"));
+        app.apply(event(EventPayload::ToolFinished {
+            call_id: call("c1"),
+            exit_code: Some(0),
+            signal: None,
+            timed_out: false,
+            interrupted: false,
+            shell_reset: false,
+            cwd: None,
+            duration_ms: 1,
+            output_inline: format!("{note}\nlast line\n"),
+            output_path: Some(path.to_str().unwrap().to_owned()),
+            output_bytes: body.len() as u64,
+            output_lines: 3,
+            binary: false,
+        }));
+        let tool = &tools(&app)[0];
+        std::fs::remove_file(&path).ok();
+        assert_eq!(
+            tool.output_head, "the real first line",
+            "the preview is the output's first line, not the note"
+        );
+        assert!(
+            !tool.output_head.contains("full output"),
+            "the capture path is not the preview: {:?}",
+            tool.output_head
+        );
     }
 
     /// A hook rewrote the result, and a binary was summarised by size: neither is
@@ -3959,6 +4073,7 @@ last line\n",
             exit: None,
             duration_ms: None,
             output_bytes: None,
+            output_newlines: 0,
             output_lines: None,
             output_head: String::new(),
             output_path,
@@ -4061,6 +4176,7 @@ last line\n",
             exit: None,
             duration_ms: None,
             output_bytes: None,
+            output_newlines: 0,
             output_lines: None,
             output_head: String::new(),
             output_path: None,
@@ -4085,6 +4201,84 @@ last line\n",
         );
     }
 
+    /// A call that never started takes its row back, which moves every row
+    /// below it. The draw's remembered target moves with them: `Ctrl+O` must
+    /// open the command that was on screen, not whichever block now has its
+    /// index, and nothing at all when the target itself went away.
+    #[test]
+    fn ctrl_o_follows_the_block_a_dropped_call_moved() {
+        let tool = |id: &str| Tool {
+            call_id: call(id),
+            description: "listing".to_owned(),
+            description_placeholder: false,
+            command: "ls".to_owned(),
+            output: "line one…".to_owned(),
+            state: ToolState::Running,
+            exit: None,
+            duration_ms: None,
+            output_bytes: None,
+            output_newlines: 0,
+            output_lines: None,
+            output_head: String::new(),
+            output_path: None,
+            output_whole: false,
+            binary: false,
+            expanded: false,
+            phase: 0,
+            started: None,
+        };
+        let finish = || {
+            event(EventPayload::TurnFinished {
+                turn_id: TurnId::from("t1".to_owned()),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            })
+        };
+
+        let mut moved = app();
+        moved.blocks = vec![Block::Tool(tool("old"))];
+        moved.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        moved.blocks.push(Block::Tool(tool("below")));
+        moved.command = Some(2);
+        moved.apply(finish());
+        assert_eq!(moved.command, Some(1), "the block below moved up with it");
+        ctrl(&mut moved, 'o');
+        let opened = tools(&moved);
+        assert!(!opened[0].expanded, "the block above is not the target");
+        assert!(opened[1].expanded, "the block that was on screen opens");
+
+        let mut restarted = app();
+        restarted.blocks = vec![Block::Tool(tool("old"))];
+        restarted.apply(fragment(0, Some("c1"), r#"{"command": "ls"}"#));
+        restarted.command = Some(1);
+        restarted.apply(finish());
+        assert_eq!(restarted.command, None, "the target went with its block");
+        ctrl(&mut restarted, 'o');
+        assert!(
+            tools(&restarted).iter().all(|tool| !tool.expanded),
+            "a stale target opens nothing"
+        );
+    }
+
+    /// A retry that takes an empty reply back also drops the targets that named
+    /// it, rather than leaving them for a later block to inherit.
+    #[test]
+    fn a_retry_drops_the_targets_that_named_the_reply() {
+        let mut app = app();
+        app.apply(delta("Hello"));
+        app.expanded_reply = Some(0);
+        app.command = Some(0);
+        app.apply(event(EventPayload::ModelRetry {
+            req_id: ReqId::from("r1".to_owned()),
+            attempt: 2,
+            error_kind: ErrorKind::new(ErrorKind::CONNECT),
+            status: None,
+            retry_in_ms: 1,
+        }));
+        assert_eq!(app.expanded_reply, None);
+        assert_eq!(app.command, None);
+    }
+
     #[test]
     fn opening_a_reply_or_command_closes_the_other_one() {
         let tool = |id: &str| Tool {
@@ -4097,6 +4291,7 @@ last line\n",
             exit: None,
             duration_ms: None,
             output_bytes: None,
+            output_newlines: 0,
             output_lines: None,
             output_head: String::new(),
             output_path: None,
