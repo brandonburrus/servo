@@ -122,7 +122,7 @@ components:
 > [`plugins/tui/src/view.rs`](../plugins/tui/src/view.rs),
 > [`plugins/tui/src/markdown.rs`](../plugins/tui/src/markdown.rs) and
 > [`cli/src/sink.rs`](../cli/src/sink.rs); the code theme is
-> [`plugins/tui/src/neonchalk.rs`](../plugins/tui/src/neonchalk.rs).
+> [`plugins/tui/src/neonchalk.rs`](../plugins/tui/src/neonchalk.rs). A user theme is `~/.servo/themes/<theme_name>.json` (`$SERVO_HOME/themes/<theme_name>.json` when set), selected by the top-level `theme` stem; keybinding overrides live in `~/.servo/keybinds.json` rather than config.
 
 ## Overview
 
@@ -688,7 +688,7 @@ inferred from the words, and the two never trade places.
   eye is on is the block the reader means — and `Esc` closes the expanded block.
   One block at a time, because a reader who wants one command's output or one
   thought is not asking to turn the transcript into a log.
-- **Level:** `tui.commands` = `description`, `command` (default) or `output`;
+- **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
   `--commands LEVEL` overrides it. A failure always shows its output, because the
   output is the failure. At `description`, successive command blocks sit directly
   against one another with no blank row between them: with the command hidden

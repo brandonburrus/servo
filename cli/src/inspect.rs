@@ -56,7 +56,7 @@ pub(crate) fn report(
         .collect();
     serde_json::json!({
         "schema_version": 1,
-        "soft_budget_tokens": prompt.soft_budget_tokens(),
+        "system_prompt_warn_limit": prompt.system_prompt_warn_limit(),
         "base_budget_tokens": BASE_PROMPT_MAX_TOKENS,
         "base_tokens": prompt.base_tokens(),
         "total_tokens": prompt.total_tokens(),
@@ -99,10 +99,10 @@ pub(crate) fn human(prompt: &Prompt, tools: &[ToolDefinition]) -> String {
     }
     let _ = writeln!(
         out,
-        "\nprompt total: {} tok (base budget {}, soft budget {})",
+        "\nprompt total: {} tok (base budget {}, system_prompt_warn_limit {})",
         prompt.total_tokens(),
         BASE_PROMPT_MAX_TOKENS,
-        prompt.soft_budget_tokens()
+        prompt.system_prompt_warn_limit()
     );
     if let Some(warning) = prompt.budget_warning() {
         let _ = writeln!(out, "warning: {warning}");

@@ -12,7 +12,8 @@ use std::time::Duration;
 use futures::stream::StreamExt as _;
 use servo_agent_core::{
     BlobStore, Children, Emitter, EventSink, FANOUT_CAPACITY, Fanout, LocalExecutor, Prompt,
-    RetryPolicy, SOFT_BUDGET_TOKENS, Session, SessionSettings, Shell, ShellSettings, fold, render,
+    RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, Shell, ShellSettings, fold,
+    render,
 };
 use servo_agent_sdk::{EndReason, Error, SessionHandle};
 use servo_agent_sdk::{EventPayload, PromptEnv, TurnReason};
@@ -45,7 +46,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 

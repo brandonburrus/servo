@@ -677,7 +677,7 @@ mod tests {
 
     /// The level is the surface's too. An app the surface adopts shows what the
     /// surface was started with rather than the default a fresh `App` carries,
-    /// which is what a `/new` used to reset a configured `tui.commands` to.
+    /// which is what a `/new` used to reset a configured `tui.bash_verbosity` to.
     #[test]
     fn a_replaced_app_is_given_the_command_level() {
         let commands = crate::commands::builtins();

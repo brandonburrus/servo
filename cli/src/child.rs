@@ -240,7 +240,7 @@ impl ChildSessions {
             blobs: Some(blobs),
             dispatcher,
             hooks: prepared.plugins.hooks().to_vec(),
-            hook_timeouts: hook_timeouts(&prepared.config.plugin),
+            hook_timeouts: hook_timeouts(&prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
         session.share_model(&selector);

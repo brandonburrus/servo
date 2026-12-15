@@ -958,7 +958,7 @@ mod tests {
     };
     use crate::{
         DiscardEvents, Emitter, EventSink, Identity, LocalExecutor, RetryPolicy,
-        SOFT_BUDGET_TOKENS, Session, Shell, ShellSettings,
+        SYSTEM_PROMPT_WARN_LIMIT, Session, Shell, ShellSettings,
     };
 
     /// Answers every turn with the text of the last thing it was asked, so a test
@@ -1163,7 +1163,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             std::sync::Arc::new(Echo),
             Shell::new(

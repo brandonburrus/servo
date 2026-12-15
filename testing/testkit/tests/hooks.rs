@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use servo_agent_core::{
-    BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS, Session,
+    BlobStore, LocalExecutor, NewSession, Prompt, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Session,
     SessionSettings, SessionStore, Shell, ShellSettings, render, sha256_hex,
 };
 use servo_agent_sdk::{
@@ -189,7 +189,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 

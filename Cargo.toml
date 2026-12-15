@@ -55,6 +55,9 @@ insta = "1"
 # kind of code that is right until it is not; `jiff` is the maintained clock and
 # has no dependencies of its own beyond its core crate.
 jiff = "1"
+# JSON with comments. Config layers, keybind files, and theme files allow comments
+# and trailing commas; every wire payload stays strict JSON.
+jsonc-parser = { version = "0.34.2", default-features = false }
 # Argument parsing. The spec fixes the `error:`/`hint:` shape and the help text,
 # and a framework's own layout fights that; `lexopt` is a tokenizer that leaves
 # both to us. Measured: one dependency, against clap's six at its trimmest.
