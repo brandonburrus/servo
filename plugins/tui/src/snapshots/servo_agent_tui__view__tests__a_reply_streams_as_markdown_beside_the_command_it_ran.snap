@@ -1,5 +1,6 @@
 ---
 source: plugins/tui/src/view.rs
+assertion_line: 2291
 expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 ---
 ~/src/servo ⤷ agents/tui-visual-design         1.2k in · 340 out
@@ -8,12 +9,12 @@ expression: "drawn(&view(&blocks, &Status::Idle), 20)"
 
  ● Running them now.
 
-     cargo test --quiet
+   ╭────────────────────────────────────────────────────── sh ─╮
+   │ cargo test --quiet                                        │
+   ╰───────────────────────────────────────────────────────────╯
 
  $ run the tests                                          ✓ 1.4s
  ↳ cargo test
-
-
 
 
 
