@@ -112,11 +112,10 @@ milestones continue at `M13`.
   - [ ] Invoke a user hook at documented points.
   - [ ] Load a minimal Rust external plugin with prompt, hook, slash-command, and session operations.
   - [ ] Use the prompt template and named agent plugins.
-- [ ] **M10 — Session operations and controls (proposed).** Expose session RPC, inspect and control sessions, and support persistent shells, diagnostics, and updates. **Requires:** `F23`, `F26`, `F34`, `F65`, `F76`, `F90`.
-  Editing ergonomics (`F28`) remains proposed and does not gate the milestone.
+- [ ] **M10 — Session operations and controls (proposed).** Inspect and control sessions, and support persistent shells, diagnostics, and updates. **Requires:** `F23`, `F26`, `F34`, `F76`, `F90`.
+  Session RPC (`F65`) and editing ergonomics (`F28`) remain proposed and do not gate the milestone.
   **Exit gate:**
-  - [ ] Start, inspect, and interrupt a session over the RPC service.
-  - [ ] Inspect and control it through the shared session API.
+  - [ ] Inspect and control a session through the shared session API.
   - [ ] Use named persistent shells and the session library.
   - [ ] Record diagnostics and update the binary.
 - [ ] **M13 — Automation and review (proposed).** Run reviewable workflows, auto-merge, and GitHub mentions. **Requires:** `F58`, `F59`, `F95`.
@@ -655,14 +654,14 @@ milestones continue at `M13`.
     - [x] **S163** — Run the real binary against YAML scenarios and a mock HTTP/SSE endpoint, including kill-and-resume and hosted commands.
     - [x] **S164** — Exercise the terminal behind a PTY; snapshot key rendered views and the composed system prompt.
     - [x] **S165** — Include the offline suite in the local verification gate.
-  - [ ] **F62 — Harbor benchmark and baseline** (M2) ([harness](../evals/benchmark/README.md), after `F18`)
+  - [ ] **F62 — Harbor benchmark and baseline (deferred)** (M2) ([harness](../evals/benchmark/README.md), after `F18`)
     - [x] **S169** — Install a musl build in each Harbor container and invoke `servo run --no-stream --json -`, parsing the usage and completion events and recording the exit status.
     - [x] **S170** — Commit the fixed stratified 10-task Terminal-Bench 2.0 subset in `evals/benchmark/tasks.txt` before recording the first baseline.
     - [x] **S171** — Price tokens with fixed rates; report per-task outcomes, tokens, cost, and wall time and their totals.
     - [x] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.
     - [ ] **S173** — Record the first reproducible run with one frontier model. (Deferred until a frontier-model run is scheduled.)
     - [x] **S267** — Make `task evals:run` build Servo and run `task evals:bench`. Implement its scaffolded entry point, `python -m servo_bench run --tasks <file> --servo-bin <path> --model <model> --out <file>`.
-  - [ ] **F63 — FreeHand parity** (M2) (after `F62`)
+  - [ ] **F63 — FreeHand parity (deferred)** (M2) (after `F62`)
     - [ ] **S174** — Compare the same tasks and model; reach at least FreeHand's pass rate at no more than 10% higher cost per task.
   - [ ] **F64 — Performance evidence** (M5) (P2) ([targets](tech/quality.md#performance-targets))
     - [x] **S175** — Record terminal frame timings when `SERVO_TUI_TRACE` names a file. `python3 scripts/tui-bench.py` measures idle startup, keypress-to-render, and RSS ([script](../scripts/tui-bench.py)).
@@ -707,7 +706,7 @@ milestones continue at `M13`.
     - [ ] **S190** — Revisit this if a desktop surface needs to watch an active CLI session.
     - [ ] **S191** — If needed, follow committed events without a writer lock and report interrupted or lagged viewing accurately.
 - [ ] **E8 — Web Interface**
-  - [ ] **F71 — Browser surface (proposed)** (M17) (P5) (after `F65`, `F36`)
+  - [ ] **F71 — Browser surface** (M17) (P5) (after `F65`, `F36`)
     - [ ] **S192** — Define a local access boundary and expose only authorized sessions, transcripts, and session operations.
     - [ ] **S193** — Verify access outside the boundary cannot start a turn or acquire a writer lock.
     - [ ] **S359** — `servo web` serves the web app on loopback, prints the URL only once it is listening, exits non-zero when the port cannot be bound, and applies the access boundary from `S192` rather than inventing a second one. Binding a non-loopback address requires an explicit flag that names the exposure.
