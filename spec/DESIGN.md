@@ -52,6 +52,8 @@ typography:
     lineHeight: 1
 rounded:
   composer: "corner glyphs ╭ ╮ ╰ ╯"
+  code-block: "the field's glyphs at half opacity, with the language in the top border"
+  table: "╭ ┬ ╮ ├ ┼ ┤ ╰ ┴ ╯ ─ │"
 spacing:
   field-inset: "2 cells"
   field-rows: "2 to 5"
@@ -131,9 +133,10 @@ upwards. Model prose is the document. Your own words are a turn: a green `◆` a
 words on a band that is exactly those words, so the turn reads as one block
 without becoming a panel. A command is a `$` and what it was for, the
 command under a `↳`, and a mark on its right edge that says how it ended. Every
-block is separated from the next by a blank row at the page's own background. The only rounded thing
-on screen is the field you type into, which is the one thing you look at while
-you wait.
+block is separated from the next by a blank row at the page's own background. The field you type
+into, fenced code blocks and tables share one rounded grammar; the field is the
+brightest of the three because it is the one thing you look at while you wait,
+and a reply's frames sit a step quieter.
 
 Colour is spent on jobs, not on decoration: thirteen roles, each named for the
 thing it says. The surface draws on the terminal's own page and leaves it alone
@@ -163,10 +166,10 @@ hue is a new role, and that is a decision.
 | `Accent` | `#49c0b6` | `#17756c` | `$`, the spinner, inline code, the `?` of a question |
 | `User` | `#82cb4d` | `#2f6e1c` | the `◆` in front of your turn |
 | `Queued` | `#ff8c00` | `#a84700` | the docked `◆` and the heading over it |
-| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts a turn |
+| `Steer` | `#02a7ff` | `#0d5f8f` | the `→` that starts a turn, odd headings (H1, H3, H5) |
 | `Alert` | `#ff5050` | `#b3261e` | a failure — the `!` of a problem that stopped what was asked |
 | `Warn` | `#e0b050` | `#7d5c0a` | a warning — the `■` of a stopped tool, a retry, the `!` of a problem the surface carried on past |
-| `Heading` | `#70b950` | `#446c1d` | a heading in a reply |
+| `Heading` | `#70b950` | `#446c1d` | even headings in a reply (H2, H4, H6) |
 | `Band` | `#26222d` | `#f7f1e1` | the fill behind a turn |
 | `Selected` | `#332d3f` | `#efe5cd` | the fill under the completion cursor |
 
@@ -180,9 +183,10 @@ a step, not a second surface competing with the words on it.
 
 ### Named Rules
 
-**The One Job Rule.** A hue names one thing and nothing else. Green is your turn,
-never a success. Blue is the send control, never a heading. Cyan is `$`, the
-spinner and inline code, never a command's outcome.
+**The One Job Rule.** A hue names a small, fixed set of jobs and nothing else.
+Green is your turn and even headings, never a success. Blue is the send control
+and odd headings. Cyan is `$`, the spinner and inline code, never a command's
+outcome.
 
 **The Two Fill Rule.** There are two backgrounds in the system: the turn band and
 the selected completion row. A third fill is a design change.
@@ -209,7 +213,8 @@ Nothing is ever larger than one cell tall.
 - **Your turn** (`PROSE` after a `◆`): the loudest thing in the transcript.
 - **Reply prose** (`PROSE`): the document. Markdown emphasis passes through as
   `BOLD`, `ITALIC`, `CROSSED_OUT`.
-- **A heading** (`HEADING`, `BOLD`, `UNDERLINED` at H1).
+- **A heading** (`BOLD`; `STEER` at H1/H3/H5, `HEADING` at H2/H4/H6; `UNDERLINED`
+  at H1).
 - **A command's description** (`PROSE`) above its command (`DIM`).
 - **Metadata** (`DIM` then `FAINT`): what a command was, a duration, a state word,
   a count, a key's verb.
@@ -274,8 +279,10 @@ from indent, which caps at twelve cells.
 
 ## Shapes
 
-One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with straight
-`─` and `│` edges. Everything else is a glyph.
+Rounded frames belong to the field, fenced code blocks and tables: `╭ ╮ ╰ ╯`
+with straight `─` and `│` edges. The field is `DIM`; a code outline is the same
+characters at half the field's weight; a table grid is `FAINT`. Everything else
+is a glyph.
 
 | Glyph | Meaning |
 |---|---|
@@ -292,11 +299,14 @@ One rounded object and otherwise rectangles: the field is `╭ ╮ ╰ ╯` with
 | `✓` | exited 0 |
 | `✗` | failed, was signalled, or timed out |
 | `■` | stopped by the session |
+| `✓` / `○` | a done / open task list item — `ACCENT` / `DIM` |
 | `→` | the send control |
 | `•` / `1. ` | an unordered / ordered list item |
+| `│` | a quote spine, one per quote level, in `FAINT` |
 | `─` | a markdown horizontal rule, 40 cells |
 | `…` | content omitted or clipped |
-| `╭ ╮ ╰ ╯ ─ │ ├ ┤` | the field, and the seam it opens its list on |
+| `╭ ╮ ╰ ╯ ─ │ ├ ┤` | the field, the seam it opens its list on, a code outline |
+| `┬ ┼ ┴ ─ │` | a table grid, with the code outline's rounded corners |
 
 `❯`, `▸` and `▌` are banned from the vocabulary: the field's own border is the
 prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its own.
@@ -537,14 +547,13 @@ inferred from the words, and the two never trade places.
   `/help`, `/quit`. A command a plugin registered is none of these five, so it
   keeps its registered place after them rather than being sorted among names this
   file does not own.
-- **The columns line up without a rule.** No bar, no border and no `│`: each
-  column is as wide as the widest cell in it plus one gutter, measured once the
-  whole table has been read, so the second column starts in the same place on
-  every row and the space between them is the space the widest first cell asked
-  for. The gap is one cell until the table ends, so a table too wide for the
-  surface still wraps rather than running past the edge, and the row goes on
-  under the cell it broke in — a summary too long for the row continues in the
-  summary's column instead of running back under the names.
+- **The columns are the reply table's rounded grid.** The `╭ ┬ ╮` / `│` /
+  `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide as the
+  widest cell in it, measured once the whole table has been read, then the widest
+  give way when the table is too wide for the surface, so a cell wraps rather
+  than running past the edge, and the row goes on under the cell it broke in — a
+  summary too long for the row continues in the summary's column instead of
+  running back under the names.
 - **An alias is named at the end of the summary**: ``Leave the surface (alias:
   `/exit`, `/q`)``. The alias belongs to the command, not to the name column, so
   the left column stays one clean list of what you can type; backticked, so it
@@ -707,22 +716,34 @@ inferred from the words, and the two never trade places.
 
 ### Markdown
 
-- **Headings:** `HEADING`, `BOLD`, `UNDERLINED` at H1; a blank row before and after.
-- **Lists:** `• ` or `N. ` in `DIM`, two cells per level.
-- **Quotes:** two cells of indent per level, no bar glyph.
-- **Tables:** no rule and no bar between the cells, only the gap: each column is
-  as wide as the widest cell in it plus one gutter, so the rows line up without a
-  glyph standing in for the space. The header is not underlined, and a header row
-  that is entirely empty is not drawn.
+- **Headings:** no `#` markers. `BOLD`, alternating `STEER` (H1, H3, H5) and
+  `HEADING` (H2, H4, H6), with H1 `UNDERLINED`; a blank row between blocks.
+- **Lists:** `• ` or `N. ` in `DIM`, two cells per level. A task item uses `✓` in
+  `ACCENT` when done and `○` in `DIM` when open.
+- **Quotes:** one `│` spine per quote level in `FAINT`, with prose in `ITALIC`;
+  code, metadata and headings inside a quote keep their own attributes.
+- **Tables:** a rounded Unicode grid — `╭ ┬ ╮`, `│`, `├ ┼ ┤`, `╰ ┴ ╯` and `─` in
+  `FAINT` — with a bold header row and a mid rule beneath it; an entirely empty
+  header row is not drawn. Columns are as wide as their widest cell, then the
+  widest give way and cells wrap so the table stays inside the terminal, and a
+  cell's alignment is kept within its column.
 - **Inline code:** `ACCENT`, except a trailing bracketed placeholder after a
   space — `` `/resume [session-id]` `` — which takes `DIM`: the name is what you
   type and the placeholder is what it takes, so only the name wears the accent and
   the arguments stop competing with it. Code that merely contains a bracket
-  (`` `arr[0]` ``) is still whole. **Links:** the text, then ` (url)` in `DIM` when
-  the url is not the text.
+  (`` `arr[0]` ``) is still whole. **Links and images:** a link's text is
+  underlined and its target follows as ` (url)` in `DIM` when the url is not the
+  text; an image shows its alt text and its target the same way, with no `[image]`
+  marker.
 - **Rules:** `─` × 40 in `FAINT`.
-- **Fenced code:** the author's editor scheme, thirteen groups, drawn from a Rust
-  table because the bundled syntect has no plist loader.
+- **Fenced code:** a rounded outline in the field's characters at half its
+  weight (`DIM` plus the dim attribute), spanning the available width. The
+  language sits at the right end of the top border in `DIM`, interrupting the
+  rule rather than sitting inside it, and is clipped or dropped when it does not
+  fit. Blank source lines keep an outlined row; an empty block is just its
+  outline, and a terminal narrower than five cells falls back to plain wrapped
+  code. The body uses the author's editor scheme, thirteen groups, drawn from a
+  Rust table because the bundled syntect has no plist loader.
 
 | Group | Colour | | Group | Colour |
 |---|---|---|---|---|
