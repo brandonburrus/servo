@@ -1,0 +1,7 @@
+---
+interface Props {
+  class?: string;
+}
+---
+
+<ol class:list={['steps', Astro.props.class]}><slot /></ol>

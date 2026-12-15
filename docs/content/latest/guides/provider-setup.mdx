@@ -1,0 +1,134 @@
+---
+title: Provider setup variants
+description: "Define several providers, split model roles, pass gateway headers and extra body fields, and run without a config file."
+area: guides
+order: 10
+updated: "2026-12-15"
+---
+
+The [setup walkthrough](/docs/start/provider-and-model-setup/) configures one
+provider. This guide covers the configurations that come up once you run Servo
+against more than one endpoint.
+
+## Two providers, three roles
+
+Providers are named endpoints you define. Two names can share one wire format:
+the following config talks Chat Completions to OpenAI and to GitHub Models, and
+sends the summarizer and decision calls to a smaller model.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-5",
+    "summarizer": "openai/gpt-5-mini",
+    "decision": "github/gpt-4.1-mini"
+  },
+  "providers": {
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    },
+    "github": {
+      "base_url": "https://models.github.ai/inference",
+      "api_key_env": "GITHUB_TOKEN"
+    }
+  }
+}
+```
+
+`api` defaults to `chat-completions`, the only encoder in 0.1.0, so both blocks
+omit it. The prefix before the first `/` in a model value names a provider
+defined in config; everything after it is sent on the wire unchanged, which is
+why `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to the provider
+named `openrouter`.
+
+A bare model id still resolves, through a family table: `gpt-*`, `o<digit>*`
+and `codex-*` map to `openai`; `claude-*`, `sonnet-*`, `opus-*` and `haiku-*` to
+`anthropic`; `gemini-*` to `google`. The inferred provider has to exist in your
+config. When it does not, the error suggests the `<provider>/<model-id>` form.
+
+Only `default` is required. Omitted `summarizer` and `decision` roles fall back
+to the default. `SERVO_MODEL` and `--model` replace only the default role, so a
+configured summarizer stays where you put it.
+
+## Gateway headers and extra body fields
+
+Some gateways route or cache on a header, and some providers read parameters
+the standard body does not carry. Add both per provider:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": { "default": "gateway/kimi-k3" },
+  "providers": {
+    "gateway": {
+      "base_url": "https://llm.internal.example/v1",
+      "api_key_env": "GATEWAY_TOKEN",
+      "headers": {
+        "x-opencode-session": "servo-local",
+        "user-agent": "servo/0.1.0"
+      },
+      "extra_body": {
+        "reasoning_effort": "high"
+      }
+    }
+  }
+}
+```
+
+`extra_body` is merged into every request body for that endpoint. `headers`
+are sent on every request. Header names are case-insensitive and stored
+lowercased. The encoder owns `authorization`, `content-type`, `accept`, `host`,
+`content-length`, `connection` and `transfer-encoding`: setting one is a
+configuration error at startup, not a duplicate header on the wire.
+
+<Callout type="warning" label="Unsupported keys fail loudly">
+`pricing`, `caching`, and `models.<id>` under a provider are reserved for later
+releases. Writing them is an error naming the roadmap item, not a silently
+ignored field. The `api` value `messages` is also planned; only
+`chat-completions` exists in 0.1.0.
+</Callout>
+
+## Run with no config file
+
+If the resolved provider is not defined in any file, three environment
+variables define it:
+
+```sh
+export SERVO_MODEL="openai/gpt-5"
+export SERVO_BASE_URL="https://api.openai.com/v1"
+export SERVO_API_KEY_ENV="OPENAI_API_KEY"
+export OPENAI_API_KEY="sk-..."
+servo run "Explain what this repository does"
+```
+
+`SERVO_API_KEY_ENV` names the variable that holds the key; it is not the key
+itself. `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` also override the resolved
+provider's values when config already defines it. An environment-only provider
+can stand in for the default role; a separately configured `summarizer` or
+`decision` role that points at another provider still needs that provider in
+config.
+
+## Where each setting may live
+
+A project `.servo.json` may choose among the providers and roles you defined:
+`model` (all roles), `budgets`, bash limits, and presentation settings. It may
+not set `providers.*.base_url`, `api_key_env`, `api`, or `headers`. Those live
+in the user config, the environment, or flags, so a cloned repository cannot
+send your key or transcript to an endpoint of its own choosing.
+
+Every explicitly configured role validates its provider, `base_url`,
+`api_key_env` and the key's presence at startup, before the first request. A
+missing key fails immediately, not halfway through a turn.
+
+## If startup refuses the config
+
+| Message points at | Fix |
+|---|---|
+| Unknown provider name | Define `providers.<name>` in user config, or fix the prefix in `model.*`. |
+| Missing variable named by `api_key_env` | Export that variable; it must be non-empty. |
+| `base_url` set in `.servo.json` | Move it to `~/.servo/config.json` or use `SERVO_BASE_URL`. |
+| `providers.*.pricing` or `models` | Remove the key; both are planned for a later release. |
+
+Related: [configuration and trust](/docs/concepts/configuration-and-trust/),
+[providers and models](/docs/concepts/providers-and-models/), and the
+[configuration reference](/docs/reference/config/).

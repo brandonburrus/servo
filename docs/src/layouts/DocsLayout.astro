@@ -1,0 +1,64 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import Sidebar from '../components/Sidebar.astro';
+import ArchiveBanner from '../components/ArchiveBanner.astro';
+import PrevNext from '../components/PrevNext.astro';
+import Toc from '../components/Toc.astro';
+import { manifest } from '../lib/site';
+import { assertKnownVersion } from '../lib/versioning';
+import { neighbours, type VersionOption } from '../lib/nav';
+import type { NavGroup } from '../lib/versioning';
+
+interface Props {
+  title: string;
+  description: string;
+  version: string;
+  base: string;
+  slug: string;
+  groups: NavGroup[];
+  headings: { depth: number; slug: string; text: string }[];
+  options: VersionOption[];
+  updated?: string;
+  archived?: boolean;
+  latestHref?: string;
+}
+
+const {
+  title,
+  description,
+  version,
+  base,
+  slug,
+  groups,
+  headings,
+  options,
+  updated,
+  archived = false,
+  latestHref,
+} = Astro.props;
+
+const release = assertKnownVersion(manifest, version);
+const isHome = slug === 'home';
+const { previous, next } = neighbours(groups, slug);
+const formattedUpdated = updated ?? release.released;
+---
+
+<BaseLayout title={title} description={description} version={version} activeNav="docs">
+  <div class="docs-shell">
+    <Sidebar version={version} base={base} groups={groups} activeSlug={slug} homeTitle="Overview" options={options} />
+    <div class="docs-main">
+      <article class="prose">
+        {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}
+        <h1>{title}</h1>
+        <p class="page-description">{description}</p>
+        <div class="page-meta">
+          <span>Edition {version}{archived ? ' · archived' : ''}</span>
+          <span>Updated {formattedUpdated}</span>
+        </div>
+        <slot />
+        {!isHome && <PrevNext previous={previous} next={next} />}
+      </article>
+    </div>
+    <Toc headings={headings} />
+  </div>
+</BaseLayout>

@@ -1,0 +1,85 @@
+---
+title: Plugins
+description: "Plugins are what turns the core loop into a working product: the built-ins in 0.1.0, what they contribute, and how load order works."
+area: concepts
+order: 50
+updated: "2026-12-15"
+---
+
+Servo's core is a small loop and runtime. Commands, hooks, prompt blocks,
+frontends, and slash commands arrive through plugins. In 0.1.0 plugins are
+compiled into the binary; the build's composition root lists them in load order.
+
+## What this build installs
+
+`servo plugin ls` lists every plugin linked into the binary, in load order,
+whether config has left it enabled, and what it contributes.
+
+| Plugin | Required | Contributes |
+|---|---|---|
+| `core` | Yes | The runtime: system prompt blocks, the command index, and core settings |
+| `headless` | Yes | The non-interactive frontend used by `servo run` |
+| `tui` | No | The terminal frontend and its slash commands; on in the default build |
+
+The `tui` plugin is on by default and can be turned off in user config with
+`tui.disabled`, a host-owned key in the `tui` block that requires the TUI plugin linked. The
+`core` and `headless` plugins are required: trying to disable one is a startup
+error, because the build could not start a session or run headlessly without it.
+The test-only `fixtures` plugin appears only in builds compiled with the test
+feature. There is no `jobs` plugin in 0.1.0; a config key for `jobs` is rejected
+rather than ignored.
+
+## What a plugin can contribute
+
+| Contribution | What it adds |
+|---|---|
+| Command | A program reachable through the model's `bash` tool, with a spec and help |
+| Hook | A callback at a session, turn, model, or tool point |
+| Prompt contribution | A named block in the system prompt with an ordering weight |
+| Frontend | A way to start and drive a session, such as the TUI or headless run |
+| Slash command | A command a person types at a frontend, such as `/model` |
+
+Each contribution is tagged with the registering plugin's id. That tag appears in
+the prompt budget breakdown and in `servo plugin ls`.
+
+## Load order and priority
+
+The composition root lists plugins in a fixed load order: `core`, `headless`,
+then `tui` when the feature is on. Registration happens in that order, and an
+error registering one plugin stops startup naming that plugin and its settings
+key.
+
+`Manifest::priority` orders contributions against each other within their kind,
+for example prompt blocks with equal `order()` or hooks at the same point. It
+never reorders the plugin list itself. Two plugins cannot register the same
+command or frontend id; that is a startup error naming both plugins. Slash
+command names and aliases share one namespace across the build.
+
+## Startup checks
+
+Before a contribution runs, Servo validates the installed set:
+
+1. Manifest ids match the plugin id rule, are unique, and declare the host's
+   `api_version`.
+2. Every top-level config block names an installed plugin or a core setting.
+3. Required plugins are present, and any plugin configured as `disabled: true`
+   is dropped before it registers.
+4. Each enabled plugin registers in load order; the first error stops startup.
+
+The enabled plugin ids and versions are written into `session.created`, so a
+stored session names the build that produced it.
+
+## What a plugin is not
+
+A plugin does not run its own loop and does not mutate the transcript directly.
+It contributes to the fixed loop through hooks and prompt blocks, or adds a
+command, frontend, or slash command. The provider and executor seams belong to
+compiled-in code; the 0.1.0 SDK registry exposes commands, hooks, prompt
+contributions, frontends, and slash commands. The plugin guide walks through
+building one.
+
+## Next
+
+- [Build a plugin](/docs/guides/build-a-plugin/) for the Rust API and the steps
+  to add a plugin to a build.
+- [SDK reference](/docs/reference/sdk/) for the exact traits and types.

@@ -1,0 +1,34 @@
+---
+import { getCollection, render } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { mdxComponents } from '../../lib/mdx-components';
+import { manifest } from '../../lib/site';
+import { changelogAnchor, compareVersions, formatDate } from '../../lib/versioning';
+
+const entries = (await getCollection('changelog')).sort((a, b) =>
+  compareVersions(b.data.version, a.data.version),
+);
+const rendered = await Promise.all(
+  entries.map(async (entry) => ({ entry, ...(await render(entry)) })),
+);
+---
+
+<BaseLayout
+  title="Changelog"
+  description="Release notes for Servo, newest first."
+  activeNav="changelog"
+  version={manifest.current}
+>
+  <div class="standalone">
+    <div class="standalone-head">
+      <h1>Changelog</h1>
+      <p>Release notes for Servo, newest first. Each release keeps its documentation edition at <a href="/versions/">/versions/</a>.</p>
+    </div>
+    {rendered.map(({ entry, Content }) => (
+      <article class="changelog-entry" id={changelogAnchor(entry.data.version)}>
+        <p class="changelog-date">{formatDate(entry.data.date)} · <a href={`#${changelogAnchor(entry.data.version)}`}>v{entry.data.version}</a></p>
+        <Content components={mdxComponents} />
+      </article>
+    ))}
+  </div>
+</BaseLayout>

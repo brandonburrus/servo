@@ -1,0 +1,29 @@
+---
+import type { VersionOption } from '../lib/nav';
+
+interface Props {
+  options: VersionOption[];
+  activeVersion: string;
+}
+
+const { options, activeVersion } = Astro.props;
+const activeLabel = options.find((option) => option.version === activeVersion)?.label ?? activeVersion;
+---
+
+<details class="version-switcher">
+  <summary aria-label={`Documentation version: ${activeLabel}. Choose another version`}>
+    <span>Edition {activeVersion}</span>
+    <span class="chev" aria-hidden="true">▾</span>
+  </summary>
+  <ul>
+    {options.map((option) => (
+      <li>
+        <a href={option.href} aria-current={option.current ? 'true' : undefined}>
+          <span>{option.label}</span>
+          {option.current && <span aria-hidden="true">●</span>}
+        </a>
+      </li>
+    ))}
+    <li><a href="/versions/"><span>All versions</span><span aria-hidden="true">→</span></a></li>
+  </ul>
+</details>

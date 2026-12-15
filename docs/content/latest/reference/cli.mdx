@@ -1,0 +1,198 @@
+---
+title: CLI reference
+description: "The servo binary in 0.1.0: commands, flags, streams, exit codes, and the JSON each command prints."
+area: reference
+order: 10
+updated: "2026-12-15"
+---
+
+`servo` has three subcommands and one default surface. Every command accepts
+`-h`/`--help`; `servo help [command]` prints the same text.
+
+```text
+servo [command]
+  (none)                 Start an interactive session in the terminal
+  run <task|->           Run one task headlessly and exit
+  session <sub-command>  List, resume, or inspect a session
+  plugin <sub-command>   Show the plugins this build installs
+  help [command]         Show this text, or one command's
+-V, --version            Print the version, the commit, and the build target
+```
+
+## `servo run <task|->`
+
+Runs one task headlessly and exits. `-` reads the task from standard input.
+
+```sh
+servo run "explain the failing test"
+printf 'summarize this repo' | servo run -
+```
+
+| Flag | Meaning |
+|---|---|
+| `--json` | Write every event to stdout as one JSON line per event. |
+| `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
+| `--commands LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
+| `-q`, `--quiet` | Keep the command block, drop its output and progress. |
+| `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
+| `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session in this directory. |
+
+### Streams and exit codes
+
+Without `--json`, the answer goes to stdout and progress (command blocks,
+warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
+plain answer stream stays empty. `model.error` and `command.reaped` also print a
+human line on stdout in JSON mode so a failure or a reaped command is not hidden
+inside the log.
+
+| Exit | Meaning |
+|---|---|
+| `0` | The turn completed. |
+| `1` | A model or tool failure. |
+| `2` | Usage or configuration problem. |
+| `3` | Interrupted (`Ctrl-C`). |
+
+### Event JSON lines
+
+Every line is an `Event`: optional `seq` and `ts` (present only for committed
+events), plus a tagged payload with `"type"`:
+
+```json
+{"seq":4,"ts":"2026-12-15T12:00:00.000Z","type":"tool.started","call_id":"call_1","description":"Run the test suite","command":"./scripts/test.sh","timeout_s":120}
+{"type":"model.delta","req_id":"req_2","text":"The test"}
+{"seq":7,"ts":"2026-12-15T12:00:02.000Z","type":"turn.finished","turn_id":"turn_1","reason":"completed"}
+```
+
+Committed events have gap-free `seq` starting at 1 and are written to
+`events.jsonl`. Transient events — `model.delta` and `tool.output` — exist only
+on the live stream and carry neither `seq` nor `ts`. `model.delta` has
+`req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
+carries. The complete vocabulary is on the [session and protocol
+reference](/docs/reference/session-protocol/#events).
+
+## `servo session`
+
+```text
+servo session [ls|resume|inspect]
+```
+
+Without a subcommand it lists sessions, newest first.
+
+### `servo session ls [--all] [--json]`
+
+By default only sessions started in the current directory. `--all` includes
+every directory. `--json` prints one JSON object per line, not an array:
+
+```json
+{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat-completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.1.0"}
+```
+
+| Field | Notes |
+|---|---|
+| `id`, `cwd`, `model`, `provider`, `api`, `servo_version` | Always present. `provider` is the configured name; `api` is the encoder. |
+| `title` | Absent until a title exists. |
+| `created_at`, `updated_at` | RFC 3339 UTC with millisecond precision. |
+| `parent_id` | Present for a session a plugin spawned. |
+| `depth` | Spawn depth: `0` for a session a person started. |
+| `status` | `active`, `idle`, `interrupted`, or `error`. |
+
+### `servo session resume [id]`
+
+Resumes a session in the terminal, keeping its transcript. Without an id, the
+most recent session in this directory. The terminal surface and configuration
+layers come from the session's stored working directory, not the current one.
+
+### `servo session inspect <subject>`
+
+| Form | Output |
+|---|---|
+| `--system-prompt` | The rendered system prompt, its tool schema, and each contribution's size in words. |
+| `--system-prompt --json` | The stable report below. |
+| `request <session> <seq>` | Re-encodes the stored request and checks its stored hash. Human-readable replay; no `--json`. |
+| `response <session> <seq>` | Reads a stored response, verifies its parsed reply hash, and prints the reply and usage. |
+| `response <session> <seq> --json` | The verified report below. |
+
+`--system-prompt --json` writes the same budget numbers the verification suite
+reads. `schema_version` is `2`; version 2 renamed `soft_budget_tokens` to
+`system_prompt_warn_limit`.
+
+```json
+{
+  "schema_version": 2,
+  "system_prompt_warn_limit": 4000,
+  "base_budget_tokens": 400,
+  "base_tokens": 380,
+  "total_tokens": 510,
+  "over_soft_budget": false,
+  "contributions": [{ "id": "core.base", "bytes": 1680, "tokens": 420 }],
+  "commands": [{ "name": "bash", "summary": "Run a shell command." }],
+  "tools": [{ "name": "bash", "bytes": 820, "tokens": 205 }],
+  "prompt": "…",
+  "tool_schema": [{ "type": "function", "function": { "name": "bash" } }]
+}
+```
+
+`response --json` returns the verified stored reply:
+
+```json
+{
+  "session": "s_01H...",
+  "seq": 12,
+  "req_id": "r3",
+  "msg_id": "m7",
+  "fidelity": "parsed_reply",
+  "raw_wire_bytes": false,
+  "blob": { "ref": "blobs/…", "bytes": 2048, "verified": true },
+  "response": {
+    "text": "Done.",
+    "reasoning": null,
+    "thought_ms": 900,
+    "tool_calls": [{ "call_id": "c1", "name": "bash", "arguments_raw": "{\"command\":\"ls\"}" }],
+    "finish_reason": "stop",
+    "usage": { "input_tokens": 800, "output_tokens": 60, "cached_tokens": 120 },
+    "latency_ms": 1400,
+    "interrupted": false
+  }
+}
+```
+
+A failed hash check is reported as a failure, not a warning. `inspect` loads
+configuration without requiring a configured model or key, so it can report what
+the build would assemble.
+
+## `servo plugin`
+
+### `servo plugin ls [--json]`
+
+Lists every plugin linked into the build, in load order, including plugins that
+are configured off. Columns show the id, version, description, whether settings
+left it enabled, whether it is required, and its commands, hook points, and
+prompt blocks.
+
+`--json` prints one JSON object per line:
+
+```json
+{"id":"core","version":"0.1.0","description":"…","enabled":true,"required":true,"commands":["bash"],"hooks":[{"point":"tool_before","priority":0}],"prompts":[{"id":"base","order":0}]}
+```
+
+| Field | Notes |
+|---|---|
+| `id`, `version`, `description` | From the plugin manifest. |
+| `enabled` | False when `[plugin].disabled` is set. Required plugins cannot be disabled. |
+| `required` | True for `core` and `headless`. |
+| `commands` | Command names, in registration order. Empty when the plugin is disabled. |
+| `hooks` | One entry per registered hook: `point` (wire name) and `priority`. |
+| `prompts` | One entry per prompt contribution: `id` and `order`. |
+
+## Version flags
+
+`servo -V` and `servo --version` print the package version, the commit the binary
+was built from, and the target triple (`SERVO_TARGET`, set by the build script
+and compiled in).
+
+## Related
+
+- [Headless scripting](/docs/guides/headless-scripting/)
+- [Resume and inspect](/docs/guides/resume-inspect/)
+- [Configuration reference](/docs/reference/config/)
+- [Session and protocol reference](/docs/reference/session-protocol/)

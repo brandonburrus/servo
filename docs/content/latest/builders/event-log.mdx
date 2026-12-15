@@ -1,0 +1,96 @@
+---
+title: The event log
+description: "Durability, ordering, replay, and inspection: what guarantees the session log makes and what it deliberately does not store."
+area: builders
+order: 30
+updated: "2026-12-15"
+---
+
+`events.jsonl` is the session. Every other file in the session directory is
+either a cache, a content-addressed copy, or a transient artifact. That choice
+gives Servo one place to look for what happened, one format to replay, and one
+thing to protect when the process dies.
+
+## Ordering and durability
+
+Each committed event has a `seq` that starts at 1 and increases without gaps,
+and a `ts`. Events are appended as they commit. A `session.created` event opens
+the log with schema version 1 and records the session's working directory,
+model, provider, API, executor, Servo version, enabled plugins, and the SHA-256
+of the rendered system prompt. The prompt and tool schema blobs are stored under
+`blobs/` by hash.
+
+Not every live event is committed. `model.delta` and `tool.output` are transient:
+they are broadcast to live surfaces as they happen and are not written to the
+log. A committed `model.response` and a committed `tool.finished` record the
+durable result. A viewer that connects late reads committed events and misses
+only the transient stream.
+
+A session log is only ever appended. Interrupting a turn, retrying a request, or
+resuming after a crash adds events; it does not edit earlier ones. `session
+.resumed` records the recovery outcome, including how many bytes of a torn tail
+were dropped.
+
+## Folding is the transcript
+
+The model does not receive the log directly. A fold turns committed events into
+messages:
+
+- `user.message` becomes a user message.
+- `model.response` becomes an assistant message, with reasoning included when the
+  provider returned it.
+- `tool.finished` and `tool.vetoed` become tool results. A vetoed call is
+  reported to the model as denied by the plugin with its reason.
+- `command.invoked` and `command.finished` describe command usage and add no
+  messages.
+- The system message comes from `session.created` or `session.resumed` and is not
+  listed among request `message_ids`.
+
+`model.request` records the request that was actually encoded: its message ids,
+tools, params, prompt hash, body hash, and body length. The encoded request body
+is stored as a blob addressed by that hash. `model.response` records the decoded
+reply and cites a parsed-reply blob. Raw provider wire bytes and SSE frames are
+never stored.
+
+## Inspection as proof
+
+Inspection checks records rather than re-running a turn. `servo session inspect
+request <session> <seq>` replays the log without taking the writer lock and
+re-encodes the request, comparing the bytes with the recorded hash. Any mismatch
+is reported and the command exits `2` without printing a body. `extra_body` is
+the one input replay cannot reproduce, because it is not persisted on its own, so
+a request that used it is a fingerprint mismatch.
+
+`servo session inspect response <session> <seq>` reads the parsed-reply blob and
+checks that its hash matches the name the event cites and that every field
+matches the event. The report states fidelity as parsed reply and explicitly says
+raw wire bytes were not stored. `--json` emits the full report as one object.
+
+`servo session inspect --system-prompt --json` reports the rendered prompt,
+tool schema, contribution and command sizes, total tokens, and whether the prompt
+is over its soft budget.
+
+## Crashes and recovery
+
+The log may end in a partial line if a process is killed mid-write. Recovery
+trims the torn tail and records `dropped_bytes` on `session.resumed`. A turn
+that never finished gets a closing `turn.finished` with reason `interrupted`, and
+a command whose guard shows it may still be running is reconciled and recorded as
+`command.reaped` with an outcome of `stopped` or `unverified`.
+
+A writer holds the session lock for the life of the session; a second process
+that tries to write the same session is refused with the lock owner named.
+Inspection does not need the lock and can read a live session while it runs.
+
+## What the log is not
+
+- It is not a wire capture. Raw provider bytes are not stored.
+- It is not a rendered transcript. Rendering belongs to the surface; the log
+  stores the events a surface needs.
+- It is not the cache. `meta.json` can be deleted and is rebuilt from the log
+  when it disagrees.
+
+## Next
+
+[Session and protocol reference](/docs/reference/session-protocol/) lists every
+event, field, and stored format in 0.1.0.

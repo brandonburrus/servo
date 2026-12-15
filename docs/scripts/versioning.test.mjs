@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import {
+  allReleases,
+  archivedReleases,
+  assertKnownVersion,
+  baseForVersion,
+  changelogAnchor,
+  compareVersions,
+  docsRsAvailable,
+  docsRsUrl,
+  parseVersionedEntryId,
+  routeFor,
+  switchVersionTarget,
+  validateManifest,
+  versionedEntryId,
+} from '../src/lib/versioning.ts';
+import { remarkVersionLinks } from '../src/lib/markdown.ts';
+
+const manifest = {
+  current: '0.2.0',
+  releases: [
+    { version: '0.1.0', released: '2026-01-01', archived: true, cratesPublished: true },
+    { version: '0.2.0', released: '2026-06-01', archived: false, cratesPublished: false },
+  ],
+};
+
+test('shipped manifest is valid', () => {
+  const shipped = JSON.parse(readFileSync(new URL('../versions.json', import.meta.url), 'utf8'));
+  assert.equal(validateManifest(shipped), shipped);
+});
+
+test('validateManifest rejects duplicate, bad, and missing-current entries', () => {
+  assert.throws(() => validateManifest({ ...manifest, current: '1.0' }), /semver/);
+  assert.throws(
+    () =>
+      validateManifest({
+        current: '0.2.0',
+        releases: [...manifest.releases, manifest.releases[1]],
+      }),
+    /twice/,
+  );
+  assert.equal(
+    validateManifest({
+      current: '0.1.0',
+      releases: [{ ...manifest.releases[0] }],
+    }).current,
+    '0.1.0',
+  );
+  assert.throws(
+    () => validateManifest({ current: '9.0.0', releases: manifest.releases }),
+    /no release entry/,
+  );
+});
+
+test('current, archived, and all releases sort newest first', () => {
+  assert.deepEqual(archivedReleases(manifest).map((r) => r.version), ['0.1.0']);
+  assert.deepEqual(allReleases(manifest).map((r) => r.version), ['0.2.0', '0.1.0']);
+  assert.ok(compareVersions('0.2.0', '0.10.0') < 0);
+  assert.ok(compareVersions('1.0.0', '1.0.0-rc.1') > 0);
+});
+
+test('baseForVersion routes current to /docs and archives to /v/<version>', () => {
+  assert.equal(baseForVersion(manifest, '0.2.0'), '/docs/');
+  assert.equal(baseForVersion(manifest, '0.1.0'), '/v/0.1.0/');
+  assert.throws(() => baseForVersion(manifest, '0.3.0'), /not listed in versions\.json/);
+  assert.throws(() => assertKnownVersion(manifest, '9.9.9'), /not listed in versions\.json/);
+});
+
+test('an archived snapshot of the current release stays current until a successor is named', () => {
+  const snapshot = {
+    ...manifest,
+    current: '0.2.0',
+    releases: [
+      manifest.releases[0],
+      { ...manifest.releases[1], archived: true },
+    ],
+  };
+  assert.equal(validateManifest(snapshot), snapshot);
+  assert.equal(baseForVersion(snapshot, '0.2.0'), '/docs/');
+  assert.deepEqual(archivedReleases(snapshot).map((r) => r.version), ['0.1.0']);
+});
+
+test('routeFor handles home and nested slugs', () => {
+  assert.equal(routeFor('/docs/', 'home'), '/docs/');
+  assert.equal(routeFor('/docs/', ''), '/docs/');
+  assert.equal(routeFor('/docs/', 'concepts/sessions'), '/docs/concepts/sessions/');
+  assert.equal(routeFor('/v/0.1.0/', 'reference/cli'), '/v/0.1.0/reference/cli/');
+});
+
+test('versioned entry ids round-trip', () => {
+  assert.equal(versionedEntryId('0.1.0', 'reference/cli'), '0.1.0/reference/cli');
+  assert.deepEqual(parseVersionedEntryId('0.1.0/reference/cli'), {
+    version: '0.1.0',
+    slug: 'reference/cli',
+  });
+  assert.throws(() => parseVersionedEntryId('no-version-here'), /versioned entry/i);
+});
+
+test('version switcher preserves slugs present in the target version', () => {
+  assert.equal(
+    switchVersionTarget(manifest, '0.1.0', 'reference/cli', ['reference/cli']),
+    '/v/0.1.0/reference/cli/',
+  );
+  assert.equal(
+    switchVersionTarget(manifest, '0.1.0', 'new-page', ['reference/cli']),
+    '/v/0.1.0/',
+  );
+  assert.equal(
+    switchVersionTarget(manifest, '0.2.0', 'new-page', ['reference/cli']),
+    '/docs/',
+  );
+  assert.equal(
+    switchVersionTarget(manifest, '0.2.0', 'reference/cli', ['reference/cli']),
+    '/docs/reference/cli/',
+  );
+  assert.equal(switchVersionTarget(manifest, '0.2.0', 'home', ['home']), '/docs/');
+});
+
+test('changelog anchors, docs.rs links, and publication gating', () => {
+  assert.equal(changelogAnchor('0.1.0'), 'v0-1-0');
+  assert.equal(changelogAnchor('1.0.0-rc.1'), 'v1-0-0-rc-1');
+  assert.equal(docsRsAvailable(manifest.releases[0]), true);
+  assert.equal(docsRsAvailable(manifest.releases[1]), false);
+  assert.equal(
+    docsRsUrl('0.1.0'),
+    'https://docs.rs/servo-agent-sdk/0.1.0/servo_agent_sdk/',
+  );
+});
+
+test('remarkVersionLinks keeps archived links inside their version tree', () => {
+  const plugin = remarkVersionLinks();
+  const tree = {
+    type: 'root',
+    children: [
+      { type: 'link', url: '/docs/concepts/sessions/', children: [] },
+      { type: 'link', url: '/docs/', children: [] },
+      { type: 'link', url: '/changelog/#v0-1-0', children: [] },
+      { type: 'link', url: 'https://getservo.dev/docs/', children: [] },
+    ],
+  };
+  const path = new URL('../content/versions/0.0.1/concepts/plugins.mdx', import.meta.url).pathname;
+  plugin(tree, { path });
+  assert.deepEqual(
+    tree.children.map((node) => node.url),
+    [
+      '/v/0.0.1/concepts/sessions/',
+      '/v/0.0.1/',
+      '/changelog/#v0-1-0',
+      'https://getservo.dev/docs/',
+    ],
+  );
+
+  const latestTree = {
+    type: 'root',
+    children: [{ type: 'link', url: '/docs/concepts/sessions/', children: [] }],
+  };
+  plugin(latestTree, {
+    path: new URL('../content/latest/concepts/plugins.mdx', import.meta.url).pathname,
+  });
+  assert.equal(latestTree.children[0].url, '/docs/concepts/sessions/');
+});

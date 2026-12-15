@@ -1,0 +1,215 @@
+---
+title: Session and protocol reference
+description: "The on-disk session layout, every event in the log, the dispatcher protocol, and how stored requests and replies stay verifiable."
+area: reference
+order: 30
+updated: "2026-12-15"
+---
+
+The canonical transcript is Servo's own. Providers encode it for the wire and
+nothing else. This page describes what is kept on disk, the event vocabulary
+shared by the log and the live stream, and the socket commands use to reach
+their host session.
+
+## Session directory
+
+Each session is a directory under `$SERVO_HOME/sessions/<ulid>/`. The id is a
+26-character Crockford base32 ULID, which sorts by creation time.
+
+```text
+sessions/<ulid>/
+  meta.json              # index cache: what `session ls` reads
+  events.jsonl           # append-only event log, the source of truth
+  lock                   # flock held by the one process allowed to write
+  dropped                # torn-tail bytes a resume accounted for
+  reaped                 # what a resume found running in run/, until recorded
+  blobs/<sha256>         # content-addressed prompts and parsed replies
+  outputs/bash-<n>.txt   # full bash output the log truncated
+  run/<pid>-<n>.guard    # process group of a command still running
+  bin/                   # command shims, rebuilt at each start
+```
+
+`meta.json` is a cache written atomically on creation, title, status, or model
+change. It is derived from the log and rebuilt when lost. A session is dated by
+the `ts` of its last event, not by the cache. Session directories are mode
+`0700` and files `0600`.
+
+The id is the name the UI shows; `servo session ls` puts it last on the row,
+after the title, because a ULID is 26 cells of noise ahead of what the session
+is about.
+
+## Events
+
+An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
+`ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
+Transient events are broadcast only and carry neither `seq` nor `ts`; they are
+folded into a later committed event. Schema version for this build is `1`.
+
+| Type | Persisted | Fields |
+|---|---|---|
+| `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob` |
+| `session.resumed` | Yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?` (only when this run differs) |
+| `model.changed` | Yes | `provider`, `model`, `api` |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`] |
+| `turn.started` | Yes | `turn_id` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256` |
+| `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
+| `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
+| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `raw_wire_bytes` |
+| `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
+| `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
+| `tool.output` | No | `call_id`, `data` |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
+| `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
+| `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
+| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
+| `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
+| `plugin.error` | Yes | `plugin`, `point`, `message` |
+| `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
+| `warning` | Yes | `code`, `message` |
+
+`raw_blob` on `model.response` names Servo's parsed-reply blob — text, reasoning
+when present, tool calls, effective finish reason, and usage — not provider
+wire bytes. `raw_wire_bytes` is `false` when the server did not send its raw
+wire body. Credentials are redacted before any event is written.
+
+Planned events that 0.1.0 never emits: `context.edit`, `approval.requested`,
+`approval.resolved`, and `plugin.event`.
+
+### Content parts
+
+Text is `{"type":"text","text":…}`. The image form
+`{"type":"image","media_type":…,"blob":…}` is reserved for planned image
+input.
+
+### Fold to messages
+
+The default `core.identity` view builds the next request in log order:
+
+| Event | Message |
+|---|---|
+| `user.message` | `{role:"user", content}` |
+| `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
+| `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
+
+The system message is the session's current system prompt: from
+`session.resumed` when present, otherwise `session.created`. It is never part
+of `message_ids`. A `model.request` hook that replaces the prompt changes the
+prompt and its hash in that request without changing the session's own prompt
+record. A `command.invoked` with no matching `command.finished` is closed with
+exit code `1` on resume before the synthesized `tool.finished` of its turn.
+
+## Resume and recovery
+
+A session has one writer. Opening takes the `lock` before reading or repairing,
+so a second process learns who holds the session instead of interleaving with
+it.
+
+- A torn tail in `events.jsonl` is truncated to the last valid newline. The
+  dropped bytes are recorded in `dropped` and reported as `dropped_bytes` in
+  `session.resumed`.
+- A turn left open by a dead process is closed with synthesized events so the
+  folded transcript stays valid: tool calls and commands get their missing
+  endings before the turn's `turn.finished`.
+- Process groups left in `run/` are checked. If the group is confirmed to be the
+  recorded one, it is killed and `command.reaped` records `stopped`; if it cannot
+  be confirmed, nothing is signalled and the outcome is `unverified` with a
+  reason.
+- `meta.json` is rebuilt from the log if missing or behind.
+
+The resume starts with the configuration and surface resolved from the
+session's stored `cwd`, not from wherever the command was typed.
+
+## Verifiable records
+
+Stored requests and replies are hashed so `servo session inspect` can tell an
+intact record from an edited one.
+
+- `model.request` carries `body_sha256` over the encoded request body and blobs
+  for the message list and tool schema when they are large. `inspect request`
+  re-encodes the stored request from the canonical transcript, checks the hash,
+  and reports a mismatch as a failure.
+- `model.response` carries `raw_blob`, a content-addressed parsed reply in
+  `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
+  address, and reports `fidelity: "parsed_reply"` with
+  `raw_wire_bytes: false` unless raw wire bytes were recorded.
+
+Blob references are validated as sixty-four lowercase hex digits before being
+joined to `blobs/`, so a hand-edited record cannot name a file outside the
+session directory.
+
+## Dispatcher protocol
+
+A session hosts the plugin commands it exposes. Each is a symlink in
+`<session>/bin/` pointing at the `servo` binary, and the directory is prepended
+to `PATH` in session shells. `argv[0]`'s basename names the command. The shim
+connects to the host session over a Unix domain socket at `SERVO_SOCKET`.
+
+```text
+$XDG_RUNTIME_DIR/servo-<uid>/<ulid>.sock   (falls back to $TMPDIR or /tmp)
+```
+
+One connection per invocation, JSON-RPC 2.0 over newline-delimited UTF-8, one
+message per line. Every request carries the session `token`, whose value is in
+`SERVO_TOKEN`.
+
+### `command.invoke` (client → server, request)
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "command.invoke",
+  "params": {
+    "token": "<hex>",
+    "name": "hello",
+    "argv": ["world"],
+    "cwd": "/Users/you/proj",
+    "env": { "SERVO_SESSION_ID": "01J…" },
+    "stdin_b64": null
+  }
+}
+```
+
+`env` carries only the `SERVO_*` variables. `stdin_b64` is non-null only when
+the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both cap
+it at 8 MiB, and the shim refuses larger input locally with exit `2`.
+
+### `command.output` (server → client, notification)
+
+```json
+{ "jsonrpc": "2.0", "method": "command.output", "params": { "stream": "stdout", "data_b64": "aGVsbG8K" } }
+```
+
+`stream` is `stdout` or `stderr`; the shim writes each decoded frame to its own
+file descriptor. Frames are at most 64 KiB, and at most 4 MiB is queued for a
+shim that is not reading.
+
+### Response (server → client)
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "result": { "exit_code": 0 } }
+```
+
+| Code | Meaning | Shim behavior |
+|---|---|---|
+| `-32600` | Not a valid `command.invoke` | stderr message, exit `1` |
+| `-32001` | Token mismatch | `servo: the session token does not match`, exit `126` |
+| `-32002` | Unknown command | ``servo: `<name>` is not a command this session hosts``, exit `127` |
+| `-32003` | Command failed (plugin error or panic) | stderr message, exit `1` |
+| `-32004` | Session closing | stderr message, exit `75` |
+
+If the socket is missing, the shim prints
+`servo: session not reachable (SERVO_SOCKET=…)` and exits `69`. Output already
+streamed stays streamed; a refusal is not a rollback. `--help` and `-h` never
+reach the plugin: the server answers from the command's `CommandSpec::help` and
+exits `0`.
+
+## Related
+
+- [Event log](/docs/builders/event-log/) — why the log is the source of truth
+- [Protocol](/docs/builders/protocol/) — how to read and extend it
+- [CLI reference](/docs/reference/cli/)
+- [Plugin SDK reference](/docs/reference/sdk/)

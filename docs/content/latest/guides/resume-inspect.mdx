@@ -1,0 +1,117 @@
+---
+title: Resume, list, and inspect sessions
+description: "Find a stored session, continue its conversation, and prove what the model was actually sent and returned."
+area: guides
+order: 30
+updated: "2026-12-15"
+---
+
+Every session is a directory under `~/.servo/sessions/` holding `events.jsonl`,
+`meta.json`, and content-addressed blobs. The `session` commands work from that
+store: list it, continue it, or inspect what one turn actually contained.
+
+## List and pick a session
+
+```sh
+servo session ls
+servo session ls --all
+servo session ls --json
+```
+
+By default the list shows sessions started in the current directory, newest
+first. `--all` lists sessions from every directory. `--json` prints one object
+per session, with `id`, `cwd`, and the metadata recorded at creation. Set
+`SERVO_HOME` to isolate a store for tests or throwaway work; it replaces
+`~/.servo` for config, sessions, history, and logs.
+
+A stored session that cannot be read is reported as a warning line naming it
+rather than failing the whole listing.
+
+## Continue a session
+
+```sh
+servo session resume
+servo session resume 01ABC...
+```
+
+`servo session resume` opens the terminal frontend on the most recent session
+in this directory, keeping its folded transcript. With an id, it resumes that
+session. `servo run --resume` continues the latest session in this directory
+and `servo run --resume=<id>` a specific one, which is the form scripts use.
+
+<Callout type="note" label="Resume is not a replay">
+Resuming folds the committed log back into messages and continues from there;
+it does not re-run past turns or commands. A session resumed from another
+directory still reads configuration and the frontend surface from the session's
+own workspace, so project A's settings apply when you resume A from B.
+</Callout>
+
+The terminal frontend is required for `servo session resume`. A build without
+the TUI plugin reports that the frontend is off and the plugin name to enable.
+`servo run --resume` does not need the terminal frontend.
+
+## Prove the prompt
+
+`servo session inspect --system-prompt` prints the prompt a new session in this
+directory would render, its tool schema, and the estimated token size of each
+contribution:
+
+```sh
+servo session inspect --system-prompt
+servo session inspect --system-prompt --json
+```
+
+The prompt is assembled once per session from the base block, plugin
+contributions, and the command index, then hashed into `session.created`.
+Inspecting it before starting shows what plugins have added and which block is
+pushing the prompt past `budgets.system_prompt_warn_limit`, whose warning names
+the top contributors.
+
+## Prove one request was encoded as recorded
+
+For a `model.request` event at sequence `seq`, `inspect request` re-encodes the
+stored request through the same provider encoder and compares the bytes with
+the hash recorded in the event:
+
+```sh
+servo session inspect request 01ABC... 42
+```
+
+The check uses the recorded request body and the provider encoding rules. It
+does not call the provider. Failure means the stored canonical request and the
+recorded hash disagree, which points at the log or the encoder, not at the
+model.
+
+## Prove one response was parsed as recorded
+
+For a `model.response` event, `inspect response` reads the parsed reply blob
+recorded by the event, checks its hash against the name the event cites, and
+compares every field:
+
+```sh
+servo session inspect response 01ABC... 43
+servo session inspect response 01ABC... 43 --json
+```
+
+The stored bytes are Servo's parsed reply, not raw provider wire bytes or SSE
+frames. A response whose blob is missing, tampered with, or inconsistent with
+the event fails verification.
+
+## Reading the events directly
+
+The log is append-only NDJSON and is meant to be read with ordinary tools:
+
+```sh
+session=~/.servo/sessions/01ABC...
+jq -c 'select(.type == "tool.started" or .type == "tool.finished")' \
+  "$session/events.jsonl"
+```
+
+Each committed event has a gap-free `seq`. A failed turn records its failure as
+an event, so the reason a run exited 1 is in the log rather than only on the
+terminal. The [event log](/docs/builders/event-log/) explains the event
+contract; the [session and protocol
+reference](/docs/reference/session-protocol/) lists the payloads.
+
+Related: [sessions and transcripts](/docs/concepts/sessions-and-transcripts/)
+and the [CLI reference](/docs/reference/cli/).

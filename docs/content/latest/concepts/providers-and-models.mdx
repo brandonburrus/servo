@@ -1,0 +1,94 @@
+---
+title: Providers and models
+description: "Providers are thin encoders over Servo's canonical transcript, and models are named in one resolution order."
+area: concepts
+order: 30
+updated: "2026-12-15"
+---
+
+A provider is the code that speaks to a model endpoint. In Servo, a provider is
+a thin encoder: it turns Servo's canonical request into wire bytes and decodes
+the reply. It does not own the conversation, retry policy, session history, or
+rendering.
+
+## The canonical transcript is Servo's
+
+Sessions record Servo's own event types. A provider's job is to translate a
+request derived from that transcript into the provider's wire format and return
+a deterministic decoded reply. Encoding must be deterministic: the same input
+produces the same bytes, which is what lets `servo session inspect request` hash
+a re-encoded request and compare it with the recorded hash.
+
+The reply is decoded into a structured model response: text, optional reasoning,
+tool calls, finish reason, usage, latency, and an interrupted flag. The decoded
+reply is stored as a content-addressed blob. Raw provider wire bytes and SSE
+frames are not stored; `servo session inspect response` reports its fidelity as
+parsed reply and says so explicitly.
+
+## One encoder in 0.1.0
+
+The built-in provider implementation speaks the OpenAI Chat Completions API.
+Every provider entry in config defaults to `api: "chat-completions"`, the only
+value accepted in 0.1.0. A provider named `openai`, `github`, or `local` is a
+configuration entry with a base URL and credential variable, not a different
+built-in client.
+
+Configuration defines where requests go:
+
+```jsonc
+{
+  "providers": {
+    "local": {
+      "base_url": "http://localhost:11434/v1",
+      "api_key_env": "LOCAL_API_KEY"
+    }
+  }
+}
+```
+
+`extra_body` and `headers` can adjust the request for gateways that need them.
+Protected transport headers such as `authorization`, `content-type`, `host`, and
+`connection` cannot be overridden.
+
+## How a model name resolves
+
+A model value can be written two ways:
+
+- `<provider>/<model-id>` uses the named provider. The first `/` separates the
+  provider from the wire model id; any later `/` is part of the model id.
+- A bare `<model-id>` is assigned to a provider by family: `gpt-*`, `o<digit>*`,
+  and `codex-*` to `openai`; `claude-*`, `sonnet-*`, `opus-*`, and `haiku-*` to
+  `anthropic`; `gemini-*` to `google`. That provider must exist in config.
+
+Resolution happens at session start, `session inspect --system-prompt`, a run
+with `-m`, and `/model`. A name that cannot be resolved is an error at the point
+where it was requested; an invalid `/model` change leaves the session on its
+existing model.
+
+The default model comes from configuration and can be overridden by
+`SERVO_MODEL` or by `-m`/`--model` on a run. `servo run --model` changes the
+choice for that run without rewriting a project's config.
+
+## Failures and retries
+
+A request that fails before a response is recorded as a `model.error` event with
+a kind, an optional HTTP status, and a message. When a failure is retryable, a
+`model.retry` event records the attempt, the kind, the status, and the delay
+before the next attempt. Every request attempt is recorded.
+
+A turn ends with one of four reasons: `completed`, `interrupted`, `error`, or
+`stopped`. A model failure ends the turn with `error`; the session remains valid
+and can be resumed or inspected.
+
+## Changing models in a session
+
+Switching the model with `/model` adds a `model.changed` event between turns. The
+transcript is kept; only the provider and model for later requests change. A
+turn in progress must finish or be interrupted before the switch applies.
+
+## Next
+
+- [Provider setup variants](/docs/guides/provider-setup/) shows OpenAI, GitHub
+  Models, and a local OpenAI-compatible endpoint.
+- [Protocol reference](/docs/reference/session-protocol/) lists request and
+  response events field by field.

@@ -1,0 +1,32 @@
+---
+title: Servo documentation
+description: Concept overview, hands-on guides, and a manual for the 0.1.0 release.
+area: home
+order: 0
+---
+
+Servo is a personal AI coding agent harness. It runs in your terminal, works
+directly on the repository in front of you, and records every turn in a durable
+session you can resume or inspect later.
+
+The 0.1.0 release is deliberately small at the center. The model gets a short
+system prompt, one `bash` tool, and a command index it can read on demand.
+Everything else — the terminal interface, background jobs, additional tools —
+is a plugin around that fixed loop.
+
+## Where to go next
+
+- **New to Servo?** Start with [Install](/docs/start/install/), then
+  [provider and model setup](/docs/start/provider-and-model-setup/), then your
+  [first TUI session](/docs/start/first-tui-session/).
+- **Want the mental model first?** Read
+  [Sessions and transcripts](/docs/concepts/sessions-and-transcripts/) and
+  [One bash tool](/docs/concepts/single-bash-tool/).
+- **Automating something?** See [Headless scripting](/docs/guides/headless-scripting/)
+  and the [CLI reference](/docs/reference/cli/).
+- **Building a plugin or frontend?** The [builder area](/docs/builders/fixed-loop/)
+  explains the fixed loop, crate boundaries, and protocol, and the
+  [SDK reference](/docs/reference/sdk/) covers the public API.
+
+This documentation describes shipped 0.1.0 behavior. Features that are not in
+this release are marked as such and are never presented as available.

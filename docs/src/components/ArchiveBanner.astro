@@ -1,0 +1,17 @@
+---
+import type { Release } from '../lib/versioning';
+import { changelogHref } from '../lib/versioning';
+
+interface Props {
+  release: Release;
+  latestHref: string;
+}
+
+const { release, latestHref } = Astro.props;
+---
+
+<aside class="archive-banner" aria-label="Archived edition notice">
+  <span class="glyph" aria-hidden="true">◌</span>
+  <span>You are reading the <strong>{release.version}</strong> edition of Servo's documentation, archived on {release.released}. Current behavior may differ.</span>
+  <span><a href={latestHref}>Read the latest edition</a> · <a href="/versions/">All versions</a> · <a href={changelogHref(release.version)}>{release.version} release notes</a></span>
+</aside>

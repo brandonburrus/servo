@@ -1,0 +1,91 @@
+---
+title: First TUI session
+description: "Start Servo in a repository, give it one small task, and learn the slash commands and controls you will use every day."
+area: start
+order: 30
+updated: "2026-12-15"
+---
+
+Open a repository, run `servo`, and the terminal interface starts a new session
+in that directory. Nothing is sent to the model until you submit a message.
+
+## Start a session
+
+```sh
+cd path/to/your/repo
+servo
+```
+
+The TUI opens with the session's transcript and an input line. Type one small,
+concrete task and press `Enter`:
+
+```text
+Summarize the project structure and where the tests live. Do not edit files.
+```
+
+Servo sends the turn to the model. As the model asks to run commands, the
+transcript shows a tool block with the command and its output according to your
+`tui.bash_verbosity` setting: `description`, `command` (the default), or
+`output`. A reply streams into the transcript and closes when the turn ends.
+
+## Controls you will use
+
+| Key | Action |
+|---|---|
+| `Enter` | Submit the line as a message |
+| `Shift+Enter` | Insert a newline in the input |
+| `Esc` | Interrupt a running turn; otherwise collapse the transcript |
+| `Ctrl+C` | Interrupt the running turn, or clear the draft when idle |
+| `Shift+Up` / `Shift+Down` | Scroll the transcript by half a page |
+| `Ctrl+Up` / `Ctrl+Down` | Scroll the transcript by one row |
+| `PageUp` / `PageDown` | Scroll by a page |
+| `Ctrl+Home` / `Ctrl+End` | Jump to the top / follow the live output again |
+| `Up` / `Down` on the first line | Walk input history |
+
+You can type while a turn runs. The line waits until the current turn ends
+before it is sent.
+
+## Slash commands
+
+Lines beginning with `/` are handled by the frontend and are not sent to the
+model. They are not turns and are not written to the event log. `/help` lists
+every command this build has, including commands contributed by plugins.
+
+| Command | What it does |
+|---|---|
+| `/help [command]` | List commands, or explain one by name or alias |
+| `/new` | Start a fresh session in this directory and switch to it |
+| `/resume [session-id]` | Pick a session this directory ran, or open one by id prefix |
+| `/model [provider/model]` | Show the session's model, or switch it between turns |
+| `/quit` | Exit the TUI (`/exit` and `/q` also work) |
+
+`/model` reports the model the session will ask even before the first turn. A
+switch applies between turns: interrupt a running turn with `Esc` first if you
+need to change models mid-task. An invalid name leaves the session on its current
+model and reports why.
+
+## Where the session lives
+
+Every session is stored under `~/.servo/sessions/<session-id>/`. The event log
+is written as you work, so closing the terminal does not discard the session.
+
+Leave with `/quit` or `Ctrl+C` at an idle prompt, then return to it from the same
+directory:
+
+```sh
+servo session resume
+```
+
+Without an id, `servo session resume` opens the most recent session in the
+current directory. `servo session ls` shows the ids and titles in this directory.
+
+<Callout type="tip" label="Reading the transcript later">
+`servo session inspect --system-prompt` shows the prompt the model receives, and
+`servo session inspect request` re-encodes a stored request and checks its hash.
+[Resume and inspect](/docs/guides/resume-inspect/) walks through both.
+</Callout>
+
+## Next
+
+Try the same loop without a terminal in [First headless
+run](/docs/start/first-headless-run/).

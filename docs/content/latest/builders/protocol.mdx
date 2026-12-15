@@ -1,0 +1,93 @@
+---
+title: Protocols
+description: "How command shims talk to the running process, and what the event stream looks like on the wire in 0.1.0."
+area: builders
+order: 40
+updated: "2026-12-15"
+---
+
+Two protocols carry traffic between parts of Servo: the local dispatcher
+protocol between command shims and the running session process, and the event
+schema written to the session log and broadcast to live surfaces. Both are
+local in 0.1.0. A network server protocol for remote clients is planned, not
+shipped.
+
+## The dispatcher protocol
+
+At session start, Servo installs one symlink per contributed command in
+`<session>/bin/`, each pointing at the `servo` binary, and prepends that
+directory to `PATH`. The basename of `argv[0]` is what names the command; `servo`
+invoked under any other name is a shim. If another binary on the resolved `PATH`
+already answers to that name, startup prints a warning because inside the session
+the shim wins.
+
+The shim is invoked like any program on `PATH`. It opens the Unix domain socket
+named by `SERVO_SOCKET`, authenticates with `SERVO_TOKEN`, and asks the running
+process to execute the contributed command. The plugin itself runs inside the
+Servo process; the shim only forwards.
+
+Messages are JSON-RPC 2.0 objects on a newline-delimited stream.
+
+<KeyValues>
+
+- `command.invoke`
+  - `{ "token", "name", "argv", "cwd", "env", "stdin_b64" }`. Stdin is capped at
+    8 MiB.
+- `command.output`
+  - Streamed result frames from the process to the shim: `{ "stream",
+    "data_b64" }`. Frames are at most 64 KiB; at most 4 MiB is queued.
+- Result
+  - A successful invocation returns `{ "result": { "exit_code": <i32> } }`.
+
+</KeyValues>
+
+Failure is reported as JSON-RPC errors with distinct codes:
+
+| Code | Meaning | Shim exit |
+|---|---|---|
+| `-32600` | Invalid request | 1 |
+| `-32001` | Bad or missing token | 126 |
+| `-32002` | Unknown command | 127 |
+| `-32003` | Command failed | 1 |
+| `-32004` | Session closing | 75 |
+| (no socket) | Dispatcher unreachable | 69 |
+
+The `-h` and `--help` spellings are answered from the command's registered spec by
+the shim path and never reach the plugin implementation. Plugins do not see
+them unless the command itself expects those flags as arguments.
+
+## Event schema
+
+Events are serde-tagged with `type` and carry `seq` and `ts` when committed.
+Committed events cover the whole session lifecycle: session creation and resume,
+model changes, messages, turns, requests, retries, responses, errors, tool calls,
+command usage, child spawns, plugin errors, plugin events, and warnings. The
+field-by-field list is in the [session and protocol
+reference](/docs/reference/session-protocol/).
+
+The stream has two kinds of events:
+
+- **Committed**: written to `events.jsonl` with a gap-free `seq`. Any event a
+  reader needs to reconstruct what happened is committed.
+- **Transient**: broadcast only. `model.delta` carries streamed text, reasoning,
+  or tool-call fragments; `tool.output` carries command output chunks. Both name
+  the request or call they belong to.
+
+In 0.1.0 a frontend subscribes in-process through `SessionHandle` and sees the
+same committed and transient events. The planned serve protocol adds
+`session.subscribe` with `from_seq`, which replays committed events first and
+then streams live events to an out-of-process client.
+
+## Planned surfaces
+
+Events exist in the schema for approval requests and context edits, but those
+event types are planned and not emitted in 0.1.0. The serve protocol for remote
+clients and the external plugin protocol are also planned; neither ships in
+0.1.0. In 0.1.0 the only transports are the local dispatcher socket and the
+session log, and the only frontends are compiled-in plugins.
+
+## Next
+
+- [The event log](/docs/builders/event-log/) explains durability and recovery.
+- [Session and protocol reference](/docs/reference/session-protocol/) lists the
+  exact JSON shapes and every event type.

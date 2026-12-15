@@ -1,0 +1,101 @@
+---
+title: Sessions and transcripts
+description: "How Servo records a conversation as an append-only event log, folds it into messages, and resumes from it."
+area: concepts
+order: 10
+updated: "2026-12-15"
+---
+
+A session is one conversation in one working directory. It is not a process-local
+object that happens to be saved: the stored event log is the session, and every
+surface reads from and writes to it.
+
+## The log is the session
+
+Each session lives at `~/.servo/sessions/<session-id>/`. Inside it,
+`events.jsonl` is authoritative: one committed event per line, ordered by `seq`,
+starting at 1 with no gaps. `meta.json` beside it is a cache for listing and
+resuming; when it disagrees with the log, it is rebuilt from the log.
+
+The working directory is the session's key. A session opened in a directory is
+found by `servo session ls` there, and `servo session resume` without an id
+chooses the most recent session for that directory. The directory must be UTF-8;
+symbolic links are resolved before the key is recorded.
+
+<KeyValues>
+
+- Session ID
+  - A ULID assigned at creation, printed by `servo session ls` and carried in
+    `$SERVO_SESSION_ID` and the `session.created` event.
+- Transcript
+  - The messages a provider sees: system prompt plus `user.message`,
+    `model.response`, and `tool.finished` events folded in order.
+- Turn
+  - One user message and everything the loop does to answer it, from
+    `turn.started` to `turn.finished`.
+
+</KeyValues>
+
+## What else is in the session directory
+
+| Path | Contents |
+|---|---|
+| `events.jsonl` | Append-only committed event log |
+| `meta.json` | Listing cache: id, cwd, title, timestamps, model, provider, status |
+| `blobs/<sha256>` | Content-addressed copies of request bodies, system prompts, and parsed replies |
+| `outputs/bash-<n>.txt` | Full output for commands whose inline output overflowed |
+| `lock` | Advisory lock held by the writer; a second process cannot write the same session |
+| `run/` | Per-process guards for commands that may still be running |
+| `jobs/` | Reserved for the background-jobs plugin; absent in 0.1.0 |
+| `bin/` | Command shims on the session's `PATH` |
+
+Directories are mode `0700` and files `0600`. Committed events never change:
+interrupting a turn, failing a request, or resuming a session adds new events,
+it does not rewrite old ones.
+
+## How events become messages
+
+A provider request is built by folding the committed log. `user.message` becomes
+a user message; `model.response` becomes an assistant message, including its
+`reasoning` when the provider returned one; `tool.finished` and `tool.vetoed`
+become tool results. `command.*` events describe commands the frontend or a
+provider requested and do not contribute messages of their own. The system
+message comes from `session.created` or the latest `session.resumed` event and is
+never listed in a request's `message_ids`.
+
+Because the fold is deterministic, `servo session inspect request <session>
+<seq>` can take one stored `model.request`, rebuild the encoder input, and
+compare the result with the recorded body hash. In 0.1.0, `extra_body` is the one
+provider input replay cannot reproduce, because it is not persisted on its own;
+a request that depends on it is reported as a fingerprint mismatch rather than
+pretending to match.
+
+## Resume and recovery
+
+Resuming opens the same session and continues appending. Startup checks the log
+before the first new event:
+
+1. A torn final line is trimmed, and the byte count is recorded as
+   `dropped_bytes` on `session.resumed`.
+2. An unfinished turn gets a closing `turn.finished` with reason `interrupted`,
+   so it does not look active forever.
+3. Commands that may still be alive are checked against their process guards;
+   the outcome is recorded as a `command.reaped` event.
+
+The session's `model`, `provider`, and API are recorded at creation. A
+`model.changed` event changes the provider and model for subsequent turns without
+changing the session's identity.
+
+## Watching a live session
+
+Live surfaces subscribe to the same log. Committed events carry `seq`; transient
+events such as `model.delta` and `tool.output` stream as they happen and are not
+written down. A subscription can start after a sequence number to catch up, and
+the committed log remains the source of truth for what happened.
+
+## Next
+
+- [The event log](/docs/builders/event-log/) covers durability, the writer, and
+  inspection in detail.
+- [Session and protocol reference](/docs/reference/session-protocol/) lists every
+  event and stored JSON shape.

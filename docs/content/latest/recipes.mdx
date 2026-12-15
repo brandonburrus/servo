@@ -1,0 +1,162 @@
+---
+title: Recipes
+description: "Short copy-paste configurations, scripts, and session tasks for common jobs."
+area: recipes
+order: 10
+updated: "2026-12-15"
+---
+
+Copy-paste starting points. Each recipe assumes `servo` is on `PATH` and a key
+is exported; the [provider setup guide](/docs/guides/provider-setup/) explains
+each field.
+
+## Local OpenAI-compatible server
+
+Point a provider at a server on your machine. Most local servers ignore the
+key, but Servo still checks that the variable named by `api_key_env` is
+non-empty and fails at startup when it is not.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": { "default": "local/qwen3-coder" },
+  "providers": {
+    "local": {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "api_key_env": "LOCAL_LLM_KEY"
+    }
+  }
+}
+```
+
+```sh
+export LOCAL_LLM_KEY="local"
+servo run "List the modules in this crate and what each one owns"
+```
+
+Use the port and base path your server documents. `base_url` must include the
+API prefix; Servo appends no path of its own beyond the endpoint it calls.
+
+## Two providers, one small role
+
+Send ordinary turns to one model and the summarizer to a cheaper one.
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "openai/gpt-5",
+    "summarizer": "github/gpt-4.1-mini"
+  },
+  "providers": {
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    },
+    "github": {
+      "base_url": "https://models.github.ai/inference",
+      "api_key_env": "GITHUB_TOKEN"
+    }
+  }
+}
+```
+
+A role left out falls back to `default`. `SERVO_MODEL` and `-m` replace only
+the default role.
+
+## Project pins in a repository
+
+The checked-in file can pick among providers defined on the machine, plus
+budgets and presentation. It cannot define endpoints or keys.
+
+```jsonc title=".servo.json"
+{
+  "model": { "default": "anthropic/claude-sonnet-4-5" },
+  "budgets": { "system_prompt_warn_limit": 6000 }
+}
+```
+
+Commit this only when the whole team has that provider configured under the
+same name.
+
+## A headless CI check
+
+Run one task, keep the transcript, and fail the job when the model or a tool
+fails. Exit codes are 0 completed, 1 model or tool failure, 2 usage or config,
+3 interrupted.
+
+```sh
+servo run --json "Run the unit tests and summarize any failures" \
+  | tee turn.jsonl
+```
+
+The answer is on stdout; progress is on stderr. With `--json`, stdout carries
+one JSON object per event. To keep only the assistant text:
+
+```sh
+jq -r 'select(.type == "model.delta") | .text // empty' turn.jsonl
+```
+
+For a single final answer with no streaming, add `--no-stream`:
+
+```sh
+answer=$(servo run --no-stream "Write a one-line summary of README.md")
+```
+
+## Feed a log to a task
+
+`servo run -` reads the task from stdin. Quote the heredoc delimiter so the
+shell does not expand the log before Servo sees it.
+
+```sh
+cargo clippy --message-format=short 2>&1 | servo run - <<'EOF'
+Here is clippy output from this repository. Group the warnings by file and
+propose the smallest fix for each.
+EOF
+```
+
+With `-`, the task is the heredoc text; pipe data into a file and name it in
+the prompt instead when you need both instructions and a large input.
+
+## Resume yesterday's session
+
+Continue the newest session in this directory, or name one by id or prefix.
+
+```sh
+servo run --resume "Also add a test for the empty case"
+servo run --resume=7f3a "Now update the docs"
+```
+
+Sessions are listed per directory by default; `session ls --all` shows every
+project, and `SERVO_HOME` isolates a whole store from your real one.
+
+## Inspect what the model saw
+
+Check the assembled system prompt and each prompt block's size before blaming
+the model for ignoring a rule:
+
+```sh
+servo session inspect --system-prompt
+servo session inspect --system-prompt --json | jq '.contributions'
+```
+
+To see the exact request and reply for a turn, read the committed record by
+session and sequence number:
+
+```sh
+servo session inspect request 7f3a 4
+servo session inspect response 7f3a 4 --json
+```
+
+## Review the staged diff
+
+Keep the task small and point at the object you want reviewed:
+
+```sh
+git add -p
+servo run "Review the staged diff (git diff --cached) for bugs. Do not edit files."
+```
+
+The model has one `bash` tool, so anything you can name as a command it can
+inspect.
+
+Related: [headless scripting](/docs/guides/headless-scripting/), [resume and
+inspect](/docs/guides/resume-inspect/), and the [CLI reference](/docs/reference/cli/).

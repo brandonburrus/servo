@@ -1,0 +1,141 @@
+---
+title: Prompt contributions and hooks
+description: "Teach the model about your plugin with a prompt block, and inspect or shape the loop with hooks at each point."
+area: guides
+order: 40
+updated: "2026-12-15"
+---
+
+Two seams let a plugin participate in a turn without taking over the loop. A
+**prompt contribution** adds a block to the system prompt. A **hook** is asked
+at a point in the loop and may rewrite what the point allows, stop the turn, or
+refuse a tool call.
+
+Both are registered from `Plugin::register`. The [build a plugin](/docs/guides/build-a-plugin/)
+guide sets up the crate; this page covers the two seams in depth.
+
+## Add a prompt block
+
+A contribution implements `PromptContribution`. `id` names the block inside its
+plugin, `order` places it in the assembled prompt, and `render` returns the
+text or `None` to contribute nothing:
+
+```rust
+use servo_agent_sdk::{PromptContribution, PromptEnv};
+
+struct Rules;
+
+impl PromptContribution for Rules {
+    fn id(&self) -> &'static str {
+        "rules"
+    }
+
+    fn order(&self) -> i32 {
+        50
+    }
+
+    fn render(&self, env: &PromptEnv) -> Option<String> {
+        Some(format!(
+            "This workspace is at {}. Prefer its Makefile targets over ad-hoc cargo commands.",
+            env.workspace_root
+        ))
+    }
+}
+
+// inside Plugin::register
+registry.prompt(Arc::new(Rules));
+```
+
+Core owns two orders: `0` is the base prompt and `100` is the command index.
+Your block at `50` renders between them. Negative orders run before the base
+prompt; anything above `100` runs after the index.
+
+The prompt is rendered once per session and hashed into `session.created`.
+`PromptEnv` carries only session-fixed values: `os`, `arch`, `workspace_root`,
+and the `date` the session started. Rendering something time-varying per turn
+would make two identical sessions look different for no reason.
+
+Returning `None` is how a block stays silent. In the budget breakdown the host
+attributes blocks as `<plugin id>.<block id>`, so a size warning names the exact
+block to trim. Check your contribution with `servo session inspect
+--system-prompt`, which lists each contribution and its estimated token size.
+
+## Hook the loop
+
+A hook declares one `point`, an optional `priority`, and an async `call`. Lower
+priority runs first; ties break by plugin id.
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx};
+
+struct Redact;
+
+#[async_trait]
+impl Hook for Redact {
+    fn point(&self) -> HookPoint {
+        HookPoint::ToolAfter
+    }
+
+    async fn call(
+        &self,
+        event: &mut HookEvent<'_>,
+        _ctx: &SessionCtx,
+    ) -> Result<HookOutcome> {
+        if let HookEvent::ToolAfter { output } = event {
+            if output.text.contains("sk-live-") {
+                output.set_text(&output.text.replace("sk-live-", "sk-REDACTED-"));
+            }
+        }
+        Ok(HookOutcome::Continue)
+    }
+}
+
+// inside Plugin::register
+registry.hook(Arc::new(Redact));
+```
+
+`set_text` updates the output's byte and line counts along with the text. When
+the output was truncated or contains binary data, the counts describe the file
+and are kept as they are; only the text the model reads changes.
+
+### The eight points
+
+| Point | When it runs | What the hook may change |
+|---|---|---|
+| `SessionStart` | Before the first turn. | Read `SessionInfo`. |
+| `SessionEnd` | After the last turn, whatever the reason. | Read `SessionInfo` and `EndReason`. |
+| `TurnStart` | The turn is open, user message not yet committed. | Read the turn id and transcript. |
+| `UserMessage` | The input is about to be committed. | Rewrite `input`. |
+| `ModelRequest` | The request is about to be encoded. | Rewrite the `ModelRequest`. |
+| `ModelResponse` | The reply arrived, before tool calls run. | Read only; a hook cannot put words in the model's mouth. |
+| `ToolBefore` | A `bash` call is about to run. | Rewrite `BashCall.args` or return `Deny`. |
+| `ToolAfter` | The command produced output. | Rewrite the `BashOutput` text. |
+
+`HookEvent` is non-exhaustive and carries a mutable reference only where the
+point permits a change. Match on the variant you registered for.
+
+### Outcomes, ordering, and failure
+
+`HookOutcome::Continue` carries on with whatever the hook changed.
+`HookOutcome::Stop { reason }` ends the turn without an error and records your
+reason on the turn. `HookOutcome::Deny { reason }` refuses a `ToolBefore` call
+and shows the reason to the model as the result.
+
+A hook that returns an error, panics, or exceeds its timeout is **turned off for
+the rest of the session**. The loop treats it as `Continue` and keeps going; the
+failure is recorded as a `plugin.error` event. One plugin's bad hook does not end
+the session, but it is not retried either. The timeout is `tui.hook_timeout_s`
+in user config, five seconds by default.
+
+### Per-session state
+
+`SessionCtx` gives the hook its `session_id()`, `cwd()`, and `plugin()` name.
+`ctx.with_state::<T, _>(|state| ...)` keeps a typed `Default` value across that
+plugin's hooks for one session. Values are keyed by plugin and type, so no
+plugin can see another's, and a panic inside one closure does not poison the
+state for the rest of the session. Do not await while holding the state
+closure.
+
+Related: [the fixed loop](/docs/builders/fixed-loop/), [the SDK
+reference](/docs/reference/sdk/), and [build a plugin](/docs/guides/build-a-plugin/).

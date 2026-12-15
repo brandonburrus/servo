@@ -1,0 +1,73 @@
+---
+title: Install
+description: "Install the servo binary from the source repository and verify it runs."
+area: start
+order: 10
+updated: "2026-12-15"
+---
+
+Servo is a single Rust binary named `servo`. The 0.1.0 release installs from the
+source repository with Cargo. Published crates and prebuilt release binaries are
+not available in 0.1.0.
+
+## Before you start
+
+You need a working Rust toolchain, including `cargo`, on macOS or Linux. A
+terminal and a repository you want to work in are the rest of the setup.
+
+If `cargo --version` fails, install Rust with [rustup](https://rustup.rs) and open
+a new shell so `~/.cargo/bin` is on your `PATH`.
+
+## Install the binary
+
+<Steps>
+
+1. Install from the repository:
+
+   ```sh
+   cargo install --git https://github.com/brandonburrus/servo
+   ```
+
+2. Confirm the installed binary and its build target:
+
+   ```sh
+   servo --version
+   ```
+
+3. Confirm Cargo's bin directory is on your `PATH`:
+
+   ```sh
+   command -v servo
+   ```
+
+</Steps>
+
+`servo --version` prints the version, commit, and build target from the compiled
+binary itself. It works before any config file or credential is read, so a script
+can probe an install without a working provider setup.
+
+<Callout type="warning" label="If this fails">
+`command -v servo` prints nothing when `~/.cargo/bin` is missing from your
+`PATH`. Add `export PATH="$HOME/.cargo/bin:$PATH"` to your shell profile and open
+a new shell. If `cargo install` fails to compile, check that your toolchain is
+current enough for Rust 2024 edition code; `rustup update` moves it forward.
+</Callout>
+
+## Update or reinstall
+
+Re-run the install command with `--force` to replace an existing binary with a
+newer commit from the repository:
+
+```sh
+cargo install --git https://github.com/brandonburrus/servo --force
+```
+
+The crate package is named `servo-agent`; its installed binary is `servo`. If you
+install it explicitly by package name, use `cargo install --git
+https://github.com/brandonburrus/servo servo-agent`.
+
+## Next
+
+Servo does not ship provider definitions. [Provider and model
+setup](/docs/start/provider-and-model-setup/) points the binary at an
+OpenAI-compatible endpoint and model.

@@ -1,0 +1,73 @@
+---
+title: Crate boundaries
+description: "What each workspace crate owns, which dependencies are allowed, and the compile checks that keep the core frontend-free."
+area: builders
+order: 20
+updated: "2026-12-15"
+---
+
+Servo is a Cargo workspace with a small core, a public SDK, a CLI, and plugins.
+The boundaries are part of the design: a surface can be left out of a build, a
+plugin can depend on the contract without pulling in the host, and the license
+split follows the same line.
+
+## The crates
+
+| Crate | Owns | License |
+|---|---|---|
+| `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor | FSL-1.1-MIT |
+| `servo-agent-sdk` | Wire types, plugin contract, palette | MIT |
+| `servo-agent` | The `servo` binary and composition root; `tui` feature | FSL-1.1-MIT |
+| `servo-agent-tui` | Terminal frontend and its slash commands | FSL-1.1-MIT |
+| `servo-agent-plugin-jobs` | Background-job commands (stub in 0.1.0; not installed) | FSL-1.1-MIT |
+| `servo-agent-fixture-plugin` | Test-only plugin behind the `fixtures` feature | FSL-1.1-MIT |
+| `servo-agent-testkit` | In-process test fakes | FSL-1.1-MIT |
+| `servo-agent-e2e` | End-to-end tests against the real binary | FSL-1.1-MIT |
+
+The vendored OKF scripts under `scripts/okf/` are Apache-2.0 and stay unmodified.
+Everything in the workspace is `publish = false` in 0.1.0.
+
+## Directions of dependency
+
+`servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
+contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
+fails a plugin that reaches into core or another crate. The CLI links core and
+the plugins it installs, which is why it is the composition root.
+
+Two compile checks hold the separation:
+
+- `servo-agent-core` compiles and passes its tests with no frontend linked, so
+  the desktop surface is never forced to include the terminal UI.
+- `cargo check -p servo-agent --no-default-features` checks the CLI without the
+  default `tui` feature. What it loses is the terminal surface; `servo run` and
+  the session commands remain.
+
+<Callout type="note" label="Why the SDK is MIT">
+The SDK is the contract people write plugins against. Keeping it permissively
+licensed while the host stays FSL makes a plugin a normal dependency choice rather
+than a licensing decision.
+</Callout>
+
+## Where a new capability goes
+
+- A **model-facing capability** is a command in a plugin, reachable through the
+  single `bash` tool. It is not a new tool, and not a change to the loop.
+- A **frontend** is a plugin that registers a `Frontend` and runs sessions through
+  `SessionManager`. It can live outside the core and be left out of a build.
+- A **provider or executor** is compiled-in code behind the core's traits in 0.1.0.
+  There is no config switch that swaps a sandbox; a different sandbox is a
+  different `Executor`.
+- A **shared type** used across the boundary belongs in `servo-agent-sdk`, not
+  moved into the host.
+
+## Naming and packaging
+
+Crate names are prefixed `servo-agent` so nothing collides with `servo` on
+crates.io. The CLI's `[[bin]]` remains `servo`. A plugin's manifest id is shorter
+and is what config and `servo plugin ls` use; the crate name is an implementation
+detail.
+
+## Next
+
+- [SDK reference](/docs/reference/sdk/) for the traits and types each seam uses.
+- [Embed a frontend](/docs/guides/embed-a-frontend/) for a worked integration.

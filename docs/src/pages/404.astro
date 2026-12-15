@@ -1,0 +1,24 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Page not found"
+  description="The page you requested does not exist."
+  noindex={true}
+  pagefind={false}
+>
+  <div class="standalone not-found">
+    <p class="not-found-code" aria-hidden="true">404</p>
+    <h1>That page is not in this manual.</h1>
+    <p>
+      The link may be from an older edition, or the page may have moved. Try the
+      current documentation, the version archive, or search.
+    </p>
+    <p class="not-found-links">
+      <a href="/docs/">Current docs</a>
+      <a href="/versions/">All versions</a>
+      <a href="/changelog/">Changelog</a>
+    </p>
+  </div>
+</BaseLayout>

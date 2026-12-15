@@ -1,0 +1,328 @@
+const root = document.documentElement;
+
+/* ---------- Theme ---------- */
+const themeButton = document.getElementById('theme-toggle');
+const themeLabel = themeButton?.querySelector('.theme-label');
+const themeGlyph = themeButton?.querySelector('.theme-glyph');
+
+function currentTheme() {
+  if (root.dataset.theme === 'dark' || root.dataset.theme === 'light') return root.dataset.theme;
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function reflectTheme(theme) {
+  if (!themeButton) return;
+  const next = theme === 'dark' ? 'light' : 'dark';
+  if (themeLabel) themeLabel.textContent = next === 'dark' ? 'Dark' : 'Light';
+  if (themeGlyph) themeGlyph.textContent = theme === 'dark' ? '◆' : '◌';
+  themeButton.setAttribute('aria-label', `Switch to ${next} theme`);
+}
+
+reflectTheme(currentTheme());
+
+themeButton?.addEventListener('click', () => {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  root.dataset.theme = next;
+  try {
+    localStorage.setItem('servo-theme', next);
+  } catch (error) {}
+  reflectTheme(next);
+});
+
+/* ---------- Mobile nav ---------- */
+const menuToggle = document.getElementById('menu-toggle');
+const mobileNav = document.getElementById('mobile-nav');
+
+function setMenu(open) {
+  if (!menuToggle || !mobileNav) return;
+  mobileNav.dataset.open = open ? 'true' : 'false';
+  menuToggle.setAttribute('aria-expanded', String(open));
+  menuToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+}
+
+menuToggle?.addEventListener('click', () => setMenu(mobileNav?.dataset.open !== 'true'));
+mobileNav?.addEventListener('click', (event) => {
+  if (event.target.closest('a')) setMenu(false);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && mobileNav?.dataset.open === 'true') {
+    setMenu(false);
+    menuToggle?.focus();
+  }
+});
+
+const docsMenuToggle = document.getElementById('docs-menu-toggle');
+const docsSidebar = docsMenuToggle?.closest('.docs-sidebar');
+
+function setDocsMenu(open) {
+  if (!docsMenuToggle || !docsSidebar) return;
+  docsSidebar.dataset.open = open ? 'true' : 'false';
+  docsMenuToggle.setAttribute('aria-expanded', String(open));
+  docsMenuToggle.setAttribute('aria-label', open ? 'Hide documentation index' : 'Show documentation index');
+}
+
+setDocsMenu(false);
+docsMenuToggle?.addEventListener('click', () => setDocsMenu(docsSidebar?.dataset.open !== 'true'));
+docsSidebar?.addEventListener('click', (event) => {
+  if (event.target.closest('.sidebar-body a')) setDocsMenu(false);
+});
+
+/* ---------- Version switcher ---------- */
+const detailsList = Array.from(document.querySelectorAll('details.version-switcher'));
+document.addEventListener('click', (event) => {
+  for (const details of detailsList) {
+    if (details.open && !details.contains(event.target)) details.open = false;
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  for (const details of detailsList) {
+    if (details.open) {
+      details.open = false;
+      details.querySelector('summary')?.focus();
+    }
+  }
+});
+
+/* ---------- Copy buttons ---------- */
+for (const pre of document.querySelectorAll('pre[data-code-block]')) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'copy-button';
+  button.textContent = 'Copy';
+  button.setAttribute('aria-label', 'Copy code to clipboard');
+  let timer;
+  button.addEventListener('click', async () => {
+    const code = pre.querySelector('code')?.innerText ?? pre.innerText;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(code);
+      copied = true;
+    } catch (error) {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      const target = pre.querySelector('code') ?? pre;
+      range.selectNodeContents(target);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      copied = true;
+    }
+    if (!copied) return;
+    button.dataset.copied = 'true';
+    button.textContent = 'Copied';
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      button.dataset.copied = 'false';
+      button.textContent = 'Copy';
+    }, 1600);
+  });
+  pre.appendChild(button);
+}
+
+/* ---------- Table of contents active section ---------- */
+const toc = document.getElementById('docs-toc');
+if (toc) {
+  const links = Array.from(toc.querySelectorAll('a[href^="#"]'));
+  const headings = links
+    .map((link) => document.getElementById(link.getAttribute('href').slice(1)))
+    .filter(Boolean);
+  let ticking = false;
+  const update = () => {
+    ticking = false;
+    const offset = 120;
+    let active = headings[0];
+    for (const heading of headings) {
+      if (heading.getBoundingClientRect().top <= offset) active = heading;
+    }
+    for (const link of links) {
+      if (active && link.getAttribute('href') === `#${active.id}`) {
+        link.dataset.active = 'true';
+      } else {
+        delete link.dataset.active;
+      }
+    }
+  };
+  const onScroll = () => {
+    if (!ticking) {
+      ticking = true;
+      requestAnimationFrame(update);
+    }
+  };
+  update();
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll);
+}
+
+/* ---------- Search ---------- */
+const dialog = document.getElementById('search-dialog');
+const trigger = document.getElementById('search-trigger');
+const input = document.getElementById('search-input');
+const closeButton = document.getElementById('search-close');
+const versionSelect = document.getElementById('search-version');
+const resultsEl = document.getElementById('search-results');
+const countEl = document.getElementById('search-count');
+
+let pagefind = null;
+let pagefindLoading = null;
+let searchToken = 0;
+let selectedIndex = -1;
+let debounceTimer;
+
+async function loadPagefind() {
+  if (pagefind) return pagefind;
+  if (!pagefindLoading) {
+    pagefindLoading = import(/* @vite-ignore */ '/pagefind/pagefind.js').then(async (mod) => {
+      pagefind = mod;
+      return mod;
+    });
+  }
+  return pagefindLoading;
+}
+
+function setStatus(message) {
+  if (!resultsEl) return;
+  resultsEl.innerHTML = '';
+  const p = document.createElement('p');
+  p.className = 'search-status';
+  p.textContent = message;
+  resultsEl.appendChild(p);
+  selectedIndex = -1;
+  if (countEl) countEl.textContent = '';
+}
+
+function setSelected(index) {
+  const links = Array.from(resultsEl?.querySelectorAll('.search-result') ?? []);
+  if (!links.length) {
+    selectedIndex = -1;
+    return;
+  }
+  selectedIndex = (index + links.length) % links.length;
+  links.forEach((link, i) => {
+    if (i === selectedIndex) {
+      link.dataset.selected = 'true';
+      link.scrollIntoView({ block: 'nearest' });
+    } else {
+      delete link.dataset.selected;
+    }
+  });
+}
+
+function renderResults(items, query) {
+  if (!resultsEl) return;
+  resultsEl.innerHTML = '';
+  selectedIndex = -1;
+  if (!items.length) {
+    if (countEl) countEl.textContent = '0 results';
+    const p = document.createElement('p');
+    p.className = 'search-status';
+    p.textContent = versionSelect?.value === 'all'
+      ? `No pages match “${query}”.`
+      : `No pages match “${query}” in the ${versionSelect?.value} edition. Try All editions.`;
+    resultsEl.appendChild(p);
+    return;
+  }
+  if (countEl) countEl.textContent = `${items.length} result${items.length === 1 ? '' : 's'}`;
+  items.forEach((data, index) => {
+    const link = document.createElement('a');
+    link.className = 'search-result';
+    link.href = data.url;
+    link.id = `search-result-${index}`;
+    if (selectedIndex === index) link.dataset.selected = 'true';
+
+    const title = document.createElement('span');
+    title.className = 'search-result-title';
+    title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+—\s+Servo docs$/, '');
+
+    const version = document.createElement('span');
+    version.className = 'search-result-version';
+    version.textContent = data.meta?.version ?? '';
+
+    const excerpt = document.createElement('span');
+    excerpt.className = 'search-result-excerpt';
+    excerpt.innerHTML = data.excerpt ?? '';
+
+    link.append(title, version, excerpt);
+    resultsEl.appendChild(link);
+  });
+  setSelected(0);
+}
+
+async function runSearch() {
+  const query = input?.value.trim() ?? '';
+  const token = ++searchToken;
+  if (!query) {
+    setStatus('Type to search the documentation.');
+    return;
+  }
+  setStatus('Searching…');
+  try {
+    const pf = await loadPagefind();
+    if (token !== searchToken) return;
+    const selectedVersion = versionSelect?.value ?? 'all';
+    const options = { excerptLength: 24 };
+    if (selectedVersion !== 'all') options.filters = { version: selectedVersion };
+    const search = await pf.search(query, options);
+    if (token !== searchToken) return;
+    const items = await Promise.all(search.results.slice(0, 20).map((result) => result.data()));
+    if (token !== searchToken) return;
+    renderResults(items, query);
+  } catch (error) {
+    if (token !== searchToken) return;
+    setStatus('Search is unavailable in this build.');
+  }
+}
+
+async function openSearch() {
+  if (!dialog) return;
+  if (!dialog.open) dialog.showModal();
+  input?.focus();
+  input?.select();
+  try {
+    await loadPagefind();
+  } catch (error) {
+    setStatus('Search is unavailable in this build.');
+  }
+}
+
+function closeSearch() {
+  if (dialog?.open) dialog.close();
+}
+
+trigger?.addEventListener('click', openSearch);
+closeButton?.addEventListener('click', closeSearch);
+dialog?.addEventListener('click', (event) => {
+  if (event.target === dialog) closeSearch();
+});
+input?.addEventListener('input', () => {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(runSearch, 120);
+});
+versionSelect?.addEventListener('change', runSearch);
+input?.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    setSelected(selectedIndex + 1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    setSelected(selectedIndex - 1);
+  } else if (event.key === 'Enter') {
+    const selected = resultsEl?.querySelector('.search-result[data-selected="true"]') ?? resultsEl?.querySelector('.search-result');
+    if (selected) {
+      event.preventDefault();
+      selected.click();
+    }
+  }
+});
+document.addEventListener('keydown', (event) => {
+  const target = event.target;
+  const typing =
+    target instanceof HTMLElement &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    openSearch();
+  } else if (event.key === '/' && !typing && !dialog?.open) {
+    event.preventDefault();
+    openSearch();
+  }
+});

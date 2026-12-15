@@ -1,0 +1,108 @@
+---
+title: Provider and model setup
+description: "Point Servo at an OpenAI-compatible endpoint, choose a default model, and keep the API key in your environment."
+area: start
+order: 20
+updated: "2026-12-15"
+---
+
+Servo talks to an OpenAI-compatible Chat Completions endpoint. Before a session
+can run, Servo needs three facts: where requests go, which environment variable
+holds the API key, and which model to ask for. You can supply them in user config
+or entirely through environment variables.
+
+## Configure a provider in user config
+
+Create `~/.servo/config.json`. The file is JSONC, so comments and trailing commas
+are valid. This example defines an OpenAI provider and makes it the default:
+
+```jsonc
+{
+  "model": {
+    "default": "openai/gpt-5"
+  },
+  "providers": {
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    }
+  }
+}
+```
+
+Then export the key named by `api_key_env` in the shell that starts Servo:
+
+```sh
+export OPENAI_API_KEY="your-key-here"
+```
+
+`api_key_env` names an environment variable; it does not hold the key itself.
+Servo checks that the variable is set and non-empty at startup, so a missing key
+fails before the first request rather than midway through a turn.
+
+The provider's `api` field defaults to `chat-completions`, the only encoder in
+0.1.0. You do not need to write it unless you want the choice visible in the file.
+
+## Use an environment-only setup
+
+If you would rather not write a config file, set three variables. The provider
+is defined from the environment when no file defines it:
+
+```sh
+export SERVO_MODEL="openai/gpt-5"
+export SERVO_BASE_URL="https://api.openai.com/v1"
+export SERVO_API_KEY_ENV="OPENAI_API_KEY"
+export OPENAI_API_KEY="your-key-here"
+```
+
+`SERVO_API_KEY_ENV` holds the *name* of the credential variable, not the key.
+`SERVO_MODEL` overrides only the default model role; configured `summarizer` and
+`decision` roles stay as they are.
+
+## Understand model values
+
+Every model value is either `<provider>/<model-id>` or a bare `<model-id>`.
+
+- With a prefix, the text before the first `/` must name a configured provider.
+  Everything after it is sent to the endpoint as the model id, so
+  `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`.
+- A bare id is matched against a small family table: `gpt-*`, `o<digit>*`, and
+  `codex-*` map to `openai`; `claude-*`, `sonnet-*`, `opus-*`, and `haiku-*` map
+  to `anthropic`; `gemini-*` maps to `google`. The inferred provider still has to
+  be defined in config.
+
+When your endpoint uses a name that does not match those families, use the
+`<provider>/<model-id>` form so nothing has to be inferred.
+
+## Optional model roles
+
+`model` is an object. `default` is required; `summarizer` and `decision` are
+optional and fall back to the default when omitted:
+
+```jsonc
+{
+  "model": {
+    "default": "openai/gpt-5",
+    "summarizer": "openai/gpt-5-mini",
+    "decision": "openai/gpt-5-mini"
+  }
+}
+```
+
+The provider name and wire model id are recorded in the session's `meta.json` and
+in each `model.request` event.
+
+<Callout type="warning" label="If this fails">
+An `Error:` line names the file, key, or environment variable at fault, and the
+`Hint:` line names the fix. A 401 or 403 from the endpoint points at the auth
+variable, a 404 or 405 and connect failures point at `base_url`, and a rejected
+body points at the model. See [Configuration and
+trust](/docs/concepts/configuration-and-trust/) for how layers and project files
+interact.
+</Callout>
+
+## Next
+
+Run a first interactive session in [First TUI session](/docs/start/first-tui-session/),
+or try [First headless run](/docs/start/first-headless-run/) to pipe a task from
+a script.

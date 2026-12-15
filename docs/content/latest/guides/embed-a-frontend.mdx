@@ -1,0 +1,183 @@
+---
+title: Embed a frontend
+description: "Implement the Frontend plugin trait to drive sessions from your own surface, whether a GUI, a web bridge, or a scripted harness."
+area: guides
+order: 60
+updated: "2026-12-15"
+---
+
+A frontend is the surface a person types into and reads from. The terminal and
+the headless runner are plugins like any other: each registers a `Frontend`
+under an id and receives the same `SessionManager` and `FrontendStart`. A new
+surface — a desktop app, an editor panel, a scripted harness — implements the
+same trait and is selected by id.
+
+In 0.1.0 a frontend ships linked into the `servo` binary. The CLI chooses which
+frontend to run from its own dispatch: `tui` for an interactive run and
+`resume`, `headless` for `run`. A custom frontend plugin is therefore mounted in
+the CLI's composition root; there is no separate launch command for it yet.
+
+## The trait
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{Frontend, FrontendStart, SessionManager, Result};
+
+#[async_trait]
+impl Frontend for Viewport {
+    fn id(&self) -> &str {
+        "viewport"
+    }
+
+    fn install(&self, commands: Vec<Arc<dyn SlashCommand>>) {
+        // Keep the slash commands the enabled plugins registered.
+    }
+
+    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
+        // Drive one or more sessions until the surface closes.
+        Ok(0)
+    }
+}
+```
+
+`id` is the name `plugin ls` and config know the surface by. `install` is called
+once before `run` with every slash command the enabled plugins contributed,
+aliases included; a frontend that never routes `/name` can ignore it. `run`
+owns the process for the length of the call and returns the exit code written to
+the shell.
+
+`FrontendStart` says what to open:
+
+| Field | Meaning |
+|---|---|
+| `resume` | `Some(target)` to reopen a stored session, `None` to create one. |
+| `model` | A `provider/model` to open on instead of the configured default. |
+| `task` | A first message to send as soon as the session is open. |
+| `commands` | How much of a command to show by default: `Description`, `Command`, or `Output`. |
+
+`FrontendStart::default()` is a new session, configured model, no task, and
+`CommandLevel::Command`.
+
+## Open a session
+
+`SessionManager` is the one door to sessions; `SessionHandle` is the session
+once it is open.
+
+```rust
+async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
+    let cwd = std::env::current_dir().map_err(|e| Error::Other(e.to_string()))?;
+    let opened = match start.resume {
+        Some(target) => {
+            let mut opts = ResumeOpts::new(target, cwd);
+            opts.model = start.model.clone();
+            manager.resume(opts).await?
+        }
+        None => {
+            let mut opts = CreateOpts::none().with_cwd(cwd);
+            opts.model = start.model.clone();
+            manager.create(opts).await?
+        }
+    };
+    let Opened { session, warnings } = opened;
+    for warning in warnings {
+        eprintln!("warning: {warning}");
+    }
+    // ...
+}
+```
+
+`manager.create` and `manager.resume` return `Opened { session, warnings }`.
+Warnings are things the surface should show once and then stop worrying about,
+such as an old session event the current build did not recognize.
+
+`SessionManager` has five methods: `create`, `resume`, `list`, `models`, and
+`close`. `list` returns stored sessions, optionally filtered, for a picker or a
+session sidebar; `models` returns the `provider/model` names a session can switch
+to. `close(session, EndReason::Completed)` shuts the session down and releases its
+lock. The reason is `Completed`, `Interrupted`, or `Error`; it is what `SessionEnd`
+hooks see.
+
+The concrete manager behind the CLI lives in `cli/src/manager.rs` and is not a
+public library type in 0.1.0. A frontend registered into the CLI receives it as
+an `Arc<dyn SessionManager>` and never needs to name it. A separate binary that
+wants to host its own manager without the CLI supplies one through the SDK
+trait, which is also how the testkit's fake manager drives deterministic tests.
+
+## Drive a turn
+
+`send` starts a turn without waiting and returns its `TurnId`. `ask` sends one
+message and waits for the reply text. `subscribe` opens a stream of events so a
+surface can render tokens and tool calls while they happen:
+
+```rust
+use futures_util::StreamExt;
+use servo_agent_sdk::protocol::EventPayload;
+use servo_agent_sdk::StreamItem;
+
+if let Some(task) = start.task {
+    session.send(&task).await?;
+}
+
+let mut events = session.subscribe(None).await?;
+while let Some(item) = events.next().await {
+    match item {
+        StreamItem::Event { event, .. } => match &event.payload {
+            EventPayload::ModelDelta { text: Some(text), .. } => print!("{text}"),
+            EventPayload::ToolStarted { description, .. } => eprintln!("\n[{description}]"),
+            EventPayload::TurnFinished { .. } => break,
+            _ => {}
+        },
+        StreamItem::Lagged { dropped } => {
+            eprintln!("warning: {dropped} live events were dropped");
+        }
+    }
+}
+```
+
+`subscribe(Some(seq))` replays committed events after that sequence number,
+then continues live. Transient events such as `model.delta` and `tool.output`
+are delivered only live, never replayed: a resumed surface gets the committed
+record from `snapshot` and streams deltas for the turn in progress. `Lagged`
+tells the surface its reader fell behind; the committed log still has every
+event, so catch up with `snapshot` or a fresh `subscribe(Some(last_seq))` rather
+than treating the gap as lost history.
+
+Other handle methods: `snapshot()` returns the folded transcript, turns, and
+warnings; `interrupt()` cancels the running turn; `wait_idle()` resolves when
+the turn ends with a `TurnOutcome`; `set_model("provider/model")` switches the
+session's model and returns the resolved `ModelInfo`; `spawn(ChildSpec::new(task))`
+starts a child session with its own socket and prompt.
+
+A slash command reaches the surface through `FrontendServices`, not through the
+handle directly. The surface implements `print`, `ask`, `pick`, `manager`,
+`switch_to`, `slash_docs`, and `quit`, turning each into whatever the surface
+does — a text block, a modal, a page switch. `pick` returns the chosen row
+index or `None`, leaving key handling to the frontend. Because commands go
+through services, one command works in every surface without knowing which one
+it is in.
+
+## Render the same command levels
+
+A surface should honor `CommandLevel`. `Description` shows what the agent said
+it was doing; `Command` adds the command line; `Output` adds the command's
+output underneath. The levels are also the values accepted by `--commands` and
+`tui.bash_verbosity`. The terminal and the headless stream are meant to agree
+with each other about what the record is, and a third surface joins them by
+reading the same setting rather than inventing a fourth.
+
+## Register and mount it
+
+Package the frontend as a plugin like any other — see [build a
+plugin](/docs/guides/build-a-plugin/) — and register it with
+`registry.frontend(Arc::new(Viewport))`. In the CLI, `plugins::surface(id,
+&plugins_on)` finds the enabled frontend under an id and installs slash
+commands; to make your surface reachable, choose its id in `cli/src/main.rs`
+where the `tui` and `headless` surfaces are selected, or add a command that
+dispatches to it.
+
+The plugin's config block can disable it like any other plugin, in which case
+`surface` reports that the frontend is off and names the plugin to enable.
+
+Related: [crate boundaries](/docs/builders/crate-boundaries/), [the SDK
+reference](/docs/reference/sdk/), and [slash commands in build a
+plugin](/docs/guides/build-a-plugin/).

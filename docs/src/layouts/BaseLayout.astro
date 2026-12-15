@@ -1,0 +1,92 @@
+---
+import '../styles/global.css';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import SearchDialog from '../components/SearchDialog.astro';
+import { manifest } from '../lib/site';
+
+interface Props {
+  title: string;
+  description: string;
+  version?: string;
+  activeNav?: 'docs' | 'versions' | 'changelog' | null;
+  noindex?: boolean;
+  pagefind?: boolean;
+  canonicalPath?: string;
+}
+
+const {
+  title,
+  description,
+  version = manifest.current,
+  activeNav = null,
+  noindex = false,
+  pagefind = true,
+  canonicalPath,
+} = Astro.props;
+
+const site = Astro.site ?? new URL('https://getservo.dev');
+const path = canonicalPath ?? Astro.url.pathname;
+const normalizedPath = path.endsWith('/') || path.includes('.') ? path : `${path}/`;
+const canonical = new URL(normalizedPath, site).toString();
+const pageTitle = title === 'Servo' ? 'Servo — a personal coding agent harness' : `${title} — Servo docs`;
+const ogImage = new URL('/og/default.png', site).toString();
+---
+
+<!--
+  DIRECTION CONTRACT — public documentation site
+  THESIS: A field manual for a quiet machine — warm paper, deep ink, one-pixel rules, and typography that carries the product's restraint.
+  OWN-WORLD: Not a marketing page and not a generic docs theme. Newsreader sets the reading surface, IBM Plex Mono marks commands and metadata, Instrument Sans carries controls; no cards, gradients, or shadows.
+  STORY: The visitor understands what Servo is, installs it, completes a first session, and looks up exact 0.1.0 behavior, including previous editions.
+  FIRST VIEWPORT: Asymmetric cover with oversized display, a narrow field note, and a real transcript figure — no hero metrics or decorative chrome.
+  FORM: Read mode with one Persuade beat on `/`; asymmetric grid, 68ch measure, running-index sidebar, edition-stamp version indicator, motion only where it serves focus, search, and navigation.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/favicon-180.png" />
+    <meta name="theme-color" content="#fdf6e3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#201d26" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Servo" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Servo documentation — a field manual for a quiet machine" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script is:inline>
+      try {
+        var savedTheme = localStorage.getItem('servo-theme');
+        if (savedTheme !== 'light' && savedTheme !== 'dark') {
+          savedTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.theme = savedTheme;
+      } catch (error) {}
+    </script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <SiteHeader activeNav={activeNav} />
+    <main
+      id="main"
+      data-pagefind-body={pagefind ? '' : undefined}
+      data-pagefind-filter={pagefind ? `version:${version}` : undefined}
+      data-pagefind-meta={pagefind ? `version:${version}` : undefined}
+    >
+      <slot />
+    </main>
+    <SiteFooter />
+    <SearchDialog />
+    <script type="module" src="/site.js"></script>
+  </body>
+</html>

@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// Verifies the built site: every local href/src resolves to a file in dist,
+// every archived release has an entry page, and deployment artifacts exist.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, extname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DOCS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const IGNORED_SCHEMES = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
+
+function walk(dir, files = []) {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) walk(full, files);
+    else files.push(full);
+  }
+  return files;
+}
+
+function localTarget(dist, raw) {
+  const decoded = decodeURIComponent(raw);
+  const pathname = decoded.split('#')[0].split('?')[0];
+  if (!pathname.startsWith('/')) return null;
+  const clean = pathname.replace(/^\/+/, '');
+  const candidates = [];
+  if (pathname.endsWith('/')) candidates.push(join(dist, clean, 'index.html'));
+  else {
+    candidates.push(join(dist, clean));
+    candidates.push(join(dist, clean, 'index.html'));
+    if (!extname(clean)) candidates.push(join(dist, `${clean}.html`));
+  }
+  return candidates.find((candidate) => existsSync(candidate) && statSync(candidate).isFile()) ?? null;
+}
+
+export function verifySite(dist, root = DOCS_ROOT) {
+  const errors = [];
+  const htmlFiles = walk(dist).filter((file) => file.endsWith('.html'));
+  if (htmlFiles.length === 0) errors.push('dist contains no HTML pages');
+
+  for (const file of htmlFiles) {
+    const html = readFileSync(file, 'utf8');
+    const page = `/${relative(dist, file).replaceAll('\\', '/')}`;
+    const attr = /(?:href|src)\s*=\s*"([^"]*)"/g;
+    for (const match of html.matchAll(attr)) {
+      const raw = match[1].trim();
+      if (!raw || raw.startsWith('#') || IGNORED_SCHEMES.test(raw)) continue;
+      if (!raw.startsWith('/')) {
+        errors.push(`${page}: relative link "${raw}" (root-relative required)`);
+        continue;
+      }
+      if (!localTarget(dist, raw)) errors.push(`${page}: broken local link "${raw}"`);
+    }
+  }
+
+  const manifest = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));
+  for (const release of manifest.releases) {
+    if (release.version === manifest.current) {
+      if (!existsSync(join(dist, 'docs', 'index.html'))) errors.push('missing /docs/index.html');
+    } else if (release.archived) {
+      if (!existsSync(join(dist, 'v', release.version, 'index.html'))) {
+        errors.push(`missing archive entry /v/${release.version}/index.html`);
+      }
+    }
+  }
+
+  const cname = join(dist, 'CNAME');
+  if (!existsSync(cname)) errors.push('missing dist/CNAME (custom domain)');
+  else if (readFileSync(cname, 'utf8').trim() !== 'getservo.dev') {
+    errors.push('dist/CNAME must name getservo.dev');
+  }
+  if (!existsSync(join(dist, 'pagefind', 'pagefind.js'))) errors.push('missing Pagefind index');
+  if (!existsSync(join(dist, 'sitemap-index.xml'))) errors.push('missing sitemap');
+
+  return { htmlFiles: htmlFiles.length, errors };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const dist = join(DOCS_ROOT, 'dist');
+  if (!existsSync(dist)) {
+    console.error('verify-site: dist does not exist; run npm run build first');
+    process.exit(1);
+  }
+  const result = verifySite(dist);
+  if (result.errors.length > 0) {
+    for (const error of result.errors) console.error(`verify-site: ${error}`);
+    process.exit(1);
+  }
+  console.log(`verify-site: checked ${result.htmlFiles} pages, all local links resolve`);
+}

@@ -1,0 +1,178 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import TranscriptFigure from '../components/TranscriptFigure.astro';
+import { manifest } from '../lib/site';
+---
+
+<BaseLayout
+  title="Servo"
+  description="Servo is a personal AI coding agent harness with one bash tool, durable sessions, and a fixed loop you can read."
+  activeNav={null}
+  pagefind={true}
+>
+  <div class="landing">
+    <section class="cover" aria-labelledby="cover-title">
+      <div class="cover-rail" aria-hidden="true">
+        <span class="rule"></span>
+        <p>Personal coding agent harness<br />Edition 0.1.0<br />Public release</p>
+      </div>
+      <div class="cover-main">
+        <h1 id="cover-title">A coding agent that shows its <em>work</em>.</h1>
+        <p class="cover-lede">
+          Servo is a personal AI coding agent harness with a small, readable core:
+          <strong>one <code>bash</code> tool</strong>, durable sessions, and every feature
+          beyond that installed as a plugin. Live in your terminal, script it headless,
+          or embed the loop in your own interface.
+        </p>
+        <div class="cover-actions">
+          <a class="button button--primary" href="/docs/start/install/">Start with 0.1.0 <span aria-hidden="true">→</span></a>
+          <a class="button" href="/docs/concepts/sessions-and-transcripts/">Read the concepts</a>
+          <a class="button" href="https://github.com/brandonburrus/servo">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+      <div class="cover-note" aria-hidden="true">
+        <span class="stamp">Field manual<br />for a quiet machine<br />{manifest.current}</span>
+      </div>
+    </section>
+
+    <section class="cover-sublayout" aria-label="Quickstart and sample run">
+      <div class="quickstart">
+        <h2>From install to first session</h2>
+        <ol class="quickstart-steps">
+          <li>
+            <span class="step-num">01</span>
+            <div>
+              <p>Install the binary from the repository:</p>
+              <pre data-code-block="true"><code>cargo install --git https://github.com/brandonburrus/servo</code></pre>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">02</span>
+            <div>
+              <p>Point Servo at a provider in <code>~/.servo/config.json</code>:</p>
+              <pre data-code-block="true"><code>&#123; "model": &#123; "default": "openai/gpt-5" &#125;,
+  "providers": &#123; "openai": &#123; "base_url": "https://api.openai.com/v1",
+    "api_key_env": "OPENAI_API_KEY" &#125; &#125; &#125;</code></pre>
+              <p>Then export <code>OPENAI_API_KEY</code> in your shell.</p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">03</span>
+            <div>
+              <p>Open a repository and run <code>servo</code>, then describe one small task.</p>
+            </div>
+          </li>
+        </ol>
+        <div class="quickstart-more">
+          <a href="/docs/start/install/">Install</a>
+          <a href="/docs/start/provider-and-model-setup/">Provider setup</a>
+          <a href="/docs/start/first-tui-session/">First TUI session</a>
+          <a href="/docs/start/first-headless-run/">Headless run</a>
+        </div>
+      </div>
+      <TranscriptFigure />
+    </section>
+
+    <section class="landing-section" aria-labelledby="what-title">
+      <div class="editorial-grid">
+        <p class="section-label">What it is</p>
+        <div class="section-prose">
+          <h2 id="what-title" class="section-heading">Small center, honest edges.</h2>
+          <p>
+            Most coding agents grow a new tool every time they learn a trick. Servo keeps
+            the model-facing surface fixed: a short system prompt, a single <code>bash</code>
+            tool, and a command index the model reads only when it needs to. A command is
+            looped in as a file the shell can run, and every call is recorded in the
+            session's event log.
+          </p>
+          <p>
+            That constraint is the product. A small loop is easy to reason about, cheap to
+            run on any OpenAI-compatible chat endpoint, and honest about what happened:
+            you can replay a request, inspect a response, and follow a turn from input to
+            tool call to answer.
+          </p>
+          <div class="two-lists">
+            <div>
+              <h3>Servo is</h3>
+              <ul>
+                <li><span class="mark-yes" aria-hidden="true">+</span><span><strong>A personal harness</strong> you run locally on your own repositories.</span></li>
+                <li><span class="mark-yes" aria-hidden="true">+</span><span><strong>Built around durable sessions</strong> that survive crashes and restarts.</span></li>
+                <li><span class="mark-yes" aria-hidden="true">+</span><span><strong>A terminal-first tool</strong> with a headless mode for scripts and a plugin SDK for new surfaces.</span></li>
+                <li><span class="mark-yes" aria-hidden="true">+</span><span><strong>Inspectable by default</strong>: every request, reply, tool call, and command is on disk in your session directory.</span></li>
+              </ul>
+            </div>
+            <div>
+              <h3>Servo is not</h3>
+              <ul>
+                <li><span class="mark-no" aria-hidden="true">−</span><span><strong>A hosted service</strong> or a daemon that keeps running after you close it.</span></li>
+                <li><span class="mark-no" aria-hidden="true">−</span><span><strong>A plugin framework for replacing the loop.</strong> Plugins add commands, hooks, providers, and frontends around it.</span></li>
+                <li><span class="mark-no" aria-hidden="true">−</span><span><strong>A terminal multiplexer.</strong> Interactive programs inside <code>bash</code> are out of scope; Servo runs commands and captures their streams.</span></li>
+                <li><span class="mark-no" aria-hidden="true">−</span><span><strong>Quietly collecting data.</strong> Tracing is opt-in OTLP export; nothing is sent unless you configure it.</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section" aria-labelledby="why-title">
+      <div class="editorial-grid">
+        <p class="section-label">Why these choices</p>
+        <div class="section-prose">
+          <h2 id="why-title" class="section-heading">Built to be read, resumed, and trusted.</h2>
+          <p>
+            The base system prompt stays under roughly 400 tokens before the command index,
+            so the model spends its attention on your repository rather than on a wall of
+            instructions. The transcript is Servo's own canonical record; providers only
+            encode it for their wire format, which is why a session can be resumed later
+            or moved between compatible endpoints.
+          </p>
+          <p>
+            Sessions are append-only JSONL logs written one committed event at a time. If a
+            process dies mid-turn, the next resume trims a torn final record, repairs the
+            unfinished turn, and tells you what it recovered. The event log also powers
+            <code>servo session inspect</code>, which re-encodes a stored request and
+            checks its hash against what Servo originally sent.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section" aria-labelledby="paths-title">
+      <h2 id="paths-title" class="section-heading">Pick a path</h2>
+      <div class="entry-points">
+        <a class="entry-point" href="/docs/start/install/">
+          <h3>Start here</h3>
+          <p>Install Servo, configure a provider, and complete a first session in the terminal or headless mode.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="entry-point" href="/docs/concepts/sessions-and-transcripts/">
+          <h3>Concepts</h3>
+          <p>The mental model: sessions, the single bash tool, providers and models, configuration layers, and plugins.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="entry-point" href="/docs/builders/fixed-loop/">
+          <h3>Builder area</h3>
+          <p>For plugin and frontend authors: the fixed loop, crate boundaries, event log, protocol, and compatibility.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="entry-point" href="/docs/guides/headless-scripting/">
+          <h3>Guides</h3>
+          <p>Short, practical walkthroughs for provider setups, headless scripting, resuming sessions, hooks, plugins, and embedded frontends.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="entry-point" href="/docs/recipes/">
+          <h3>Recipes</h3>
+          <p>Copy-paste provider configs, shell scripts, and session tasks in one place for when you already know what you want.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+        <a class="entry-point" href="/docs/reference/cli/">
+          <h3>Reference</h3>
+          <p>The manual: CLI commands, configuration keys, session and protocol formats, and the plugin SDK API.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </a>
+      </div>
+      <p class="quickstart-more"><a href="/versions/">Browse documentation versions</a> <a href="/changelog/">Read the 0.1.0 changelog</a></p>
+    </section>
+  </div>
+</BaseLayout>

@@ -1,0 +1,96 @@
+---
+title: First headless run
+description: "Run one task without the TUI, send the answer to stdout, and use flags for scripts and pipelines."
+area: start
+order: 40
+updated: "2026-12-15"
+---
+
+`servo run` creates a session in the current directory, sends one task, waits for
+the turn to finish, and exits. The final answer goes to stdout and progress goes
+to stderr, so a pipe or redirect captures only what you asked for.
+
+## Run one task
+
+```sh
+servo run "List the Rust crates in this workspace and what each one does."
+```
+
+The answer prints to stdout when the turn ends, or streams as it arrives. You can
+also read the task from stdin with `-`:
+
+```sh
+printf 'Review the diff from HEAD for bugs and risky changes.\n' | servo run -
+```
+
+The single argument `-` tells Servo to read the whole task from stdin instead of
+the command line. To include a diff in the task, put it in the stdin text:
+
+```sh
+(printf 'Review this diff for bugs:\n\n'; git diff) | servo run -
+```
+
+## Choose how much progress to show
+
+A tool call is drawn on stderr as a block: a description line, the command lines,
+and optionally the output. `--commands LEVEL` sets the detail for one run:
+
+| Level | What appears |
+|---|---|
+| `description` | The model-facing sentence describing the command |
+| `command` | The description and the command lines; the default |
+| `output` | The description, command, and inline output |
+
+A failed command always shows its output and a line naming how it failed,
+whatever the level. `-q`/`--quiet` keeps the command block and drops progress
+lines and output.
+
+```sh
+servo run -q "Run the tests and report only the result."
+```
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The turn completed |
+| `1` | A model or tool failure |
+| `2` | A usage or configuration problem |
+| `3` | The run was interrupted |
+
+Usage and configuration errors print `error: <what>` and `hint: <fix>` to
+stderr. A model failure prints the failure on `error:` and, when it points at a
+key you can change, the matching `hint:`.
+
+## JSON output for scripts
+
+`--json` writes every event as one JSON object per line on stdout instead of
+drawing the answer. Progress lines that are prose, a warning, or a reaped-command
+note still go to stderr, so every line on stdout parses as JSON.
+
+```sh
+servo run --json "Run cargo test and summarize the result." > events.jsonl
+```
+
+`--no-stream` asks for the whole reply once the turn ends instead of streaming
+deltas. The recorded events and final text are the same.
+
+To continue a session on a later run, pass `--resume`; with an id use
+`--resume=<id>`, because the next word is the task:
+
+```sh
+servo run --resume "Now fix the failing test and run it again."
+servo run --resume=01JAB... "Continue from there."
+```
+
+<Callout type="warning" label="If this fails">
+Exit code `2` with `error:` naming a config key means the process never started a
+turn; fix the key or environment variable and run it again. Exit code `1` means
+the session exists and you can inspect it with
+`servo session inspect response <session> <seq> --json`.
+</Callout>
+
+## Next
+
+Read [Headless scripting](/docs/guides/headless-scripting/) for JSON pipelines,
+and the [CLI reference](/docs/reference/cli/) for every flag and output shape.

@@ -1,0 +1,98 @@
+# Servo documentation site
+
+The public documentation at [getservo.dev](https://getservo.dev), built with
+Astro and Pagefind and deployed to GitHub Pages.
+
+## Commands
+
+Run from `docs/` (or use the matching `task docs:*` task from the repository root):
+
+```sh
+npm install
+npm run dev        # local dev server
+npm run check      # astro check, script tests, production build, link verification
+npm run build      # astro build + Pagefind index
+npm run preview    # serve dist/
+npm run archive    # node scripts/archive.mjs (see Versioning)
+npm run release    # node scripts/release.mjs (see Versioning)
+```
+
+`task docs:check` runs the same checks CI runs in the `Docs` job.
+
+## Structure
+
+| Path | Role |
+|---|---|
+| `content/latest/` | Current docs rendered at `/docs/...` |
+| `content/versions/<version>/` | Frozen archives rendered at `/v/<version>/...` |
+| `content/changelog/` | Release notes rendered at `/changelog/` |
+| `versions.json` | Single release manifest: current version, archived releases, crate publication state |
+| `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
+| `src/pages/` | `/`, `/docs/[...slug]`, `/v/[version]/...`, `/versions/`, `/changelog/`, 404 |
+| `scripts/` | Archive/release tooling, site verification, and Node tests |
+| `public/` | `CNAME`, favicons, OG image, robots, small static scripts |
+
+Content lives in these areas under `content/latest/`: `start/`, `concepts/`,
+`builders/`, `guides/`, `recipes.mdx`, `reference/`. Every entry needs `title`,
+`description`, `area`, and `order` frontmatter.
+
+## Authoring
+
+- Internal links are root-relative and always point at `/docs/...`. The build
+  rewrites them to `/v/<version>/...` inside archived editions so a frozen page
+  stays within its own version tree.
+- Reference docs must match the code. Update the corresponding page in the same
+  change that moves a command, config key, event field, or SDK signature.
+- `npm run check` fails on broken local links, missing deployment artifacts
+  (`CNAME`, sitemap, Pagefind index), or missing archive entry pages.
+
+## Versioning and releases
+
+`versions.json` is the only manifest. `current` is the version served at
+`/docs/`, and `archived: true` means its frozen snapshot exists under
+`content/versions/<version>/`. Every archived release older than `current` is
+served at `/v/<version>/`. Archived directories are immutable.
+
+When starting the next release cycle:
+
+1. Freeze the outgoing docs from `content/latest/` into
+   `content/versions/<outgoing>/` and mark that release archived:
+
+   ```sh
+   task docs:archive -- <outgoing-version>
+   ```
+
+   The command refuses to overwrite an existing archive. Archiving the current
+   release is a valid, shippable state: until the next step names its successor,
+   the current docs stay at `/docs/` and the snapshot is not yet routed.
+
+2. Author `content/changelog/<version-with-dashes>.md` for the new release.
+3. Declare the new current version and its release metadata:
+
+   ```sh
+   task docs:release -- <new-version> --date YYYY-MM-DD
+   ```
+
+   This verifies the previous release is archived, checks the changelog file
+   exists, and makes `<new-version>` current. The first release after 0.1.0 is
+   prompted to archive `0.1.0`; at launch there is no earlier edition to
+   archive.
+
+4. Update `content/latest/` for the new release. Links from archived pages stay
+   fixed; the version switcher maps the current path to the same path in the
+   target edition and falls back to that edition's home when the page is
+   missing.
+
+After crates for a release are published to crates.io, expose the pinned
+docs.rs link with:
+
+```sh
+task docs:release -- <version> --crates-published
+```
+
+## Deployment
+
+`.github/workflows/ci.yml` builds and verifies the site in the `Docs` job on
+every PR and push. On pushes to `main`, the `Deploy docs` job uploads
+`docs/dist` with GitHub Pages and publishes it to the custom domain
+`getservo.dev` (configured by `public/CNAME`).

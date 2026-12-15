@@ -1,0 +1,27 @@
+---
+import type { NavEntry } from '../lib/versioning';
+
+interface Props {
+  previous?: NavEntry;
+  next?: NavEntry;
+}
+
+const { previous, next } = Astro.props;
+---
+
+{(previous || next) && (
+  <nav class="docs-footer" aria-label="Previous and next pages">
+    {previous && (
+      <a class="pager-link" href={previous.href}>
+        <span class="dir"><span aria-hidden="true">←</span> Previous</span>
+        <span class="title">{previous.title}</span>
+      </a>
+    )}
+    {next && (
+      <a class="pager-link pager-link--next" href={next.href} style={previous ? undefined : 'grid-column: 1 / -1; text-align: right;'}>
+        <span class="dir">Next <span aria-hidden="true">→</span></span>
+        <span class="title">{next.title}</span>
+      </a>
+    )}
+  </nav>
+)}

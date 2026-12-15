@@ -1,0 +1,64 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { manifest } from '../../lib/site';
+import {
+  allReleases,
+  changelogHref,
+  docsRsAvailable,
+  docsRsUrl,
+  formatDate,
+} from '../../lib/versioning';
+
+const releases = allReleases(manifest);
+---
+
+<BaseLayout
+  title="Documentation versions"
+  description="Every released edition of the Servo documentation, latest first."
+  activeNav="versions"
+  version={manifest.current}
+>
+  <div class="standalone">
+    <div class="standalone-head">
+      <h1>Documentation versions</h1>
+      <p>
+        Each edition is written for one released version of Servo. The latest
+        documentation lives at <code>/docs/</code>; when a new release ships, the
+        previous edition moves to its own archive URL and stays there.
+      </p>
+    </div>
+    <div class="version-list">
+      {releases.map((release) => {
+        const isCurrent = release.version === manifest.current;
+        const href = isCurrent ? '/docs/' : `/v/${release.version}/`;
+        return (
+          <article class="version-item" id={`v${release.version}`}>
+            <div class="version-id">
+              <span>{release.version}</span>
+              {isCurrent && <span class="tag tag--current">Current</span>}
+            </div>
+            <div class="version-date">{formatDate(release.released)}</div>
+            <p class="version-desc">
+              {isCurrent
+                ? `The current documentation edition for Servo ${release.version}.`
+                : `Archived documentation edition for Servo ${release.version}.`}
+            </p>
+            <div class="version-links">
+              <a href={href}>{isCurrent ? 'Read the docs' : 'Open the archive'} <span aria-hidden="true">→</span></a>
+              <a href={changelogHref(release.version)}>Release notes</a>
+              {docsRsAvailable(release) && (
+                <a href={docsRsUrl(release.version)}>SDK on docs.rs <span aria-hidden="true">↗</span></a>
+              )}
+              {!docsRsAvailable(release) && (
+                <span class="version-desc">SDK docs: not yet published to docs.rs</span>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+    <p class="version-desc">
+      Looking for something specific across editions? Open <a href="/docs/">the current docs</a> and use search with the edition filter.
+    </p>
+  </div>
+</BaseLayout>
