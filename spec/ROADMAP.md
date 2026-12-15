@@ -63,21 +63,24 @@ not been agreed.
 
 ## Milestones
 
-M1 is the agreed MVP boundary. M2–M10 are proposed outcomes, not a strict
-sequence. The milestone ID after each feature shows its primary home; only
-features named under **Requires** are gate requirements. Other features can
-land independently when their dependencies are ready.
+M1 and M2 are delivered. M1 remains the agreed MVP boundary; M3–M12 are
+proposed outcomes, not a strict sequence. Dependencies, not numeric IDs, set
+order. The milestone ID after each feature shows its primary home; only features
+named under **Requires** are gate requirements. Other features can land
+independently when their dependencies are ready.
 
 - [x] **M1 — Terminal MVP.** Run a real coding task through the minimal harness. **Requires:** `F1`, `F2`, `F3`, `F4`, `F17`, `F18`, `F19`, `F21`, `F24`, `F25`, `F31`, `F32`, `F42`, `F43`, `F44`, `F45`, `F46`, `F60`, `F79`. **Exit gate:** record the session log and merge a real multi-file Servo change made entirely in the TUI; demonstrate offline that a plugin adds a command without core edits, a killed run resumes with its history intact, and headless runs work with the TUI disabled. Execution is local and unsandboxed at this gate. Jobs, request replay, and the benchmark baseline are not MVP requirements.
-- [ ] **M2 — Measurable runs (proposed).** Explain a run and reproduce a benchmark. **Requires:** `F15`, `F22`, `F62`. **Exit gate:** replay a stored request byte-for-byte with a matching hash and record a fixed 10-task run with a frontier model, including outcomes, tokens, cost, and wall time. FreeHand parity (`F63`) is a separate target.
-- [ ] **M3 — Trusted daily driver (proposed).** Run routine macOS coding tasks with containment and recoverable work. **Requires:** `F13`, `F33`, `F35`, `F36`, `F37`, `F52`. **Exit gate:** demonstrate a workspace task with a running job, an escalation that does not run until approved, and an undo that restores a checkpoint. Record the [habitual-use target](PRD.md#success-metrics) separately.
-- [ ] **M4 — Extensible coding workflows (proposed).** Bring repository instructions, skills, external tools, and context controls to a session. **Requires:** `F10`, `F48`, `F49`, `F50`, `F53`. **Exit gate:** use those capabilities in a session without changing the agent loop. Web search and LSP are separate proposals (`F56`, `F57`).
+- [x] **M2 — Measurable runs.** Explain a run and reproduce a stored request. **Requires:** `F15`, `F22`. **Exit gate:** replay a stored request byte-for-byte with a matching hash. The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
+- [ ] **M3 — Trusted daily driver (proposed).** Run routine macOS coding tasks with containment and recoverable work. **Requires:** `F47`, `F13`, `F37`, `F33`, `F35`, `F36`, `F52`. **Exit gate:** demonstrate a workspace task with a running job, an escalation that does not run until approved, and an undo that restores a checkpoint. Record the [habitual-use target](PRD.md#success-metrics) separately.
+- [ ] **M4 — Extensible coding workflows (proposed).** Bring repository instructions, skills, and external tools to a session. **Requires:** `F48`, `F49`, `F50`, `F53`. **Exit gate:** use those capabilities in a session without changing the agent loop. Web search and LSP are separate proposals (`F56`, `F57`).
 - [ ] **M5 — Delegation and branching (proposed).** Start side work without losing parent context or widening permissions. **Requires:** `F5`, `F6`, `F7`, `F54`, `F55`. **Exit gate:** delegate and cancel work, ask a tool-free side question without mutating the parent transcript, and resume a durable fork independently. Worktree isolation (`F8`) and automatic worktrees (`F101`) are not required.
 - [ ] **M6 — Shared desktop workspace (proposed).** Use the same stored sessions from desktop and CLI. **Requires:** `F65`, `F66`, `F67`, `F68`. **Exit gate:** start a session in one surface, resume it in the other, inspect its context and request history, and open a browser canvas without allowing two writers.
 - [ ] **M7 — Portable execution (proposed).** Run with supported Linux and container executors. **Requires:** `F39`, `F40`. **Exit gate:** on each backend, demonstrate a run with workspace containment, interrupt, and resume. Native Windows (`F41`) follows separately.
 - [ ] **M8 — Web and editor access (proposed).** Drive the harness from a browser and an ACP editor client. **Requires:** `F71`, `F72`, `F73`. **Exit gate:** send a turn, inspect the result, and interrupt a turn from each client. This is separate from the desktop browser canvas.
 - [ ] **M9 — Reviewable automation (proposed).** Run repeatable workflows through standard sessions. **Requires:** `F36`, `F58`, `F59`. **Exit gate:** show a recorded workflow outcome and a PR run that the owner can review and stop, with no merge without explicit authorization. Local automations (`F100`) follow separately and need their own ADR first.
-- [ ] **M10 — Deferred capability plugins (proposed).** Revisit spend limits and automatic compaction once the daily driver is in use. **Requires:** `F10`, `F11`, `F12`. **Exit gate:** enable context compaction and spending limits as plugins and show the loop, transcript, and replay unchanged with both absent. Core keeps no default cap and no automatic compaction.
+- [ ] **M10 — Deferred capability plugins (proposed).** Revisit after `M11` once the daily driver is in use. **Requires:** `F10`, `F11`, `F12`. **Exit gate:** enable context compaction and spending limits as plugins and show the loop, transcript, and replay unchanged with both absent. Core keeps no default cap and no automatic compaction.
+- [ ] **M11 — Providers and context (proposed).** Run alternate providers and control model context, reasoning, and cost. **Requires:** `F9`, `F10`, `F102`, `F103`, `F94`. **Exit gate:** run a session through an alternate provider, apply context edits across resume, use prompt caching and per-endpoint reasoning, and manage providers and session preferences from both surfaces. Expanded Chat Completions field coverage (`F112`) is a separate proposal.
+- [ ] **M12 — SDK distribution (proposed).** Distribute the SDK and language bindings after the external host is stable. **Requires:** `F81`, `F82`, `F83`. **Exit gate:** publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent` in that order, demonstrate a minimal Rust external plugin, then the Python and TypeScript SDKs.
 
 ## Deliverables
 
@@ -97,12 +100,37 @@ land independently when their dependencies are ready.
     - [x] **S411** — Create a session's directory and identity at its first message rather than at `open`, and remove the
       directory on a clean close if nothing was recorded: a surface that was opened and left, a `/new` that was
       abandoned, and a headless run that said nothing all leave no session behind, while a run killed before it says
-      anything leaves one the next `open` removes (`S410`)
+      anything leaves one the next `open` removes.
   - [x] **F4 — Session control** (M1) ([actor](../core/src/actor.rs), [handle tests](../testing/testkit/tests/actor.rs))
     - [x] **S10** — Expose `SessionHandle::send`, `interrupt`, `wait_idle`, `snapshot`, and `subscribe`; queue turns, replay committed events after the requested sequence, and report dropped transient items.
     - [x] **S11** — Stop queued work on close, release subscribers, and report failed turns without treating partial output as success.
     - [x] **S12** — Apply `SessionHandle::set_model` between turns. Commit `model.changed` only after model resolution, and resume on the last model unless explicitly overridden.
     - [x] **S268** — Share `SessionManager::{create,resume,list,models,close}` across frontends, including open-time warnings and workspace-filtered listing.
+  - [x] **F15 — Request and response records** (M2) ([session](../core/src/session.rs), [blob tests](../testing/testkit/tests/loop.rs))
+    - [x] **S37** — Record encoder version, message IDs, prompt hash, parameters, and body fingerprint in `model.request`, including hook changes but excluding authorization headers.
+    - [x] **S38** — Write the parsed reply blob before `model.response` cites it, without claiming it is the raw provider wire response.
+  - [x] **F16 — Opt-in operational tracing** (M2) ([telemetry](../core/src/telemetry.rs), [telemetry tests](../core/src/telemetry.rs))
+    - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
+    - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
+    - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
+  - [ ] **F13 — Secrets plugin** (M3)
+    - [ ] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics.
+    - [ ] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics.
+    - [ ] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value.
+    - [ ] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled.
+  - [ ] **F104 — Local diagnostic log** (M3) (after `F16`, `F90`)
+    - [x] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled. ([logging](../core/src/logging.rs), [logging tests](../core/src/logging.rs))
+    - [x] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.
+    - [ ] **S376** — `servo doctor` reports the log path, its current size, and when it next rotates, so a failed run has one place to look.
+  - [ ] **F87 — Reasoning effort control** (M3) (after `F2`, `S12`)
+    - [ ] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` or a thinking budget), omitting it when the model has no such control. Selecting a level never changes the transcript.
+    - [ ] **S278** — Use `servo run --effort <level>` and `servo run --thinking <level>` for a new or resumed run; both spellings set the same stored level, and a level the resolved model does not support is refused with the supported set.
+    - [ ] **S279** — Carry the level across resume, apply a mid-session change only between turns, and commit it after the encoder accepts it.
+    - [ ] **S280** — `/effort [level]` and `/thinking [level]` show or change the session level from the TUI, refuse during an active turn, and report the effective level in the status line.
+    - [x] **S391** — Carry reasoning as its own event rather than as text, so a surface can say the model is thinking instead of inferring it from silence; the decoder reads the provider's reasoning field (`S394`), so a stream that carries one surfaces it and a provider that sends none emits none, and the encoder proves the kind is not folded into `model.delta`. The surface fills its thought line separately (`S396`).
+  - [ ] **F88 — Turn steering** (M3) (after `S10`)
+    - [ ] **S281** — Add a core operation that delivers input to the running turn as steering, distinct from queueing the next turn, and record it so a resumed session reproduces the same model view.
+    - [ ] **S282** — Reject steering once the reply is committed and report whether a given input was steered or queued.
   - [x] **F5 — Child session API** (M5) ([assembly](../cli/src/child.rs), [child scenarios](../testing/e2e/tests/scenarios.rs))
     - [x] **S13** — Return a `Spawned` handle and first reply from `SessionHandle::spawn(ChildSpec)`; use `ask` for follow-ups and refuse reentrant calls into the waiting parent.
     - [x] **S14** — Record `child.spawned` and give the child a separate log and token, resolved model and workspace, and a hosted command grant no wider than its parent's.
@@ -110,7 +138,7 @@ land independently when their dependencies are ready.
   - [ ] **F6 — Nested cancellation and recovery** (M5) (after `F5`, `F32`)
     - [ ] **S16** — Propagate interruption to a child turn the parent is waiting on.
     - [ ] **S17** — Decide and verify which session reconciles descendants' orphaned work after a crash; never silently report it stopped.
-  - [ ] **F7 — Durable user forks (proposed)** (M5) (after `F3`, `F5`, `F37`)
+  - [ ] **F7 — Durable user forks** (M5) (after `F3`, `F5`, `F37`)
     - [ ] **S18** — Start an independent, resumable session from a completed turn without changing the source log.
     - [ ] **S19** — Show lineage and use the fork's own lock; verify resumed forks do not acquire broader grants.
     - [ ] **S20** — Define refusals for unsupported branch points and missing source records.
@@ -125,63 +153,38 @@ land independently when their dependencies are ready.
     - [ ] **S369** — `/branch [name]` reports, creates, or switches the session's Git branch in place, refusing a switch that would strand uncommitted work and naming the worktree and upstream it settled on. Switching a branch never changes the transcript, and a session started with `--worktree` gets its own branch rather than the main checkout's.
     - [ ] **S343** — Remove a session worktree only on explicit request: report unmerged commits and dirty files first, and never force-remove.
     - [ ] **S344** — Show the worktree and branch in the session view and `servo session ls`, so it is always clear which checkout a session edits.
-  - [ ] **F9 — Alternate providers** (M4) (after `S129`)
-    - [ ] **S23** — Run a session through an Anthropic Messages provider plugin.
-    - [ ] **S24** — Run a session through an OpenAI Responses provider plugin.
-    - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
-  - [ ] **F10 — Model-managed context** (M4) (after `S129`)
-    - [ ] **S26** — Report use and model limit with `context usage`; include a bounded meter in tool results.
-    - [ ] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
-    - [ ] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
-    - [ ] **S239** — Use `context pin <ids>` to protect context and support reversing a pin through an `unpin` edit; the unpin command spelling is open.
-    - [ ] **S28** — Apply edits through `ContextPolicy` both live and on replay; the same committed edits produce the same model view after resume.
-  - [ ] **F11 — Compaction plugin (proposed)** (M10) (after `F10`)
+  - [ ] **F14 — Image and document inputs** (M6)
+    - [ ] **S35** — Accept `ContentPart::Image`, store its media type and blob reference with the session, and restore it on resume.
+    - [ ] **S36** — Deliver images through an encoder that supports them; report unsupported inputs explicitly.
+    - [ ] **S276** — Accept PDF documents as input, store the media type and blob, and deliver them through an encoder that supports them or report the unsupported case explicitly. Notebook (`.ipynb`) input stays deferred.
+  - [ ] **F11 — Compaction plugin** (M10) (after `F10`)
     - [ ] **S29** — Wrap the edit-applying policy with a summarizing child session inside a removable plugin; automatic compaction is off by default and a build without the plugin never compacts.
     - [ ] **S366** — `/compact` summarizes the current session on demand through the same policy as `S29`, reports what it replaced and roughly what it saved, and refuses instead of discarding turns when the summarizer fails.
     - [ ] **S30** — Preserve pinned context and expose the resulting edits for inspection.
-  - [ ] **F102 — Prompt caching** (M3) (after `F10`)
-    - [ ] **S346** — Keep the cached prefix byte-identical across turns: the system prompt, command index, and tool schema come first, and volatile values (clock, cwd, session and request ids, per-request nonces) never enter it. Prove stability by hashing the prefix across two consecutive turns.
-    - [ ] **S347** — Place explicit cache markers where a provider requires them, within that provider's limit, advancing them as the transcript grows and retiring the oldest without disturbing the ones after it.
-    - [ ] **S348** — Declare caching per endpoint and model profile in `providers.<name>`, never guess per request: a prefix-caching provider sends nothing extra, a marker-requiring one gets markers, one without caching sends neither and records the cost it actually pays.
-    - [ ] **S349** — Read cache-read and cache-write tokens from the reply onto the usage event, and report hit rate and discounted cost through `/cost`, `/usage` (`S328`/`S330`), and headless JSON (`S292`).
-    - [ ] **S350** — A miss changes cost and latency only, never what the model reads: no turn's content, ordering, or tool behavior depends on whether the cache hit.
-    - [ ] **S351** — State the cache consequence of anything that rewrites the prefix. Compaction (`F11`), when that plugin is installed, summarizes where it invalidates the smallest suffix, `/reload` says it is a full invalidation, and an `encoder_version` bump is reported rather than silently repricing the session.
-  - [ ] **F12 — Budgeting plugin (proposed)** (M10) (after `F10`, `F15`)
+  - [ ] **F12 — Budgeting plugin** (M10) (after `F10`, `F15`)
     - [ ] **S31** — Price input and output tokens with `providers.<name>.pricing` and report totals per session.
     - [ ] **S32** — Stop further turns or requests at the limits the owner configures. The plugin supplies no cap of its own, so an install that configures none is unbounded.
     - [ ] **S33** — Stop via `TurnStart` or `ModelRequest`, record `turn.finished` with the budget reason, and return reserved headless exit code `4` instead of model-error exit `1`.
     - [ ] **S373** — When the owner turns it on, restate the remaining budget to the model periodically (every turn or every N turns, as configured) so it can adapt, delivered as an ordinary message in the transcript rather than out-of-band state, and never by rewriting earlier turns.
     - [ ] **S328** — `servo usage [--session <id>] [--since <date>] [--json]` reports turns, requests, tokens, and cost from stored records; with no session selected it aggregates every stored session by model and day. It never contacts a provider.
     - [ ] **S329** — Make the scope of the report explicit in its first line: inside a session the default is that session, outside one the default is the whole local history.
-  - [ ] **F13 — Secrets plugin** (M3)
-    - [ ] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics.
-    - [ ] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics.
-    - [ ] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value.
-    - [ ] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled.
-  - [ ] **F14 — Image and document inputs** (M6)
-    - [ ] **S35** — Accept `ContentPart::Image`, store its media type and blob reference with the session, and restore it on resume.
-    - [ ] **S36** — Deliver images through an encoder that supports them; report unsupported inputs explicitly.
-    - [ ] **S276** — Accept PDF documents as input, store the media type and blob, and deliver them through an encoder that supports them or report the unsupported case explicitly. Notebook (`.ipynb`) input stays deferred.
-  - [x] **F15 — Request and response records** (M2) ([session](../core/src/session.rs), [blob tests](../testing/testkit/tests/loop.rs))
-    - [x] **S37** — Record encoder version, message IDs, prompt hash, parameters, and body fingerprint in `model.request`, including hook changes but excluding authorization headers.
-    - [x] **S38** — Write the parsed reply blob before `model.response` cites it, without claiming it is the raw provider wire response.
-  - [x] **F16 — Opt-in operational tracing** (M2) ([telemetry](../core/src/telemetry.rs), [telemetry tests](../core/src/telemetry.rs))
-    - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
-    - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
-    - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
-  - [ ] **F104 — Local diagnostic log** (M2) (after `F16`; the `servo doctor` status surface is deferred to `F90`)
-    - [x] **S374** — Write `~/.servo/logs/servo.log` at the configured level, applying the same redaction rules as OTLP export: no credentials, and no message content unless content logging is explicitly enabled. ([logging](../core/src/logging.rs), [logging tests](../core/src/logging.rs))
-    - [x] **S375** — Rotate the log daily, keep 7 files, and delete the oldest. A log that cannot be written degrades to no file with one warning and never fails a turn.
-    - [ ] **S376** — `servo doctor` reports the log path, its current size, and when it next rotates, so a failed run has one place to look.
-  - [ ] **F87 — Reasoning effort control** (M4) (after `F2`, `S12`)
-    - [ ] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` or a thinking budget), omitting it when the model has no such control. Selecting a level never changes the transcript.
-    - [ ] **S278** — Use `servo run --effort <level>` and `servo run --thinking <level>` for a new or resumed run; both spellings set the same stored level, and a level the resolved model does not support is refused with the supported set.
-    - [ ] **S279** — Carry the level across resume, apply a mid-session change only between turns, and commit it after the encoder accepts it.
-    - [ ] **S280** — `/effort [level]` and `/thinking [level]` show or change the session level from the TUI, refuse during an active turn, and report the effective level in the status line.
-    - [x] **S391** — Carry reasoning as its own event rather than as text, so a surface can say the model is thinking instead of inferring it from silence; the decoder reads the provider's reasoning field (`S394`), so a stream that carries one surfaces it and a provider that sends none emits none, and the encoder proves the kind is not folded into `model.delta`. The surface fills its thought line separately (`S396`).
-  - [ ] **F88 — Turn steering** (M3) (after `S10`)
-    - [ ] **S281** — Add a core operation that delivers input to the running turn as steering, distinct from queueing the next turn, and record it so a resumed session reproduces the same model view.
-    - [ ] **S282** — Reject steering once the reply is committed and report whether a given input was steered or queued.
+  - [ ] **F9 — Alternate providers** (M11) (after `S129`)
+    - [ ] **S23** — Run a session through an Anthropic Messages provider plugin.
+    - [ ] **S24** — Run a session through an OpenAI Responses provider plugin.
+    - [ ] **S25** — Verify each provider is a deterministic encoder and does not replace the canonical transcript.
+  - [ ] **F10 — Model-managed context** (M11) (after `S129`)
+    - [ ] **S26** — Report use and model limit with `context usage`; include a bounded meter in tool results.
+    - [ ] **S27** — Use `context drop <ids>` to exclude selected messages through a `context.edit` event, not by deleting their log records.
+    - [ ] **S238** — Use `context summarize <ids> --text` to replace selected messages in the model's view while preserving the original events.
+    - [ ] **S239** — Use `context pin <ids>` to protect context and support reversing a pin through an `unpin` edit; the unpin command spelling is open.
+    - [ ] **S28** — Apply edits through `ContextPolicy` both live and on replay; the same committed edits produce the same model view after resume.
+  - [ ] **F102 — Prompt caching** (M11) (after `F10`)
+    - [ ] **S346** — Keep the cached prefix byte-identical across turns: the system prompt, command index, and tool schema come first, and volatile values (clock, cwd, session and request ids, per-request nonces) never enter it. Prove stability by hashing the prefix across two consecutive turns.
+    - [ ] **S347** — Place explicit cache markers where a provider requires them, within that provider's limit, advancing them as the transcript grows and retiring the oldest without disturbing the ones after it.
+    - [ ] **S348** — Declare caching per endpoint and model profile in `providers.<name>`, never guess per request: a prefix-caching provider sends nothing extra, a marker-requiring one gets markers, one without caching sends neither and records the cost it actually pays.
+    - [ ] **S349** — Read cache-read and cache-write tokens from the reply onto the usage event, and report hit rate and discounted cost through `/cost`, `/usage` (`S328`/`S330`), and headless JSON (`S292`).
+    - [ ] **S350** — A miss changes cost and latency only, never what the model reads: no turn's content, ordering, or tool behavior depends on whether the cache hit.
+    - [ ] **S351** — State the cache consequence of anything that rewrites the prefix. Compaction (`F11`), when that plugin is installed, summarizes where it invalidates the smallest suffix, `/reload` says it is a full invalidation, and an `encoder_version` bump is reported rather than silently repricing the session.
 - [ ] **E2 — CLI**
   - [x] **F17 — Setup, configuration, and help** (M1) ([args](../cli/src/args.rs), [config](../core/src/config/mod.rs))
     - [x] **S42** — Load user config from `~/.servo/config.json` (`SERVO_HOME` changes the directory; `SERVO_CONFIG` changes the file). Apply workspace `.servo.json` layers, `SERVO_MODEL`/`SERVO_BASE_URL`/`SERVO_API_KEY_ENV`, then CLI model flags. Use the stored workspace on resume.
@@ -215,6 +218,21 @@ land independently when their dependencies are ready.
   - [x] **F84 — Full response inspection** (M2) (after `F15`)
     - [x] **S222** — Settle original-wire versus parsed-reply fidelity with the [inspectability requirements](product/requirements.md#inspectability) without weakening credential redaction.
     - [x] **S223** — Make the full response available locally for inspection and state its fidelity; distinguish the existing parsed-reply blob from raw wire bytes.
+  - [ ] **F90 — Environment diagnostics** (M3)
+    - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
+    - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
+    - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
+    - [x] **S372** — `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
+  - [ ] **F91 — Headless run contract extensions** (M3) (after `F18`)
+    - [ ] **S290** — `servo run --max-turns <n>` sets the turn limit the budgeting plugin (`F12`) enforces for that run: the plugin stops at it through its own hook, records the budget reason, and returns reserved exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
+    - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
+    - [ ] **S292** — Return a structured final result validated against a supplied schema, failing with a distinct exit code when the answer does not satisfy it.
+  - [ ] **F89 — Configuration commands** (M4) (after `F17`)
+    - [ ] **S285** — `servo config get <key>`, `servo config set <key> <value>`, `servo config list [--json]`, and `servo config unset <key>` read and write user config. Every key is writable there, including the user-only keys `S43` forbids in a project override; the command never writes a `.servo.json`.
+    - [ ] **S286** — Accept `-c <key>=<value>` as a per-invocation override. Unknown or misspelled keys are already rejected unconditionally by the config schema, so this slice adds no strict-mode flag.
+    - [ ] **S287** — Report which values changed for this run, which apply to a new session, and which need a new process.
+    - [ ] **S325** — `servo config edit` opens the user config in `$VISUAL` or `$EDITOR`, validates the result on save, and reports a nonzero editor exit without overwriting the file.
+    - [ ] **S352** — `/config get|set|list|unset` reads and writes the same user-config keys from the TUI, including the user-only keys `S43` forbids in a project override, and names whether a change applies now, to the next session, or after a restart. A value that would alter the running executor or provider mid-turn is deferred to the next turn rather than applied silently.
   - [ ] **F23 — Session library** (M5) (after `F19`, `F37`)
     - [ ] **S60** — `servo session export <id> [--out FILE]` writes a read-only transcript without changing its source session, and `servo session search <query>` searches within a workspace; both ship as `/session export [--out FILE]` and `/session search <query>` in the TUI.
     - [ ] **S61** — `servo session rename <name>` and `servo session archive|unarchive` ship with `/rename` and `/session archive|unarchive`; archived sessions stay on disk and are hidden from default listings, and both surfaces report where the session went and how to bring it back.
@@ -226,32 +244,17 @@ land independently when their dependencies are ready.
   - [ ] **F105 — Command surface conventions** (M6) (after `F89`)
     - [ ] **S377** — Every CLI verb and slash command carries its conventional aliases — `ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit` — resolved to the same operation and listed in that surface's help rather than hidden.
     - [ ] **S378** — One inventory test enumerates every CLI verb and slash command with its aliases and help line, so a command added without either fails CI instead of shipping an undocumented spelling.
-  - [ ] **F89 — Configuration commands** (M4) (after `F17`)
-    - [ ] **S285** — `servo config get <key>`, `servo config set <key> <value>`, `servo config list [--json]`, and `servo config unset <key>` read and write user config. Every key is writable there, including the user-only keys `S43` forbids in a project override; the command never writes a `.servo.json`.
-    - [ ] **S286** — Accept `-c <key>=<value>` as a per-invocation override. Unknown or misspelled keys are already rejected unconditionally by the config schema, so this slice adds no strict-mode flag.
-    - [ ] **S287** — Report which values changed for this run, which apply to a new session, and which need a new process.
-    - [ ] **S325** — `servo config edit` opens the user config in `$VISUAL` or `$EDITOR`, validates the result on save, and reports a nonzero editor exit without overwriting the file.
-    - [ ] **S352** — `/config get|set|list|unset` reads and writes the same user-config keys from the TUI, including the user-only keys `S43` forbids in a project override, and names whether a change applies now, to the next session, or after a restart. A value that would alter the running executor or provider mid-turn is deferred to the next turn rather than applied silently.
-  - [ ] **F103 — Provider management** (M4) (after `F9`, `F13`, `F89`)
-    - [ ] **S360** — `servo provider [ls|show|add|remove|test]` lists the providers the config resolves, shows one provider's API, endpoint, key source, and models without printing a secret, and adds or removes one by writing `providers.<name>`.
-    - [ ] **S361** — `/provider [ls|show|add|remove|test]` gives the surface the same operations as `servo provider`, including which provider and model the current session is running and whether a change needs `/reload` or a new session.
-    - [ ] **S362** — An added provider's API key goes to the secrets plugin (`S273`) and never to config; the provider reports its key source (keychain, environment, file) and `test` reaches the endpoint once, reporting a bad key, a bad URL, and an unreachable host as distinct results.
-    - [ ] **S363** — Refuse a provider the running build has no implementation for, or a name that collides with a configured one, rather than storing a definition nothing can load.
-    - [ ] **S364** — `/model` lists models grouped by the configured providers and marks the one in use; a model belonging to a provider added this session is refused with the `/reload` or new-session step that would make it selectable, rather than failing to resolve.
-  - [ ] **F90 — Environment diagnostics** (M3)
-    - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
-    - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
-    - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
-    - [x] **S372** — `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
-  - [ ] **F91 — Headless run contract extensions** (M3) (after `F18`)
-    - [ ] **S290** — `servo run --max-turns <n>` sets the turn limit the budgeting plugin (`F12`) enforces for that run: the plugin stops at it through its own hook, records the budget reason, and returns reserved exit code `4` instead of a model error. With the plugin absent the flag is refused rather than becoming a core cap (after `F12`).
-    - [ ] **S291** — `servo run --no-session` runs without persisting a session and refuses to combine with `--resume`.
-    - [ ] **S292** — Return a structured final result validated against a supplied schema, failing with a distinct exit code when the answer does not satisfy it.
   - [ ] **F100 — Local automations (proposed)** (M9)
     - [ ] **S337** — Define an automation as a schedule plus a durable prompt that wakes an existing session with its context, stored as inspectable plain data rather than hidden state.
     - [ ] **S338** — Support recurring and one-time triggers with enabled/disabled state, and show the last outcome and the next run time.
     - [ ] **S339** — Provide `servo automation list|add|remove|enable|disable|run` and `/automation [ls|add|remove|enable|disable|run]`, and record every run as an ordinary session event so it can be reviewed and stopped.
     - [ ] **S340** — Bound execution: an automation cannot widen permissions, cannot exceed the limits the owner configured, including those the budgeting plugin (`F12`) enforces when it is installed, and reports a missed run (host asleep, `servo` not running) instead of skipping silently. Requires an ADR, because waking sessions on a timer borders the excluded always-on service.
+  - [ ] **F103 — Provider management** (M11) (after `F9`, `F13`, `F89`)
+    - [ ] **S360** — `servo provider [ls|show|add|remove|test]` lists the providers the config resolves, shows one provider's API, endpoint, key source, and models without printing a secret, and adds or removes one by writing `providers.<name>`.
+    - [ ] **S361** — `/provider [ls|show|add|remove|test]` gives the surface the same operations as `servo provider`, including which provider and model the current session is running and whether a change needs `/reload` or a new session.
+    - [ ] **S362** — An added provider's API key goes to the secrets plugin (`S273`) and never to config; the provider reports its key source (keychain, environment, file) and `test` reaches the endpoint once, reporting a bad key, a bad URL, and an unreachable host as distinct results.
+    - [ ] **S363** — Refuse a provider the running build has no implementation for, or a name that collides with a configured one, rather than storing a definition nothing can load.
+    - [ ] **S364** — `/model` lists models grouped by the configured providers and marks the one in use; a model belonging to a provider added this session is refused with the `/reload` or new-session step that would make it selectable, rather than failing to resolve.
 - [ ] **E3 — TUI**
   - [x] **F24 — Interactive terminal baseline** (M1) ([TUI](../plugins/tui/src), [PTY tests](../testing/e2e/tests/tui.rs))
     - [x] **S62** — Start a removable ratatui frontend that renders streamed Markdown and highlighted code.
@@ -294,7 +297,7 @@ land independently when their dependencies are ready.
       turn's `◆`, so the gutter's two marks read as the two ends of one exchange instead of a big mark for you and a small
       one for the model, and a hollow mark no longer reads as an outline of a state a settled reply is not in. A command's
       output starts in the body's column, so what a command printed and what a command was are one block with one left edge
-    - [x] **S411** — Say a command's output the way the conversation is written: capitalised and without a full stop (*Model
+    - [x] **S439** — Say a command's output the way the conversation is written: capitalised and without a full stop (*Model
       is currently set to `provider/model`*), the shared labels capitalised in both surfaces (`Error:`, `Hint:`, `Resume
       with:`), a bare `/model` naming the model the session is set to instead of opening the picker, `/q` as a second
       `/quit` alias, and `/help` drawn as a table with no header row — an empty header is not drawn at all — whose alias sits
@@ -336,18 +339,6 @@ land independently when their dependencies are ready.
     - [x] **S413** — Draw a tool call while the model is still writing it: its name the moment it arrives, its arguments as they land, the command parsed out of a half-written JSON string once the value is whole, and no word or output row, because a call that has not arrived may still change. The call the model then starts takes over the row it was written on rather than opening a second one, so a command appears where the reader is already looking.
     - [x] **S414** — Clock the wait instead of asserting that there is one: the phase's measured duration beside the readout's word, and the turn's total beside the model on the status row, both redrawn by the tick the surface already runs and both absent when the surface is idle. A number that advances is what tells a person watching a model that has emitted nothing that nothing is wrong.
     - [x] **S415** — Say what the model is doing rather than who is waiting: `thinking` while reasoning streams, `working` while an answer is written, `executing` while a command runs, with `writing` and `running` retired from the readout — a readout that said `thinking` over a command a shell was executing named the wrong participant. A command block keeps its own `running`, because that is one call reporting on itself.
-  - [ ] **F112 — Chat Completions field coverage (proposed)** (M3) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
-    - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop or parse past. Every slice is additive and defaulted the way `S394` is: an endpoint that does not send a field encodes and decodes exactly as it does today. Response identity (`S420`) serves `M2` measurement; the rest corrects what a real endpoint returns.
-    - [ ] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the status line and the thought line report tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero.
-    - [ ] **S418** — Decode `message.refusal` and `delta.refusal` as their own reply outcome: a refusal ends the turn with the refusal text the endpoint gave, never as an empty reply that stopped.
-    - [ ] **S419** — Keep the error envelope's `type`, `code`, and `param` on `Error::Status`; stop retrying a 429 that is permanent (`insufficient_quota`), and surface `context_length_exceeded` as the over-limit signal `S26` reads. Retry stays kind-based; a permanent status gets its own kind.
-    - [ ] **S420** — Record the served `model`, `system_fingerprint`, and `service_tier` with `model.response`: a fingerprint change is reported as a cache-prefix change, and a served model that differs from the requested one is named rather than assumed.
-    - [ ] **S421** — Read `reasoning` and `reasoning_details` beside `reasoning_content`, and echo reasoning back in the shape the endpoint produced, declared per endpoint rather than sniffed per reply; an endpoint that sent none is sent none.
-    - [x] **S422** — Decode the deprecated `function_call` shape and `finish_reason: "function_call"`, so an older vLLM, Ollama, or LM Studio reply executes its call instead of ending the turn with an unexecuted one.
-    - [ ] **S423** — End the turn on an unenumerated ending (`content_filter` and any reason servo does not know) with a named warning instead of a silent empty stop, and refuse `n > 1` at encode time rather than dropping every choice but the first.
-    - [ ] **S424** — Give `tool_choice`, `parallel_tool_calls`, `response_format`/`json_schema`, `strict` tool schemas, `max_completion_tokens`, `reasoning_effort`, and `seed` first-class knobs declared per endpoint, and refuse a knob the endpoint does not support or whose response servo discards (`logprobs`, `modalities`, `audio`, `web_search_options`) instead of sending it and ignoring the answer.
-    - [ ] **S425** — Emit `developer` in place of `system` where an endpoint declares it, carry the per-message `name`, and encode image, audio, and file parts where the endpoint declares support — today an image part fails the whole turn at encode rather than degrading.
-    - [ ] **S426** — Honor `retry-after-ms` and the HTTP-date form of `Retry-After`, so a paced wait is the endpoint's number rather than backoff.
   - [x] **F113 — The clock, the mark and the case** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/view.rs`, `core/src/session.rs`; after `F111`)
     - `F111` put a clock on the surface and then put it in the wrong two places: a phase clock beside the readout's word, which restarted every time the work changed, and the turn's total in the corner of the status row, where nobody looks while waiting — so a turn four minutes in showed `12s`, the number naming the current step rather than the wait. It also drew a still `·` on the row of a call the model was still writing, which is the row on screen for the longest silence in a turn, and `Thought for 1.5s` above thought rows that were still arriving. The thought's own number was measured from the submit to the first output rather than across the reasoning, so it named the wait before the work instead of the work.
     - [x] **S427** — Capitalise every word the surface writes about itself — `Thinking`, `Working`, `Executing`, `Stopping`, `Retrying, attempt N`, a command's `Running`, and a reply's `Thinking…` — as a general rule rather than per label, while what was copied rather than written (the model's prose, a command's output, a path, a branch, a key cap) keeps its own case. The rule lives in `spec/DESIGN.md` under Typography, because the next label will not be added by whoever wrote this one.
@@ -391,21 +382,33 @@ land independently when their dependencies are ready.
     - [ ] **S412** — `/keybinds` opens a full-screen, searchable list of every binding the surface has: the keys, the context they work in (prompt, transcript, completion list, box, ask), and the action each one runs, in the status row's order rather than in the order the code branches. Typing narrows the list to the keys or actions that match, and a row can be opened to set the action on a new key, which is the override store `S299` loads written from the surface that reads it rather than from a file by hand. A conflict is named with the action that already holds the key instead of being silently swapped.
     - [ ] **S299** — Load user keybinding overrides for the composer and navigation actions, and warn on conflicts rather than silently ignoring them.
     - [ ] **S300** — Offer a modal editing mode much later, after keybinding overrides are stable.
-  - [ ] **F94 — Session preferences** (M4) (after `S40`, `F87`, `F92`)
-    - [ ] **S301** — Set and read reasoning level and delivery mode per session, and show the effective values as read-only in the surface when they come from config.
-    - [ ] **S302** — Report which session values changed and when they take effect.
   - [ ] **F30 — Read-only terminal viewing (proposed)** (M6) (after `F70`)
     - [ ] **S83** — View a locked session without opening a second writer or permitting input to its turn loop.
+  - [ ] **F112 — Chat Completions field coverage (proposed)** (M11) (`core/src/provider/chat_completions.rs`, `sdk/src/protocol/message.rs`; after `F2`, `F110`)
+    - The rest of the base `/v1/chat/completions` surface that the encoder and decoders drop or parse past. Every slice is additive and defaulted the way `S394` is: an endpoint that does not send a field encodes and decodes exactly as it does today. Response identity (`S420`) serves `M2` measurement; the rest corrects what a real endpoint returns.
+    - [ ] **S417** — Decode `usage.completion_tokens_details.reasoning_tokens` into `Usage` and `model.response`, so the status line and the thought line report tokens spent thinking beside the duration. A reply that carries no details leaves the field absent rather than zero.
+    - [ ] **S418** — Decode `message.refusal` and `delta.refusal` as their own reply outcome: a refusal ends the turn with the refusal text the endpoint gave, never as an empty reply that stopped.
+    - [ ] **S419** — Keep the error envelope's `type`, `code`, and `param` on `Error::Status`; stop retrying a 429 that is permanent (`insufficient_quota`), and surface `context_length_exceeded` as the over-limit signal `S26` reads. Retry stays kind-based; a permanent status gets its own kind.
+    - [ ] **S420** — Record the served `model`, `system_fingerprint`, and `service_tier` with `model.response`: a fingerprint change is reported as a cache-prefix change, and a served model that differs from the requested one is named rather than assumed.
+    - [ ] **S421** — Read `reasoning` and `reasoning_details` beside `reasoning_content`, and echo reasoning back in the shape the endpoint produced, declared per endpoint rather than sniffed per reply; an endpoint that sent none is sent none.
+    - [x] **S422** — Decode the deprecated `function_call` shape and `finish_reason: "function_call"`, so an older vLLM, Ollama, or LM Studio reply executes its call instead of ending the turn with an unexecuted one.
+    - [ ] **S423** — End the turn on an unenumerated ending (`content_filter` and any reason servo does not know) with a named warning instead of a silent empty stop, and refuse `n > 1` at encode time rather than dropping every choice but the first.
+    - [ ] **S424** — Give `tool_choice`, `parallel_tool_calls`, `response_format`/`json_schema`, `strict` tool schemas, `max_completion_tokens`, `reasoning_effort`, and `seed` first-class knobs declared per endpoint, and refuse a knob the endpoint does not support or whose response servo discards (`logprobs`, `modalities`, `audio`, `web_search_options`) instead of sending it and ignoring the answer.
+    - [ ] **S425** — Emit `developer` in place of `system` where an endpoint declares it, carry the per-message `name`, and encode image, audio, and file parts where the endpoint declares support — today an image part fails the whole turn at encode rather than degrading.
+    - [ ] **S426** — Honor `retry-after-ms` and the HTTP-date form of `Retry-After`, so a paced wait is the endpoint's number rather than backoff.
+  - [ ] **F94 — Session preferences** (M11) (after `S40`, `F87`, `F92`)
+    - [ ] **S301** — Set and read reasoning level and delivery mode per session, and show the effective values as read-only in the surface when they come from config.
+    - [ ] **S302** — Report which session values changed and when they take effect.
 - [ ] **E4 — Execution Engine**
   - [x] **F31 — Local bash execution** (M1) ([shell](../core/src/shell.rs), [executor](../core/src/exec/none.rs))
     - [x] **S84** — Run fresh bash with closed stdin and the requested directory, without persisting its environment or working directory.
     - [x] **S85** — Clamp timeouts, stop the process group on timeout or interrupt, and report the outcome.
     - [x] **S86** — Stream bounded output; preserve head and tail or a binary marker, name the saved output, and report a capture failure.
     - [x] **S87** — Strip configured secrets from the command environment and identify the unsandboxed executor honestly.
-    - [x] **S409** — Name a spilled output `bash-<n>.txt` in the session's `outputs/` directory, numbered from one and
+    - [x] **S437** — Name a spilled output `bash-<n>.txt` in the session's `outputs/` directory, numbered from one and
       continuing after the highest number on disk, so a resume adds files instead of overwriting them and the name the
       model reads is short enough to act on rather than an identifier it never uses
-    - [x] **S410** — Export `SESSION` as the session's directory for every command, and name a truncated result's spill
+    - [x] **S438** — Export `SESSION` as the session's directory for every command, and name a truncated result's spill
       through it (`$SESSION/outputs/bash-1.txt`): the variable is both the shortest true name for the file and already
       the argument that reads it back, and it is injected after the strip list so `bash.env_strip` cannot remove it
     - [x] **S431** — Require the call to say what it does. `command` and `description` are both required by the schema, and serde refuses a call that omits either; a `description` of blanks is refused the same way, before the call runs, so a command block is never headlined with nothing. The refusal is a tool result rather than a started call: the model is asked again, and the transcript shows no row for a command that never ran. A surface draws a call still being written with the model's own sentence from the first fragment that carries it, and never with the tool's name, because `bash` names the plumbing rather than the work.
@@ -478,12 +481,16 @@ land independently when their dependencies are ready.
     - [x] **S127** — Register frontends and slash commands without linking the TUI into core.
     - [x] **S128** — Validate frontend IDs, slash names, and aliases and route contributions to the enabled surface.
     - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in builds with `fixtures`.
-  - [ ] **F47 — Additional registration and reload** (M4)
+  - [ ] **F47 — Additional registration and reload** (M3)
     - [ ] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable.
     - [ ] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
     - [ ] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
     - [ ] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` change enablement and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.
     - [ ] **S356** — `/plugin [ls|enable|disable]` performs the same operations in the surface, names whether the change applies now, after `/reload`, or to the next session, and refuses to disable a plugin the running session depends on without saying what that costs.
+  - [ ] **F52 — Checkpoints and undo** (M3)
+    - [ ] **S139** — Use `ToolAfter` to snapshot changed workspaces into a shadow Git repository owned by the session.
+    - [ ] **S140** — Restore a chosen checkpoint through `/undo` and name what was restored.
+    - [ ] **S141** — Keep checkpoints separate from user Git history and define handling of changed or missing files.
   - [ ] **F48 — Repository instructions** (M4)
     - [ ] **S132** — Include bounded root `AGENTS.md` guidance and indicate that nested instructions exist without preloading all of them.
   - [ ] **F99 — Project instruction bootstrap** (M4) (after `F48`) — slash only: the draft needs a reviewer, so there is no CLI twin.
@@ -509,10 +516,6 @@ land independently when their dependencies are ready.
     - [ ] **S309** — Cover the full event set: session start and end, before and after a tool call, turn end, prompt submit, pre-compaction, permission request, and notification; state which events can veto.
     - [ ] **S310** — Support an HTTP handler type alongside the script handler, with bounded timeouts, no implicit credential forwarding, and a failure that never blocks the turn.
     - [ ] **S311** — Record `hook.completed` with its event and outcome, so a hook that silently did nothing is visible.
-  - [ ] **F52 — Checkpoints and undo** (M3)
-    - [ ] **S139** — Use `ToolAfter` to snapshot changed workspaces into a shadow Git repository owned by the session.
-    - [ ] **S140** — Restore a chosen checkpoint through `/undo` and name what was restored.
-    - [ ] **S141** — Keep checkpoints separate from user Git history and define handling of changed or missing files.
   - [ ] **F53 — External subprocess host** (M4) (after `F37`)
     - [ ] **S142** — Send `initialize` with API version and config over JSON-RPC stdio; validate the external manifest and declared commands, prompts, hooks, and slash commands.
     - [ ] **S143** — Route command execution through `command.invoke` and stream `command.output` with bounded I/O.
@@ -521,6 +524,18 @@ land independently when their dependencies are ready.
     - [ ] **S242** — Use `prompt.render` to request an external prompt contribution when composing the session prompt.
     - [ ] **S243** — Use `hook.call` to invoke a registered hook; validate its outcome and reject mutations not allowed at that point.
     - [ ] **S244** — Use `slash.run` to route a registered slash command and `ui.print` to receive its frontend output.
+  - [ ] **F56 — Web search and fetch (proposed)** (M4) (after `F38`)
+    - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
+    - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
+    - [ ] **S152** — Add bounded page retrieval separately from search.
+  - [ ] **F57 — Language-server integration (proposed)** (M4) (after `F37`)
+    - [ ] **S153** — Connect one supported language server to a trusted workspace.
+    - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
+    - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
+  - [ ] **F96 — Prompt template plugin** (M4) (after `F45`, `F53`)
+    - [ ] **S315** — Ship templates as a plugin; each template is a named prompt body discovered from `~/.servo/prompts/` and `~/.agents/prompts/`.
+    - [ ] **S316** — Substitute declared arguments into a template and report a missing or extra argument instead of emitting a half-filled prompt.
+    - [ ] **S317** — Make each template reachable as a slash command and a headless equivalent, and report which file supplied it.
   - [ ] **F85 — External plugin session operations** (M5) (after `F53`)
     - [ ] **S245** — Map `session.spawn_child` to the existing child API with a scoped handle; don't expose unrelated sessions.
     - [ ] **S246** — Add `session.fork` when the referenced fork behavior is available; enforce the invoking session's scope.
@@ -532,14 +547,13 @@ land independently when their dependencies are ready.
   - [ ] **F55 — Ephemeral side questions** (M5) (after `F5`)
     - [ ] **S148** — Seed `/btw` from committed context, with no tools and no persistent fork log.
     - [ ] **S149** — Display and discard the side reply without mutating the parent transcript.
-  - [ ] **F56 — Web search and fetch (proposed)** (M4) (after `F38`)
-    - [ ] **S150** — Return a bounded set of search results with source URLs through an opt-in command.
-    - [ ] **S151** — Make the network and credential boundary explicit; treat returned content as data, not instructions.
-    - [ ] **S152** — Add bounded page retrieval separately from search.
-  - [ ] **F57 — Language-server integration (proposed)** (M4) (after `F37`)
-    - [ ] **S153** — Connect one supported language server to a trusted workspace.
-    - [ ] **S154** — Expose read-only diagnostics and definition lookup as discoverable commands.
-    - [ ] **S155** — Shut down the server with the session and report missing or incompatible servers.
+  - [ ] **F97 — Named agent plugin** (M5) (after `F45`, `F54`)
+    - [ ] **S318** — Read agent definitions that follow the cross-harness agent file standard from the user and project directories, so an existing configuration carries over without being rewritten.
+    - [ ] **S319** — Give each agent its own instructions, model selection, and command grant no broader than the invocation's own; an unavailable model or command is refused, not downgraded silently.
+    - [ ] **S320** — Select an agent for a run and a subagent delegation, and report which definition file was used.
+  - [ ] **F98 — Local model provider plugin (proposed)** (M7)
+    - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
+    - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
   - [ ] **F58 — Dynamic workflows** (M9) (after `F5`, `F6`, `F36`)
     - [ ] **S156** — Run a configured sequence of standard sessions and record which work produced each result.
     - [ ] **S157** — Surface progress, failure, and cancellation without widening session permissions.
@@ -552,17 +566,6 @@ land independently when their dependencies are ready.
     - [ ] **S312** — Make the GitHub integration a removable plugin, and state what the harness does without it.
     - [ ] **S313** — `#<number>` in the composer resolves to a repository issue or PR with its title and a bounded body; an inaccessible or ambiguous reference is reported and never guessed.
     - [ ] **S314** — Treat fetched issue and PR text as untrusted data: quote it into the turn and never let it authorize a command, approval, or merge.
-  - [ ] **F96 — Prompt template plugin** (M4) (after `F45`, `F53`)
-    - [ ] **S315** — Ship templates as a plugin; each template is a named prompt body discovered from `~/.servo/prompts/` and `~/.agents/prompts/`.
-    - [ ] **S316** — Substitute declared arguments into a template and report a missing or extra argument instead of emitting a half-filled prompt.
-    - [ ] **S317** — Make each template reachable as a slash command and a headless equivalent, and report which file supplied it.
-  - [ ] **F97 — Named agent plugin** (M5) (after `F45`, `F54`)
-    - [ ] **S318** — Read agent definitions that follow the cross-harness agent file standard from the user and project directories, so an existing configuration carries over without being rewritten.
-    - [ ] **S319** — Give each agent its own instructions, model selection, and command grant no broader than the invocation's own; an unavailable model or command is refused, not downgraded silently.
-    - [ ] **S320** — Select an agent for a run and a subagent delegation, and report which definition file was used.
-  - [ ] **F98 — Local model provider plugin (proposed)** (M7)
-    - [ ] **S321** — Provide a local OpenAI-compatible provider through the existing provider contract, configured by base URL and model.
-    - [ ] **S322** — Report a missing or unloadable model clearly and keep the provider removable.
 - [ ] **E6 — Evaluation Harness**
   - [x] **F60 — Offline regression harness** (M1) ([testkit](../testing/testkit), [scenarios](../testing/e2e/scenarios), [task gate](../Taskfile.yml))
     - [x] **S162** — Drive sessions in-process with scripted model responses and fakes instead of a live provider.
@@ -578,7 +581,7 @@ land independently when their dependencies are ready.
     - [x] **S170** — Commit the fixed stratified 10-task Terminal-Bench 2.0 subset in `evals/benchmark/tasks.txt` before recording the first baseline.
     - [x] **S171** — Price tokens with fixed rates; report per-task outcomes, tokens, cost, and wall time and their totals.
     - [x] **S172** — Distinguish infrastructure errors from failures and exclude them from the pass rate with a note.
-    - [ ] **S173** — Record the first reproducible run with one frontier model.
+    - [ ] **S173** — Record the first reproducible run with one frontier model. (Deferred until a frontier-model run is scheduled.)
     - [x] **S267** — Make `task evals:run` build Servo and run `task evals:bench`. Implement its scaffolded entry point, `python -m servo_bench run --tasks <file> --servo-bin <path> --model <model> --out <file>`.
   - [ ] **F63 — FreeHand parity** (M2) (after `F62`)
     - [ ] **S174** — Compare the same tasks and model; reach at least FreeHand's pass rate at no more than 10% higher cost per task.
@@ -621,7 +624,7 @@ land independently when their dependencies are ready.
     - [ ] **S190** — Revisit this if a desktop surface needs to watch an active CLI session.
     - [ ] **S191** — If needed, follow committed events without a writer lock and report interrupted or lagged viewing accurately.
 - [ ] **E8 — Web Interface**
-  - [ ] **F71 — Read-only browser access (proposed)** (M8) (after `F65`, `F37`)
+  - [ ] **F71 — Read-only browser access** (M8) (after `F65`, `F37`)
     - [ ] **S192** — Define a local access boundary and expose only authorized session listings and transcripts.
     - [ ] **S193** — Verify read-only access cannot start a turn or acquire a writer lock.
     - [ ] **S359** — `servo web` serves the web app on loopback, prints the URL only once it is listening, exits non-zero when the port cannot be bound, and applies the access boundary from `S192` rather than inventing a second one. Binding a non-loopback address requires an explicit flag that names the exposure.
@@ -644,6 +647,13 @@ land independently when their dependencies are ready.
     - [x] **S264** — `task deny` audits licenses and advisories; `task deps:rule` verifies the plugin dependency boundary.
     - [x] **S265** — `task run -- ...` runs the local Servo binary with the supplied CLI arguments.
     - [x] **S266** — `task evals:sync`, `task evals:lint`, `task evals:fmt`, and `task evals:test` manage the eval dependencies, lint/format, and Python checks. They do not run a Harbor baseline.
+  - [x] **F78 — Hosted verification** (M2) ([CI workflow](../.github/workflows/ci.yml), [gate policy](tech/quality.md))
+    - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs, with the `Verification gate` job requiring all of them. No job reads a provider key, so a fork PR runs the same checks as a branch.
+  - [x] **F107 — Coverage reporting and per-crate floors** (M2) ([CI workflow](../.github/workflows/ci.yml), [checker](../scripts/check-coverage.py), [gate policy](tech/quality.md))
+    - [x] **S433** — Measure line coverage with `cargo llvm-cov nextest` under the same package selector as `task test:unit` (`-E 'not package(servo-agent-e2e)'`), so the percentage describes the suite the gate already runs; the end-to-end suite builds a different binary with a different feature set and is excluded rather than measured at second hand.
+    - [x] **S434** — Gate each crate instead of the workspace total, because one number across the repository lets a crate lose half its tests behind another's growth: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped rather than divided by zero. `servo-agent-fixture-plugin` is reported without a floor: it is a test-only crate, so a floor on it grades the fakes its own tests must declare, and its real behaviour is the end-to-end suite's.
+    - [x] **S435** — Keep the numbers in the repository: the job appends the per-crate table to the run summary and uploads the lcov and HTML report as an artifact, so no third party sees the code and no token has to be held; a crate under its floor fails with the covered lines it still needs.
+    - [x] **S436** — Reproduce the gate locally with `task coverage`, which runs `task coverage:collect` and then the checker, and needs the `cargo-llvm-cov` pin and the `llvm-tools-preview` component that `task setup` installs.
   - [ ] **F75 — Distribution and first run** (M7)
     - [ ] **S201** — Produce and verify macOS and Linux musl release artifacts and the documented install paths.
     - [ ] **S202** — Package and smoke-test native Windows after `F41`; a build recipe is not a published artifact.
@@ -653,13 +663,6 @@ land independently when their dependencies are ready.
   - [ ] **F77 — Opt-in product telemetry** (M7)
     - [ ] **S204** — Define what is collected separately from user-configured OTLP tracing (`F16`).
     - [ ] **S205** — Verify collection is off by default and can be disabled without changing local operation.
-  - [x] **F78 — Hosted verification** (M2) ([CI workflow](../.github/workflows/ci.yml), [gate policy](tech/quality.md))
-    - [x] **S206** — The offline gate runs on every PR without live provider credentials: the `Format`, `Lint`, `Dependency audit`, `Test`, and `End-to-end` jobs, with the `Verification gate` job requiring all of them. No job reads a provider key, so a fork PR runs the same checks as a branch.
-  - [x] **F107 — Coverage reporting and per-crate floors** (M2) ([CI workflow](../.github/workflows/ci.yml), [checker](../scripts/check-coverage.py), [gate policy](tech/quality.md))
-    - [x] **S404** — Measure line coverage with `cargo llvm-cov nextest` under the same package selector as `task test:unit` (`-E 'not package(servo-agent-e2e)'`), so the percentage describes the suite the gate already runs; the end-to-end suite builds a different binary with a different feature set and is excluded rather than measured at second hand.
-    - [x] **S405** — Gate each crate instead of the workspace total, because one number across the repository lets a crate lose half its tests behind another's growth: `servo-agent-core` holds 95% and every other crate 85%, compared as integers so 84.995% fails an 85% floor, and a crate with no executable lines is skipped rather than divided by zero. `servo-agent-fixture-plugin` is reported without a floor: it is a test-only crate, so a floor on it grades the fakes its own tests must declare, and its real behaviour is the end-to-end suite's.
-    - [x] **S406** — Keep the numbers in the repository: the job appends the per-crate table to the run summary and uploads the lcov and HTML report as an artifact, so no third party sees the code and no token has to be held; a crate under its floor fails with the covered lines it still needs.
-    - [x] **S407** — Reproduce the gate locally with `task coverage`, which runs `task coverage:collect` and then the checker, and needs the `cargo-llvm-cov` pin and the `llvm-tools-preview` component that `task setup` installs.
 - [ ] **E11 — Plugin SDK**
   - [x] **F79 — Public Rust API and wire crates** (M1) ([SDK](../sdk), [crate names](adr/0010-publishable-crates.md), [license decision](adr/0006-licensing.md))
     - [x] **S207** — Put plugin contracts and serializable wire types in one MIT crate, `servo-agent-sdk`, with the protocol modules under `servo_agent_sdk::protocol` and re-exported at the root so a plugin author needs one import path.
@@ -669,13 +672,13 @@ land independently when their dependencies are ready.
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
     - [ ] **S212** — Define and test supported older event logs and what readers report for unsupported versions.
-  - [ ] **F81 — Rust SDK distribution** (M4) (after `F53`, `F80`)
-    - [x] **S413** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0` and stay `publish = false` until the release flips them. See [ADR-0010](adr/0010-publishable-crates.md).
+  - [ ] **F81 — Rust SDK distribution** (M12) (after `F53`, `F80`)
+    - [x] **S440** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0` and stay `publish = false` until the release flips them. See [ADR-0010](adr/0010-publishable-crates.md).
     - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order.
     - [ ] **S214** — Demonstrate a minimal Rust external plugin using the published contracts.
-  - [ ] **F82 — Python SDK** (M4) (after `F81`)
+  - [ ] **F82 — Python SDK** (M12) (after `F81`)
     - [ ] **S215** — Demonstrate a subprocess command from a typed, decorated Python function with discoverable help.
-  - [ ] **F83 — TypeScript SDK** (M4) (after `F82`)
+  - [ ] **F83 — TypeScript SDK** (M12) (after `F82`)
     - [ ] **S216** — Demonstrate a TypeScript external plugin through the same host protocol.
 
 ## Deferred
@@ -683,6 +686,7 @@ land independently when their dependencies are ready.
 Recorded here so these do not get re-proposed as new scope. Each needs an owner
 decision before it becomes a feature.
 
+- **First Harbor benchmark baseline and FreeHand parity.** Recording the first live baseline (`S173`) and reaching FreeHand parity (`F63`) are deferred until a frontier-model run is scheduled; the harness and fixed task subset (`F62`) are in place, and the closed M2 gate does not wait on the run.
 - **Spend limits and automatic compaction.** Deferred out of the daily-driver gate
   into the `budgeting` and compaction plugins (`F12`, `F11`) in `M10`. Core keeps no
   default cap and never compacts on its own; re-propose only as a plugin change.

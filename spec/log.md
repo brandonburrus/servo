@@ -2,6 +2,7 @@
 
 ## 2026-12-14
 
+- Reorganized the roadmap (`spec/ROADMAP.md`) and closed `M2`: deferred the first live Harbor baseline (`S173`) and FreeHand parity (`F63`), made `M2` require only `F15` and `F22`, and recorded the deferral. Committed the remaining gate features by dropping the `proposed` marker from `F7`, `F11`, `F12`, and `F71`; `F112` remains a separate proposal. Added `M11` (providers and context) and `M12` (SDK distribution) to split overloaded `M4`, moved `F9`, `F10`, `F102`, `F103`, `F94`, and `F81`–`F83` with their dependencies, and moved `F47`, `F87`, and `F104` earlier into `M3`. Resolved duplicate slice IDs by assigning `S433`–`S440` to the later copies, updated stale references, and ordered features under each epic by milestone.
 - Implemented local diagnostic log (`F104`, `S374`–`S375`): `logging.level`
   (default `info`) and `logging.include_content` (default `false`) form a
   user-only config block, with `SERVO_LOG_LEVEL` overriding only the local level.
