@@ -1,6 +1,7 @@
 import type { IconName } from '../components/Icon.astro';
 
 export const pageIcons: Record<string, IconName> = {
+  'start/what-is-servo': 'cog',
   'start/install': 'download',
   'start/setup-provider': 'route-arrow-right',
   'start/first-interactive-session': 'square-terminal',

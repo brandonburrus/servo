@@ -1,0 +1,123 @@
+---
+title: What is Servo?
+description: "Servo is a coding agent harness for your terminal. It gives a language model one bash tool, keeps the loop fixed, and saves every session."
+order: 5
+---
+
+Servo is a coding agent that runs in your terminal. You open a repository,
+describe a task, and Servo works with a language model to inspect files, run
+commands, and report what changed. This page explains what Servo does and how
+its parts fit together. You do not need to know how Servo is built to read it.
+Some familiarity with language models helps, though the page explains the terms
+it uses.
+
+## A model needs a place to work
+
+A language model reads text and writes text. On its own, it cannot list your
+files, run a test, or see the output of a command. Those actions need a program
+between the model and your machine.
+
+That program is called a harness. A coding harness gives the model a working
+directory, a way to act in that directory, and a repeatable process that turns
+the model's suggestions into steps and results. Servo is that harness. Think of
+the model as an advisor who can read the project and propose the next move, and
+Servo as the workshop around it. The model chooses what to try. Servo provides
+the tools, runs the work in your repository, and keeps a record of what
+happened.
+
+## The model gets one tool
+
+Servo gives the model a single tool named `bash`. The model uses it to run shell
+commands from your project directory. Tests, searches, file edits, and Servo's
+own commands all go through that one entry point. Commands explain themselves
+with `--help`, so the model can check how a command works when it needs it.
+
+Keeping one tool and one loop makes the system small. Every way of starting
+Servo follows the same steps: send the conversation to a model, run the command
+the model asks for, return the result, and repeat until the model finishes its
+answer. The terminal interface and other frontends start sessions and drive
+that loop, while plugins add capabilities around it. The
+[plugins concept](/docs/concepts/plugins/) describes what those capabilities
+include.
+
+## You choose the model
+
+Servo does not include a language model. You connect it to a provider, which is
+a service that runs a model, and pick the model Servo should ask. The same
+session can switch models between turns without losing the conversation. The
+[models and providers concept](/docs/concepts/providers-and-models/) explains
+the connection in detail.
+
+Because the conversation belongs to Servo rather than to one provider, you can
+point the same session at a local model or a hosted service. The provider turns
+Servo's conversation into requests the model service accepts, and turns replies
+back into Servo's own records.
+
+## What a session keeps
+
+A session is Servo's record of one conversation in one project directory. It
+holds your messages, the model's replies, and the commands and results in
+between. Servo writes to the session as the work happens. Closing the terminal
+or stopping a process does not erase it.
+
+This record is what lets you leave and return. Run `servo session resume` in the
+same directory to pick up the latest session, or pass a session id to open a
+specific one. A script can also continue a session with `servo run --resume`.
+The [sessions concept](/docs/concepts/sessions/) covers the details.
+
+## Ways to use Servo
+
+| Goal | How Servo supports it |
+|---|---|
+| Talk through a task in a repository | Start an interactive terminal session with `servo` |
+| Run one task from a script or pipeline | Use the headless `servo run` command |
+| Pick up earlier work | Resume a saved session from the terminal or a run |
+| See which extensions a build includes | Run `servo plugin ls` |
+| Use a different model | Configure a provider or switch models inside a session |
+
+The terminal interface keeps the conversation on screen while the model works.
+It also accepts queued messages, slash commands, and keyboard controls for
+scrolling and interrupting a turn.
+[Interactive sessions](/docs/first-interactive-session/) walks through the
+basics.
+
+Plugins extend Servo with commands, hooks, prompt instructions, frontends, and
+slash commands. In version 0.1.0, plugins are compiled into the `servo` binary,
+so installing Servo installs the features that build contains. The
+[plugins concept](/docs/concepts/plugins/) lists what ships today, and the
+[plugin SDK reference](/reference/plugin-sdk/) explains how to write one.
+
+## What Servo does not do
+
+A common assumption is that Servo bundles an AI model. It does not. Without a
+configured provider, Servo has no model to ask.
+
+Another assumption is that features arrive through a runtime plugin store.
+Version 0.1.0 compiles plugins into the binary. You can disable some plugins in
+configuration, but you do not download new ones while Servo runs.
+
+It is also reasonable to expect a sandbox around agent commands. Version 0.1.0
+has no sandbox executor enabled, so commands run with your user account's
+access. Review tasks that touch important files or credentials before you start
+them. The
+[configuration and trust concept](/docs/concepts/configuration-and-trust/)
+explains that boundary.
+
+## Servo at a glance
+
+| Part | Role |
+|---|---|
+| Model | Reads the conversation and decides the next step |
+| Provider | The connection between Servo and a model service |
+| Harness | Servo itself: one `bash` tool, a fixed loop, and saved sessions |
+| Session | The saved record of a conversation and its command results |
+| Plugin | Additions to the fixed loop, compiled into the 0.1.0 binary |
+| Config | User and project settings that shape behavior and trust |
+
+## Next steps
+
+Start with [Installation](/docs/install/), then
+[set up a provider](/docs/setup-provider/) and run your
+[first interactive session](/docs/first-interactive-session/). If you prefer to
+understand the concepts first, begin with
+[sessions](/docs/concepts/sessions/).
