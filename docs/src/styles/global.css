@@ -1129,34 +1129,146 @@ svg {
   background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
 }
 
-/* ---------- Index cards ---------- */
+/* ---------- Index pages ---------- */
+
+.docs-shell--index {
+  grid-template-columns: 230px minmax(0, 1fr);
+}
+
+.index-masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 16px;
+  margin-bottom: 24px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 68%, transparent);
+}
+
+.index-masthead-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.index-masthead-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
+}
+
+.index-masthead-copy {
+  min-width: 0;
+}
+
+.index-masthead-copy h1 {
+  margin: 0;
+  font-size: clamp(1.9rem, 3vw, 2.5rem);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.prose .index-masthead .page-description {
+  margin: 9px 0 0;
+  max-width: 56ch;
+  font-size: 1.04rem;
+  line-height: 1.55;
+  color: var(--dim);
+}
+
+.index-masthead-count {
+  flex: none;
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--rule) 68%, transparent);
+  background: color-mix(in srgb, var(--band) 58%, transparent);
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: var(--dim);
+  white-space: nowrap;
+}
 
 .index-groups {
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  margin-top: 4px;
+  gap: 18px;
 }
 
 .index-group {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--rule) 66%, transparent);
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
 }
 
-.index-group-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.index-group--flat {
+  padding: 8px;
+}
+
+.index-group-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 2px 2px;
+  padding: 2px 2px 13px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 54%, transparent);
+}
+
+.index-group-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.index-group-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.prose .index-group-label {
   margin: 0;
-  font-size: 0.88rem;
-  font-weight: 600;
+  font-size: 0.94rem;
+  font-weight: 620;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+  text-wrap: wrap;
   color: var(--prose);
 }
 
-.index-group-label svg {
-  color: var(--accent);
+.prose .index-group-description {
+  margin: 0;
+  max-width: 66ch;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  color: var(--dim);
+}
+
+.index-group-count {
   flex: none;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  line-height: 1.4;
+  color: var(--faint);
+  white-space: nowrap;
 }
 
 .index-grid {
@@ -1231,6 +1343,27 @@ svg {
   .index-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .index-masthead {
+    margin-bottom: 20px;
+    padding-bottom: 18px;
+  }
+
+  .index-masthead-main {
+    gap: 12px;
+  }
+
+  .index-group {
+    padding: 10px;
+  }
+
+  .index-group--flat {
+    padding: 6px;
+  }
+
+  .index-group-head {
+    padding-bottom: 10px;
+  }
 }
 
 .section-overview {
@@ -1261,7 +1394,7 @@ svg {
   text-wrap: balance;
 }
 
-.page-description {
+.article-head .page-description {
   margin: 14px 0 0;
   max-width: 58ch;
   font-size: 1.04rem;
@@ -2604,6 +2737,10 @@ svg {
 
   .index-card {
     padding: 10px 8px;
+  }
+
+  .index-group-count {
+    display: none;
   }
 }
 

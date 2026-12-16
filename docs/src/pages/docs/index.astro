@@ -2,7 +2,7 @@
 import DocsLayout from '../../layouts/DocsLayout.astro';
 import SectionCards from '../../components/SectionCards.astro';
 import { manifest } from '../../lib/site';
-import { DOC_GROUP_ICONS, SECTION_DESCRIPTIONS } from '../../lib/versioning';
+import { DOC_GROUP_DESCRIPTIONS, DOC_GROUP_ICONS, SECTION_DESCRIPTIONS } from '../../lib/versioning';
 import { latestEntries, sectionNavGroups, slugsByVersion, versionOptions } from '../../lib/nav';
 
 const entries = await latestEntries();
@@ -23,5 +23,5 @@ const options = versionOptions(manifest, manifest.current, 'home', slugs);
   homeTitle="Docs"
   onIndex={true}
 >
-  <SectionCards groups={groups} icons={DOC_GROUP_ICONS} showLabels={true} />
+  <SectionCards groups={groups} icons={DOC_GROUP_ICONS} groupDescriptions={DOC_GROUP_DESCRIPTIONS} showLabels={true} />
 </DocsLayout>

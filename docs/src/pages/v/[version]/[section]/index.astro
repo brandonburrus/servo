@@ -6,6 +6,7 @@ import { manifest } from '../../../../lib/site';
 import {
   archivedReleases,
   assertKnownVersion,
+  DOC_GROUP_DESCRIPTIONS,
   DOC_GROUP_ICONS,
   SECTION_DESCRIPTIONS,
   SECTION_ICONS,
@@ -61,5 +62,10 @@ const icons = section === 'docs' ? DOC_GROUP_ICONS : { [section]: SECTION_ICONS[
   updated={release.released}
   onIndex={true}
 >
-  <SectionCards groups={groups} icons={icons} showLabels={section === 'docs'} />
+  <SectionCards
+    groups={groups}
+    icons={icons}
+    groupDescriptions={section === 'docs' ? DOC_GROUP_DESCRIPTIONS : undefined}
+    showLabels={section === 'docs'}
+  />
 </DocsLayout>
