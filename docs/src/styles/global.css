@@ -1782,8 +1782,8 @@ svg {
 .callout-label {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.82rem;
+  gap: 8px;
+  font-size: 0.95rem;
   font-weight: 620;
   color: var(--callout-ink);
 }

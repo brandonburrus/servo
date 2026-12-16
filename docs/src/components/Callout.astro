@@ -18,6 +18,6 @@ const text = label ?? meta.label;
 ---
 
 <aside class:list={['callout', `callout--${type}`]} role={type === 'warning' ? 'note' : undefined}>
-  <div class="callout-label"><span class="glyph"><Icon name={meta.icon} size={16} /></span>{text}</div>
+  <div class="callout-label"><span class="glyph"><Icon name={meta.icon} size={20} /></span>{text}</div>
   <div class="callout-body"><slot /></div>
 </aside>
