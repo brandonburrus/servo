@@ -1273,95 +1273,7 @@ svg {
   background: color-mix(in srgb, var(--accent-soft) 72%, transparent);
 }
 
-/* ---------- Index pages ---------- */
-
-.docs-shell.docs-shell--index {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.docs-shell--index .docs-main {
-  max-width: 980px;
-  margin-inline: auto;
-  width: 100%;
-}
-
-.index-masthead {
-  padding-bottom: 26px;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 68%, transparent);
-}
-
-.index-masthead h1 {
-  margin: 0;
-  font-size: clamp(2rem, 1.6rem + 1.5vw, 2.75rem);
-  font-weight: 650;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-  text-wrap: balance;
-}
-
-.prose .index-masthead .page-description {
-  margin: 10px 0 0;
-  max-width: 58ch;
-  font-size: 1.04rem;
-  line-height: 1.55;
-  color: var(--dim);
-}
-
-.index-groups {
-  display: flex;
-  flex-direction: column;
-  container-type: inline-size;
-}
-
-.index-group {
-  display: grid;
-  grid-template-columns: minmax(0, 184px) minmax(0, 1fr);
-  column-gap: 28px;
-  row-gap: 14px;
-  padding: 28px 0;
-  border-top: 1px solid color-mix(in srgb, var(--rule) 56%, transparent);
-}
-
-.index-group:first-child {
-  padding-top: 24px;
-  border-top: 0;
-}
-
-.index-group:last-child {
-  padding-bottom: 0;
-}
-
-.index-group--flat {
-  display: block;
-  padding: 4px 0 0;
-  border-top: 0;
-}
-
-.index-group-head {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
-  padding-top: 8px;
-}
-
-.prose .index-group-label {
-  margin: 0;
-  font-size: clamp(1.4rem, 1.25rem + 0.5vw, 1.7rem);
-  font-weight: 630;
-  line-height: 1.16;
-  letter-spacing: -0.022em;
-  text-wrap: balance;
-  color: var(--prose);
-}
-
-.prose .index-group-description {
-  margin: 8px 0 0;
-  max-width: 30ch;
-  font-size: 0.92rem;
-  line-height: 1.5;
-  color: var(--dim);
-}
+/* ---------- Archived version overview ---------- */
 
 .index-grid {
   display: flex;
@@ -1425,36 +1337,6 @@ svg {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@container (max-width: 760px) {
-  .index-group {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    padding: 26px 0;
-  }
-
-  .index-group:first-child {
-    padding-top: 24px;
-  }
-
-  .index-group:last-child {
-    padding-bottom: 0;
-  }
-
-  .index-group.index-group--flat {
-    display: block;
-    padding: 4px 0 0;
-  }
-
-  .index-group-head {
-    padding-top: 0;
-  }
-
-  .prose .index-group-description {
-    max-width: 62ch;
-  }
 }
 
 .section-overview {

@@ -10,7 +10,6 @@ interface Props {
   homeTitle: string;
   homeIcon?: string;
   homeTone?: IconTone;
-  onIndex?: boolean;
 }
 
 const {
@@ -20,9 +19,8 @@ const {
   homeTitle,
   homeIcon = 'book-open',
   homeTone = 'accent',
-  onIndex = false,
 } = Astro.props;
-const isHome = onIndex || activeSlug === 'home';
+const isHome = activeSlug === 'home';
 ---
 
 <aside class="docs-sidebar" aria-label="Section index" data-pagefind-ignore="all">

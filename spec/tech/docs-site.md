@@ -16,7 +16,9 @@ The public documentation for Servo lives in `docs/` as an Astro site deployed to
 GitHub Pages at `getservo.dev`. It serves the current release at `/docs/` and
 `/reference/`, release notes at `/changelog/`, and every older release as an
 immutable archive that mirrors those paths under `/v/<version>/...`, with one
-Pagefind search index covering both.
+Pagefind search index covering both. Section roots (`/docs/`, `/reference/`, and
+archived `/v/<version>/<section>/`) redirect to the first page in navigation
+order rather than rendering an index.
 
 ## Content model
 
@@ -24,24 +26,26 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 
 | Collection | Source | Routes |
 |---|---|---|
-| `latest` | `docs/content/latest/` | `/docs/<group>/<slug>/` and `/reference/<slug>/`, with section indexes at `/docs/` and `/reference/` |
-| `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with the edition index at `/v/<version>/` |
+| `latest` | `docs/content/latest/` | `/docs/<group>/<slug>/` and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
+| `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
 | `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/#<anchor>` |
 
 The current content has two content sections plus the changelog area:
 
 - **Documentation** (`start/`, `concepts/`, `architecture/`): install and
   first-session tutorials, the conceptual model, and architecture notes, served
-  at `/docs/<group>/<slug>/`. Group labels are Getting Started, Concepts, and
-  Architecture. The landing page and topbar also expose it as `Documentation`.
+  at `/docs/<group>/<slug>/`. The first page in order is `start/install`. Group
+  labels are Getting Started, Concepts, and Architecture. The landing page and
+  topbar also expose it as `Documentation`.
 - **Reference** (`reference/`): manual pages served flat at
-  `/reference/<slug>/`.
+  `/reference/<slug>/`. The first page in order is `reference/cli`.
 - **Changelog** (`/changelog/`): release notes, linked alongside Documentation
   and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 20 pages.
+version and date. The current inventory is 15 documentation pages plus the 0.1.0
+changelog entry.
 
 The four reference pages (`cli`, `configuration`, `plugin-sdk`,
 `session-and-protocol`) are manual truth and must move in the same change as the
@@ -78,12 +82,15 @@ the current root-relative path.
 - Versions are semver; release order is newest first and prereleases sort below
   their matching release (`compareVersions`).
 - `current` must appear in `releases`, and versions must be unique.
-- The root for a version is `/docs/` when it is current, or `/v/<version>/` for
-  an archived older release; an unknown or unarchived non-current version is a
-  build error.
+- The root for a version is `/docs/` when it is current (a redirect to the first
+  documentation page), or `/v/<version>/` for an archived older release (the
+  edition overview); an unknown or unarchived non-current version is a build
+  error.
 - The footer version menu maps the current page's doc key into the target
   edition when that page exists there and otherwise lands on the target's home.
   Archived pages whose target is current point at the current section path.
+- Section roots are static redirect pages, so `/docs/`, `/reference/`, and
+  archived `/v/<version>/<section>/` all resolve to real HTML files in `dist/`.
 - Each release records whether its Rust crates are published; only a release
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
@@ -103,7 +110,7 @@ release lacks archived pages.
 
 - root-relative links or asset paths that do not resolve in `dist/`, and any
   relative link;
-- a missing `/docs/index.html` for the current release or
+- a missing `/docs/index.html` (the section redirect) for the current release or
   `/v/<version>/index.html` for an archived older release;
 - `dist/CNAME` not equal to `getservo.dev`, or a missing sitemap or Pagefind
   index.

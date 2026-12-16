@@ -1,26 +1,11 @@
 ---
-import DocsLayout from '../../layouts/DocsLayout.astro';
-import SectionCards from '../../components/SectionCards.astro';
+import Redirect from '../../components/Redirect.astro';
+import { latestEntries, sectionNavGroups } from '../../lib/nav';
 import { manifest } from '../../lib/site';
-import { SECTION_DESCRIPTIONS, SECTION_LABELS } from '../../lib/versioning';
-import { latestEntries, sectionNavGroups, slugsByVersion, versionOptions } from '../../lib/nav';
+import { sectionLandingHref } from '../../lib/versioning';
 
-const entries = await latestEntries();
-const groups = sectionNavGroups(entries, manifest.current, 'reference');
-const slugs = await slugsByVersion();
-const options = versionOptions(manifest, manifest.current, 'home', slugs);
+const groups = sectionNavGroups(await latestEntries(), manifest.current, 'reference');
+const to = sectionLandingHref(groups);
 ---
 
-<DocsLayout
-  title={SECTION_LABELS.reference}
-  description={SECTION_DESCRIPTIONS.reference}
-  version={manifest.current}
-  section="reference"
-  slug="home"
-  groups={groups}
-  options={options}
-  homeHref="/reference/"
-  onIndex={true}
->
-  <SectionCards groups={groups} icons={{ reference: 'square-code' }} showLabels={false} />
-</DocsLayout>
+<Redirect to={to} />

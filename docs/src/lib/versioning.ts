@@ -69,18 +69,6 @@ export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
   architecture: 'Architecture',
 };
 
-export const DOC_GROUP_ICONS: Record<DocGroup, string> = {
-  start: 'rocket',
-  concepts: 'compass',
-  architecture: 'layers',
-};
-
-export const DOC_GROUP_DESCRIPTIONS: Record<DocGroup, string> = {
-  start: 'Install Servo, connect a provider, and finish your first session.',
-  concepts: 'Providers, sessions, configuration, trust, and plugins.',
-  architecture: 'The agent loop, plugin boundaries, protocols, and compatibility.',
-};
-
 export const DOC_GROUP_TONES: Record<DocGroup, IconTone> = {
   start: 'accent',
   concepts: 'steer',
@@ -130,6 +118,12 @@ export function sectionOfKey(docKey: string): Section {
 
 export function sectionHref(version: string, section: Section, current: string): string {
   return version === current ? `/${section}/` : `/v/${version}/${section}/`;
+}
+
+export function sectionLandingHref(groups: NavGroup[]): string {
+  const first = groups.flatMap((group) => group.items)[0];
+  if (!first) throw new Error('section has no pages to land on');
+  return first.href;
 }
 
 export function routeForVersion(manifest: Manifest, version: string, docKey: string): string {

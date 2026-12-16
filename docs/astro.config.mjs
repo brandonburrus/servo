@@ -87,7 +87,14 @@ export default defineConfig({
   integrations: [
     astroExpressiveCode(ecConfig),
     mdx(),
-    sitemap({ filter: (page) => !page.includes('/404') }),
+    sitemap({
+      filter: (page) => {
+        if (page.includes('/404')) return false;
+        const { pathname } = new URL(page);
+        if (pathname === '/docs/' || pathname === '/reference/') return false;
+        return !/^\/v\/[^/]+\/(docs|reference)\/$/.test(pathname);
+      },
+    }),
   ],
   markdown: {
     processor: unified({

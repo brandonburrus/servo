@@ -11,6 +11,7 @@ import {
   docsRsAvailable,
   docsRsUrl,
   parseVersionedEntryId,
+  sectionLandingHref,
   routeFor,
   switchVersionTarget,
   validateManifest,
@@ -87,6 +88,29 @@ test('routeFor handles home and nested slugs', () => {
   assert.equal(routeFor('/docs/', ''), '/docs/');
   assert.equal(routeFor('/docs/', 'concepts/sessions'), '/docs/concepts/sessions/');
   assert.equal(routeFor('/v/0.1.0/', 'reference/cli'), '/v/0.1.0/reference/cli/');
+});
+
+test('section roots land on the first page in navigation order', () => {
+  const groups = [
+    {
+      area: 'start',
+      label: 'Getting Started',
+      items: [
+        { slug: 'start/install', title: 'Install', description: '', area: 'start', order: 10, href: '/docs/start/install/' },
+        { slug: 'start/setup-provider', title: 'Set up a provider', description: '', area: 'start', order: 20, href: '/docs/start/setup-provider/' },
+      ],
+    },
+    {
+      area: 'concepts',
+      label: 'Concepts',
+      items: [
+        { slug: 'concepts/sessions', title: 'Sessions', description: '', area: 'concepts', order: 10, href: '/docs/concepts/sessions/' },
+      ],
+    },
+  ];
+
+  assert.equal(sectionLandingHref(groups), '/docs/start/install/');
+  assert.throws(() => sectionLandingHref([]), /no pages/);
 });
 
 test('versioned entry ids round-trip', () => {
