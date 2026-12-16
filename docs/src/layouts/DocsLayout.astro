@@ -51,10 +51,6 @@ const { previous, next } = neighbours(groups, slug);
 const base = homeHref ?? (archived ? `/v/${version}/${section}/` : `/${section}/`);
 const showPager = !onIndex && slug !== 'home';
 const showMeta = !onIndex && slug !== 'home';
-const pageCount = groups.reduce((total, group) => total + group.items.length, 0);
-const countNoun = section === 'guides' ? 'guide' : 'page';
-const countLabel = `${pageCount} ${countNoun}${pageCount === 1 ? '' : 's'}`;
-const indexMeta = section === 'docs' && groups.length > 1 ? `${countLabel} in ${groups.length} groups` : countLabel;
 ---
 
 <BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
@@ -65,14 +61,8 @@ const indexMeta = section === 'docs' && groups.length > 1 ? `${countLabel} in ${
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}
         {onIndex ? (
           <header class="index-masthead">
-            <div class="index-masthead-main">
-              <span class="index-masthead-icon"><Icon name={homeIcon} size={20} /></span>
-              <div class="index-masthead-copy">
-                <h1>{title}</h1>
-                <p class="page-description">{description}</p>
-              </div>
-            </div>
-            <span class="index-masthead-count">{indexMeta}</span>
+            <h1>{title}</h1>
+            <p class="page-description">{description}</p>
           </header>
         ) : (
           <header class="article-head">

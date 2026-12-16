@@ -19,13 +19,10 @@ const pageCount = (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}
     <section class:list={['index-group', !showLabels && 'index-group--flat']} aria-label={group.label}>
       {showLabels && (
         <header class="index-group-head">
-          <Icon name={icons[group.area] ?? 'file-text'} size={17} class="index-group-icon" />
-          <div class="index-group-copy">
-            <h2 class="index-group-label">{group.label}</h2>
-            {groupDescriptions[group.area] && (
-              <p class="index-group-description">{groupDescriptions[group.area]}</p>
-            )}
-          </div>
+          <h2 class="index-group-label">{group.label}</h2>
+          {groupDescriptions[group.area] && (
+            <p class="index-group-description">{groupDescriptions[group.area]}</p>
+          )}
           <span class="index-group-count">{pageCount(group.items.length)}</span>
         </header>
       )}
