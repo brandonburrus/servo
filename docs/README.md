@@ -23,29 +23,30 @@ npm run release    # node scripts/release.mjs (see Versioning)
 
 | Path | Role |
 |---|---|
-| `content/latest/` | Current docs rendered under `/docs/`, `/guides/`, and `/reference/` |
+| `content/latest/` | Current docs rendered under `/docs/` and `/reference/` |
 | `content/versions/<version>/` | Frozen archives rendered under `/v/<version>/...` |
 | `content/changelog/` | Release notes rendered at `/changelog/` |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
 | `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
-| `src/pages/` | `/`, `/docs/`, `/guides/`, `/reference/`, `/v/[version]/...`, `/versions/`, `/changelog/`, 404 |
+| `src/pages/` | `/`, `/docs/`, `/reference/`, `/v/[version]/...`, `/changelog/`, 404 |
 | `scripts/` | Archive/release tooling, site verification, and Node tests |
 | `public/` | `CNAME`, favicons, OG image, robots, small static scripts |
 
-Content lives in three sections under `content/latest/`:
+Content lives in two sections under `content/latest/`, with release notes kept
+separately:
 
-- `start/`, `concepts/`, and `architecture/` serve the Docs section at
+- `start/`, `concepts/`, and `architecture/` serve Documentation at
   `/docs/<group>/<slug>/`.
-- `guides/` serves the Guides section at `/guides/<slug>/`.
-- `reference/` serves the Reference section at `/reference/<slug>/`.
+- `reference/` serves Reference at `/reference/<slug>/`.
+- `content/changelog/` serves release notes at `/changelog/`.
 
 Every entry needs `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date).
 
 ## Authoring
 
-- Internal links are root-relative and point at `/docs/...`, `/guides/...`, or
+- Internal links are root-relative and point at `/docs/...` or
   `/reference/...`. The build rewrites those prefixes to `/v/<version>/...`
   inside archived editions so a frozen page stays within its own version tree.
 - Reference docs must match the code. Update the corresponding page in the same
@@ -86,7 +87,7 @@ When starting the next release cycle:
    archive.
 
 4. Update `content/latest/` for the new release. Links from archived pages stay
-   fixed; the version switcher maps the current path to the same path in the
+   fixed; the version menu maps the current path to the same path in the
    target edition and falls back to that edition's home when the page is
    missing.
 

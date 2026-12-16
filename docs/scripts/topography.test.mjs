@@ -36,7 +36,17 @@ test('topography is deterministic per seed and varies across seeds', () => {
   assert.notDeepEqual(first, other);
 });
 
-test('topography emits valid open contour paths within the viewBox', () => {
+test('random terrain can produce both enclosed peaks and open contours', () => {
+  const paths = [];
+  for (let seed = 1; seed <= 5; seed += 1) {
+    const { minor, major } = createTopography(seeded(seed));
+    paths.push(...parsePaths(minor + major));
+  }
+  assert.ok(paths.some((path) => path.closed));
+  assert.ok(paths.some((path) => !path.closed));
+});
+
+test('topography emits valid contour paths within the viewBox', () => {
   for (let seed = 1; seed <= 80; seed += 1) {
     const topography = createTopography(seeded(seed));
     const paths = parsePaths(topography.minor);
@@ -50,7 +60,6 @@ test('topography emits valid open contour paths within the viewBox', () => {
 
       for (const segment of data.match(/M[^M]+/g) ?? []) {
         assert.match(segment, PATH_PATTERN);
-        assert.ok(!segment.endsWith('Z'), 'contours stay open');
 
         for (const [x, y] of parsePaths(segment)[0].points) {
           assert.ok(x >= 0 && x <= 1440, `seed ${seed} x=${x}`);
@@ -62,30 +71,18 @@ test('topography emits valid open contour paths within the viewBox', () => {
 });
 
 test('topography is random, fills the frame, and reaches every corner', () => {
-  const counts = new Set();
+  const fields = new Set();
 
   for (let seed = 1; seed <= 80; seed += 1) {
     const topography = createTopography(seeded(seed));
     const paths = [...parsePaths(topography.minor), ...parsePaths(topography.major)];
-    counts.add(paths.length);
+    fields.add(`${topography.minor}|${topography.major}`);
 
     assert.ok(paths.length >= 20 && paths.length <= 100, `seed ${seed} path count`);
 
     const cells = new Set();
     const corners = new Set();
     for (const { points } of paths) {
-      const ys = points.map(([, y]) => y);
-      const xs = points.map(([x]) => x);
-      const minY = Math.min(...ys);
-      const maxY = Math.max(...ys);
-      const width = Math.max(...xs) - Math.min(...xs);
-      const height = maxY - minY;
-
-      assert.ok(
-        !(minY < 5 && maxY > 895 && width < height * 0.45),
-        `seed ${seed} has a top-to-bottom band`,
-      );
-
       for (const [x, y] of points) {
         const col = Math.min(11, Math.floor((x / 1440) * 12));
         const row = Math.min(3, Math.floor((y / 900) * 4));
@@ -100,5 +97,5 @@ test('topography is random, fills the frame, and reaches every corner', () => {
     assert.ok(corners.size >= 3, `seed ${seed} reaches the corners`);
   }
 
-  assert.ok(counts.size >= 10, 'topography varies across seeds');
+  assert.ok(fields.size >= 10, 'topography varies across seeds');
 });

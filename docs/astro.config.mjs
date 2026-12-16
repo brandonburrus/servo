@@ -83,6 +83,7 @@ export default defineConfig({
   trailingSlash: 'always',
   output: 'static',
   build: { format: 'directory' },
+  devToolbar: { enabled: false },
   integrations: [
     astroExpressiveCode(ecConfig),
     mdx(),

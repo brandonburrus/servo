@@ -25,27 +25,39 @@ export interface NavGroup {
   items: NavEntry[];
 }
 
-export const SECTION_ORDER = ['docs', 'guides', 'reference'] as const;
+export const SECTION_ORDER = ['docs', 'reference'] as const;
 
 export type Section = (typeof SECTION_ORDER)[number];
 
 export const SECTION_LABELS: Record<Section, string> = {
-  docs: 'Docs',
-  guides: 'Guides',
+  docs: 'Documentation',
   reference: 'Reference',
 };
 
 export const SECTION_ICONS: Record<Section, string> = {
   docs: 'book-open',
-  guides: 'map',
   reference: 'square-code',
 };
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
-  docs: 'Get started with the Servo Agent Harness.',
-  guides: 'Practical how-to walkthroughs for effective usage.',
+  docs: 'Concepts, tutorials, and architecture for the Servo agent harness.',
   reference: 'Complete reference manual for the SDK and CLI.',
 };
+
+export type IconTone = 'accent' | 'steer' | 'queued' | 'user';
+
+export const SECTION_TONES: Record<Section, IconTone> = {
+  docs: 'accent',
+  reference: 'steer',
+};
+
+export const CHANGELOG_AREA = {
+  key: 'changelog',
+  label: 'Changelog',
+  icon: 'list-todo',
+  description: 'Release notes for Servo, newest first.',
+  tone: 'queued',
+} as const;
 
 export const DOC_GROUP_ORDER = ['start', 'concepts', 'architecture'] as const;
 
@@ -68,6 +80,18 @@ export const DOC_GROUP_DESCRIPTIONS: Record<DocGroup, string> = {
   concepts: 'Providers, sessions, configuration, trust, and plugins.',
   architecture: 'The agent loop, plugin boundaries, protocols, and compatibility.',
 };
+
+export const DOC_GROUP_TONES: Record<DocGroup, IconTone> = {
+  start: 'accent',
+  concepts: 'steer',
+  architecture: 'queued',
+};
+
+export function toneForArea(area: string): IconTone {
+  if ((DOC_GROUP_ORDER as readonly string[]).includes(area)) return DOC_GROUP_TONES[area as DocGroup];
+  if ((SECTION_ORDER as readonly string[]).includes(area)) return SECTION_TONES[area as Section];
+  return 'accent';
+}
 
 export interface DocLocation {
   section: Section;
@@ -94,10 +118,10 @@ export function parseDocKey(docKey: string): DocLocation {
   if (isDocGroup(first) && rest.length > 0) {
     return { section: 'docs', group: first, slug: rest.join('/'), key: clean };
   }
-  if ((first === 'guides' || first === 'reference') && rest.length > 0) {
+  if (first === 'reference' && rest.length > 0) {
     return { section: first, slug: rest.join('/'), key: clean };
   }
-  throw new Error(`content path "${docKey}" must start with start/, concepts/, architecture/, guides/, or reference/`);
+  throw new Error(`content path "${docKey}" must start with start/, concepts/, architecture/, or reference/`);
 }
 
 export function sectionOfKey(docKey: string): Section {

@@ -88,7 +88,7 @@ const ogImage = new URL('/og/default.png', site).toString();
     >
       <slot />
     </main>
-    <SiteFooter version={version} options={options} />
+    {!hideHeader && <SiteFooter version={version} options={options} />}
     <SearchDialog />
     <script type="module" src="/site.js"></script>
   </body>

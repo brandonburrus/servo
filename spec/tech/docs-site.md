@@ -13,10 +13,10 @@ generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-15T19:28:54Z" }
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md)
 
 The public documentation for Servo lives in `docs/` as an Astro site deployed to
-GitHub Pages at `getservo.dev`. It serves the current release at `/docs/`,
-`/guides/`, and `/reference/`, and every older release as an immutable archive
-that mirrors those paths under `/v/<version>/...`, with one Pagefind search
-index covering both.
+GitHub Pages at `getservo.dev`. It serves the current release at `/docs/` and
+`/reference/`, release notes at `/changelog/`, and every older release as an
+immutable archive that mirrors those paths under `/v/<version>/...`, with one
+Pagefind search index covering both.
 
 ## Content model
 
@@ -24,20 +24,20 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 
 | Collection | Source | Routes |
 |---|---|---|
-| `latest` | `docs/content/latest/` | `/docs/<group>/<slug>/`, `/guides/<slug>/`, `/reference/<slug>/`, with section indexes at `/docs/`, `/guides/`, `/reference/` |
+| `latest` | `docs/content/latest/` | `/docs/<group>/<slug>/` and `/reference/<slug>/`, with section indexes at `/docs/` and `/reference/` |
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with the edition index at `/v/<version>/` |
 | `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/#<anchor>` |
 
-The current content has three top-level sections:
+The current content has two content sections plus the changelog area:
 
-- **Docs** (`start/`, `concepts/`, `architecture/`): install and first-session
-  tutorials, the conceptual model, and architecture notes, served at
-  `/docs/<group>/<slug>/`. Group labels are Start here, Concepts, and
-  Architecture.
-- **Guides** (`guides/`): task-focused walkthroughs served flat at
-  `/guides/<slug>/`.
+- **Documentation** (`start/`, `concepts/`, `architecture/`): install and
+  first-session tutorials, the conceptual model, and architecture notes, served
+  at `/docs/<group>/<slug>/`. Group labels are Getting Started, Concepts, and
+  Architecture. The landing page and topbar also expose it as `Documentation`.
 - **Reference** (`reference/`): manual pages served flat at
   `/reference/<slug>/`.
+- **Changelog** (`/changelog/`): release notes, linked alongside Documentation
+  and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
@@ -46,11 +46,10 @@ version and date. The current inventory is 20 pages.
 The four reference pages (`cli`, `configuration`, `plugin-sdk`,
 `session-and-protocol`) are manual truth and must move in the same change as the
 code they describe, the same rule the spec bundle follows. The site has no
-backend: search, the version switcher, and the theme toggle are static client
-scripts.
+backend: search, the footer version menu, and the theme toggle are static
+client scripts.
 
-Internal links are root-relative and point at `/docs/...`, `/guides/...`, or
-`/reference/...`. A remark plugin in `docs/src/lib/markdown.ts` rewrites those
+Internal links are root-relative and point at `/docs/...` or `/reference/...`. A remark plugin in `docs/src/lib/markdown.ts` rewrites those
 prefixes to `/v/<version>/...` inside a frozen archive, so an archived page
 never cross-links into a newer release. Authoring an archived page still writes
 the current root-relative path.
@@ -70,7 +69,7 @@ the current root-relative path.
 
 `docs/src/lib/versioning.ts` owns every rule over that manifest:
 
-- `current` is the version served at `/docs/`, `/guides/`, and `/reference/`.
+- `current` is the version served at `/docs/` and `/reference/`.
   `archived: true` records that a frozen snapshot exists under
   `docs/content/versions/<version>/`; the current release may carry it while its
   successor is being prepared without leaving `/docs/`. Every archived release
@@ -82,9 +81,9 @@ the current root-relative path.
 - The root for a version is `/docs/` when it is current, or `/v/<version>/` for
   an archived older release; an unknown or unarchived non-current version is a
   build error.
-- The version switcher maps the current page's doc key into the target edition
-  when that page exists there and otherwise lands on the target's home. Archived
-  pages whose target is current point at the current section path.
+- The footer version menu maps the current page's doc key into the target
+  edition when that page exists there and otherwise lands on the target's home.
+  Archived pages whose target is current point at the current section path.
 - Each release records whether its Rust crates are published; only a release
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
@@ -124,14 +123,19 @@ The visual direction is recorded in `.impeccable/surfaces/docs.md` and
 and controls and Geist Mono for code and metadata, and glass strengths for
 chrome, reading, and floating layers. Glass covers the header, sidebar rail,
 footer, reading pane, and floating panels. Lucide outline icons are used
-throughout, and the Lucide `cog` mark is the site icon and favicon. The dark
-accent is `#31b6a7` so it reads deeper on dark glass. The header nav is
-docs-first with Docs, Guides, and Reference, the landing page is a clean
-full-height cover with a faint flat `--dim` topographic contour backdrop drawn
-procedurally on each page load as open contours with no closed rings, and three area cards, and the version switcher
-sits in the footer, defaulting to the latest release. Light and dark themes
-follow system preference with a persistent override. The site is plain static
-HTML, CSS, and small scripts; there is no client framework.
+throughout, with tone-colored icon tiles (accent, steer, queued) pairing a
+colored glyph with a wash of the same color. The Lucide `cog` mark is the site
+icon and favicon. The dark accent is `#31b6a7` so it reads deeper on dark
+glass. The header nav is flat across Documentation, Reference, and Changelog,
+each with its icon. The landing page is a clean full-height cover without a
+header or footer, with a quiet flat `--dim` topographic contour backdrop drawn
+from a fresh random height map on each page load, three area cards with tone
+icons, and a quiet `v<version>` label under the cards. The footer carries a
+plain `Servo` wordmark and, on the right, a theme toggle and a bottom-anchored
+version menu with an in-menu search field, defaulting to the latest release.
+Hover changes alter fill, border, tone wash, and shadow only; nothing shifts.
+Light and dark themes follow system preference with a persistent override. The
+site is plain static HTML, CSS, and small scripts; there is no client framework.
 
 ## Delivery
 

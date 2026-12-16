@@ -21,7 +21,7 @@ function versionFromFile(file: string | undefined): string | null {
   return match ? match[1] : null;
 }
 
-const VERSIONED_PREFIXES = ['/docs', '/guides', '/reference'];
+const VERSIONED_PREFIXES = ['/docs', '/reference'];
 
 /** Rewrites authored root-relative links so archived entries stay inside their version tree. */
 export function remarkVersionLinks() {

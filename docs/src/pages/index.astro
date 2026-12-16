@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Icon from '../components/Icon.astro';
 import { docsAreaLinks } from '../lib/nav';
+import { manifest } from '../lib/site';
 
 const areas = await docsAreaLinks();
 const installCommand = 'cargo install servo-agent';
@@ -33,22 +34,25 @@ const installCommand = 'cargo install servo-agent';
               <Icon name="check" size={15} class="check-icon" />
             </button>
           </div>
-          <a class="button button--primary" href="/docs/">Get Started <Icon name="arrow-right" size={17} /></a>
+          <a class="button button--primary" href="/docs/">Get Started</a>
         </div>
       </div>
     </section>
 
     <section class="landing-areas enter reveal" style="--i: 3" aria-label="Documentation">
       {areas.map((area) => (
-        <a class="area-card" href={area.href}>
-          <span class="area-card-icon"><Icon name={area.icon} size={20} /></span>
+        <a class:list={['area-card', `tone-${area.tone}`]} href={area.href}>
+          <span class="area-card-icon icon-tile">
+            <Icon name={area.icon} size={20} />
+          </span>
           <span class="area-card-copy">
-            <strong>{area.section === 'docs' ? 'Documentation' : area.label}</strong>
+            <strong>{area.label}</strong>
             <span>{area.description}</span>
           </span>
-          <Icon name="arrow-up-right" size={17} class="area-card-arrow" />
         </a>
       ))}
     </section>
+
+    <p class="landing-version">v{manifest.current}</p>
   </div>
 </BaseLayout>

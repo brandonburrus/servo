@@ -1,6 +1,4 @@
-// Procedural topography for the home-page backdrop. Each page load draws a
-// fresh smooth field, extracts contours with marching squares, and renders them
-// as centripetal Catmull-Rom curves in a 1440x900 viewBox.
+// Trace contours through a fresh random height map on each page load.
 
 export interface TopographyPaths {
   minor: string;
@@ -9,42 +7,6 @@ export interface TopographyPaths {
 
 type Point = readonly [number, number];
 type RandomSource = () => number;
-
-interface Feature {
-  cx: number;
-  cy: number;
-  rx: number;
-  ry: number;
-  cos: number;
-  sin: number;
-  amplitude: number;
-}
-
-interface Wave {
-  amplitude: number;
-  fx: number;
-  fy: number;
-  phase: number;
-}
-
-interface Warp {
-  amplitude: number;
-  detail: number;
-  fx: number;
-  fy: number;
-  gx: number;
-  gy: number;
-  phaseA: number;
-  phaseB: number;
-  phaseC: number;
-  phaseD: number;
-}
-
-interface Field {
-  features: Feature[];
-  waves: Wave[];
-  warp: Warp;
-}
 
 interface RawPolyline {
   points: Point[];
@@ -57,14 +19,11 @@ const COLS = 200;
 const ROWS = 125;
 const CELL_X = WIDTH / COLS;
 const CELL_Y = HEIGHT / ROWS;
-const ASPECT = WIDTH / HEIGHT;
 const STRIDE = COLS + 1;
 const VERTICAL_OFFSET = (ROWS + 1) * STRIDE;
-const TAU = Math.PI * 2;
-const LEVEL_COUNT = 19;
-const LEVEL_LOW = 0.03;
-const LEVEL_HIGH = 0.95;
-const SIMPLIFY_TOLERANCE = 1.15;
+const LEVEL_COUNT = 20;
+const MIN_FEATURE_DISTANCE = HEIGHT * 0.45;
+const SIMPLIFY_TOLERANCE = 0.15;
 const RESAMPLE_STEP = 26;
 const MIN_PATH_LENGTH = 42;
 
@@ -83,128 +42,17 @@ const OPEN_CASES: Record<number, readonly number[]> = {
   14: [3, 0],
 };
 
-function range(rand: RandomSource, min: number, max: number): number {
-  return min + (max - min) * rand();
-}
-
-function createFeature(
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  amplitude: number,
-  angle = 0,
-): Feature {
-  return {
-    cx,
-    cy,
-    rx,
-    ry,
-    cos: Math.cos(angle),
-    sin: Math.sin(angle),
-    amplitude,
-  };
-}
-
-function createWarp(
-  rand: RandomSource,
-  amplitudeMin: number,
-  amplitudeMax: number,
-  detailMin: number,
-  detailMax: number,
-): Warp {
-  return {
-    amplitude: range(rand, amplitudeMin, amplitudeMax),
-    detail: range(rand, detailMin, detailMax),
-    fx: range(rand, 0.5, 1),
-    fy: range(rand, 0.5, 1),
-    gx: range(rand, 0.7, 1.3),
-    gy: range(rand, 0.7, 1.3),
-    phaseA: range(rand, 0, TAU),
-    phaseB: range(rand, 0, TAU),
-    phaseC: range(rand, 0, TAU),
-    phaseD: range(rand, 0, TAU),
-  };
-}
-
-function createWave(rand: RandomSource): Wave {
-  // Keep the wave vector away from horizontal so contour bands stay
-  // horizontal-to-diagonal instead of running top edge to bottom edge.
-  const normalAngle = range(rand, 0.74, Math.PI - 0.74);
-  const frequency = range(rand, 0.8, 1.7);
-  return {
-    amplitude: range(rand, 0.06, 0.12),
-    fx: Math.cos(normalAngle) * frequency,
-    fy: Math.sin(normalAngle) * frequency,
-    phase: range(rand, 0, TAU),
-  };
-}
-
-function createField(rand: RandomSource): Field {
-  const flipX = rand() < 0.5;
-  const flipY = rand() < 0.5;
-  const placeX = (x: number) => (flipX ? 1 - x : x);
-  const placeY = (y: number) => (flipY ? 1 - y : y);
-
-  const primaryStronger = rand() < 0.5;
-  const primaryAmp = range(rand, 0.86, 1.18) * (primaryStronger ? 1 : 0.9);
-  const secondaryAmp = range(rand, 0.74, 1.08) * (primaryStronger ? 0.88 : 1);
-
-  const features: Feature[] = [
-    createFeature(
-      placeX(range(rand, -0.18, -0.04)),
-      placeY(range(rand, -0.15, -0.02)),
-      range(rand, 0.28, 0.44),
-      range(rand, 0.32, 0.52),
-      primaryAmp,
-      range(rand, -0.22, 0.22),
-    ),
-    createFeature(
-      placeX(range(rand, 1.04, 1.18)),
-      placeY(range(rand, 1.02, 1.15)),
-      range(rand, 0.26, 0.4),
-      range(rand, 0.3, 0.46),
-      secondaryAmp,
-      range(rand, -0.22, 0.22),
-    ),
-  ];
-
-  const waves: Wave[] = [createWave(rand), createWave(rand)];
-  if (rand() < 0.5) waves.push(createWave(rand));
-
-  return {
-    features,
-    waves,
-    warp: createWarp(rand, 0.016, 0.036, 0.006, 0.014),
-  };
-}
-
-function sampleField(field: Field, x: number, y: number): number {
-  const { warp, features, waves } = field;
-  const u =
-    x +
-    warp.amplitude * Math.sin(TAU * (warp.fx * y + 0.15 * x) + warp.phaseA) +
-    warp.detail * Math.sin(TAU * (warp.gy * y - warp.gx * x) + warp.phaseB);
-  const v =
-    y +
-    warp.amplitude * Math.sin(TAU * (warp.fy * x + 0.12 * y) + warp.phaseC) +
-    warp.detail * Math.sin(TAU * (warp.gx * x + warp.gy * y) + warp.phaseD);
-
-  let height = 0;
-  for (const feature of features) {
-    const dx = u - feature.cx;
-    const dy = v - feature.cy;
-    const localX = dx * feature.cos + dy * feature.sin;
-    const localY = -dx * feature.sin + dy * feature.cos;
-    const distance = (localX / feature.rx) ** 2 + (localY / feature.ry) ** 2;
-    if (distance < 26) height += feature.amplitude * Math.exp(-0.5 * distance);
-  }
-  const px = (u - 0.5) * ASPECT;
-  const py = v - 0.5;
-  for (const wave of waves) {
-    height += wave.amplitude * Math.sin(TAU * (wave.fx * px + wave.fy * py) + wave.phase);
-  }
-  return height;
+// Cubic B-splines blend four neighboring heights without seams between cells.
+function interpolate(heights: number[], position: number): number {
+  const i = Math.floor(position);
+  const t = position - i;
+  const s = 1 - t;
+  return (
+    heights[i] * s ** 3 +
+    heights[i + 1] * (4 - 6 * t ** 2 + 3 * t ** 3) +
+    heights[i + 2] * (4 - 6 * s ** 2 + 3 * s ** 3) +
+    heights[i + 3] * t ** 3
+  ) / 6;
 }
 
 function edgePoint(
@@ -526,7 +374,9 @@ function reflect(anchor: Point, away: Point): Point {
 function buildPath(polylines: RawPolyline[]): string {
   const parts: string[] = [];
 
-  for (const { points, closed } of polylines) {
+  for (const line of polylines) {
+    const { closed } = line;
+    const points = line.points;
     if (points.length < 2) continue;
     if (closed && points.length < 3) continue;
 
@@ -562,50 +412,102 @@ function buildPath(polylines: RawPolyline[]): string {
 function finalizePolylines(raw: RawPolyline[]): RawPolyline[] {
   const paths: RawPolyline[] = [];
 
-  for (const polyline of raw) {
-    if (polyline.closed) continue;
-    const simplified = simplify(polyline.points, false, SIMPLIFY_TOLERANCE);
-    const sampled = resample(simplified, false);
+  for (const { points, closed } of raw) {
+    const simplified = simplify(points, closed, SIMPLIFY_TOLERANCE);
+    const sampled = resample(simplified, closed);
     if (!sampled) continue;
-    paths.push({ points: sampled, closed: false });
+    paths.push({ points: sampled, closed });
   }
 
   return paths;
 }
 
-function sampleGrid(field: ReturnType<typeof createField>): Float32Array {
+function sampleGrid(rand: RandomSource): Float32Array {
+  const spacing = 260 + rand() * 160;
+  const columns = Array.from({ length: Math.floor(WIDTH / spacing) + 4 }, () =>
+    Array.from({ length: Math.floor(HEIGHT / spacing) + 4 }, () => rand() * 2 - 1),
+  );
   const values = new Float32Array(STRIDE * (ROWS + 1));
   for (let row = 0; row <= ROWS; row += 1) {
-    const y = row / ROWS;
+    const heights = columns.map((column) => interpolate(column, (row * CELL_Y) / spacing));
     for (let col = 0; col <= COLS; col += 1) {
-      values[row * STRIDE + col] = sampleField(field, col / COLS, y);
+      values[row * STRIDE + col] = interpolate(heights, (col * CELL_X) / spacing);
     }
   }
   return values;
 }
 
-function quantileLevels(values: Float32Array): Array<{ value: number; major: boolean }> {
-  const sorted = Array.from(values).sort((a, b) => a - b);
-  const levels: Array<{ value: number; major: boolean }> = [];
+function hasSeparatedFeatures(values: Float32Array): boolean {
+  const marginX = Math.floor(COLS / 8);
+  const marginY = Math.floor(ROWS / 8);
+  const features: Point[] = [];
+  let hasPeak = false;
+  let hasValley = false;
+  for (let row = 1; row < ROWS; row += 1) {
+    for (let col = 1; col < COLS; col += 1) {
+      const i = row * STRIDE + col;
+      const h = values[i];
+      if (h > values[i - 1] && h < values[i + 1]) continue;
+      if (h < values[i - 1] && h > values[i + 1]) continue;
+      const neighbors = [
+        values[i - STRIDE - 1], values[i - STRIDE], values[i - STRIDE + 1],
+        values[i - 1], values[i + 1],
+        values[i + STRIDE - 1], values[i + STRIDE], values[i + STRIDE + 1],
+      ];
+      const peak = h >= Math.max(...neighbors);
+      const valley = h <= Math.min(...neighbors);
+      if (!peak && !valley) continue;
+      if (
+        row >= marginY && row <= ROWS - marginY &&
+        col >= marginX && col <= COLS - marginX
+      ) return false;
+      const point: Point = [col * CELL_X, row * CELL_Y];
+      if (features.some((other) => squaredDistance(point, other) < MIN_FEATURE_DISTANCE ** 2)) {
+        return false;
+      }
+      features.push(point);
+      hasPeak ||= peak;
+      hasValley ||= valley;
+    }
+  }
+  return hasPeak && hasValley;
+}
 
-  for (let index = 0; index < LEVEL_COUNT; index += 1) {
-    const quantile = LEVEL_LOW + ((LEVEL_HIGH - LEVEL_LOW) * index) / (LEVEL_COUNT - 1);
-    const value = sorted[Math.round(quantile * (sorted.length - 1))];
-    levels.push({ value, major: index % 5 === 2 });
+function chooseTerrain(rand: RandomSource): Float32Array {
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const candidate = sampleGrid(rand);
+    if (hasSeparatedFeatures(candidate)) return candidate;
   }
 
-  return levels;
+  // Bound retries without flattening the terrain: place a pair on opposite edges.
+  const horizontal = rand() < 0.5;
+  const edge = (inset: number): Point => {
+    const along = 0.1 + rand() * 0.8;
+    return horizontal ? [inset * WIDTH, along * HEIGHT] : [along * WIDTH, inset * HEIGHT];
+  };
+  const peak = edge(0.08 + rand() * 0.03);
+  const valley = edge(0.89 + rand() * 0.03);
+  const radius = 75 + rand() * 70;
+  return Float32Array.from({ length: STRIDE * (ROWS + 1) }, (_, i) => {
+    const point: Point = [(i % STRIDE) * CELL_X, Math.floor(i / STRIDE) * CELL_Y];
+    return Math.log(
+      (radius ** 2 + squaredDistance(point, valley)) /
+      (radius ** 2 + squaredDistance(point, peak)),
+    );
+  });
 }
 
 export function createTopography(rand: RandomSource = Math.random): TopographyPaths {
-  const field = createField(rand);
-  const values = sampleGrid(field);
+  const values = chooseTerrain(rand);
+  const low = values.reduce((a, b) => Math.min(a, b));
+  const high = values.reduce((a, b) => Math.max(a, b));
   const minor: RawPolyline[] = [];
   const major: RawPolyline[] = [];
 
-  for (const level of quantileLevels(values)) {
-    const paths = finalizePolylines(extractLevel(values, level.value));
-    if (level.major) major.push(...paths);
+  for (let index = 1; index <= LEVEL_COUNT; index += 1) {
+    const level = low + ((high - low) * index) / (LEVEL_COUNT + 1);
+    const paths = finalizePolylines(extractLevel(values, level));
+    if (index % 5 === 0) major.push(...paths);
     else minor.push(...paths);
   }
 

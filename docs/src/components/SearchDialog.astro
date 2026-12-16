@@ -8,23 +8,27 @@ const releases = allReleases(manifest);
 
 <dialog class="search-dialog" id="search-dialog" aria-label="Search documentation">
   <div class="search-bar">
-    <Icon name="search" size={18} class="search-icon" />
+    <span class="search-icon-wrap" aria-hidden="true"><Icon name="search" size={18} class="search-icon" /></span>
     <label class="sr-only" for="search-input">Search documentation</label>
     <input
       class="search-input"
       id="search-input"
       type="search"
-      placeholder="Search docs, guides, and reference"
+      placeholder="Search documentation"
       autocomplete="off"
       spellcheck="false"
+      aria-controls="search-results"
     />
     <button type="button" class="search-close" id="search-close" aria-label="Close search">
-      <Icon name="x" size={15} />
+      <Icon name="x" size={14} />
       <span>Esc</span>
     </button>
   </div>
   <div class="search-filters">
-    <label for="search-version">Version</label>
+    <label class="search-version-filter" for="search-version">
+      <Icon name="history" size={14} />
+      <span>Version</span>
+    </label>
     <select id="search-version">
       <option value="all">All versions</option>
       {releases.map((release) => (
@@ -36,11 +40,14 @@ const releases = allReleases(manifest);
     <span id="search-count" aria-live="polite"></span>
   </div>
   <div class="search-results" id="search-results">
-    <p class="search-status">Type to search the docs.</p>
+    <p class="search-status">Type to search documentation, reference, and release notes.</p>
   </div>
   <div class="search-footer" aria-hidden="true">
-    <span><kbd>Up</kbd><kbd>Down</kbd> move</span>
-    <span><kbd>Enter</kbd> open</span>
-    <span><kbd>Esc</kbd> close</span>
+    <span class="search-hints">
+      <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+      <span><kbd>↵</kbd> open</span>
+      <span><kbd>Esc</kbd> close</span>
+    </span>
+    <span class="search-engine"><Icon name="search" size={12} /> Pagefind</span>
   </div>
 </dialog>

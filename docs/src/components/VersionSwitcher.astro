@@ -17,20 +17,29 @@ const activeLabel = options.find((option) => option.version === activeVersion)?.
     <span class="version-current">{activeLabel}</span>
     <Icon name="chevron-down" size={16} class="chev" />
   </summary>
-  <ul>
-    {options.map((option) => (
-      <li>
-        <a href={option.href} aria-current={option.current ? 'true' : undefined}>
-          <span>{option.label}</span>
-          {option.current && <Icon name="check" size={15} />}
-        </a>
-      </li>
-    ))}
-    <li>
-      <a href="/versions/">
-        <span>All versions</span>
-        <Icon name="arrow-right" size={15} />
-      </a>
-    </li>
-  </ul>
+  <div class="version-menu">
+    <div class="version-search">
+      <Icon name="search" size={14} />
+      <label class="sr-only" for="version-search-input">Find a docs version</label>
+      <input
+        class="version-search-input"
+        id="version-search-input"
+        type="search"
+        placeholder="Find a version"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
+    <ul class="version-options">
+      {options.map((option) => (
+        <li data-version={`${option.version.toLowerCase()} ${option.label.toLowerCase()}`}>
+          <a href={option.href} aria-current={option.current ? 'true' : undefined}>
+            <span>{option.label}</span>
+            {option.current && <Icon name="check" size={15} />}
+          </a>
+        </li>
+      ))}
+    </ul>
+    <p class="version-empty" hidden>No matching versions</p>
+  </div>
 </details>

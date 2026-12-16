@@ -1,6 +1,6 @@
 ---
 import Icon from './Icon.astro';
-import type { NavGroup } from '../lib/versioning';
+import { toneForArea, type NavGroup } from '../lib/versioning';
 import { pageIcons } from '../lib/page-icons';
 
 interface Props {
@@ -15,7 +15,10 @@ const { groups, icons = {}, showLabels = groups.length > 1, groupDescriptions = 
 
 <div class="index-groups">
   {groups.map((group) => (
-    <section class:list={['index-group', !showLabels && 'index-group--flat']} aria-label={group.label}>
+    <section
+      class:list={['index-group', !showLabels && 'index-group--flat', `tone-${toneForArea(group.area)}`]}
+      aria-label={group.label}
+    >
       {showLabels && (
         <header class="index-group-head">
           <h2 class="index-group-label">{group.label}</h2>
@@ -27,7 +30,7 @@ const { groups, icons = {}, showLabels = groups.length > 1, groupDescriptions = 
       <div class="index-grid">
         {group.items.map((item) => (
           <a class="index-card" href={item.href}>
-            <span class="index-card-icon"><Icon name={pageIcons[item.slug] ?? icons[group.area] ?? 'file-text'} size={17} /></span>
+            <span class="index-card-icon icon-tile"><Icon name={pageIcons[item.slug] ?? icons[group.area] ?? 'file-text'} size={17} /></span>
             <span class="index-card-copy">
               <strong>{item.title}</strong>
               <span>{item.description}</span>

@@ -6,7 +6,15 @@ import ArchiveBanner from '../components/ArchiveBanner.astro';
 import PrevNext from '../components/PrevNext.astro';
 import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
-import { assertKnownVersion, formatDate, SECTION_LABELS, type NavGroup, type Section } from '../lib/versioning';
+import {
+  assertKnownVersion,
+  formatDate,
+  SECTION_LABELS,
+  SECTION_TONES,
+  type IconTone,
+  type NavGroup,
+  type Section,
+} from '../lib/versioning';
 import { neighbours, type VersionOption } from '../lib/nav';
 
 interface Props {
@@ -24,6 +32,7 @@ interface Props {
   homeHref?: string;
   homeTitle?: string;
   homeIcon?: string;
+  homeTone?: IconTone;
   onIndex?: boolean;
 }
 
@@ -41,7 +50,8 @@ const {
   latestHref,
   homeHref,
   homeTitle = SECTION_LABELS[section],
-  homeIcon = section === 'guides' ? 'map' : section === 'reference' ? 'square-code' : 'book-open',
+  homeIcon = section === 'reference' ? 'square-code' : 'book-open',
+  homeTone = SECTION_TONES[section],
   onIndex = false,
 } = Astro.props;
 
@@ -55,7 +65,15 @@ const showMeta = !onIndex && slug !== 'home';
 
 <BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
   <div class:list={['docs-shell', onIndex && 'docs-shell--index']}>
-    {!onIndex && <Sidebar base={base} groups={groups} activeSlug={slug} homeTitle={homeTitle} homeIcon={homeIcon} onIndex={onIndex} />}
+    {!onIndex && <Sidebar
+        base={base}
+        groups={groups}
+        activeSlug={slug}
+        homeTitle={homeTitle}
+        homeIcon={homeIcon}
+        homeTone={homeTone}
+        onIndex={onIndex}
+      />}
     <div class="docs-main">
       <article class="prose glass-reading">
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}

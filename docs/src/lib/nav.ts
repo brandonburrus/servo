@@ -2,6 +2,7 @@ import { getCollection, type CollectionEntry } from 'astro:content';
 import { manifest } from './site';
 import {
   archivedReleases,
+  CHANGELOG_AREA,
   compareVersions,
   DOC_GROUP_LABELS,
   DOC_GROUP_ORDER,
@@ -13,10 +14,12 @@ import {
   SECTION_ICONS,
   SECTION_LABELS,
   SECTION_ORDER,
+  SECTION_TONES,
   sectionHref,
   sectionOfKey,
   switchVersionTarget,
   type DocGroup,
+  type IconTone,
   type Manifest,
   type NavEntry,
   type NavGroup,
@@ -129,22 +132,27 @@ export function versionOptions(
     }));
 }
 
-export interface SectionLink {
-  section: Section;
+export type AreaKey = Section | typeof CHANGELOG_AREA.key;
+
+export interface AreaLink {
+  key: AreaKey;
   label: string;
   icon: string;
   description: string;
   href: string;
+  tone: IconTone;
 }
 
-export async function docsAreaLinks(version: string = manifest.current): Promise<SectionLink[]> {
-  return SECTION_ORDER.map((section) => ({
-    section,
+export async function docsAreaLinks(version: string = manifest.current): Promise<AreaLink[]> {
+  const sections: AreaLink[] = SECTION_ORDER.map((section) => ({
+    key: section,
     label: SECTION_LABELS[section],
     icon: SECTION_ICONS[section],
     description: SECTION_DESCRIPTIONS[section],
     href: sectionHref(version, section, manifest.current),
+    tone: SECTION_TONES[section],
   }));
+  return [...sections, { ...CHANGELOG_AREA, href: '/changelog/' }];
 }
 
 export function activeArea(docKey: string | undefined): Section | undefined {

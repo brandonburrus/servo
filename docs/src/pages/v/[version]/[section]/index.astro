@@ -12,6 +12,7 @@ import {
   SECTION_ICONS,
   SECTION_LABELS,
   SECTION_ORDER,
+  toneForArea,
   type Section,
 } from '../../../../lib/versioning';
 import { sectionNavGroups, slugsByVersion, validateVersionedContent, versionEntries, versionOptions } from '../../../../lib/nav';
@@ -59,6 +60,7 @@ const icons = section === 'docs' ? DOC_GROUP_ICONS : { [section]: SECTION_ICONS[
   homeHref={`/v/${version}/${section}/`}
   homeTitle={SECTION_LABELS[section]}
   homeIcon={SECTION_ICONS[section]}
+  homeTone={toneForArea(section)}
   updated={release.released}
   onIndex={true}
 >

@@ -18,11 +18,12 @@ const rendered = await Promise.all(
   title="Changelog"
   description="Release notes for Servo, newest first."
   version={manifest.current}
+  activeArea="changelog"
 >
   <div class="standalone">
     <div class="standalone-head">
       <h1>Changelog</h1>
-      <p>Release notes for Servo, newest first. Each release also keeps its own docs at <a href="/versions/">/versions/</a>.</p>
+      <p>Release notes for Servo, newest first. Each release also keeps its own docs in the version selector below.</p>
     </div>
     {rendered.map(({ entry, Content }) => (
       <article class="changelog-entry" id={changelogAnchor(entry.data.version)}>

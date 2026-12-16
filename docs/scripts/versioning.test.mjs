@@ -123,10 +123,6 @@ test('version switcher preserves slugs present in the target version', () => {
     switchVersionTarget(manifest, '0.2.0', 'start/install', ['start/install']),
     '/docs/start/install/',
   );
-  assert.equal(
-    switchVersionTarget(manifest, '0.2.0', 'guides/build-a-plugin', ['guides/build-a-plugin']),
-    '/guides/build-a-plugin/',
-  );
   assert.equal(switchVersionTarget(manifest, '0.2.0', 'home', ['home']), '/docs/');
 });
 

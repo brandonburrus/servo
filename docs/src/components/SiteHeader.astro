@@ -18,7 +18,7 @@ const areas = await docsAreaLinks();
     </a>
     <nav class="header-nav" aria-label="Documentation">
       {areas.map((area) => (
-        <a href={area.href} aria-current={activeArea === area.section ? 'page' : undefined}>
+        <a href={area.href} aria-current={activeArea === area.key ? 'page' : undefined}>
           <Icon name={area.icon} size={15} />
           <span>{area.label}</span>
         </a>
@@ -56,16 +56,11 @@ const areas = await docsAreaLinks();
   <div class="mobile-nav" id="mobile-nav" data-open="false">
     <nav class="mobile-nav-primary" aria-label="Documentation">
       {areas.map((area) => (
-        <a href={area.href} aria-current={activeArea === area.section ? 'page' : undefined}>
+        <a href={area.href} aria-current={activeArea === area.key ? 'page' : undefined}>
           <span class="mobile-link-label"><Icon name={area.icon} size={17} /> {area.label}</span>
           <Icon name="chevron-right" size={16} />
         </a>
       ))}
-    </nav>
-    <nav class="mobile-nav-secondary" aria-label="More">
-      <a href="/versions/"><Icon name="history" size={16} /> Versions</a>
-      <a href="/changelog/"><Icon name="list-todo" size={16} /> Changelog</a>
-      <a href="https://github.com/brandonburrus/servo"><Icon name="brand-github" size={16} /> GitHub</a>
     </nav>
   </div>
 </header>

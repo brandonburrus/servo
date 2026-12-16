@@ -1,6 +1,6 @@
 ---
 import Icon from './Icon.astro';
-import type { NavGroup } from '../lib/versioning';
+import type { IconTone, NavGroup } from '../lib/versioning';
 import { pageIcons } from '../lib/page-icons';
 
 interface Props {
@@ -9,17 +9,26 @@ interface Props {
   activeSlug: string;
   homeTitle: string;
   homeIcon?: string;
+  homeTone?: IconTone;
   onIndex?: boolean;
 }
 
-const { base, groups, activeSlug, homeTitle, homeIcon = 'book-open', onIndex = false } = Astro.props;
+const {
+  base,
+  groups,
+  activeSlug,
+  homeTitle,
+  homeIcon = 'book-open',
+  homeTone = 'accent',
+  onIndex = false,
+} = Astro.props;
 const isHome = onIndex || activeSlug === 'home';
 ---
 
 <aside class="docs-sidebar" aria-label="Section index" data-pagefind-ignore="all">
   <div class="sidebar-head">
     <a class="sidebar-home-link" href={base} aria-current={isHome ? 'page' : undefined}>
-      <span class="sidebar-home-icon"><Icon name={homeIcon} size={16} /></span>
+      <span class:list={['sidebar-home-icon', 'icon-tile', `tone-${homeTone}`]}><Icon name={homeIcon} size={16} /></span>
       <span>{homeTitle}</span>
     </a>
     <button

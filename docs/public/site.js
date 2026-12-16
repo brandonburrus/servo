@@ -85,6 +85,38 @@ docsSidebar?.addEventListener('click', (event) => {
 
 /* ---------- Version switcher ---------- */
 const detailsList = Array.from(document.querySelectorAll('details.version-switcher'));
+for (const details of detailsList) {
+  const search = details.querySelector('.version-search-input');
+  const options = Array.from(details.querySelectorAll('.version-options li'));
+  const empty = details.querySelector('.version-empty');
+
+  const applyFilter = () => {
+    const query = search?.value.trim().toLowerCase() ?? '';
+    let visible = 0;
+    for (const option of options) {
+      const matches = !query || (option.dataset.version ?? '').includes(query);
+      option.hidden = !matches;
+      if (matches) visible += 1;
+    }
+    if (empty) empty.hidden = visible > 0;
+  };
+
+  search?.addEventListener('input', applyFilter);
+  search?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const first = options.find((option) => !option.hidden);
+    const link = first?.querySelector('a');
+    if (!link) return;
+    event.preventDefault();
+    link.click();
+  });
+  details.addEventListener('toggle', () => {
+    if (search) search.value = '';
+    applyFilter();
+    if (details.open && search) requestAnimationFrame(() => search.focus());
+  });
+}
+
 document.addEventListener('click', (event) => {
   for (const details of detailsList) {
     if (details.open && !details.contains(event.target)) details.open = false;
@@ -221,6 +253,7 @@ function setStatus(message) {
   p.textContent = message;
   resultsEl.appendChild(p);
   selectedIndex = -1;
+  input?.removeAttribute('aria-activedescendant');
   if (countEl) countEl.textContent = '';
 }
 
@@ -228,12 +261,14 @@ function setSelected(index) {
   const links = Array.from(resultsEl?.querySelectorAll('.search-result') ?? []);
   if (!links.length) {
     selectedIndex = -1;
+    input?.removeAttribute('aria-activedescendant');
     return;
   }
   selectedIndex = (index + links.length) % links.length;
   links.forEach((link, i) => {
     if (i === selectedIndex) {
       link.dataset.selected = 'true';
+      input?.setAttribute('aria-activedescendant', link.id);
       link.scrollIntoView({ block: 'nearest' });
     } else {
       delete link.dataset.selected;
@@ -241,7 +276,7 @@ function setSelected(index) {
   });
 }
 
-function renderResults(items, query) {
+function renderResults(items, query, total) {
   if (!resultsEl) return;
   resultsEl.innerHTML = '';
   selectedIndex = -1;
@@ -253,29 +288,40 @@ function renderResults(items, query) {
       ? `No pages match "${query}".`
       : `No pages match "${query}" in ${versionSelect?.value} docs. Try All versions.`;
     resultsEl.appendChild(p);
+    input?.removeAttribute('aria-activedescendant');
     return;
   }
-  if (countEl) countEl.textContent = `${items.length} result${items.length === 1 ? '' : 's'}`;
+  const count = total ?? items.length;
+  if (countEl) countEl.textContent = `${count} result${count === 1 ? '' : 's'}`;
   items.forEach((data, index) => {
     const link = document.createElement('a');
     link.className = 'search-result';
     link.href = data.url;
     link.id = `search-result-${index}`;
-    if (selectedIndex === index) link.dataset.selected = 'true';
+
+    const head = document.createElement('span');
+    head.className = 'search-result-head';
 
     const title = document.createElement('span');
     title.className = 'search-result-title';
     title.textContent = (data.meta?.title ?? 'Untitled').replace(/\s+\|\s+Servo docs$/, '');
 
-    const version = document.createElement('span');
-    version.className = 'search-result-version';
-    version.textContent = data.meta?.version ?? '';
+    const versionValue = data.meta?.version ?? '';
+    head.append(title);
+    if (versionValue) {
+      const version = document.createElement('span');
+      version.className = 'search-result-version';
+      version.textContent = /^\d/.test(versionValue) ? `v${versionValue}` : versionValue;
+      head.append(version);
+    }
 
     const excerpt = document.createElement('span');
     excerpt.className = 'search-result-excerpt';
     excerpt.innerHTML = data.excerpt ?? '';
-
-    link.append(title, version, excerpt);
+    link.append(head, excerpt);
+    link.addEventListener('pointerenter', () => {
+      if (selectedIndex !== index) setSelected(index);
+    });
     resultsEl.appendChild(link);
   });
   setSelected(0);
@@ -285,7 +331,7 @@ async function runSearch() {
   const query = input?.value.trim() ?? '';
   const token = ++searchToken;
   if (!query) {
-    setStatus('Type to search the docs.');
+    setStatus('Type to search documentation, reference, and release notes.');
     return;
   }
   setStatus('Searching...');
@@ -297,9 +343,10 @@ async function runSearch() {
     if (selectedVersion !== 'all') options.filters = { version: selectedVersion };
     const search = await pf.search(query, options);
     if (token !== searchToken) return;
+    const total = search.results.length;
     const items = await Promise.all(search.results.slice(0, 20).map((result) => result.data()));
     if (token !== searchToken) return;
-    renderResults(items, query);
+    renderResults(items, query, total);
   } catch (error) {
     if (token !== searchToken) return;
     setStatus('Search is unavailable in this build.');
