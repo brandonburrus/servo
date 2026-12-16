@@ -145,14 +145,17 @@ tasks:
           `rustup component add llvm-tools-preview`; if Homebrew rust shadows
           rustup on PATH, put ~/.cargo/bin first and retry.
     cmds:
-      # The same selector as `test:unit`: the end-to-end suite drives a separate
-      # binary and reads a feature set the unit run does not build, so it is not
-      # part of the measurement.
+      # The end-to-end suite drives separate binaries and reads a feature set the
+      # unit run does not build, so it is not part of the measurement.
+      # `--exclude` rather than nextest's `-E` selector: `-E` filters tests only,
+      # so `--workspace` still builds the e2e crate's `servo-fixture` binary
+      # under instrumentation and reports its uncovered lines. Excluding the
+      # package keeps it out of both the build and the report.
       #
       # `--no-report` leaves the profile data in the target directory instead of
       # writing a report, so the report can be produced even when a test fails.
       # That matters in CI: a red suite is exactly when the numbers are wanted.
-      - cargo llvm-cov nextest --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)' --no-report
+      - cargo llvm-cov nextest --workspace --exclude servo-agent-e2e --no-fail-fast --no-tests=pass --no-report
 
   coverage:report:
     desc: Write the lcov and HTML reports from the profile data of a run
