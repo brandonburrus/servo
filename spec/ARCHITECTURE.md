@@ -96,7 +96,7 @@ flowchart LR
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
 | `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
-| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat-completions` provider, built-in `none` executor, retry, tracing | sdk |
+| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, built-in `none` executor, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command. Behind the `servo-agent` `fixtures` feature, so no released binary carries it | sdk |

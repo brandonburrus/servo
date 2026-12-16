@@ -60,7 +60,7 @@ pub struct ModelChoice {
     /// The configured endpoint name, e.g. `local`.
     pub provider: String,
     pub model: String,
-    /// The encoder serving it, e.g. `chat-completions`.
+    /// The encoder serving it, e.g. `chat_completions`.
     pub api: String,
 }
 
@@ -90,7 +90,7 @@ pub struct SessionSettings {
     pub model: String,
     /// The configured endpoint name, e.g. `local`.
     pub provider: String,
-    /// The encoder serving it, e.g. `chat-completions`.
+    /// The encoder serving it, e.g. `chat_completions`.
     pub api: String,
     pub executor: String,
     pub servo_version: String,
@@ -2220,7 +2220,7 @@ mod tests {
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),
             provider: "test".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             executor: "none".to_owned(),
             servo_version: "0.0.0".to_owned(),
             plugins: Vec::new(),
@@ -2447,7 +2447,7 @@ mod tests {
                 super::ModelChoice {
                     provider: provider.to_owned(),
                     model: model.to_owned(),
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                 },
             ))
         }
@@ -2754,7 +2754,7 @@ mod tests {
     #[async_trait]
     impl Provider for Answers {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, req: &ModelRequest) -> super::Result<WireRequest> {
@@ -2814,7 +2814,7 @@ mod tests {
                 super::ModelChoice {
                     provider: provider.to_owned(),
                     model: model.to_owned(),
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                 },
             ))
         }
@@ -3391,7 +3391,7 @@ mod tests {
     #[async_trait]
     impl Provider for FallsOver {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3481,7 +3481,7 @@ mod tests {
     #[async_trait]
     impl Provider for CallsOut {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3645,7 +3645,7 @@ mod tests {
     #[async_trait]
     impl Provider for CallsOnce {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3706,7 +3706,7 @@ mod tests {
     #[async_trait]
     impl Provider for ReusesTheId {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {

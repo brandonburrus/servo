@@ -703,7 +703,7 @@ mod tests {
         let payload = EventPayload::ModelChanged {
             provider: "local".to_owned(),
             model: "gpt-5".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["type"], "model.changed");

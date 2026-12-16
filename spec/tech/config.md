@@ -23,7 +23,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
-| 4 (highest) | CLI flags: `-m/--model` | Same syntax as a model value |
+| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL` | Model value (`provider/model` or `model`); or a `tui.bash_verbosity` level (`description`, `command`, `output`) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -39,7 +39,7 @@ The following minimal file loads as written against the current build:
   },
   "providers": {
     "openai": {
-      "api": "chat-completions",
+      "api": "chat_completions",
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY",
       "extra_body": {},
@@ -89,14 +89,14 @@ The setting arrives with background jobs (`F33`).
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
-  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships.
+  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat_completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships.
   - `extra_body`: merged into every request body (for example, reasoning params).
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
   - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
   - `models.<id>`: planned per-model profile. Explicit pricing and cache pricing override models.dev inference; `default_reasoning_effort` sets that model's default and is overridden by session flags and slash commands. There is no top-level `reasoning` root.
   - `capabilities` (provider and model): planned declarations of roles, parts, request params, and reasoning echo/efforts. Configured declarations are authoritative; omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
-  Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. Servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment. Every configured provider's `api` is validated eagerly, even if it is not selected, so an unsupported encoder cannot sit dormant until selected.
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment. Every configured provider's `api` is validated eagerly, even if it is not selected, so an unsupported encoder cannot sit dormant until selected.
 - **Model roles and resolution.** `model` is an object:
   - `default`: required after environment and flag precedence. It is the model for the session's primary work.
   - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
@@ -178,7 +178,7 @@ The setting arrives with background jobs (`F33`).
   block the surface draws: what the agent said it was doing, the command it ran, or
   the output too. A failure shows its output at every level. The level is read by
   the `servo run` stream and the `tui` plugin alike, so one setting keeps the two
-  surfaces in agreement, and `servo run --commands LEVEL` overrides it for one
+  surfaces in agreement, and `servo run --bash-verbosity LEVEL` overrides it for one
   run without touching the setting; an unreadable value is an error naming the
   three levels rather than quietly falling back. Planned rendering keys are
   `tui.transcript_verbosity` (`full`/`collapsed`) and
@@ -260,7 +260,7 @@ owning roadmap item; they are not accepted early.
 
   "providers": {
     "openai": {
-      "api": "chat-completions",
+      "api": "chat_completions",
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY",
       "extra_body": {},

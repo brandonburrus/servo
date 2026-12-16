@@ -1,4 +1,4 @@
-# The command block's third level: `--commands output` puts what came back under
+# The command block's third level: `--bash-verbosity output` puts what came back under
 # the command it came from, indented, so a run piped to a file keeps both.
 reply:
   - tool_calls:
@@ -8,7 +8,7 @@ reply:
           description: "Print a line"
   - text: "the command printed a line"
 actions:
-  - run: ["run", "--commands", "output", "echo hi"]
+  - run: ["run", "--bash-verbosity", "output", "echo hi"]
 expect:
   requests: 2
   processes:
