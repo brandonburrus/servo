@@ -14,7 +14,9 @@ const ecConfig = defineEcConfig({
   defaultProps: {
     wrap: false,
     overridesByLang: {
-      'sh,bash,shell,zsh,shellscript,nu,nushell': { title: 'Terminal' },
+      'ansi,bash,console,fish,nu,nushell,powershell,ps,ps1,psd1,psm1,sh,shell,shellscript,shellsession,zsh': {
+        frame: 'none',
+      },
       rust: { title: 'Rust' },
       json: { title: 'JSON' },
       jsonc: { title: 'JSONC' },

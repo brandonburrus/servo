@@ -1,22 +1,23 @@
-// Syntax palette shared with the terminal UI (`plugins/tui/src/neonchalk.rs`).
-// Dark hues are the raw neonchalk palette; light hues are its paper-adjusted set.
+// Syntax palette derived from the terminal UI (`plugins/tui/src/neonchalk.rs`).
+// Dark hues are the raw neonchalk palette. Light hues are clamped against the
+// cool docs code surface, which stands in for the TUI's warm paper here.
 
-const PAPER = '#fdf6e3';
+const LIGHT_BACKGROUND = '#edf1f6';
+const PAPER = LIGHT_BACKGROUND;
 const TARGET_CONTRAST = 4.6;
 
-const DARK_BACKGROUND = '#201d26';
-const DARK_BAND = '#26222d';
-const DARK_SELECTED = '#332d3f';
-const DARK_PROSE = '#e8e8e8';
+const DARK_BACKGROUND = '#1a202a';
+const DARK_BAND = '#1c222c';
+const DARK_SELECTED = '#1f3436';
+const DARK_PROSE = '#e7ecf3';
 const DARK_DIM = '#a3adbc';
-const DARK_RULE = '#3a3444';
+const DARK_RULE = '#2a333f';
 
-const LIGHT_BACKGROUND = PAPER;
-const LIGHT_BAND = '#f7f1e1';
-const LIGHT_SELECTED = '#efe5cd';
-const LIGHT_PROSE = '#201d26';
-const LIGHT_DIM = '#5f5a66';
-const LIGHT_RULE = '#d9cfb8';
+const LIGHT_BAND = '#e5e9f0';
+const LIGHT_SELECTED = '#dce8e7';
+const LIGHT_PROSE = '#1c2430';
+const LIGHT_DIM = '#566173';
+const LIGHT_RULE = '#d3dae4';
 
 function toLinear(channel) {
   const value = channel / 255;

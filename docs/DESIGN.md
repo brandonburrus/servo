@@ -39,6 +39,8 @@ The hue palette stays. The dark accent sits one step deeper so it reads as teal 
 | `--alert` | `#b33a32` | `#ff7b72` | Errors and destructive actions |
 | `--warn` | `#7f5a08` | `#e3ba62` | Warnings |
 
+Code scopes alias `--surface`, `--band`, `--selected`, `--rule`, and `--dim` as `--code-bg`, `--code-band`, `--code-selected`, `--code-border`, and `--code-dim`, so code wells share the cool docs surfaces. Callouts use dedicated opaque `--callout-*-bg`, `--callout-*-glyph`, `--callout-*-border`, and `--callout-*-ink` tokens per semantic variant.
+
 ## Glass material
 
 One material, three strengths. Blur radius stays under 28px.
@@ -63,7 +65,7 @@ Edges and light:
 1. Ground: `--page` plus the duotone ambient wash.
 2. Reading plane: article sheet and standalone pages at reading glass strength, `22px` radius, soft shadow.
 3. Chrome: sticky header at chrome glass strength, hairline bottom border, deeper shadow once the page scrolls. The sidebar sits on a glass rail. The footer is a quiet glass band with a hairline top border, not a dark bar.
-4. Floating: search dialog over a blurred scrim, mobile nav sheet, version popover, copy feedback pill.
+4. Floating: search dialog over a blurred scrim, mobile nav sheet, version popover, copy feedback tooltip.
 
 ## Radii and spacing
 
@@ -72,9 +74,9 @@ Edges and light:
 | `--radius-sm` | `10px` | small controls, icon tiles |
 | `--radius` | `14px` | buttons, inputs, code blocks, callouts |
 | `--radius-lg` | `22px` | article sheet, cards, dialogs |
-| `--radius-pill` | `999px` | status chips and copy pills only |
+| `--radius-pill` | `999px` | status chips only |
 
-Every rounded element also sets `corner-shape: squircle` on the base universal rule, so cards, sheets, controls, icon tiles, callouts, code frames, pills, and copy controls share superellipse corners. Browsers without `corner-shape` fall back to the matching `border-radius`. Spacing follows a 4px scale. Section gap is `4rem` to `6rem`; card padding is `1.25rem` to `1.75rem`. Buttons stay at `12px` radius so the page does not turn into a field of pill shapes.
+Every rounded element also sets `corner-shape: squircle` on the base universal rule, so cards, sheets, controls, icon tiles, callouts, code frames, pills, and copy controls share superellipse corners. Browsers without `corner-shape` fall back to the matching `border-radius`. Spacing follows a 4px scale. Section gap is `4rem` to `6rem`; card padding is `1.25rem` to `1.75rem`. Buttons stay at `12px` radius, with the code copy control the one `9px` exception, so the page does not turn into a field of pill shapes.
 
 ## Typography
 
@@ -110,8 +112,8 @@ Lucide outline icons at `1.75` stroke and sizes `14`, `15`, `17`, `16`, `18`, `2
 - Header: sticky chrome glass, `68px` tall, tightening shadow and opacity after `12px` of scroll. Left is the filled accent cog tile and wordmark. The three docs sections, Docs, Guides, and Reference, sit in one flat row. Search and GitHub sit on the right. No product tab switcher.
 - Landing cover: no site header. An oversized Servo title and short tagline center in the viewport with the install command in a glass command bar with an icon-only copy control and a primary button to the docs below it. Three glass cards for Docs, Guides, and Reference anchor the bottom of the viewport. No version-pinned framing on the cover.
 - Docs shell: three columns, `15.5rem` sidebar, fluid article, `13rem` table of contents. The sidebar is a section-scoped running index, grouped under Getting Started, Concepts, and Architecture for Docs, with a Lucide icon per page, the current page in `--selected`, and a teal icon marker. The article sheet uses reading glass. Section index pages hide both the sidebar and the table of contents because the directory rows repeat them; the article sheet becomes a single centered column capped at `980px`, opens with the article title scale and a short description over a hairline rule, then lays each group out as a band: a left heading column with group label and one-line purpose, and a stacked list of directory rows to the right. Bands separate with hairlines instead of nested panels. Rows span the column, split by hairlines, with a `38px` tinted icon tile at the top left, title, and a single-line description clipped with an ellipsis, settling into a soft selected well on hover. Below `760px` of available width the heading stacks above the list. Guides and Reference render as a single full-width stacked list. Article metadata is a quiet mono line after the content. The table of contents is quiet, with an accent marker on the active heading.
-- Code blocks: rendered by Expressive Code as framed editors with a `14px` radius, hairline border, a title bar naming the filename or language (explicit titles win, otherwise `Terminal`, `Rust`, `JSON`, `JSONC`, `TOML`, or `Text`), and a glass copy pill fixed top-right. Code scrolls horizontally inside the frame while the bar stays put. Light and dark code surfaces use the TUI paper (`#fdf6e3`) and dark (`#201d26`) tokens, and syntax colors reproduce the terminal highlighter's neonchalk palette and text-aware rules: keywords italic magenta, strings red, functions blue, variables green, types teal, constants violet, delimiters ink, with light hues contrast-adjusted for paper.
-- Callouts: `--accent-soft`, `--warn`, `--steer`, or neutral tint, a hairline border, and an icon tile. They stay solid inside prose and do not blur.
+- Code blocks: rendered by Expressive Code as cool code wells with a `14px` radius, squircle corners, a `1px` `--code-border` hairline, and horizontal scrolling inside the block. Shell languages (`bash`, `sh`, `zsh`, `console`, `shell`, `fish`, `nu`, `powershell`, and other shell dialects) drop the title bar entirely. Other languages carry a title bar naming the filename when one is given, otherwise `Rust`, `JSON`, `JSONC`, `TOML`, or `Text`; no default `Terminal` title appears. The copy control is a squared `9px` button in the top-right of the code band, using `--code-band` fill, the `--code-border` hairline, `--code-selected` on hover or focus, and an `--accent` border and icon on hover or focus, with an `8px` success tooltip in `--accent`. Light and dark code surfaces use the cool docs surfaces (`#edf1f6` and `#1a202a`) with cool bands (`#e5e9f0` and `#1c222c`) and borders (`#d3dae4` and `#2a333f`), never the TUI paper grounds. Syntax colors reproduce the terminal highlighter's neonchalk palette and text-aware rules: keywords italic magenta, strings red, functions blue, variables green, types teal, constants violet, delimiters ink, with light hues contrast-adjusted for the cool ground.
+- Callouts: note, tip, warning, and archived variants use opaque semantic fills, glyph tiles, hairline borders, and icon inks from the `--callout-*` token set. They stay solid inside prose, with no translucent color-mix patches layered over the card, and do not blur.
 - Search dialog: scrim with `8px` blur and `rgba(21, 26, 34, 0.45)`, floating glass panel at `28px` blur, hairline border, result rows with `--accent-soft` hover.
 - Version switcher: sits in the footer, defaults to the latest release, and maps the current path into the chosen edition. Its popover uses floating glass.
 - Footer: quiet glass band anchored to the bottom of the viewport on short pages, with a 3×2 doc link grid on the left, and the version switcher plus theme toggle on the right.

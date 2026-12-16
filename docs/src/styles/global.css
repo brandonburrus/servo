@@ -31,12 +31,29 @@
   --glass-highlight: rgba(255, 255, 255, 0.62);
   --glass-shadow: rgba(28, 36, 48, 0.16);
 
-  --code-bg: #fdf6e3;
-  --code-band: #f7f1e1;
-  --code-selected: #efe5cd;
-  --code-border: #d9cfb8;
-  --code-dim: #5f5a66;
-  --code-fg: #707070;
+  --code-bg: #edf1f6;
+  --code-band: #e5e9f0;
+  --code-selected: #dce8e7;
+  --code-border: #d3dae4;
+  --code-dim: #566173;
+  --code-fg: #6c6c6c;
+
+  --callout-note-bg: #e3f0ee;
+  --callout-note-glyph: #c8e0dc;
+  --callout-note-border: #a8ccc7;
+  --callout-note-ink: #0b6a62;
+  --callout-tip-bg: #e6f1e1;
+  --callout-tip-glyph: #cce0c4;
+  --callout-tip-border: #aecca4;
+  --callout-tip-ink: #235c2d;
+  --callout-warning-bg: #f7ead1;
+  --callout-warning-glyph: #eddab1;
+  --callout-warning-border: #dcc185;
+  --callout-warning-ink: #7f5a08;
+  --callout-archived-bg: #f7ede1;
+  --callout-archived-glyph: #ecdac5;
+  --callout-archived-border: #dbc1a3;
+  --callout-archived-ink: #8a5208;
 
   --sans: 'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif;
   --display: var(--sans);
@@ -81,12 +98,29 @@
   --glass-highlight: rgba(255, 255, 255, 0.08);
   --glass-shadow: rgba(0, 0, 0, 0.55);
 
-  --code-bg: #201d26;
-  --code-band: #26222d;
-  --code-selected: #332d3f;
-  --code-border: #3a3444;
+  --code-bg: #1a202a;
+  --code-band: #1c222c;
+  --code-selected: #1f3436;
+  --code-border: #2a333f;
   --code-dim: #a3adbc;
   --code-fg: #e8e8e8;
+
+  --callout-note-bg: #1b3032;
+  --callout-note-glyph: #244142;
+  --callout-note-border: #34605d;
+  --callout-note-ink: #58c9bb;
+  --callout-tip-bg: #1d2d24;
+  --callout-tip-glyph: #294536;
+  --callout-tip-border: #3d614d;
+  --callout-tip-ink: #7fd08a;
+  --callout-warning-bg: #30281c;
+  --callout-warning-glyph: #433622;
+  --callout-warning-border: #644d2c;
+  --callout-warning-ink: #e3ba62;
+  --callout-archived-bg: #31271f;
+  --callout-archived-glyph: #463627;
+  --callout-archived-border: #6a4d37;
+  --callout-archived-ink: #f0a35e;
 }
 
 /* ---------- Base ---------- */
@@ -1500,21 +1534,51 @@ svg {
 }
 
 .prose .expressive-code .copy button {
-  border-radius: 999px;
-  backdrop-filter: blur(8px);
+  border-radius: 9px;
+  background: var(--code-bg);
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    background var(--dur-fast) var(--ease-out);
+}
+
+.prose .expressive-code .copy button div {
+  border-radius: inherit;
+  background: var(--code-band);
+}
+
+.prose .expressive-code .copy button::before {
+  border-radius: inherit;
+  border-color: var(--code-border);
 }
 
 .prose .expressive-code .copy button::after {
-  margin: 0.44rem;
+  background-color: var(--code-dim);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.prose .expressive-code .copy button:hover div,
+.prose .expressive-code .copy button:focus-visible div {
+  background: var(--code-selected);
+}
+
+.prose .expressive-code .copy button:hover::before,
+.prose .expressive-code .copy button:focus-visible::before {
+  border-color: var(--accent);
+}
+
+.prose .expressive-code .copy button:hover::after,
+.prose .expressive-code .copy button:focus-visible::after {
+  background-color: var(--accent);
+}
+
+.prose .expressive-code .copy button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .prose .expressive-code .copy .feedback {
-  border-radius: 999px;
+  border-radius: 8px;
   font-weight: 600;
-}
-
-.expressive-code .frame.is-terminal .header .title:empty::before {
-  content: 'Terminal';
 }
 
 .expressive-code pre {
@@ -1571,25 +1635,40 @@ svg {
 /* ---------- MDX components ---------- */
 
 .callout {
+  --callout-bg: var(--callout-note-bg);
+  --callout-glyph: var(--callout-note-glyph);
+  --callout-border: var(--callout-note-border);
+  --callout-ink: var(--callout-note-ink);
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin: 16px 0;
   padding: 13px 15px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--accent-soft) 68%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--rule));
+  background: var(--callout-bg);
+  border: 1px solid var(--callout-border);
   font-size: 0.9rem;
 }
 
+.callout--tip {
+  --callout-bg: var(--callout-tip-bg);
+  --callout-glyph: var(--callout-tip-glyph);
+  --callout-border: var(--callout-tip-border);
+  --callout-ink: var(--callout-tip-ink);
+}
+
 .callout--warning {
-  background: color-mix(in srgb, var(--warn) 11%, transparent);
-  border-color: color-mix(in srgb, var(--warn) 28%, var(--rule));
+  --callout-bg: var(--callout-warning-bg);
+  --callout-glyph: var(--callout-warning-glyph);
+  --callout-border: var(--callout-warning-border);
+  --callout-ink: var(--callout-warning-ink);
 }
 
 .callout--archived {
-  background: color-mix(in srgb, var(--queued) 10%, transparent);
-  border-color: color-mix(in srgb, var(--queued) 26%, var(--rule));
+  --callout-bg: var(--callout-archived-bg);
+  --callout-glyph: var(--callout-archived-glyph);
+  --callout-border: var(--callout-archived-border);
+  --callout-ink: var(--callout-archived-ink);
 }
 
 .callout-label {
@@ -1608,17 +1687,9 @@ svg {
   width: 24px;
   height: 24px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--surface-strong) 72%, transparent);
-  color: var(--accent);
+  background: var(--callout-glyph);
+  color: var(--callout-ink);
   flex: none;
-}
-
-.callout--warning .callout-label .glyph {
-  color: var(--warn);
-}
-
-.callout--archived .callout-label .glyph {
-  color: var(--queued);
 }
 
 .callout-body {
@@ -2710,7 +2781,12 @@ svg {
   .copy-button,
   .header-nav a,
   .sidebar-group a,
-  .theme-icon {
+  .theme-icon,
+  .prose .expressive-code .copy button,
+  .prose .expressive-code .copy button::before,
+  .prose .expressive-code .copy button::after,
+  .prose .expressive-code .copy button div,
+  .prose .expressive-code .copy .feedback {
     transition-duration: 0.001ms;
   }
 
