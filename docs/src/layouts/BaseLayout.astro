@@ -73,13 +73,11 @@ const ogImage = new URL('/og/default.png', site).toString();
     </script>
   </head>
   <body class:list={[hideHeader && 'hide-header']}>
-    <div class="ambient" aria-hidden="true">
-      <div class="wash">
-        <div class="wash-field wash-field--teal"></div>
-        <div class="wash-field wash-field--blue"></div>
+    {hideHeader && (
+      <div class="ambient" aria-hidden="true">
+        <TopographyBackdrop />
       </div>
-      {hideHeader && <TopographyBackdrop />}
-    </div>
+    )}
     <a class="skip-link" href="#main">Skip to content</a>
     {!hideHeader && <SiteHeader activeArea={activeArea} />}
     <main

@@ -10,7 +10,7 @@ The docs keep their cool blue-grey ground, dark ink, and teal accent. Glassmorph
 
 Three rules keep it minimal and elegant:
 
-1. Prose sits on the strongest pane. Reading surfaces are nearly opaque and only ever blur a low-contrast ambient wash. Long-form text never floats over color, imagery, or motion.
+1. Prose sits on the strongest pane. Reading surfaces are nearly opaque, and long-form text never floats over color, imagery, or motion.
 2. Depth comes from blur, hairline edges, and soft shadows. Corners are squircles (`corner-shape: squircle`) over rounded radii so every pane, control, and pill carries the same soft superellipse, with a graceful round fallback where unsupported. No hard offset shadows, no square corners, no neon glow, no gradient text, no glass applied to every box.
 3. Teal is the only interactive accent. Green, amber, blue, and red keep their state meanings. Every glass value derives from the tokens already in use.
 
@@ -57,13 +57,12 @@ Edges and light:
 - Top edge highlight: `inset 0 1px 0 rgba(255, 255, 255, 0.7)` in light mode, `rgba(255, 255, 255, 0.07)` in dark mode.
 - Soft shadow, light: `0 1px 2px rgba(28, 36, 48, 0.05), 0 18px 40px -20px rgba(28, 36, 48, 0.28)`.
 - Soft shadow, dark: `0 1px 0 rgba(255, 255, 255, 0.03), 0 22px 48px -24px rgba(0, 0, 0, 0.7)`.
-- Ambient wash: two large radial fields on the fixed page ground, cool blue from `--steer` at 7% light or 10% dark anchored top-left and teal from `--accent` at 9% light or 13% dark anchored bottom-right, following the same blue-to-teal diagonal as the contour stroke gradient. The duotone wash stays on by default and stops under reduced motion.
-- Topography backdrop: the landing cover layers a contour field over the wash, a blue-to-teal stroke gradient on the same `--steer` and `--accent` tokens that runs from top-left to bottom-right in step with the wash. Minor contours hold 13% light or 8.5% dark stroke opacity and index contours 21% light or 13% dark. A radial mask quiets the field behind the hero and lets it settle toward the edges. The wash and contour field share one composite layer and drift together on a single 48 second loop so they stay registered, stop under reduced motion, and the field is hidden under `prefers-contrast: more`. It appears only on the cover.
+- Topography backdrop: the landing cover draws a contour field directly on the page ground with no gradient or color wash. Contours use flat `--dim` strokes: minor contours hold 13% light or 8.5% dark stroke opacity and index contours 21% light or 13% dark. The field is generated procedurally on each page load from offscreen rises, two or three randomly oriented wave trains, and domain warp; closed contours are dropped, so lines flow across the viewport as open meandering bands and never collapse into centered rings. A radial mask quiets the field behind the hero and lets it settle toward the edges. The field fades in when drawn, then drifts on a single 48 second loop, stops under reduced motion, and is hidden under `prefers-contrast: more`. It appears only on the cover.
 - Fallback: when `backdrop-filter` is unsupported or the visitor asks for reduced transparency or more contrast, glass surfaces become solid `--surface` with the same border and shadow. Text contrast never depends on the blur.
 
 ## Layering
 
-1. Ground: `--page` plus the duotone ambient wash, with the topography backdrop on the cover.
+1. Ground: `--page`, with the topography backdrop on the cover.
 2. Reading plane: article sheet and standalone pages at reading glass strength, `22px` radius, soft shadow.
 3. Chrome: sticky header at chrome glass strength, hairline bottom border, deeper shadow once the page scrolls. The sidebar sits on a glass rail. The footer is a quiet glass band with a hairline top border, not a dark bar.
 4. Floating: search dialog over a blurred scrim, mobile nav sheet, version popover, copy feedback tooltip.
@@ -101,7 +100,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 - Hover: area cards lift `3px`; index cards shift `3px` right on a soft selected well. Controls brighten their glass edge. No hard offsets.
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel scales from `0.97` to `1`.
-- Ambient motion: the wash and cover topography share one fixed layer and drift together on a 48 second loop with a slight translate and scale, paused under `prefers-reduced-motion`.
+- Ambient motion: the cover topography sits on one fixed layer, fades in when generated, and drifts on a 48 second loop with a slight translate and scale, paused under `prefers-reduced-motion`.
 - Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
 
 ## Iconography

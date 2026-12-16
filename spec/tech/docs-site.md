@@ -121,17 +121,17 @@ show which release a hit belongs to.
 
 The visual direction is recorded in `.impeccable/surfaces/docs.md` and
 `docs/DESIGN.md`: minimal elegant glassmorphism with Geist for headings, body,
-and controls and Geist Mono for code and metadata, a duotone teal and cool-blue
-ambient wash, and glass strengths for chrome, reading, and floating
-layers. Glass covers the header, sidebar rail, footer, reading pane, and
-floating panels. Lucide outline icons are used throughout, and the Lucide `cog`
-mark is the site icon and favicon. The dark accent is `#31b6a7` so it reads
-deeper on dark glass. The header nav is docs-first with Docs, Guides, and
-Reference, the landing page is a clean full-height cover with a faint
-blue-to-teal topographic contour backdrop and three area cards, and the
-version switcher sits in the footer, defaulting to the latest release. Light and
-dark themes follow system preference with a persistent override. The site is
-plain static HTML, CSS, and small scripts; there is no client framework.
+and controls and Geist Mono for code and metadata, and glass strengths for
+chrome, reading, and floating layers. Glass covers the header, sidebar rail,
+footer, reading pane, and floating panels. Lucide outline icons are used
+throughout, and the Lucide `cog` mark is the site icon and favicon. The dark
+accent is `#31b6a7` so it reads deeper on dark glass. The header nav is
+docs-first with Docs, Guides, and Reference, the landing page is a clean
+full-height cover with a faint flat `--dim` topographic contour backdrop drawn
+procedurally on each page load as open contours with no closed rings, and three area cards, and the version switcher
+sits in the footer, defaulting to the latest release. Light and dark themes
+follow system preference with a persistent override. The site is plain static
+HTML, CSS, and small scripts; there is no client framework.
 
 ## Delivery
 

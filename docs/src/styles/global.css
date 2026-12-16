@@ -225,7 +225,7 @@ svg {
   transform: translateY(0);
 }
 
-/* ---------- Ambient wash ---------- */
+/* ---------- Ambient backdrop ---------- */
 
 .ambient {
   position: fixed;
@@ -236,45 +236,6 @@ svg {
   transform-origin: 50% 50%;
   animation: ambient-drift 48s ease-in-out infinite;
   will-change: transform;
-}
-
-.wash {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.wash-field {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.6;
-}
-
-/* Blue leads at the top-left and teal lands at the bottom-right, matching the contour gradient. */
-.wash-field--blue {
-  width: 56vw;
-  height: 56vw;
-  max-width: 840px;
-  max-height: 840px;
-  left: -18vw;
-  top: -26vw;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--steer) 24%, transparent), transparent);
-}
-
-.wash-field--teal {
-  width: 52vw;
-  height: 52vw;
-  max-width: 760px;
-  max-height: 760px;
-  right: -16vw;
-  bottom: -24vw;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), transparent);
-}
-
-[data-theme='dark'] .wash-field {
-  opacity: 0.42;
 }
 
 @keyframes ambient-drift {
@@ -294,6 +255,7 @@ svg {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  opacity: 0;
   -webkit-mask-image: radial-gradient(
     ellipse 78% 78% at 50% 44%,
     rgba(0, 0, 0, 0.55) 0%,
@@ -308,23 +270,29 @@ svg {
   );
 }
 
+.topography[data-ready='true'] {
+  opacity: 1;
+  animation: topography-in 1.8s var(--ease-out);
+}
+
+@keyframes topography-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .topography svg {
   display: block;
   width: 100%;
   height: 100%;
 }
 
-.topography-stop {
-  stop-color: var(--steer);
-}
-
-.topography-stop--accent {
-  stop-color: var(--accent);
-}
-
 .topography-contours {
   fill: none;
-  stroke: url(#topography-stroke);
+  stroke: var(--dim);
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
@@ -3230,6 +3198,10 @@ svg {
   }
 
   .ambient {
+    animation: none;
+  }
+
+  .topography[data-ready='true'] {
     animation: none;
   }
 
