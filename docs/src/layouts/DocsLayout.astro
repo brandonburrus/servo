@@ -7,7 +7,6 @@ import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
 import {
   assertKnownVersion,
-  SECTION_LABELS,
   type NavGroup,
   type Section,
 } from '../lib/versioning';
@@ -24,8 +23,6 @@ interface Props {
   options: VersionOption[];
   archived?: boolean;
   latestHref?: string;
-  homeTitle?: string;
-  homeIcon?: string;
 }
 
 const {
@@ -39,8 +36,6 @@ const {
   options,
   archived = false,
   latestHref,
-  homeTitle = SECTION_LABELS[section],
-  homeIcon = section === 'reference' ? 'file-braces' : 'book-open',
 } = Astro.props;
 
 const release = assertKnownVersion(manifest, version);
@@ -50,12 +45,7 @@ const showPager = slug !== 'home';
 
 <BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
   <div class="docs-shell">
-    <Sidebar
-      groups={groups}
-      activeSlug={slug}
-      homeTitle={homeTitle}
-      homeIcon={homeIcon}
-    />
+    <Sidebar groups={groups} activeSlug={slug} />
     <div class="docs-main">
       <article class="prose glass-reading">
         {archived && <ArchiveBanner release={release} latestHref={latestHref ?? '/docs/'} />}

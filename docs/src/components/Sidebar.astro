@@ -6,24 +6,13 @@ import { pageIcons } from '../lib/page-icons';
 interface Props {
   groups: NavGroup[];
   activeSlug: string;
-  homeTitle: string;
-  homeIcon?: string;
 }
 
-const {
-  groups,
-  activeSlug,
-  homeTitle,
-  homeIcon = 'book-open',
-} = Astro.props;
+const { groups, activeSlug } = Astro.props;
 ---
 
 <aside class="docs-sidebar" aria-label="Section index" data-pagefind-ignore="all">
   <div class="sidebar-head">
-    <div class="sidebar-home">
-      <span class="sidebar-home-icon"><Icon name={homeIcon} size={16} /></span>
-      <span>{homeTitle}</span>
-    </div>
     <button
       type="button"
       class="sidebar-toggle"
