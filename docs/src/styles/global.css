@@ -1368,7 +1368,7 @@ svg {
   margin-bottom: 7px;
 }
 
-.article-rule {
+.prose > .article-rule {
   margin: 0 0 11px;
   border: 0;
   border-top: 1px solid var(--rule);
