@@ -54,6 +54,7 @@
   --code-dim: #566173;
   --code-fg: #6c6c6c;
   --tui-bg: #dfe4ec;
+  --tui-turn-bg: #e5e9f0;
 
   --callout-note-bg: #e3f0ee;
   --callout-note-border: #a8ccc7;
@@ -119,6 +120,7 @@
   --code-dim: #a3adbc;
   --code-fg: #e8e8e8;
   --tui-bg: #10161f;
+  --tui-turn-bg: #18202c;
 
   --callout-note-bg: #1b3032;
   --callout-note-border: #34605d;
@@ -2082,7 +2084,7 @@ svg {
   column-gap: 1ch;
   margin: 6px 0;
   padding: 4px 18px 4px calc(18px + 1ch);
-  background: var(--code-band);
+  background: var(--tui-turn-bg);
   color: var(--prose);
 }
 
@@ -2194,7 +2196,7 @@ svg {
   grid-template-columns: 1ch minmax(0, 1fr);
   column-gap: 1ch;
   padding: 4px 18px 4px calc(18px + 1ch);
-  background: var(--code-band);
+  background: var(--tui-turn-bg);
   color: var(--prose);
 }
 
