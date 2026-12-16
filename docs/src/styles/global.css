@@ -1589,6 +1589,30 @@ svg {
   scrollbar-width: thin;
 }
 
+.prose .expressive-code pre > code {
+  min-height: 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.prose .expressive-code .frame .ec-line .code {
+  padding-inline-start: calc(var(--ecIndent, 0ch) + 13px);
+}
+
+/* Match the landing install bar: 8px outer inset, 14px gap before the copy control */
+.prose .expressive-code .frame .copy {
+  inset-inline-end: 8px;
+}
+
+.prose .expressive-code .frame:not(.has-title):not(.is-terminal) .copy {
+  inset-block-start: 8px;
+}
+
+.prose .expressive-code .frame:not(.has-title):not(.is-terminal) .ec-line:nth-child(1 of .ec-line) .code {
+  padding-inline-end: 53px;
+}
+
 /* Tables */
 
 .table-scroll {
