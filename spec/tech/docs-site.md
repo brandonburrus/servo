@@ -123,17 +123,18 @@ The visual direction is recorded in `.impeccable/surfaces/docs.md` and
 and controls and Geist Mono for code and metadata, and glass strengths for
 chrome, reading, and floating layers. Glass covers the header, sidebar rail,
 footer, reading pane, and floating panels. Lucide outline icons are used
-throughout, with tone-colored icon tiles (accent, steer, queued) pairing a
-colored glyph with a wash of the same color. The Lucide `cog` mark is the site
-icon and favicon. The dark accent is `#31b6a7` so it reads deeper on dark
-glass. The header nav is flat across Documentation, Reference, and Changelog,
-each with its icon. The landing page is a clean full-height cover without a
-header or footer, with a quiet flat `--dim` topographic contour backdrop drawn
-from a fresh random height map on each page load, three area cards with tone
-icons, and a quiet `v<version>` label under the cards. The footer carries a
-plain `Servo` wordmark and, on the right, a theme toggle and a bottom-anchored
-version menu with an in-menu search field, defaulting to the latest release.
-Hover changes alter fill, border, tone wash, and shadow only; nothing shifts.
+throughout, with icon tiles using the cyan accent on an accent-soft wash while
+area cards carry semantic tones (accent, steer, queued) on their hover edges.
+The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
+so it reads deeper on dark glass. The header nav is flat across Documentation,
+Reference, and Changelog, each with its icon. The landing page is a clean
+full-height cover without a header or footer, with a quiet flat `--dim`
+topographic contour backdrop drawn from a fresh random height map on each page
+load, three area cards with cyan accent icon tiles, and a quiet `v<version>`
+label under the cards. The footer carries a plain `Servo` wordmark and, on the
+right, a theme toggle and a bottom-anchored version menu with an in-menu search
+field, defaulting to the latest release. Hover changes alter fill, border, and
+wash only; nothing shifts, glows, or gains an inset edge.
 Light and dark themes follow system preference with a persistent override. The
 site is plain static HTML, CSS, and small scripts; there is no client framework.
 

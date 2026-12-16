@@ -40,8 +40,8 @@ export const SECTION_ICONS: Record<Section, string> = {
 };
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
-  docs: 'Concepts, tutorials, and architecture for the Servo agent harness.',
-  reference: 'Complete reference manual for the SDK and CLI.',
+  docs: 'Get started learning about the Servo agent harness.',
+  reference: 'Complete reference guide to commands, config, and SDK.',
 };
 
 export type IconTone = 'accent' | 'steer' | 'queued' | 'user';
@@ -55,7 +55,7 @@ export const CHANGELOG_AREA = {
   key: 'changelog',
   label: 'Changelog',
   icon: 'list-todo',
-  description: 'Release notes for Servo, newest first.',
+  description: 'Release notes on changes from the latest version.',
   tone: 'queued',
 } as const;
 
