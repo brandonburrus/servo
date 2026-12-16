@@ -16,16 +16,35 @@ servo
 ```
 
 The TUI opens with the session's transcript and an input line. Type one small,
-concrete task and press `Enter`:
-
-```text
-Summarize the project structure and where the tests live. Do not edit files.
-```
+concrete task and press `Enter`. A good first turn asks for a read-only summary
+of the project structure and where the tests live.
 
 Servo sends the turn to the model. As the model asks to run commands, the
 transcript shows a tool block with the command and its output according to your
 `tui.bash_verbosity` setting: `description`, `command` (the default), or
 `output`. A reply streams into the transcript and closes when the turn ends.
+
+<TuiMock
+  cwd="~/path/to/your/repo"
+  branch="main"
+  usage="1.2k in · 340 out"
+  prompt="Where should I add a new command?"
+  model="claude-sonnet-5"
+  label="A completed Servo turn with one command, a reply, and a typed follow-up"
+  caption="The command keeps its detail line under the description, the reply stays in the transcript, and the blue arrow shows that Enter will send the typed follow-up."
+>
+  <TuiTurn>
+    Summarize the project structure and where the tests live. Do not edit files.
+  </TuiTurn>
+  <TuiCommand
+    description="List project files"
+    command="rg --files | head"
+    result="0.2s"
+  />
+  <TuiReply>
+    The loop lives in core, the terminal frontend in plugins/tui, and tests sit beside each module.
+  </TuiReply>
+</TuiMock>
 
 ## Controls you will use
 
@@ -41,8 +60,31 @@ transcript shows a tool block with the command and its output according to your
 | `Ctrl+Home` / `Ctrl+End` | Jump to the top / follow the live output again |
 | `Up` / `Down` on the first line | Walk input history |
 
-You can type while a turn runs. The line waits until the current turn ends
-before it is sent.
+You can type while a turn runs. `Enter` queues the line in the dock above the
+input instead of interrupting the model, and the line waits there until the
+current turn ends. The orange queue control shows that `Enter` will queue the
+typed line, and the dock lists what is already ahead of it.
+
+<TuiMock
+  cwd="~/path/to/your/repo"
+  branch="main"
+  usage="1.2k in · 340 out"
+  status="busy"
+  readout="Executing"
+  prompt="Check the retry budget"
+  queued={['Fix the failing test', 'Rerun only that test', 'Summarize the change']}
+  model="claude-sonnet-5"
+  label="A busy Servo turn with a running command, three queued messages, and a typed line ready to queue"
+  caption="While the turn runs, the readout names the activity and Enter queues the typed line. The dock shows the first two queued messages and counts the rest."
+>
+  <TuiTurn>Run the test suite</TuiTurn>
+  <TuiCommand
+    description="Run the tests"
+    command="cargo test"
+    status="running"
+    result="1.4s"
+  />
+</TuiMock>
 
 ## Slash commands
 
