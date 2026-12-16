@@ -713,7 +713,6 @@ svg {
   cursor: pointer;
   transition:
     border-color var(--dur-fast) ease,
-    box-shadow var(--dur-fast) var(--ease-out),
     background var(--dur-fast) ease,
     color var(--dur-fast) ease;
 }
@@ -728,15 +727,12 @@ svg {
   background: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 82%, var(--prose));
   color: var(--on-accent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 24%, transparent),
-    0 12px 26px -18px color-mix(in srgb, var(--accent) 70%, transparent);
 }
 
 .button--primary:hover {
   color: var(--on-accent);
-  background: color-mix(in srgb, var(--accent) 90%, var(--prose));
-  border-color: color-mix(in srgb, var(--accent) 82%, var(--prose));
+  background: color-mix(in srgb, var(--accent) 84%, var(--prose));
+  border-color: color-mix(in srgb, var(--accent) 64%, var(--prose));
 }
 
 /* ---------- Copy button ---------- */
