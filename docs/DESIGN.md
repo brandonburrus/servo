@@ -98,7 +98,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 
 - Tokens: `--dur-fast: 160ms`, `--dur: 240ms`, `--dur-slow: 520ms`, `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`.
 - Entrance: `14px` rise plus fade, staggered `70ms` across cards and list rows.
-- Hover: nothing moves and no glow or inset edge appears. Area cards deepen their glass and tint their hairline edge with their tone. Index cards fill with a soft selected well. Icon tiles deepen their cyan wash and border. Controls brighten their glass edge and icons pick up the accent. No transform, no hard offsets, no box-shadow change.
+- Hover: nothing moves and no glow or inset edge appears. Area cards deepen their glass, take a fixed cyan accent outline, and turn their title cyan. Index cards fill with a soft selected well. Icon tiles deepen their cyan wash and border. Controls brighten their glass edge and icons pick up the accent. No transform, no hard offsets, no box-shadow change.
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
 - Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. All motion and the fade stop under `prefers-reduced-motion`.
@@ -110,7 +110,7 @@ Lucide outline icons at `1.75` stroke. Every control, docs area, sidebar page, a
 
 | Tone | Color | Used on |
 |---|---|---|
-| `accent` | `--accent` | Documentation, brand and default edges |
+| `accent` | `--accent` | Documentation, brand, default edges, and every icon tile |
 | `steer` | `--steer` | Reference, Concepts |
 | `queued` | `--queued` | Changelog, Architecture |
 | `user` | `--user` | Reserved for user state |

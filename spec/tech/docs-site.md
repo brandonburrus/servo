@@ -123,8 +123,8 @@ The visual direction is recorded in `.impeccable/surfaces/docs.md` and
 and controls and Geist Mono for code and metadata, and glass strengths for
 chrome, reading, and floating layers. Glass covers the header, sidebar rail,
 footer, reading pane, and floating panels. Lucide outline icons are used
-throughout, with icon tiles using the cyan accent on an accent-soft wash while
-area cards carry semantic tones (accent, steer, queued) on their hover edges.
+throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
+cards take a fixed cyan accent outline and a cyan title on hover.
 The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
 so it reads deeper on dark glass. The header nav is flat across Documentation,
 Reference, and Changelog, each with its icon. The landing page is a clean
