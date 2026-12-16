@@ -1,117 +1,151 @@
 ---
 title: Configuration
-description: "How user config, project config, environment variables, and flags layer, and which settings a repository is allowed to change."
+description: "How Servo layers user, project, environment, and command settings, and why a repository cannot redirect requests or name your credentials."
 order: 40
 ---
 
-Servo reads configuration from four layers. A project file in the repository is
-convenient, but opening a repository should not let it point your requests at
-another host or read a different credential. The layering and the user-only
-boundary keep that in check.
+Servo reads settings from four places: your user config, a project config,
+environment variables, and command-line flags. This layering lets one machine
+keep shared settings while a project tunes its own limits and a single command
+changes one value for one run.
 
-## The layers
+Servo also enforces a trust boundary between those layers. Opening a repository
+should not give its files control over where your credentials are sent. This
+page explains how the layers combine and what a project is allowed to set. The
+[configuration reference](/reference/configuration/) lists every key, default,
+and validation rule.
 
-Later layers override earlier ones:
+## The layers as a stack of sheets
 
-<Steps>
+Think of configuration as a stack of sheets. Later sheets override earlier ones
+where both write a value. User settings sit at the bottom, project settings sit
+above them, environment variables sit above those, and command-line flags sit
+on top.
 
-1. **User config**: `~/.servo/config.json` (or `SERVO_CONFIG`, and `SERVO_HOME`
-   moves the home directory). This is the file you own.
-2. **Project config**: every `.servo.json` from the repository root down to
-   the working directory; nearer files override farther ones. When resuming,
-   layers are resolved from the session's working directory. Outside a
-   repository, only the working directory is checked.
-3. **Environment**: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV`.
-4. **Command line**: `-m`/`--model` on `servo run`.
+| Order | Source | Typical use |
+|---|---|---|
+| 1 | User config at `~/.servo/config.json` | Provider endpoints, model roles, logging, and personal defaults. |
+| 2 | Project config `.servo.json` files | Per-repository budgets, timeouts, and display preferences. |
+| 3 | Environment variables | A machine or container overriding the model, base URL, or credential variable name. |
+| 4 | Command-line flags | One run using another model with `-m`. |
 
-</Steps>
+`SERVO_CONFIG` points at a different user config file, and `SERVO_HOME` moves
+the whole Servo home directory, including sessions and logs.
 
-All config files are JSONC: comments, trailing commas, and a byte-order mark are
-accepted, and a file containing only comments counts as an empty object. Invalid
-syntax or an unknown key fails startup, naming the file and the line or column.
-Unknown keys are rejected on purpose, so a typo in a trust-sensitive key cannot
-look like it worked.
+## How project config layers through a repository
 
-Objects merge key by key. Scalars and arrays replace the earlier value whole; for
-example, `bash.env_strip` in a later layer replaces the earlier list rather than
-appending to it.
+Servo looks for `.servo.json` in every directory from the repository root down
+to your working directory. A nearer file overrides a farther one. When you
+resume a session, Servo resolves those files from the session's stored working
+directory. Outside a repository, only the working directory is checked.
 
-## What a project may set
+Objects merge key by key. Scalars and arrays replace the earlier value whole.
+If one layer sets `bash.env_strip` to one list and a later layer sets it to
+another list, the later list wins instead of appending to the first.
 
-A `.servo.json` in a repository may set the settings that shape a task without
-expanding what the repository can reach:
+Config files use JSONC, so comments and trailing commas are accepted. An
+invalid file, an unknown key, or a value of the wrong type stops startup with an
+error that names the file and line. Servo rejects unknown keys on purpose. A
+typo in a trust-sensitive setting then fails loudly instead of appearing to work
+while doing nothing.
 
-- `model`
-- `budgets`
-- `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`,
-  `bash.inline_output_lines`
+## Why the project file cannot control everything
+
+A project's `.servo.json` travels with code you clone or check out. You often
+did not write it and may not have reviewed it. If that file could set a
+provider's `base_url` or `api_key_env`, opening a repository and running one
+task could send your API key to a host the repository chose.
+
+Servo draws the line at keys that redirect traffic, select credentials, change
+trust, or alter observability. A project file may set:
+
+- `model` and `budgets`
+- command timeout and inline output limits under `bash`
 - `tui.bash_verbosity`
 
-Everything that can redirect traffic, select credentials, change trust, or alter
-the host's observability is user-only. A project that sets one of these keys is
-rejected with an error naming the file and key, plus a hint to move it to user
-config. User-only keys include `providers.*.base_url`, `api_key_env`, `api`,
-`headers`, and `capabilities`; everything under `sandbox`, `telemetry`, and
-`logging`; `bash.env_strip`; `experimental`; `tui.disabled` and
-`tui.hook_timeout_s`; and any plugin's top-level config block. A top-level key
-that names neither a core setting nor an installed plugin is rejected too, so a
-config for a plugin this build does not have cannot sit unused in silence.
+Everything else that affects providers, credentials, sandboxing, telemetry,
+logging, environment stripping, experimental behavior, or plugin settings is
+user-only. That includes `providers.*.base_url`, `api_key_env`, `headers`,
+`api`, `sandbox`, `telemetry`, `logging`, `experimental`, `bash.env_strip`,
+`tui.disabled`, `tui.hook_timeout_s`, and every plugin settings block.
 
-<Callout type="note" label="Why the project file is limited">
-The repository is content you may not control. Letting it choose a base URL
-would let it send your key to another host; letting it change the sandbox or
-logging would let it weaken evidence. The project file stays useful for limits
-and presentation without granting any of that.
+When a project file sets a user-only key, Servo refuses to start. The error
+names the file and key and suggests the user config as the right place. A
+top-level key that matches neither a core setting nor an installed plugin is
+refused too.
+
+The project file still carries real value. Teams can commit shared limits and
+display choices without asking anyone to trust the repository with network or
+credential settings.
+
+## Credentials stay in your environment
+
+No Servo config key holds a secret. A provider's `api_key_env` field holds the
+name of an environment variable. Servo reads the credential from that variable
+at startup and fails with a message naming it when the variable is unset or
+empty.
+
+Servo also removes its credential variables from the environment of shell
+commands it runs during a session. A command the model asks to run cannot print
+your API key from its own environment. It can still read files your user
+account can read. In 0.1.0, `sandbox.mode` supports only `"none"`, so commands
+run with your user permissions.
+
+<Callout type="warning" label="Commands run with your permissions">
+Servo 0.1.0 has no sandbox executor enabled. Commands the model requests run
+with your user account's access. Review tasks that touch important files or
+credentials before starting them.
 </Callout>
 
-## Credentials stay in the environment
+## Logging and telemetry you opt into
 
-No config key holds a secret. `api_key_env` names an environment variable, and
-Servo reads the value from the environment at startup. If the variable is unset
-or empty, startup fails and names it. Commands run inside a session have
-credential variables stripped from their environment, so a shell command cannot
-print the key by reading its own environment.
+Logging and telemetry settings are user-only for the same reason as provider
+settings: a repository should not be able to change what is recorded or where
+it goes.
 
-Dedicated user files sit beside `config.json` under `~/.servo`: `keybinds.json`
-and `themes/<name>.json`. `SERVO_THEME` selects a theme; `NO_COLOR`, `TERM=dumb`,
-and a non-terminal stdout suppress color and interactive styling as usual.
+Logging writes to `<servo_home>/logs/servo.log` at `info` level by default.
+Prompts and command output stay out of the log unless you set
+`logging.include_content` to true. Trace export stays off unless you configure
+an OTLP endpoint. The reference lists the endpoint, protocol selection, and
+content settings.
 
-## Environment variables at a glance
+Your user directory also holds `keybinds.json` and theme files under `themes/`.
+`SERVO_THEME` chooses a theme, and standard no-color settings suppress color
+and interactive styling. The
+[configuration reference](/reference/configuration/) lists every variable.
 
-| Variable | Purpose |
+## When settings are wrong
+
+Servo reports setup failures as two lines. `Error:` names the problem and its
+file, key, or variable. `Hint:` names the fix when a clear one exists. Usage and
+configuration errors exit with status `2`, which makes them easy to distinguish
+from a task failure in scripts.
+
+## Common assumptions
+
+A common assumption is that a committed `.servo.json` can configure the team's
+API endpoint and key variable. Servo rejects those keys there and asks for them
+in user config. Project files are for limits and presentation, not trust.
+
+Another is that `api_key_env` stores a key. It stores a variable name. The key
+stays in your shell environment or your secret manager's environment.
+
+Also, array values do not merge across layers. A nearer project file that sets
+a list replaces the farther list instead of adding to it.
+
+## Recap
+
+| Idea | Remember it as |
 |---|---|
-| `SERVO_CONFIG` | Path to the user config file |
-| `SERVO_HOME` | Directory that holds `config.json` and `sessions/` |
-| `SERVO_MODEL` | Default model override |
-| `SERVO_BASE_URL` | Base URL for the environment-defined provider |
-| `SERVO_API_KEY_ENV` | Name of the credential variable for that provider |
-| `SERVO_LOG_LEVEL` | Overrides `logging.level` only |
-| `SERVO_THEME` | Selects a theme from `~/.servo/themes/` |
-| `SERVO_TUI_TRACE` | Writes TUI trace diagnostics |
-
-Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` with no provider
-in config defines the resolved provider from the environment. This is the
-environment-only setup from [Provider and model
-setup](/docs/setup-provider/). `SERVO_BASE_URL` and
-`SERVO_API_KEY_ENV` also override the resolved provider's `base_url` and
-`api_key_env` when it is defined in a file.
-
-## Errors are two-line pairs
-
-A configuration error prints the problem on an `Error:` line and the fix on a
-`Hint:` line when Servo can name one. The process exits `2` for a usage or config
-problem. The same shape appears for trust-boundary rejections, unknown keys, bad
-values, and missing environment variables.
-
-## Telemetry and logging are opt-in or local
-
-`telemetry.otlp` is absent by default, which disables OTLP export. Setting an
-endpoint turns it on; `/v1/traces` selects HTTP and any other endpoint uses gRPC,
-and redirects are not followed. `logging.level` defaults to `info` and writes to
-`<servo_home>/logs/servo.log`; `logging.include_content` is `false` by default, so
-prompts and outputs are not logged unless you choose it. Both areas are user-only.
+| Layers | User config, then project files, then environment, then command flags. |
+| Precedence | A later layer overrides earlier values. |
+| Project scope | A repository may set limits and display choices, never provider, credential, sandbox, logging, or plugin settings. |
+| Secrets | Live in environment variables named by `api_key_env`, never in config files. |
+| Errors | Two lines, `Error:` and `Hint:`, with exit status `2` for usage or config problems. |
+| Safety | Version 0.1.0 runs commands with your user permissions because no sandbox executor is enabled. |
 
 ## Next
 
-The [configuration reference](/reference/configuration/) has every key, default,
-and rejection rule.
+Read [the configuration reference](/reference/configuration/) for every key and
+default, or [Models and Providers](/docs/concepts/providers-and-models/) for how
+the provider settings connect to a model.

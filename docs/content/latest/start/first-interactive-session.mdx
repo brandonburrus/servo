@@ -1,11 +1,16 @@
 ---
 title: Interactive Sessions
-description: "Start Servo in a repository, give it one small task, and learn the slash commands and controls you will use every day."
+description: "Start Servo in a repository, give it one small task, and learn the controls and slash commands you use in the terminal."
 order: 30
 ---
 
+Now that a provider is configured, you can start using Servo. An interactive
+session is a conversation in your terminal that stays open while you work. This
+page walks through your first session, the keys you will use, and how to come
+back to a session later.
+
 Open a repository, run `servo`, and the terminal interface starts a new session
-in that directory. Nothing is sent to the model until you submit a message.
+in that directory. Servo sends nothing to the model until you submit a message.
 
 ## Start a session
 
@@ -14,14 +19,14 @@ cd path/to/your/repo
 servo
 ```
 
-The TUI opens with the session's transcript and an input line. Type one small,
-concrete task and press `Enter`. A good first turn asks for a read-only summary
-of the project structure and where the tests live.
+The terminal interface opens with the session's transcript and an input line.
+Type one small, concrete task and press `Enter`. A good first turn asks for a
+read-only summary of the project structure and where the tests live.
 
 Servo sends the turn to the model. As the model asks to run commands, the
 transcript shows a tool block with the command and its output according to your
 `tui.bash_verbosity` setting: `description`, `command` (the default), or
-`output`. A reply streams into the transcript and closes when the turn ends.
+`output`. The reply streams into the transcript and closes when the turn ends.
 
 <TuiMock
   cwd="~/path/to/your/repo"
@@ -87,9 +92,9 @@ typed line, and the dock lists what is already ahead of it.
 
 ## Slash commands
 
-Lines beginning with `/` are handled by the frontend and are not sent to the
-model. They are not turns and are not written to the event log. `/help` lists
-every command this build has, including commands contributed by plugins.
+Lines beginning with `/` are handled by the terminal interface and are not sent
+to the model. They are not turns in the conversation. `/help` lists every
+command this build has, including commands added by plugins.
 
 | Command | What it does |
 |---|---|
@@ -97,36 +102,37 @@ every command this build has, including commands contributed by plugins.
 | `/new` | Start a fresh session in this directory and switch to it |
 | `/resume [session-id]` | Pick a session this directory ran, or open one by id prefix |
 | `/model [provider/model]` | Show the session's model, or switch it between turns |
-| `/quit` | Exit the TUI (`/exit` and `/q` also work) |
+| `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
 
 `/model` reports the model the session will ask even before the first turn. A
-switch applies between turns: interrupt a running turn with `Esc` first if you
-need to change models mid-task. An invalid name leaves the session on its current
-model and reports why.
+switch applies between turns. Interrupt a running turn with `Esc` first if you
+need to change models in the middle of a task. An invalid name leaves the
+session on its current model and reports why.
 
-## Where the session lives
+## Leave and come back
 
-Every session is stored under `~/.servo/sessions/<session-id>/`. The event log
-is written as you work, so closing the terminal does not discard the session.
+Servo saves the session under `~/.servo/sessions/<session-id>/` as you work.
+Closing the terminal does not discard it.
 
-Leave with `/quit` or `Ctrl+C` at an idle prompt, then return to it from the same
-directory:
+Leave with `/quit` or `Ctrl+C` at an idle prompt. To return to the session from
+the same directory, run:
 
 ```sh
 servo session resume
 ```
 
 Without an id, `servo session resume` opens the most recent session in the
-current directory. `servo session ls` shows the ids and titles in this directory.
+current directory. `servo session ls` shows the ids and titles for sessions in
+this directory.
 
-<Callout type="tip" label="Reading the transcript later">
-`servo session inspect --system-prompt` shows the prompt the model receives, and
-`servo session inspect request` re-encodes a stored request and checks its hash.
-The [CLI reference](/reference/cli/) lists the flags for both commands.
+<Callout type="tip" label="Reading the record later">
+`servo session inspect --system-prompt` shows the system prompt the model
+receives, and `servo session inspect request` checks a stored request. The
+[servo session reference](/reference/session/) lists each form and option.
 </Callout>
 
 ## Next
 
-Read [Sessions](/docs/concepts/sessions/) to see how the event log is stored and
-resumed, or use the [CLI reference](/reference/cli/) for `servo run` and the
-other non-interactive commands.
+Read [Sessions](/docs/concepts/sessions/) to understand what Servo keeps between
+turns, or use [servo run](/reference/run/) for non-interactive tasks and the
+[servo command reference](/reference/servo/) for the full command list.

@@ -89,19 +89,19 @@ test('routeFor handles home and nested slugs', () => {
   assert.equal(routeFor('/docs/', 'home'), '/docs/');
   assert.equal(routeFor('/docs/', ''), '/docs/');
   assert.equal(routeFor('/docs/', 'concepts/sessions'), '/docs/concepts/sessions/');
-  assert.equal(routeFor('/v/0.1.0/', 'reference/cli'), '/v/0.1.0/reference/cli/');
+  assert.equal(routeFor('/v/0.1.0/', 'reference/servo'), '/v/0.1.0/reference/servo/');
 });
 
 test('getting started routes omit the start group', () => {
   assert.equal(docRouteSlug('start/install'), 'install');
   assert.equal(docRouteSlug('concepts/sessions'), 'concepts/sessions');
   assert.equal(docRouteSlug('architecture/agent-loop'), 'architecture/agent-loop');
-  assert.equal(docRouteSlug('reference/cli'), 'cli');
+  assert.equal(docRouteSlug('reference/servo'), 'servo');
   assert.equal(routeForVersion(manifest, '0.2.0', 'start/install'), '/docs/install/');
   assert.equal(routeForVersion(manifest, '0.1.0', 'start/install'), '/v/0.1.0/docs/install/');
   assert.equal(routeForVersion(manifest, '0.2.0', 'concepts/sessions'), '/docs/concepts/sessions/');
   assert.equal(routeForVersion(manifest, '0.2.0', 'architecture/agent-loop'), '/docs/architecture/agent-loop/');
-  assert.equal(routeForVersion(manifest, '0.2.0', 'reference/cli'), '/reference/cli/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'reference/servo'), '/reference/servo/');
 });
 
 test('section roots land on the first page in navigation order', () => {
@@ -128,30 +128,30 @@ test('section roots land on the first page in navigation order', () => {
 });
 
 test('versioned entry ids round-trip', () => {
-  assert.equal(versionedEntryId('0.1.0', 'reference/cli'), '0.1.0/reference/cli');
-  assert.deepEqual(parseVersionedEntryId('0.1.0/reference/cli'), {
+  assert.equal(versionedEntryId('0.1.0', 'reference/servo'), '0.1.0/reference/servo');
+  assert.deepEqual(parseVersionedEntryId('0.1.0/reference/servo'), {
     version: '0.1.0',
-    slug: 'reference/cli',
+    slug: 'reference/servo',
   });
   assert.throws(() => parseVersionedEntryId('no-version-here'), /versioned entry/i);
 });
 
 test('version switcher preserves slugs present in the target version', () => {
   assert.equal(
-    switchVersionTarget(manifest, '0.1.0', 'reference/cli', ['reference/cli']),
-    '/v/0.1.0/reference/cli/',
+    switchVersionTarget(manifest, '0.1.0', 'reference/servo', ['reference/servo']),
+    '/v/0.1.0/reference/servo/',
   );
   assert.equal(
-    switchVersionTarget(manifest, '0.1.0', 'new-page', ['reference/cli']),
+    switchVersionTarget(manifest, '0.1.0', 'new-page', ['reference/servo']),
     '/v/0.1.0/',
   );
   assert.equal(
-    switchVersionTarget(manifest, '0.2.0', 'new-page', ['reference/cli']),
+    switchVersionTarget(manifest, '0.2.0', 'new-page', ['reference/servo']),
     '/docs/',
   );
   assert.equal(
-    switchVersionTarget(manifest, '0.2.0', 'reference/cli', ['reference/cli']),
-    '/reference/cli/',
+    switchVersionTarget(manifest, '0.2.0', 'reference/servo', ['reference/servo']),
+    '/reference/servo/',
   );
   assert.equal(
     switchVersionTarget(manifest, '0.1.0', 'start/install', ['start/install']),

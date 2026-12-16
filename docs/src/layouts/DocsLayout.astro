@@ -40,7 +40,7 @@ const {
   archived = false,
   latestHref,
   homeTitle = SECTION_LABELS[section],
-  homeIcon = section === 'reference' ? 'square-code' : 'book-open',
+  homeIcon = section === 'reference' ? 'file-braces' : 'book-open',
 } = Astro.props;
 
 const release = assertKnownVersion(manifest, version);

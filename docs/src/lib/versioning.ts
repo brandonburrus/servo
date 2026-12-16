@@ -96,7 +96,7 @@ export function isSection(value: string): value is Section {
   return (SECTION_ORDER as readonly string[]).includes(value);
 }
 
-/** Parses a content-relative doc key such as `start/install` or `reference/cli`. */
+/** Parses a content-relative doc key such as `start/install` or `reference/servo`. */
 export function parseDocKey(docKey: string): DocLocation {
   const clean = docKey.replace(/^\/+|\/+$/g, '');
   if (clean === '' || clean === 'home') {

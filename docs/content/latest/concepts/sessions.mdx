@@ -1,95 +1,137 @@
 ---
 title: Sessions
-description: "How Servo records a conversation as an append-only event log, folds it into messages, and resumes from it."
+description: "What a Servo session is, why Servo saves it, and how to resume the same conversation later."
 order: 10
 ---
 
-A session is one conversation in one working directory. The stored event log is
-the session itself, and every surface reads from and writes to it.
+A session is Servo's record of one conversation in one working directory. Every
+message you send, every command Servo runs, and every reply the model returns
+belongs to that session. Servo saves the session continuously, so closing the
+terminal does not throw your work away.
 
-## The log is the session
+This page explains what a session holds and how you return to it. You do not
+need to know the file format or recovery mechanics for everyday use. The
+[architecture pages](/docs/architecture/session-events/) cover those details.
 
-Each session lives at `~/.servo/sessions/<session-id>/`. Inside it,
-`events.jsonl` is authoritative: one committed event per line, ordered by `seq`,
-starting at 1 with no gaps. `meta.json` beside it is a cache for listing and
-resuming; when it disagrees with the log, it is rebuilt from the log.
+## Think of a session as a notebook
 
-The working directory is the session's key. A session opened in a directory is
-found by `servo session ls` there, and `servo session resume` without an id
-chooses the most recent session for that directory. The directory must be UTF-8;
-symbolic links are resolved before the key is recorded.
+Imagine a lab notebook kept for one project directory. Each entry records a
+request, the steps taken to answer it, and what came back. You can leave the
+bench, return later, and pick up from the same page.
 
-<KeyValues>
+A Servo session works the same way. The transcript on your screen is a view
+built from the session record. When you close the terminal and reopen the
+session, Servo reads the record and rebuilds the conversation you saw before.
 
-- Session ID
-  - A ULID assigned at creation, printed by `servo session ls` and carried in
-    `$SERVO_SESSION_ID` and the `session.created` event.
-- Transcript
-  - The messages a provider sees: system prompt plus `user.message`,
-    `model.response`, and `tool.finished` events folded in order.
-- Turn
-  - One user message and everything the loop does to answer it, from
-    `turn.started` to `turn.finished`.
+## What a session holds
 
-</KeyValues>
+The session record contains the conversation as the model sees it: the system
+prompt, your messages, model replies, and the results of commands. It also
+keeps the facts Servo needs to reopen the work.
 
-## What else is in the session directory
-
-| Path | Contents |
+| Part | What it means |
 |---|---|
-| `events.jsonl` | Append-only committed event log |
-| `meta.json` | Listing cache: id, cwd, title, timestamps, model, provider, status |
-| `blobs/<sha256>` | Content-addressed copies of request bodies, system prompts, and parsed replies |
-| `outputs/bash-<n>.txt` | Full output for commands whose inline output overflowed |
-| `lock` | Advisory lock held by the writer; a second process cannot write the same session |
-| `run/` | Per-process guards for commands that may still be running |
-| `bin/` | Command shims on the session's `PATH` |
+| System prompt | The instructions Servo gives the model before the conversation, including which tools are available and how to use them. |
+| Turn | One message from you, plus all the model replies and command runs that follow until Servo hands control back. |
+| Session ID | The short identifier that `servo session ls` prints. You use it to resume or inspect a specific session. |
+| Working directory | The project directory the session belongs to. Commands start there and project settings come from there. |
+| Model and provider | The model the session used, and the provider entry that reached it. Resuming can keep the same choice or switch between turns. |
+| Status | Whether the session is active, idle, interrupted, or in error. |
 
-Directories are mode `0700` and files `0600`. Committed events never change:
-interrupting a turn, failing a request, or resuming a session adds new events,
-it does not rewrite old ones.
+Servo stores sessions under `~/.servo/sessions/`. A session can also record a
+parent session when a plugin started it as part of another task. The
+[session reference](/reference/session-and-protocol/) lists every field.
 
-## How events become messages
+## Why the working directory matters
 
-A provider request is built by folding the committed log. `user.message` becomes
-a user message; `model.response` becomes an assistant message, including its
-`reasoning` when the provider returned one; `tool.finished` and `tool.vetoed`
-become tool results. `command.*` events describe commands the frontend or a
-provider requested and do not contribute messages of their own. The system
-message comes from `session.created` or the latest `session.resumed` event and is
-never listed in a request's `message_ids`.
+Servo treats the working directory as the session's home base. When you run
+`servo` inside a repository, the new session starts there. Commands the model
+requests run from that directory, and the project's `.servo.json` layer applies.
 
-Because the fold is deterministic, `servo session inspect request <session>
-<seq>` can take one stored `model.request`, rebuild the encoder input, and
-compare the result with the recorded body hash. `extra_body` is the one provider
-input replay cannot reproduce, since it is not persisted on its own. A request
-that depends on it is reported as a fingerprint mismatch rather than pretending
-to match.
+The directory also groups sessions in your terminal:
 
-## Resume and recovery
+- `servo session ls` lists sessions started in the current directory.
+- `servo session ls --all` lists sessions from every directory.
+- `servo session resume` without an id opens the most recent session for the
+  current directory.
 
-Resuming opens the same session and continues appending. Startup checks the log
-before the first new event:
+Should you move to another directory and want an older session, pass its id to
+`servo session resume <id>`. Servo opens it with the settings and working
+directory saved with the session. If the directory moved or was removed, the
+stored path may no longer exist.
 
-1. A torn final line is trimmed, and the byte count is recorded as
-   `dropped_bytes` on `session.resumed`.
-2. An unfinished turn gets a closing `turn.finished` with reason `interrupted`,
-   so it does not look active forever.
-3. Commands that may still be alive are checked against their process guards;
-   the outcome is recorded as a `command.reaped` event.
+## Returning to a session
 
-The session's `model`, `provider`, and API are recorded at creation. A
-`model.changed` event changes the provider and model for subsequent turns without
-changing the session's identity.
+Interactive sessions and headless runs both keep their record. You can leave a
+terminal session with `/quit` and continue it from the same directory:
 
-## Watching a live session
+```sh
+servo session resume
+```
 
-Live surfaces subscribe to the same log. Committed events carry `seq`; transient
-events such as `model.delta` and `tool.output` stream as they happen and are not
-written down. A subscription can start after a sequence number to catch up, and
-the committed log remains the source of truth for what happened.
+You can also hand a new task to an existing session from a script:
+
+```sh
+servo run --resume "Now run the failing test by itself."
+```
+
+`servo run --resume=<id>` targets a specific session. Without an id, it picks
+the latest session for the current directory. The new prompt becomes the next
+turn in the same conversation, so you do not repeat the earlier context.
+
+## Changing models inside a session
+
+In the terminal, `/model` shows the model the session uses and switches it
+between turns. The conversation carries over. Later requests go to the new
+model while earlier messages stay part of the record.
+
+A switch takes effect between turns. If a turn is running, interrupt it with
+`Esc` before changing models. If the new model name does not resolve, Servo
+leaves the session on its current model and tells you why.
+
+## What happens after an interruption
+
+Servo writes each completed step to the session as it happens. If the process
+stops in the middle of a turn, the session on disk is still valid. Reopening it
+closes the unfinished turn as interrupted and keeps everything that finished
+before it.
+
+Commands that were running at the moment of the stop get separate treatment.
+Servo checks whether they are still alive and records an outcome when it can.
+When the outcome cannot be confirmed, the record says so. Treat that command as
+unknown and check its effects before running it again.
+
+Only one process writes a session at a time. Opening a session another Servo
+process is using fails with an error instead of letting two processes write the
+same record.
+
+## Common assumptions
+
+A common assumption is that closing the terminal ends the session. Servo
+writes the session as you work, so the conversation is still there when you
+come back.
+
+Another is that resuming from a different directory picks up whatever session
+ran last. Resume selects the most recent session for the directory you are in.
+Use an id or `--all` when you mean another directory.
+
+It is also easy to think of a session as only the text on screen. The session
+record includes the commands and results behind that text, which is what lets
+`servo session inspect` replay and verify a request later.
+
+## Recap
+
+| Idea | Remember it as |
+|---|---|
+| Session | One conversation and its saved record in one working directory. |
+| Turn | Your message plus all model and command work until control returns. |
+| Working directory | The session's home base for commands, settings, and default listing. |
+| Resume | Return with `servo session resume`, `servo run --resume`, or a session id. |
+| Model switch | `/model` keeps the conversation and changes the model between turns. |
+| Interruption | Reopening preserves finished work and marks the unfinished turn as interrupted. |
 
 ## Next
 
-The [session and protocol reference](/reference/session-and-protocol/) covers the
-durable event log, recovery, and every stored JSON shape.
+Read [Session Events](/docs/architecture/session-events/) for how Servo records
+a session, or the [servo session reference](/reference/session/) for every
+listing, resume, and inspection command.

@@ -1,68 +1,93 @@
 ---
 title: Installation
-description: "Install the servo binary from crates.io and verify it runs."
+description: "Install Servo from crates.io and check that the servo command runs before you connect a model provider."
 order: 10
 ---
 
-Servo is a single Rust binary named `servo`. Install it from crates.io with
-Cargo.
+Servo is a coding agent that runs in your terminal. You give it a task in a
+repository. It asks a language model for a plan, runs shell commands to carry
+the plan out, and keeps a record of the work so you can resume it later.
 
-## Before you start
+You install Servo with Cargo as one command named `servo`. This page takes you
+from a terminal on macOS or Linux to a working `servo` command. You do not need
+a model provider or an API key yet. Connecting a provider is the next page.
 
-You need a working Rust toolchain, including `cargo`, on macOS or Linux, plus a
-terminal and a repository to work in.
+## What you need
 
-If `cargo --version` fails, install Rust with [rustup](https://rustup.rs) and open
-a new shell so `~/.cargo/bin` is on your `PATH`.
+| Requirement | Why you need it |
+|---|---|
+| A Rust toolchain (`cargo`) | Cargo downloads and builds the package. |
+| macOS or Linux | Servo 0.1.0 supports these systems. |
+| A terminal | You run the install command and `servo` from it. |
+| A repository | Servo works inside a project directory. You can install before you pick one. |
 
-## Install the binary
+Check that Cargo is on your path:
 
-<Steps>
+```sh
+cargo --version
+```
 
-1. Install from crates.io:
+If your shell says `cargo` is not found, install Rust with
+[rustup](https://rustup.rs/), open a new terminal, then run the check again.
+Opening a new terminal puts `~/.cargo/bin` on your path.
 
-   ```sh
-   cargo install servo-agent
-   ```
+## Install Servo
 
-2. Confirm the installed binary and its build target:
+The package on crates.io is named `servo-agent`. It installs a binary named
+`servo`. Run:
 
-   ```sh
-   servo --version
-   ```
+```sh
+cargo install servo-agent
+```
 
-3. Confirm Cargo's bin directory is on your `PATH`:
+Then confirm the binary is ready:
 
-   ```sh
-   command -v servo
-   ```
+```sh
+servo --version
+command -v servo
+```
 
-</Steps>
+`servo --version` prints the package version, the commit the binary was built
+from, and the build target. It works before Servo reads configuration or
+credentials, so it tells you the binary runs even before you have set up a
+model provider.
 
-`servo --version` prints the version, commit, and build target from the compiled
-binary itself. It works before any config file or credential is read, so a script
-can probe an install without a working provider setup.
+<Callout type="warning" label="If servo is not found">
+`cargo install` puts the binary in `~/.cargo/bin`. If your shell cannot find
+`servo`, add that directory to your profile:
 
-<Callout type="warning" label="If this fails">
-`command -v servo` prints nothing when `~/.cargo/bin` is missing from your
-`PATH`. Add `export PATH="$HOME/.cargo/bin:$PATH"` to your shell profile and open
-a new shell. If `cargo install` fails to compile, check that your toolchain is
-current enough for Rust 2024 edition code; `rustup update` moves it forward.
+```sh
+export PATH="$HOME/.cargo/bin:$PATH"
+```
+
+Then open a new terminal and run `servo --version` again.
 </Callout>
 
-## Update or reinstall
+## Update Servo
 
-Re-run the install command with `--force` to replace an existing binary with the
-latest release:
+To replace an earlier install with the current release, add `--force`:
 
 ```sh
 cargo install servo-agent --force
 ```
 
-The crate package is named `servo-agent`; its installed binary is `servo`.
+## If the build fails
+
+A compile error during `cargo install` usually means your Rust toolchain is
+older than Servo's Rust 2024 edition requirement. Update the toolchain, open a
+new terminal, and retry the install:
+
+```sh
+rustup update
+```
+
+## Check your installation
+
+- `cargo --version` prints a Rust version.
+- `command -v servo` prints a path inside `~/.cargo/bin`.
+- `servo --version` prints the version, commit, and build target.
 
 ## Next
 
-Servo does not ship provider definitions. [Set up a
-provider](/docs/setup-provider/) points the binary at an
-OpenAI-compatible endpoint and model.
+Now that `servo` runs, connect a model provider and choose a default model in
+[Setup a Provider](/docs/setup-provider/).

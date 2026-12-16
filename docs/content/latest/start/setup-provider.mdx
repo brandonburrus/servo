@@ -1,25 +1,37 @@
 ---
 title: Setup a Provider
-description: "Point Servo at an OpenAI-compatible endpoint, choose a default model, and keep the API key in your environment."
+description: "Connect Servo to a model provider with a base URL, an API key in an environment variable, and a default model."
 order: 20
 ---
 
-Servo talks to an OpenAI-compatible Chat Completions endpoint. Before a session
-can run, Servo needs three facts: where requests go, which environment variable
-holds the API key, and which model to ask for. You can supply them in user config
-or entirely through environment variables.
+Servo does not include a model of its own. To answer a task, it sends the
+conversation to a model provider. This page connects one provider and chooses
+the model Servo asks by default. You will do it once, and the same setup serves
+both interactive sessions and `servo run`.
 
-## Configure a provider in user config
+Before you start, have an API key for a provider or a compatible gateway. If
+you are not sure what an endpoint or an API key is, the short version is:
 
-Create `~/.servo/config.json`. The file is JSONC, so comments and trailing commas
-are valid. This example defines an OpenAI provider and makes it the default:
+| Term | What it means here |
+|---|---|
+| Provider | The service that answers model requests, such as OpenAI, a company gateway, or a model server on your machine. |
+| Endpoint | The base URL Servo sends requests to. It speaks the OpenAI-compatible Chat Completions API. |
+| API key | The credential that identifies your account. Servo stores the name of an environment variable, never the key itself. |
+| Model | The model ID you want, paired with the provider entry that reaches it. |
+
+## Configure a provider in your user config
+
+Servo reads user settings from `~/.servo/config.json`. Create the file if it
+does not exist and add one provider entry and a default model:
 
 ```jsonc
 {
+  // The model Servo asks unless a command or setting chooses another.
   "model": {
     "default": "openai/gpt-5"
   },
   "providers": {
+    // "openai" is a name you choose for this connection.
     "openai": {
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY"
@@ -28,23 +40,50 @@ are valid. This example defines an OpenAI provider and makes it the default:
 }
 ```
 
-Then export the key named by `api_key_env` in the shell that starts Servo:
+The file accepts JSONC, so comments and trailing commas are allowed. Three
+facts connect the provider:
+
+- `model.default` names the model as `provider/model-id`. The part before the
+  first `/` must match a key under `providers`.
+- `base_url` is the endpoint requests go to.
+- `api_key_env` names an environment variable. It does not hold the key itself.
+  Servo reads the variable at startup and stops with an error if it is unset or
+  empty, before it sends a request.
+
+The provider entry also accepts an `api` field. It defaults to
+`chat-completions` and is the only value supported in 0.1.0. Write it only when
+you want the choice to be visible in the file.
+
+## Store the API key in your environment
+
+The `api_key_env` value above points at `OPENAI_API_KEY`, so export that
+variable in the terminal where you run Servo:
 
 ```sh
 export OPENAI_API_KEY="your-key-here"
 ```
 
-`api_key_env` names an environment variable; it does not hold the key itself.
-Servo checks that the variable is set and non-empty at startup, so a missing key
-fails before the first request rather than midway through a turn.
+Add the export to your shell profile if you want it in new terminals. Servo
+checks that the variable exists at startup, but it never writes the value into
+your config.
 
-The provider's `api` field defaults to `chat-completions`, the encoder Servo
-ships with. You only need to write it if you want the choice visible in the file.
+## Test the connection
 
-## Use an environment-only setup
+Run one headless task to check the provider, model, and key together:
 
-If you would rather not write a config file, set three variables. The provider
-is defined from the environment when no file defines it:
+```sh
+servo run "Reply with ready."
+```
+
+Servo prints the reply and exits with status `0`. If it exits with status `2`,
+read the two-line error described under
+[When setup fails](#when-setup-fails). For the terminal interface instead, go
+to [Interactive Sessions](/docs/first-interactive-session/).
+
+## Setup with environment variables only
+
+You can skip the config file when environment variables are more convenient,
+such as in a container:
 
 ```sh
 export SERVO_MODEL="openai/gpt-5"
@@ -53,29 +92,31 @@ export SERVO_API_KEY_ENV="OPENAI_API_KEY"
 export OPENAI_API_KEY="your-key-here"
 ```
 
-`SERVO_API_KEY_ENV` holds the *name* of the credential variable, not the key.
-`SERVO_MODEL` overrides only the default model role. Any configured `summarizer`
-or `decision` role stays as it is.
+`SERVO_MODEL` sets the default model role. It does not overwrite a `summarizer`
+or `decision` role you set in config. `SERVO_API_KEY_ENV` holds the name of the
+credential variable, not the credential. The
+[configuration concept](/docs/concepts/configuration-and-trust/) explains how
+these variables combine with config files.
 
-## Understand model values
+## How Servo reads a model name
 
-Every model value is either `<provider>/<model-id>` or a bare `<model-id>`.
+A model value takes one of two forms.
 
-- With a prefix, the text before the first `/` must name a configured provider.
-  Everything after it is sent to the endpoint as the model id, so
-  `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`.
-- A bare id is matched against a small family table: `gpt-*`, `o<digit>*`, and
-  `codex-*` map to `openai`; `claude-*`, `sonnet-*`, `opus-*`, and `haiku-*` map
-  to `anthropic`; `gemini-*` maps to `google`. The inferred provider still has to
-  be defined in config.
+With a prefix, the text before the first `/` names a configured provider entry.
+Everything after it is sent as the model ID, so `openrouter/meta-llama/llama-4`
+uses the provider entry `openrouter` and asks for `meta-llama/llama-4`.
 
-When your endpoint uses a name that does not match those families, use the
-`<provider>/<model-id>` form so nothing has to be inferred.
+A bare model ID has no prefix. Servo infers a provider from the model family,
+such as `openai` for `gpt-` or `codex-` names, `anthropic` for `claude-` names,
+and `google` for `gemini-` names. The inferred provider still has to exist under
+`providers` in your config. [Models and Providers](/docs/concepts/providers-and-models/#how-a-model-name-finds-its-provider)
+lists the family rules. Use the prefixed form for any model name that does not
+match them.
 
 ## Optional model roles
 
-`model` is an object. `default` is required; `summarizer` and `decision` are
-optional and fall back to the default when omitted:
+The `default` role handles ordinary tasks. You can also assign a smaller or
+cheaper model to two optional roles:
 
 ```jsonc
 {
@@ -87,13 +128,13 @@ optional and fall back to the default when omitted:
 }
 ```
 
-The provider name and wire model id are recorded in the session's `meta.json` and
-in each `model.request` event.
+Servo uses `summarizer` to compress long conversation history and `decision` for
+small routing decisions when a feature supports them.
 
-## Gateway headers and extra body fields
+## Using a gateway
 
-Some gateways route or cache on a header, and some providers read parameters the
-standard request body does not carry. Add both per provider:
+If your endpoint is a gateway with its own routing headers or body fields, add
+`headers` and `extra_body` to the provider entry:
 
 ```jsonc
 {
@@ -114,27 +155,30 @@ standard request body does not carry. Add both per provider:
 }
 ```
 
-`extra_body` merges into every request body for that endpoint, and `headers` are
-sent on every request. Header names are case-insensitive and stored lowercased.
-The encoder owns `authorization`, `content-type`, `accept`, `host`,
-`content-length`, `connection`, and `transfer-encoding`; setting one is a
-configuration error at startup. Keys such as `pricing`, `caching`, `models`, and
-an `api` value other than `chat-completions` are rejected rather than ignored.
-See the [configuration reference](/reference/configuration/) for the complete
-provider schema.
+Servo sends `headers` on every request and merges `extra_body` into every
+request body. Some transport headers are owned by Servo's encoder and cannot be
+set here. The [configuration reference](/reference/configuration/) lists the
+protected headers and the provider keys that are rejected.
 
-<Callout type="warning" label="If this fails">
-An `Error:` line names the file, key, or environment variable at fault, and the
-`Hint:` line names the fix. A 401 or 403 from the endpoint points at the auth
-variable, a 404 or 405 and connect failures point at `base_url`, and a rejected
-body points at the model. See
-[Configuration](/docs/concepts/configuration-and-trust/) for how layers and
-project files interact.
+## When setup fails
+
+Servo reports configuration and startup problems as a pair of lines. `Error:`
+names the file, key, or environment variable at fault. `Hint:` names the change
+that should fix it.
+
+<Callout type="warning" label="Common setup errors">
+If the provider answers `401` or `403`, check that the variable named by
+`api_key_env` is exported and holds a valid key. If you see `404`, `405`, or a
+connection failure, check `base_url`. If the provider rejects the request body,
+check that the model ID exists for that endpoint.
 </Callout>
+
+The [configuration reference](/reference/configuration/) lists every provider
+field, environment variable, and validation rule.
 
 ## Next
 
-Run an interactive session in [Interactive
-Sessions](/docs/first-interactive-session/). For a local endpoint that
-needs no key, set `base_url` to an OpenAI-compatible server; [Models and
-Providers](/docs/concepts/providers-and-models/) shows the shape.
+Start your first terminal session in
+[Interactive Sessions](/docs/first-interactive-session/), or read
+[Models and Providers](/docs/concepts/providers-and-models/) for the mental
+model behind these settings.
