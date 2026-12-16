@@ -27,7 +27,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),
-        api: "chat-completions".to_owned(),
+        api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         servo_version: "0.0.0".to_owned(),
         plugins: Vec::new(),

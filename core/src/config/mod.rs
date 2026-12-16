@@ -37,7 +37,7 @@ pub use model::ResolvedModel;
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
 /// wire format (`spec/adr/0004-chat-completions-only-core.md`).
-pub const DEFAULT_API: &str = "chat-completions";
+pub const DEFAULT_API: &str = "chat_completions";
 
 /// The only sandbox mode this build ships. `seatbelt` and `docker` arrive with
 /// their plugins, and each one is another executor with the same id as its mode.
@@ -759,7 +759,7 @@ pub struct PromptSetup {
 
 /// Read and validate every non-model setting without resolving a model.
 ///
-/// `servo inspect --system-prompt` has to answer on a machine that has not been
+/// `servo session inspect --system-prompt` has to answer on a machine that has not been
 /// pointed at an endpoint yet: the prompt is the same whichever model serves it,
 /// and asking for its size should not cost an API key. Every other domain is still
 /// validated, so a config that would fail a session fails inspection too.
@@ -1221,7 +1221,7 @@ mod tests {
             "{}",
             error.problem()
         );
-        assert!(error.hint().contains("chat-completions"));
+        assert!(error.hint().contains("chat_completions"));
     }
 
     #[test]

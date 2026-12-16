@@ -252,7 +252,7 @@ mod tests {
             cwd: "/work".to_owned(),
             model: "m".to_owned(),
             provider: "p".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             executor: "none".to_owned(),
             servo_version: "0.0.0".to_owned(),
             plugins: Vec::new(),
@@ -633,7 +633,7 @@ mod tests {
         // Not the resume's to change: it is a directory and an encoder, not a
         // choice this run makes.
         assert_eq!(session.cwd, "/work");
-        assert_eq!(session.api, "chat-completions");
+        assert_eq!(session.api, "chat_completions");
     }
 
     /// A resume with no override leaves the stored model alone.
@@ -671,7 +671,7 @@ mod tests {
                 EventPayload::ModelChanged {
                     provider: "first".to_owned(),
                     model: "one".to_owned(),
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                 },
             ),
             committed(
@@ -679,7 +679,7 @@ mod tests {
                 EventPayload::ModelChanged {
                     provider: "second".to_owned(),
                     model: "two".to_owned(),
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                 },
             ),
         ];

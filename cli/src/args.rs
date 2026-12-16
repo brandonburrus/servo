@@ -74,7 +74,7 @@ pub(crate) struct RunArgs {
     ///
     /// `None` is a flag that was not given, which is not the same as a flag that
     /// asked for the default: `tui.bash_verbosity` is the setting between the two, and
-    /// `--commands` is what overrides it.
+    /// `--bash-verbosity` is what overrides it.
     pub commands: Option<CommandLevel>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
@@ -212,10 +212,10 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Short('q') | Long("quiet") => args.quiet = true,
-            Long("commands") => {
+            Long("bash-verbosity") => {
                 let value = parser.value()?.into_string().map_err(|_| {
                     Fail::new(
-                        "`--commands` takes a level",
+                        "`--bash-verbosity` takes a level",
                         "the levels are `description`, `command`, and `output`",
                     )
                 })?;
@@ -223,7 +223,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                     Some(level) => args.commands = Some(level),
                     None => {
                         return Err(Fail::new(
-                            format!("`--commands {value}` is not a level"),
+                            format!("`--bash-verbosity {value}` is not a level"),
                             "the levels are `description`, `command`, and `output`",
                         ));
                     }
@@ -518,7 +518,8 @@ Options:
   --no-stream           Ask for the whole reply at once instead of the deltas as
                         they arrive, so the answer prints when the turn ends
                         rather than as it comes
-      --commands LEVEL  What a command block shows: description, command, or
+      --bash-verbosity LEVEL
+                        What a command block shows: description, command, or
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
@@ -716,7 +717,7 @@ mod tests {
 
     #[test]
     fn the_command_level_is_named_or_refused() {
-        let command = parse_args(&["run", "--commands", "output", "x"]).unwrap();
+        let command = parse_args(&["run", "--bash-verbosity", "output", "x"]).unwrap();
         let Command::Run(args) = command else {
             panic!("expected run")
         };
@@ -730,7 +731,7 @@ mod tests {
         };
         assert_eq!(args.commands, None);
 
-        let error = parse_args(&["run", "--commands", "verbose", "x"]).unwrap_err();
+        let error = parse_args(&["run", "--bash-verbosity", "verbose", "x"]).unwrap_err();
         assert!(error.to_string().contains("not a level"), "{error}");
     }
 
@@ -1063,7 +1064,7 @@ mod tests {
     fn a_flag_that_wants_a_value_says_so() {
         for argv in [
             &["run", "--model"][..],
-            &["run", "--commands"][..],
+            &["run", "--bash-verbosity"][..],
             &["run", "-m"][..],
         ] {
             let error = parse_args(argv).unwrap_err();
@@ -1087,8 +1088,8 @@ mod tests {
         let error = parse_os(vec!["run".into(), "-m".into(), bad()]).unwrap_err();
         assert_eq!(error.problem, "`--model` takes text");
 
-        let error = parse_os(vec!["run".into(), "--commands".into(), bad()]).unwrap_err();
-        assert_eq!(error.problem, "`--commands` takes a level");
+        let error = parse_os(vec!["run".into(), "--bash-verbosity".into(), bad()]).unwrap_err();
+        assert_eq!(error.problem, "`--bash-verbosity` takes a level");
 
         let mut resume = std::ffi::OsString::from("--resume=");
         resume.push(bad());

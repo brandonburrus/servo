@@ -5,7 +5,7 @@
 //! sha256, and a stable prompt is what makes provider-side caching work.
 //!
 //! Sizes are reported per contribution because the budget is a budget: when a
-//! prompt grows past the soft limit, the answer to "what do I trim" has to be a
+//! prompt grows past the warn limit, the answer to "what do I trim" has to be a
 //! list, not a number.
 
 use std::sync::Arc;
@@ -104,13 +104,13 @@ impl Prompt {
             .map_or(0, |size| size.tokens)
     }
 
-    /// The soft limit this prompt was measured against.
+    /// The warn limit this prompt was measured against.
     pub fn system_prompt_warn_limit(&self) -> u64 {
         self.system_prompt_warn_limit
     }
 
     /// Whether the prompt exceeds `budgets.system_prompt_warn_limit`.
-    pub fn over_soft_budget(&self) -> bool {
+    pub fn over_system_prompt_warn_limit(&self) -> bool {
         self.total_tokens() > self.system_prompt_warn_limit
     }
 
@@ -123,10 +123,10 @@ impl Prompt {
 
     /// The line to show a human when the prompt does not fit, or `None` when it does.
     ///
-    /// Startup and `servo inspect --system-prompt` say the same thing, so the
-    /// wording lives here rather than in two callers.
+    /// Startup and `servo session inspect --system-prompt` say the same thing, so
+    /// the wording lives here rather than in two callers.
     pub fn budget_warning(&self) -> Option<String> {
-        if !self.over_soft_budget() {
+        if !self.over_system_prompt_warn_limit() {
             return None;
         }
         let largest = self
@@ -656,14 +656,14 @@ mod tests {
     #[test]
     fn a_prompt_inside_the_budget_has_no_warning() {
         let prompt = render(&env(), &base_only(), &commands(), SYSTEM_PROMPT_WARN_LIMIT);
-        assert!(!prompt.over_soft_budget());
+        assert!(!prompt.over_system_prompt_warn_limit());
         assert_eq!(prompt.budget_warning(), None);
     }
 
     #[test]
     fn an_over_budget_prompt_names_its_largest_contributions() {
         let prompt = render(&env(), &base_only(), &commands(), 10);
-        assert!(prompt.over_soft_budget());
+        assert!(prompt.over_system_prompt_warn_limit());
         let warning = prompt.budget_warning().expect("over budget");
         assert!(
             warning.contains("over budgets.system_prompt_warn_limit of 10")

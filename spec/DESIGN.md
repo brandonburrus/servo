@@ -689,7 +689,7 @@ inferred from the words, and the two never trade places.
   One block at a time, because a reader who wants one command's output or one
   thought is not asking to turn the transcript into a log.
 - **Level:** `tui.bash_verbosity` = `description`, `command` (default) or `output`;
-  `--commands LEVEL` overrides it. A failure always shows its output, because the
+  `--bash-verbosity LEVEL` overrides it. A failure always shows its output, because the
   output is the failure. At `description`, successive command blocks sit directly
   against one another with no blank row between them: with the command hidden
   they are a list of the model's labels, and the page keeps its blank rows around

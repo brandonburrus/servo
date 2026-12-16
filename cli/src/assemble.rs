@@ -618,7 +618,7 @@ pub(crate) mod tests {
             cwd: cwd.to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             servo_version: "0.1.0".to_owned(),
         }
     }
@@ -651,7 +651,7 @@ pub(crate) mod tests {
             cwd: "/work".to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             executor: "local".to_owned(),
             servo_version: "0.1.0".to_owned(),
             plugins: Vec::new(),

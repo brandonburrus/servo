@@ -26,7 +26,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),
-        api: "chat-completions".to_owned(),
+        api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         servo_version: "0.0.0".to_owned(),
         plugins: Vec::new(),
@@ -818,7 +818,7 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
                 cwd: dir.display().to_string(),
                 model: "test-model".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a new session"),
@@ -877,7 +877,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
                 cwd: dir.display().to_string(),
                 model: "test-model".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a new session"),

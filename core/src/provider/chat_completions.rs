@@ -816,7 +816,7 @@ fn wire_tool_call(call: &ToolCall) -> Value {
 
 fn decode_body(body: &[u8]) -> Result<Vec<ModelDelta>> {
     let envelope: Envelope = serde_json::from_slice(body).map_err(|error| {
-        Error::Decode(format!("the reply is not chat-completions json: {error}"))
+        Error::Decode(format!("the reply is not chat_completions json: {error}"))
     })?;
     if let Some(error) = envelope.error {
         return Err(Error::Decode(format!(
@@ -2338,7 +2338,7 @@ mod tests {
         // Changing this without changing the bytes, or the other way round, makes
         // stored `body_sha256` values uninterpretable.
         assert_eq!(subject(Map::new()).encoder_version(), 3);
-        assert_eq!(subject(Map::new()).id(), "chat-completions");
+        assert_eq!(subject(Map::new()).id(), "chat_completions");
     }
 
     /// The key is read from the variable the endpoint names, so an endpoint whose

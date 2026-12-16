@@ -28,7 +28,7 @@ use crate::version::VERSION as SERVO_VERSION;
 /// The level a run shows: the flag when it was given, and `tui.bash_verbosity` when it
 /// was not.
 ///
-/// The flag's own default is not a third answer. `--commands description` and no
+/// The flag's own default is not a third answer. `--bash-verbosity description` and no
 /// flag at all are different requests, and only the first of them outranks the
 /// setting the terminal surface reads from the same file.
 fn command_level(flag: Option<CommandLevel>, tui: &TuiConfig) -> CommandLevel {
@@ -594,7 +594,7 @@ mod tests {
     };
     use servo_agent_sdk::{CallId, Message, TurnReason};
 
-    /// A run with no `--commands` shows what `tui.bash_verbosity` asked for, and a run
+    /// A run with no `--bash-verbosity` shows what `tui.bash_verbosity` asked for, and a run
     /// that was given the flag shows that instead. The flag's default is not an
     /// answer of its own, so it cannot stand in for a setting nobody overrode.
     #[test]
@@ -753,7 +753,7 @@ mod tests {
                 cwd: dir.path().to_string_lossy().into_owned(),
                 model: "gpt-5".to_owned(),
                 provider: "openai".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.1.0".to_owned(),
             })
             .expect("a session");
@@ -787,7 +787,7 @@ mod tests {
                 cwd: dir.path().to_string_lossy().into_owned(),
                 model: "gpt-5".to_owned(),
                 provider: "openai".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.1.0".to_owned(),
             })
             .expect("a session");
@@ -808,7 +808,7 @@ mod tests {
             cwd: cwd.to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             servo_version: "0.1.0".to_owned(),
         }
     }

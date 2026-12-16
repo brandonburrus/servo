@@ -74,7 +74,7 @@ Servo is a personal tool, so awareness and consideration are replaced by buildin
   2. Enable it in the build and configuration.
   3. Run `servo session inspect --system-prompt` to see the command in the index and the prompt size.
   4. Start a session; the model runs `<command> --help`, then uses it.
-- Error states: the name collides with another plugin's command → Servo refuses to start and names both plugins; the prompt exceeds the soft budget → a warning shows the size and the largest contributors.
+- Error states: the name collides with another plugin's command → Servo refuses to start and names both plugins; the prompt exceeds `budgets.system_prompt_warn_limit` → a warning shows the size and the largest contributors.
 - Completion signal: the model successfully uses the command in a session.
 - Exit: the plugin stays enabled until disabled in configuration.
 
