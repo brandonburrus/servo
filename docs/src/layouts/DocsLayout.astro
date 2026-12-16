@@ -53,6 +53,7 @@ const showPager = slug !== 'home';
           <h1>{title}</h1>
           <p class="page-description">{description}</p>
         </header>
+        <hr class="article-rule" />
         <slot />
         {showPager && <PrevNext previous={previous} next={next} />}
       </article>
