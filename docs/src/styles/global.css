@@ -39,19 +39,15 @@
   --code-fg: #6c6c6c;
 
   --callout-note-bg: #e3f0ee;
-  --callout-note-glyph: #c8e0dc;
   --callout-note-border: #a8ccc7;
   --callout-note-ink: #0b6a62;
   --callout-tip-bg: #e6f1e1;
-  --callout-tip-glyph: #cce0c4;
   --callout-tip-border: #aecca4;
   --callout-tip-ink: #235c2d;
   --callout-warning-bg: #f7ead1;
-  --callout-warning-glyph: #eddab1;
   --callout-warning-border: #dcc185;
   --callout-warning-ink: #7f5a08;
   --callout-archived-bg: #f7ede1;
-  --callout-archived-glyph: #ecdac5;
   --callout-archived-border: #dbc1a3;
   --callout-archived-ink: #8a5208;
 
@@ -106,19 +102,15 @@
   --code-fg: #e8e8e8;
 
   --callout-note-bg: #1b3032;
-  --callout-note-glyph: #244142;
   --callout-note-border: #34605d;
   --callout-note-ink: #58c9bb;
   --callout-tip-bg: #1d2d24;
-  --callout-tip-glyph: #294536;
   --callout-tip-border: #3d614d;
   --callout-tip-ink: #7fd08a;
   --callout-warning-bg: #30281c;
-  --callout-warning-glyph: #433622;
   --callout-warning-border: #644d2c;
   --callout-warning-ink: #e3ba62;
   --callout-archived-bg: #31271f;
-  --callout-archived-glyph: #463627;
   --callout-archived-border: #6a4d37;
   --callout-archived-ink: #f0a35e;
 }
@@ -1493,9 +1485,12 @@ svg {
 .prose :not(pre) > code {
   font-size: 0.86em;
   padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--rule-strong) 70%, transparent);
   border-radius: 5px;
-  background: color-mix(in srgb, var(--band) 82%, transparent);
+  background: transparent;
   color: var(--prose);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
 .prose a {
@@ -1744,14 +1739,13 @@ svg {
 
 .callout {
   --callout-bg: var(--callout-note-bg);
-  --callout-glyph: var(--callout-note-glyph);
   --callout-border: var(--callout-note-border);
   --callout-ink: var(--callout-note-ink);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 16px 0;
-  padding: 13px 15px;
+  gap: 8px;
+  margin: 18px 0;
+  padding: 14px 16px;
   border-radius: 14px;
   background: var(--callout-bg);
   border: 1px solid var(--callout-border);
@@ -1760,21 +1754,18 @@ svg {
 
 .callout--tip {
   --callout-bg: var(--callout-tip-bg);
-  --callout-glyph: var(--callout-tip-glyph);
   --callout-border: var(--callout-tip-border);
   --callout-ink: var(--callout-tip-ink);
 }
 
 .callout--warning {
   --callout-bg: var(--callout-warning-bg);
-  --callout-glyph: var(--callout-warning-glyph);
   --callout-border: var(--callout-warning-border);
   --callout-ink: var(--callout-warning-ink);
 }
 
 .callout--archived {
   --callout-bg: var(--callout-archived-bg);
-  --callout-glyph: var(--callout-archived-glyph);
   --callout-border: var(--callout-archived-border);
   --callout-ink: var(--callout-archived-ink);
 }
@@ -1785,19 +1776,19 @@ svg {
   gap: 7px;
   font-size: 0.82rem;
   font-weight: 620;
-  color: var(--prose);
+  color: var(--callout-ink);
 }
 
 .callout-label .glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 8px;
-  background: var(--callout-glyph);
   color: var(--callout-ink);
   flex: none;
+}
+
+.callout :not(pre) > code {
+  border-color: color-mix(in srgb, var(--callout-ink) 45%, transparent);
 }
 
 .callout-body {
