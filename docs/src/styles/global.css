@@ -724,15 +724,25 @@ svg {
 }
 
 .button--primary {
-  background: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 82%, var(--prose));
+  background-color: color-mix(in srgb, var(--accent) 93%, var(--prose));
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.18),
+    rgba(255, 255, 255, 0.02) 48%,
+    rgba(0, 0, 0, 0.06)
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(1.3);
+  backdrop-filter: blur(18px) saturate(1.3);
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--prose));
+  border-top-color: color-mix(in srgb, var(--accent) 58%, white);
   color: var(--on-accent);
 }
 
 .button--primary:hover {
   color: var(--on-accent);
-  background: color-mix(in srgb, var(--accent) 84%, var(--prose));
-  border-color: color-mix(in srgb, var(--accent) 64%, var(--prose));
+  background-color: color-mix(in srgb, var(--accent) 83%, var(--prose));
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--prose));
+  border-top-color: color-mix(in srgb, var(--accent) 46%, white);
 }
 
 /* ---------- Copy button ---------- */
