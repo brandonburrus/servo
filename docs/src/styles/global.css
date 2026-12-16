@@ -361,6 +361,9 @@ svg {
 }
 
 .header-nav a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 11px;
   border-radius: 9px;
   font-size: 0.86rem;
@@ -1213,15 +1216,6 @@ svg {
   color: var(--dim);
 }
 
-.index-group-count {
-  margin-top: 12px;
-  font-family: var(--mono);
-  font-size: 0.72rem;
-  line-height: 1.4;
-  color: var(--faint);
-  white-space: nowrap;
-}
-
 .index-grid {
   display: flex;
   flex-direction: column;
@@ -1321,10 +1315,6 @@ svg {
 
   .prose .index-group-description {
     max-width: 62ch;
-  }
-
-  .index-group-count {
-    margin-top: 8px;
   }
 }
 
@@ -2699,10 +2689,6 @@ svg {
 
   .index-card {
     padding: 12px 8px;
-  }
-
-  .index-group-count {
-    display: none;
   }
 }
 

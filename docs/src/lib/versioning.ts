@@ -52,7 +52,7 @@ export const DOC_GROUP_ORDER = ['start', 'concepts', 'architecture'] as const;
 export type DocGroup = (typeof DOC_GROUP_ORDER)[number];
 
 export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
-  start: 'Start here',
+  start: 'Getting Started',
   concepts: 'Concepts',
   architecture: 'Architecture',
 };

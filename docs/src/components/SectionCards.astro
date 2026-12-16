@@ -11,7 +11,6 @@ interface Props {
 }
 
 const { groups, icons = {}, showLabels = groups.length > 1, groupDescriptions = {} } = Astro.props;
-const pageCount = (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}`;
 ---
 
 <div class="index-groups">
@@ -23,7 +22,6 @@ const pageCount = (count: number) => `${count} ${count === 1 ? 'page' : 'pages'}
           {groupDescriptions[group.area] && (
             <p class="index-group-description">{groupDescriptions[group.area]}</p>
           )}
-          <span class="index-group-count">{pageCount(group.items.length)}</span>
         </header>
       )}
       <div class="index-grid">
