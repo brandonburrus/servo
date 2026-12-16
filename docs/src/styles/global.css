@@ -888,7 +888,7 @@ svg {
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-top: clamp(28px, 5vh, 52px);
+  margin-top: 34px;
 }
 
 .install-bar {

@@ -31,26 +31,26 @@ const installCommand = 'cargo install servo-agent';
           Agentic AI harness designed for simplicity, transparency, and extensibility.
         </p>
       </div>
-    </section>
 
-    <div
-      class="landing-actions enter reveal reveal--fade"
-      style="--reveal-delay: 700ms; --reveal-duration: 1200ms"
-    >
-      <div class="install-bar">
-        <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
-        <button
-          type="button"
-          class="copy-button copy-button--inline copy-button--icon"
-          data-copy-text={installCommand}
-          aria-label="Copy install command"
-        >
-          <Icon name="copy" size={15} class="copy-icon" />
-          <Icon name="check" size={15} class="check-icon" />
-        </button>
+      <div
+        class="landing-actions enter reveal reveal--fade"
+        style="--reveal-delay: 700ms; --reveal-duration: 1200ms"
+      >
+        <div class="install-bar">
+          <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
+          <button
+            type="button"
+            class="copy-button copy-button--inline copy-button--icon"
+            data-copy-text={installCommand}
+            aria-label="Copy install command"
+          >
+            <Icon name="copy" size={15} class="copy-icon" />
+            <Icon name="check" size={15} class="check-icon" />
+          </button>
+        </div>
+        <a class="button button--primary" href="/docs/">Get Started</a>
       </div>
-      <a class="button button--primary" href="/docs/">Get Started</a>
-    </div>
+    </section>
 
     <section class="landing-areas" aria-label="Documentation">
       {areas.map((area, index) => (
