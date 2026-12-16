@@ -227,10 +227,20 @@ svg {
 
 /* ---------- Ambient wash ---------- */
 
-.wash {
+.ambient {
   position: fixed;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  animation: ambient-drift 48s ease-in-out infinite;
+  will-change: transform;
+}
+
+.wash {
+  position: absolute;
+  inset: 0;
   overflow: hidden;
   pointer-events: none;
 }
@@ -242,58 +252,100 @@ svg {
   opacity: 0.6;
 }
 
-.wash-field--teal {
+/* Blue leads at the top-left and teal lands at the bottom-right, matching the contour gradient. */
+.wash-field--blue {
   width: 56vw;
   height: 56vw;
   max-width: 840px;
   max-height: 840px;
   left: -18vw;
   top: -26vw;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), transparent);
-  animation: wash-drift-a 24s ease-in-out infinite;
-  will-change: transform;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--steer) 24%, transparent), transparent);
 }
 
-.wash-field--blue {
+.wash-field--teal {
   width: 52vw;
   height: 52vw;
   max-width: 760px;
   max-height: 760px;
   right: -16vw;
-  top: 22vh;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--steer) 24%, transparent), transparent);
-  animation: wash-drift-b 30s ease-in-out infinite;
-  will-change: transform;
+  bottom: -24vw;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 26%, transparent), transparent);
 }
 
 [data-theme='dark'] .wash-field {
   opacity: 0.42;
 }
 
-@keyframes wash-drift-a {
+@keyframes ambient-drift {
   0%,
   100% {
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1.035);
   }
-  36% {
-    transform: translate3d(5vw, 4vh, 0) scale(1.07);
-  }
-  70% {
-    transform: translate3d(-3vw, 7vh, 0) scale(0.96);
+  50% {
+    transform: translate3d(-0.5%, 0.45%, 0) scale(1.045);
   }
 }
 
-@keyframes wash-drift-b {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0) scale(1.03);
-  }
-  40% {
-    transform: translate3d(-6vw, -4vh, 0) scale(0.95);
-  }
-  72% {
-    transform: translate3d(3vw, 5vh, 0) scale(1.08);
-  }
+/* ---------- Topography backdrop ---------- */
+
+.topography {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(
+    ellipse 78% 78% at 50% 44%,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.9) 62%,
+    #000 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 78% 78% at 50% 44%,
+    rgba(0, 0, 0, 0.55) 0%,
+    rgba(0, 0, 0, 0.9) 62%,
+    #000 100%
+  );
+}
+
+.topography svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.topography-stop {
+  stop-color: var(--steer);
+}
+
+.topography-stop--accent {
+  stop-color: var(--accent);
+}
+
+.topography-contours {
+  fill: none;
+  stroke: url(#topography-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.topography-contours--minor {
+  stroke-width: 1;
+  stroke-opacity: 0.13;
+}
+
+.topography-contours--major {
+  stroke-width: 1.25;
+  stroke-opacity: 0.21;
+}
+
+[data-theme='dark'] .topography-contours--minor {
+  stroke-opacity: 0.085;
+}
+
+[data-theme='dark'] .topography-contours--major {
+  stroke-opacity: 0.13;
 }
 
 /* ---------- Glass materials ---------- */
@@ -761,7 +813,8 @@ svg {
   z-index: 1;
   width: 100%;
   max-width: 1080px;
-  min-height: 0;
+  min-height: 100svh;
+  min-height: 100lvh;
   flex: 1;
   margin: 0 auto;
   padding: 32px 32px 52px;
@@ -3165,12 +3218,18 @@ svg {
 
 /* ---------- Reduced motion ---------- */
 
+@media (prefers-contrast: more) {
+  .topography {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
 
-  .wash-field {
+  .ambient {
     animation: none;
   }
 

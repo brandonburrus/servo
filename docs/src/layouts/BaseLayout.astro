@@ -2,6 +2,7 @@
 import '../styles/global.css';
 import SiteHeader from '../components/SiteHeader.astro';
 import SiteFooter from '../components/SiteFooter.astro';
+import TopographyBackdrop from '../components/TopographyBackdrop.astro';
 import SearchDialog from '../components/SearchDialog.astro';
 import { manifest } from '../lib/site';
 import type { VersionOption } from '../lib/nav';
@@ -72,9 +73,12 @@ const ogImage = new URL('/og/default.png', site).toString();
     </script>
   </head>
   <body class:list={[hideHeader && 'hide-header']}>
-    <div class="wash" aria-hidden="true">
-      <div class="wash-field wash-field--teal"></div>
-      <div class="wash-field wash-field--blue"></div>
+    <div class="ambient" aria-hidden="true">
+      <div class="wash">
+        <div class="wash-field wash-field--teal"></div>
+        <div class="wash-field wash-field--blue"></div>
+      </div>
+      {hideHeader && <TopographyBackdrop />}
     </div>
     <a class="skip-link" href="#main">Skip to content</a>
     {!hideHeader && <SiteHeader activeArea={activeArea} />}

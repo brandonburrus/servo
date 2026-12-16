@@ -1,0 +1,23 @@
+---
+import { topographyPaths } from '../lib/topography';
+---
+
+<div class="topography" aria-hidden="true">
+  <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+    <defs>
+      <linearGradient
+        id="topography-stroke"
+        gradientUnits="userSpaceOnUse"
+        x1="144"
+        y1="0"
+        x2="1296"
+        y2="900"
+      >
+        <stop offset="0" class="topography-stop"></stop>
+        <stop offset="1" class="topography-stop topography-stop--accent"></stop>
+      </linearGradient>
+    </defs>
+    <path class="topography-contours topography-contours--minor" d={topographyPaths.minor}></path>
+    <path class="topography-contours topography-contours--major" d={topographyPaths.major}></path>
+  </svg>
+</div>
