@@ -1,6 +1,5 @@
 ---
 import BaseLayout from './BaseLayout.astro';
-import Icon from '../components/Icon.astro';
 import Sidebar from '../components/Sidebar.astro';
 import ArchiveBanner from '../components/ArchiveBanner.astro';
 import PrevNext from '../components/PrevNext.astro';
@@ -8,7 +7,6 @@ import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
 import {
   assertKnownVersion,
-  formatDate,
   SECTION_LABELS,
   type NavGroup,
   type Section,
@@ -24,7 +22,6 @@ interface Props {
   groups: NavGroup[];
   headings?: { depth: number; slug: string; text: string }[];
   options: VersionOption[];
-  updated?: string;
   archived?: boolean;
   latestHref?: string;
   homeTitle?: string;
@@ -40,7 +37,6 @@ const {
   groups,
   headings = [],
   options,
-  updated,
   archived = false,
   latestHref,
   homeTitle = SECTION_LABELS[section],
@@ -48,10 +44,8 @@ const {
 } = Astro.props;
 
 const release = assertKnownVersion(manifest, version);
-const formattedUpdated = formatDate(updated ?? release.released);
 const { previous, next } = neighbours(groups, slug);
 const showPager = slug !== 'home';
-const showMeta = slug !== 'home';
 ---
 
 <BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
@@ -70,11 +64,6 @@ const showMeta = slug !== 'home';
           <p class="page-description">{description}</p>
         </header>
         <slot />
-        {showMeta && (
-          <div class="article-meta">
-            <span><Icon name="clock" size={14} /> Updated {formattedUpdated}</span>
-          </div>
-        )}
         {showPager && <PrevNext previous={previous} next={next} />}
       </article>
     </div>

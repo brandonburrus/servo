@@ -42,7 +42,7 @@ separately:
 - `content/changelog/` serves release notes at `/changelog/`.
 
 Every entry needs `title` and `description` frontmatter and may set `order`
-(default `100`) and `updated` (ISO date).
+(default `100`).
 
 ## Authoring
 

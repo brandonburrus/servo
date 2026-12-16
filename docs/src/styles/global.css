@@ -1394,22 +1394,6 @@ svg {
   color: var(--dim);
 }
 
-.article-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin-top: 28px;
-  font-family: var(--mono);
-  font-size: 0.74rem;
-  color: var(--faint);
-}
-
-.article-meta span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .prose h2 {
   margin: 2.4rem 0 0.7rem;
   font-size: clamp(1.35rem, 2.2vw, 1.65rem);
