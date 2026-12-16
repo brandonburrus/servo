@@ -22,11 +22,11 @@ The shipped 0.1.0 content is 20 pages with no roadmap or planned-behavior langua
 
 ## Signature devices
 
-- The `/` cover hides the site header and centers an oversized Servo title and one short tagline in the opening viewport. The install command in a glass command bar with an icon-only copy control and a button into the docs sit below them, and three area cards for Docs, Guides, and Reference anchor the bottom of the viewport. No version-pinned framing on the cover.
+- The `/` cover hides the site header and centers an oversized Servo title and one short tagline in the opening viewport. The install command in a glass command bar with an icon-only copy control and a button into the docs sit below them, and three area cards for Docs, Guides, and Reference anchor the bottom of the viewport. No version-pinned framing on the cover. The footer anchors to the viewport bottom on short pages.
 - The header nav is docs-first: Docs, Guides, and Reference in one flat row. Versions and Changelog live in the mobile menu's secondary list and in the footer.
-- The docs sidebar is a section-scoped running index. Docs groups pages under Start here, Concepts, and Architecture; Guides and Reference stay flat. The current page sits in a soft selected well with a teal marker.
+- The docs sidebar is a section-scoped running index. Docs groups pages under Start here, Concepts, and Architecture; Guides and Reference stay flat. Every page carries its own Lucide icon; the current page sits in a soft selected well with a teal icon. Section index pages use the same icons in directory-style two-column cards.
 - Archived versions wear a banner and mirror their current paths under `/v/<version>/...`; the switcher preserves the page when it exists in the target edition and otherwise falls back to that edition's home.
-- Code blocks sit in quiet glass wells with an optional filename or shell label, a working copy button, and the same syntax palette as the terminal.
+- Code blocks sit in quiet glass wells with a `48px` filename or shell title bar, a glass copy pill fixed top-right, horizontal scrolling inside the well, and the same syntax palette as the terminal.
 - Motion fades and lifts content into place as it enters the viewport, settles cards on hover, and stops drift and reveals under `prefers-reduced-motion`.
 
 ## Required surfaces

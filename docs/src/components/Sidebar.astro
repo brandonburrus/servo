@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { NavGroup } from '../lib/versioning';
+import { pageIcons } from '../lib/page-icons';
 
 interface Props {
   base: string;
@@ -40,6 +41,7 @@ const isHome = onIndex || activeSlug === 'home';
           {group.items.map((item) => (
             <li>
               <a href={item.href} aria-current={!isHome && activeSlug === item.slug ? 'page' : undefined}>
+                <Icon name={pageIcons[item.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
                 <span>{item.title}</span>
               </a>
             </li>

@@ -71,7 +71,7 @@ const ogImage = new URL('/og/default.png', site).toString();
       } catch (error) {}
     </script>
   </head>
-  <body>
+  <body class:list={[hideHeader && 'hide-header']}>
     <div class="wash" aria-hidden="true">
       <div class="wash-field wash-field--teal"></div>
       <div class="wash-field wash-field--blue"></div>

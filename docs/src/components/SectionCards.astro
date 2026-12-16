@@ -1,6 +1,7 @@
 ---
 import Icon from './Icon.astro';
 import type { NavGroup } from '../lib/versioning';
+import { pageIcons } from '../lib/page-icons';
 
 interface Props {
   groups: NavGroup[];
@@ -23,12 +24,12 @@ const { groups, icons = {}, showLabels = groups.length > 1 } = Astro.props;
       <div class="index-grid">
         {group.items.map((item) => (
           <a class="index-card" href={item.href}>
-            <span class="index-card-icon"><Icon name={icons[group.area] ?? 'file-text'} size={18} /></span>
+            <span class="index-card-icon"><Icon name={pageIcons[item.slug] ?? icons[group.area] ?? 'file-text'} size={17} /></span>
             <span class="index-card-copy">
               <strong>{item.title}</strong>
               <span>{item.description}</span>
             </span>
-            <Icon name="chevron-right" size={17} class="index-card-chevron" />
+            <Icon name="chevron-right" size={15} class="index-card-chevron" />
           </a>
         ))}
       </div>

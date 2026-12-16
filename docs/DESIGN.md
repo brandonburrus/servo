@@ -95,7 +95,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 
 - Tokens: `--dur-fast: 160ms`, `--dur: 240ms`, `--dur-slow: 520ms`, `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`.
 - Entrance: `14px` rise plus fade, staggered `70ms` across cards and list rows.
-- Hover: cards lift `3px` and the shadow deepens. Controls brighten their glass edge. No hard offsets.
+- Hover: area cards lift `3px`; directory-style index cards shift `3px` right on a soft selected well. Controls brighten their glass edge. No hard offsets.
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel scales from `0.97` to `1`.
 - Ambient wash: slow drift, paused under `prefers-reduced-motion`.
@@ -103,18 +103,18 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 
 ## Iconography
 
-Lucide outline icons at `1.75` stroke and sizes `16`, `18`, `20`, and `24`. Every control and every docs area has its own icon. Icon tiles are `38px` squares at `12px` radius, filled with a glass or `--accent-soft` tint and a teal icon. The Lucide `cog` mark is the brand mark, the site icon, and the favicon. The GitHub link uses a solid brand glyph because Lucide ships no brand icons. No emoji icons, no mixed icon sets, no filled and outline styles in the same row.
+Lucide outline icons at `1.75` stroke and sizes `14`, `15`, `17`, `16`, `18`, `20`, and `24`. Every control, docs area, sidebar page, and index card has its own icon. Icon tiles are `38px` squares at `12px` radius, filled with a glass or `--accent-soft` tint and a teal icon; the brand tile is `34px` filled `--accent` with `--on-accent` ink. The Lucide `cog` mark is the brand mark, the site icon, and the favicon. The GitHub link uses a solid brand glyph because Lucide ships no brand icons. No emoji icons, no mixed icon sets, no filled and outline styles in the same row.
 
 ## Components
 
-- Header: sticky chrome glass, `68px` tall. Left is the cog tile and wordmark. The three docs sections, Docs, Guides, and Reference, sit in one flat row. Search and GitHub sit on the right. No product tab switcher.
+- Header: sticky chrome glass, `68px` tall, tightening shadow and opacity after `12px` of scroll. Left is the filled accent cog tile and wordmark. The three docs sections, Docs, Guides, and Reference, sit in one flat row. Search and GitHub sit on the right. No product tab switcher.
 - Landing cover: no site header. An oversized Servo title and short tagline center in the viewport with the install command in a glass command bar with an icon-only copy control and a primary button to the docs below it. Three glass cards for Docs, Guides, and Reference anchor the bottom of the viewport. No version-pinned framing on the cover.
-- Docs shell: three columns, `15.5rem` sidebar, fluid article, `13rem` table of contents. The sidebar is a section-scoped running index, grouped under Start here, Concepts, and Architecture for Docs, with the current page in `--selected` and a teal marker. The article sheet uses reading glass. The table of contents is quiet, with an accent marker on the active heading.
-- Code blocks: `--band` well inside the article, `14px` radius, hairline border, top bar for filename or language, and a glass copy pill. Syntax colors come from the theme tokens.
+- Docs shell: three columns, `15.5rem` sidebar, fluid article, `13rem` table of contents. The sidebar is a section-scoped running index, grouped under Start here, Concepts, and Architecture for Docs, with a Lucide icon per page, the current page in `--selected`, and a teal icon marker. The article sheet uses reading glass. Section index pages render directory-style two-column cards: a `34px` tinted icon tile, title, one-line description, and chevron. Article metadata is a quiet mono line after the content. The table of contents is quiet, with an accent marker on the active heading.
+- Code blocks: `--band` well inside the article, `14px` radius, hairline border, `48px` title bar for filename or language, and a glass copy pill fixed top-right. Code scrolls horizontally inside the well while the bar stays put. Syntax colors come from the theme tokens.
 - Callouts: `--accent-soft`, `--warn`, `--steer`, or neutral tint, a hairline border, and an icon tile. They stay solid inside prose and do not blur.
 - Search dialog: scrim with `8px` blur and `rgba(21, 26, 34, 0.45)`, floating glass panel at `28px` blur, hairline border, result rows with `--accent-soft` hover.
 - Version switcher: sits in the footer, defaults to the latest release, and maps the current path into the chosen edition. Its popover uses floating glass.
-- Footer: quiet glass band with a 3×2 doc link grid on the left, and the version switcher plus theme toggle on the right.
+- Footer: quiet glass band anchored to the bottom of the viewport on short pages, with a 3×2 doc link grid on the left, and the version switcher plus theme toggle on the right.
 - Versions, changelog, 404: standalone glass sheets on the ambient ground.
 
 ## Layout and voice

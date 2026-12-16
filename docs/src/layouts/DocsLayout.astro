@@ -50,6 +50,7 @@ const formattedUpdated = formatDate(updated ?? release.released);
 const { previous, next } = neighbours(groups, slug);
 const base = homeHref ?? (archived ? `/v/${version}/${section}/` : `/${section}/`);
 const showPager = !onIndex && slug !== 'home';
+const showMeta = !onIndex && slug !== 'home';
 ---
 
 <BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
@@ -61,11 +62,13 @@ const showPager = !onIndex && slug !== 'home';
         <header class="article-head">
           <h1>{title}</h1>
           <p class="page-description">{description}</p>
-          <div class="page-meta">
-            <span><Icon name="clock" size={14} /> Updated {formattedUpdated}</span>
-          </div>
         </header>
         <slot />
+        {showMeta && (
+          <div class="article-meta">
+            <span><Icon name="clock" size={14} /> Updated {formattedUpdated}</span>
+          </div>
+        )}
         {showPager && <PrevNext previous={previous} next={next} />}
       </article>
     </div>

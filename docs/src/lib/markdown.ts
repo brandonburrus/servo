@@ -54,7 +54,13 @@ export function remarkCodeTitle() {
         const match = node.meta.match(/(?:^|\s)title="([^"]+)"/);
         if (match) {
           node.data ??= {};
-          node.data.hProperties = { ...(node.data.hProperties ?? {}), 'data-title': match[1] };
+          node.data.hProperties = {
+            ...(node.data.hProperties ?? {}),
+            'data-title': match[1],
+            // Shiki replaces the highlighted <pre>; pass the raw fence meta along so
+            // the Shiki transformer can restore the title onto the new element.
+            metastring: node.meta,
+          };
         }
       }
       node.children?.forEach(walk);
@@ -76,15 +82,28 @@ export function rehypeDocEnhance() {
         if (child.type === 'element' && child.tagName === 'pre') {
           const code = child.children?.find((inner) => inner.type === 'element' && inner.tagName === 'code');
           const props = code?.properties ?? {};
-          const title = props['data-title'] ?? props.dataTitle;
+          const childProps = child.properties ?? {};
+          const title =
+            childProps['data-title'] ?? childProps.dataTitle ?? props['data-title'] ?? props.dataTitle;
+          const language =
+            childProps['data-language'] ?? childProps.dataLanguage ?? props['data-language'];
           if (typeof title === 'string') {
-            child.properties = { ...(child.properties ?? {}), 'data-title': title };
+            child.properties = { ...childProps, 'data-title': title };
           }
           if (code?.properties) {
             delete code.properties['data-title'];
             delete code.properties.dataTitle;
           }
-          child.properties = { ...(child.properties ?? {}), 'data-code-block': 'true' };
+          child.properties = {
+            ...(child.properties ?? {}),
+            'data-code-block': 'true',
+            'data-label':
+              typeof title === 'string'
+                ? title
+                : typeof language === 'string' && language
+                  ? language
+                  : 'code',
+          };
         }
         if (child.type === 'element' && child.tagName === 'table') {
           walk(child);
