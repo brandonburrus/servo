@@ -8,6 +8,12 @@ interface Props {
 
 const { activeArea } = Astro.props;
 const areas = await docsAreaLinks();
+
+const headerIcons: Record<string, string> = {
+  docs: 'book',
+  reference: 'code-xml',
+  changelog: 'file-cog',
+};
 ---
 
 <header class="site-header" data-pagefind-ignore="all">
@@ -19,7 +25,7 @@ const areas = await docsAreaLinks();
     <nav class="header-nav" aria-label="Documentation">
       {areas.map((area) => (
         <a href={area.href} aria-current={activeArea === area.key ? 'page' : undefined}>
-          <Icon name={area.icon} size={15} />
+          <Icon name={headerIcons[area.key] ?? area.icon} size={15} />
           <span>{area.label}</span>
         </a>
       ))}
@@ -57,7 +63,7 @@ const areas = await docsAreaLinks();
     <nav class="mobile-nav-primary" aria-label="Documentation">
       {areas.map((area) => (
         <a href={area.href} aria-current={activeArea === area.key ? 'page' : undefined}>
-          <span class="mobile-link-label"><Icon name={area.icon} size={17} /> {area.label}</span>
+          <span class="mobile-link-label"><Icon name={headerIcons[area.key] ?? area.icon} size={17} /> {area.label}</span>
           <Icon name="chevron-right" size={16} />
         </a>
       ))}

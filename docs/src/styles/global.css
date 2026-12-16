@@ -500,6 +500,10 @@ svg {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rule) 70%, transparent);
 }
 
+.header-nav a[aria-current='page'] svg {
+  color: var(--accent);
+}
+
 .header-tools {
   display: flex;
   align-items: center;
