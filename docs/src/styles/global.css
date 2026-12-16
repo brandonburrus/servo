@@ -1223,29 +1223,40 @@ svg {
 }
 
 .index-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .index-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
-  padding: 12px;
-  border-radius: 12px;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  padding: 14px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--rule) 48%, transparent);
+  border-radius: 10px;
   color: var(--prose);
   text-decoration: none;
   transition:
     transform var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) ease;
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.index-card:first-child {
+  border-top-color: transparent;
 }
 
 .index-card:hover {
   color: var(--prose);
   background: color-mix(in srgb, var(--selected) 72%, transparent);
+  border-top-color: transparent;
   transform: translateX(3px);
+}
+
+.index-card:hover + .index-card {
+  border-top-color: transparent;
 }
 
 .index-card-icon {
@@ -1311,12 +1322,6 @@ svg {
 
   .index-group-count {
     margin-top: 8px;
-  }
-}
-
-@container (max-width: 560px) {
-  .index-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2690,7 +2695,7 @@ svg {
   }
 
   .index-card {
-    padding: 10px 8px;
+    padding: 12px 8px;
   }
 
   .index-group-count {
