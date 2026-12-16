@@ -1449,7 +1449,7 @@ svg {
 .prose blockquote {
   margin: 1.4rem 0;
   padding: 2px 0 2px 16px;
-  border-left: 3px solid color-mix(in srgb, var(--accent) 40%, var(--rule));
+  border-left: 1px solid var(--rule-strong);
   color: var(--dim);
 }
 
