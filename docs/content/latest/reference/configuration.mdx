@@ -1,0 +1,30 @@
+---
+title: Configuration
+description: "Where Servo reads configuration, how layers override each other, and links to the config.json and environment references."
+order: 30
+---
+
+Servo reads configuration from JSONC files, environment variables, and command-line
+flags. Later layers override earlier ones key by key, and unknown keys fail with an
+error instead of being ignored.
+
+## Pages
+
+| Page | Covers |
+|---|---|
+| [config.json](/reference/configuration/config-json/) | User and project file layers, JSONC syntax, every top-level key, plugin blocks, and error messages |
+| [Environment Variables](/reference/configuration/environment-variables/) | Variables Servo reads, terminal conventions, and variables it sets in session commands |
+
+## Precedence
+
+From lowest to highest: the user file at `~/.servo/config.json`, project
+`.servo.json` files from the repository root down to the working directory, the
+environment, then `-m` or `--model` and `--bash-verbosity LEVEL` on `servo run`. The [config.json
+reference](/reference/configuration/config-json/#layers-and-precedence) details
+how each layer applies and what user-only keys restrict.
+
+## Related
+
+- [Configuration and trust](/docs/concepts/configuration-and-trust/)
+- [Setup a Provider](/docs/setup-provider/)
+- [Keybinds](/reference/keybinds/)

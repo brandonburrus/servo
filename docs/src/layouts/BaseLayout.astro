@@ -1,0 +1,95 @@
+---
+import '../styles/global.css';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import TopographyBackdrop from '../components/TopographyBackdrop.astro';
+import SearchDialog from '../components/SearchDialog.astro';
+import { manifest } from '../lib/site';
+import type { VersionOption } from '../lib/nav';
+
+interface Props {
+  title: string;
+  description: string;
+  version?: string;
+  options?: VersionOption[];
+  activeArea?: string;
+  noindex?: boolean;
+  pagefind?: boolean;
+  canonicalPath?: string;
+  hideHeader?: boolean;
+}
+
+const {
+  title,
+  description,
+  version = manifest.current,
+  options,
+  activeArea,
+  noindex = false,
+  pagefind = true,
+  canonicalPath,
+  hideHeader = false,
+} = Astro.props;
+
+const site = Astro.site ?? new URL('https://getservo.dev');
+const path = canonicalPath ?? Astro.url.pathname;
+const normalizedPath = path.endsWith('/') || path.includes('.') ? path : `${path}/`;
+const canonical = new URL(normalizedPath, site).toString();
+const pageTitle = title === 'Servo' ? 'Servo: Agentic AI harness designed for simplicity, transparency, and extensibility.' : `${title} | Servo docs`;
+const ogImage = new URL('/og/default.png', site).toString();
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/favicon-180.png" />
+    <meta name="theme-color" content="#e9edf3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#151a22" media="(prefers-color-scheme: dark)" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Servo" />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Servo documentation for a personal coding agent harness" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script is:inline>
+      try {
+        var savedTheme = localStorage.getItem('servo-theme');
+        if (savedTheme !== 'light' && savedTheme !== 'dark') {
+          savedTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.dataset.theme = savedTheme;
+      } catch (error) {}
+    </script>
+  </head>
+  <body class:list={[hideHeader && 'hide-header']}>
+    {hideHeader && (
+      <div class="ambient" aria-hidden="true">
+        <TopographyBackdrop />
+      </div>
+    )}
+    <a class="skip-link" href="#main">Skip to content</a>
+    {!hideHeader && <SiteHeader activeArea={activeArea} />}
+    <main
+      id="main"
+      data-pagefind-body={pagefind ? '' : undefined}
+      data-pagefind-filter={pagefind ? `version:${version}` : undefined}
+      data-pagefind-meta={pagefind ? `version:${version}` : undefined}
+    >
+      <slot />
+    </main>
+    {!hideHeader && <SiteFooter version={version} options={options} />}
+    <SearchDialog />
+    <script type="module" src="/site.js"></script>
+  </body>
+</html>

@@ -1,0 +1,70 @@
+---
+title: Interactive Sessions
+description: "Start Servo in a project folder and learn how interactive sessions run in the terminal."
+order: 30
+---
+
+With a provider configured, you can start an interactive Servo session in your terminal.
+Run `servo` in a project folder to open the interactive terminal interface, then start a task when you're ready.
+
+## Start a session
+
+```sh
+cd path/to/your/project
+servo
+```
+
+Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
+
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting. The model's reply streams in until the turn finishes.
+
+<TuiMock
+  cwd="~/projects/todo-api"
+  branch="main"
+  usage="2.4k in · 340 out"
+  prompt="Add a test for whitespace-only titles."
+  model="openai/gpt-6.2-sol"
+  label="A completed Servo turn with two commands, a reply, and a typed follow-up"
+  caption="A finished turn shows each command above the reply. Enter sends the follow-up still in the prompt."
+>
+  <TuiTurn>
+    Find where todo titles are validated, then run the todo tests.
+  </TuiTurn>
+  <TuiCommand
+    description="Search for title validation and tests"
+    command='rg -n "validateTitle" src tests'
+    result="38ms"
+  />
+  <TuiCommand
+    description="Run the todo test suite"
+    command="npm test -- todo"
+    result="0.9s"
+  />
+  <TuiReply>
+    Title validation lives in `src/todos.ts`, and `tests/todo.test.ts` covers it. The todo suite passes with 12 tests, including empty titles.
+  </TuiReply>
+</TuiMock>
+
+## While a turn runs
+
+You can keep typing while a turn runs. Pressing `Enter` queues your message above the input instead of interrupting the current turn. Queued messages wait until the turn ends.
+
+Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut.
+
+Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, and `/model` to switch models between turns. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.
+
+## Resume a session
+
+Servo automatically saves session data to local disk. Exit a session with `/quit` or with `Ctrl+C`.
+
+To return to a session from the same directory, run:
+
+```sh
+servo session resume
+```
+
+Without an ID, this opens the most recent session in the current directory. Run `servo session ls` to list the session IDs and titles in that directory.
+
+## Next
+
+Read [Sessions](/docs/concepts/sessions/) to learn what Servo keeps between turns, or use [servo run](/reference/commands/run/) for non-interactive tasks. The [servo session reference](/reference/commands/session/) covers inspection and other session commands. For terminal controls, see [Keybinds](/reference/keybinds/) and [Slash commands](/reference/slash-commands/).

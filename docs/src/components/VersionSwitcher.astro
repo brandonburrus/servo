@@ -1,0 +1,45 @@
+---
+import Icon from './Icon.astro';
+import type { VersionOption } from '../lib/nav';
+
+interface Props {
+  options: VersionOption[];
+  activeVersion: string;
+}
+
+const { options, activeVersion } = Astro.props;
+const activeLabel = options.find((option) => option.version === activeVersion)?.label ?? activeVersion;
+---
+
+<details class="version-switcher">
+  <summary aria-label={`Docs version: ${activeLabel}. Change version`}>
+    <Icon name="history" size={16} />
+    <span class="version-current">{activeLabel}</span>
+    <Icon name="chevron-down" size={16} class="chev" />
+  </summary>
+  <div class="version-menu">
+    <div class="version-search">
+      <Icon name="search" size={14} />
+      <label class="sr-only" for="version-search-input">Find a docs version</label>
+      <input
+        class="version-search-input"
+        id="version-search-input"
+        type="search"
+        placeholder="Find a version"
+        autocomplete="off"
+        spellcheck="false"
+      />
+    </div>
+    <ul class="version-options">
+      {options.map((option) => (
+        <li data-version={`${option.version.toLowerCase()} ${option.label.toLowerCase()}`}>
+          <a href={option.href} aria-current={option.current ? 'true' : undefined}>
+            <span>{option.label}</span>
+            {option.current && <Icon name="check" size={15} />}
+          </a>
+        </li>
+      ))}
+    </ul>
+    <p class="version-empty" hidden>No matching versions</p>
+  </div>
+</details>

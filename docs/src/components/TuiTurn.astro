@@ -1,0 +1,10 @@
+---
+interface Props {
+  class?: string;
+}
+---
+
+<div class:list={['tui-turn', Astro.props.class]}>
+  <span class="tui-turn-mark" aria-hidden="true">◆</span>
+  <div class="tui-turn-body"><slot /></div>
+</div>

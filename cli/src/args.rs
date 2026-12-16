@@ -500,7 +500,7 @@ Commands:
 
 Options:
   -h, --help             Show this text, or the one for a command
-  -V, --version          Print the version, the commit, and the build target
+  -V, --version          Print the version and the build target
 
 Run `servo <command> --help` for its arguments, options, and output.
 ";

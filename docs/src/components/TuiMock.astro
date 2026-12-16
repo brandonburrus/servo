@@ -1,0 +1,120 @@
+---
+interface Props {
+  cwd?: string;
+  branch?: string;
+  usage?: string;
+  model?: string;
+  prompt?: string;
+  status?: 'idle' | 'busy';
+  readout?: string;
+  clock?: string;
+  queued?: string[];
+  label?: string;
+  caption?: string;
+  class?: string;
+}
+
+const {
+  cwd = '~/src/servo',
+  branch,
+  usage,
+  model = 'claude-sonnet-5',
+  prompt = '',
+  status = 'idle',
+  readout,
+  clock,
+  queued = [],
+  label = 'Servo terminal interface example',
+  caption,
+  class: className,
+} = Astro.props;
+
+const busy = status === 'busy' || queued.length > 0;
+const hasPrompt = prompt.trim().length > 0;
+const action = hasPrompt ? (busy ? 'queue' : 'send') : 'idle';
+const queuedShown = queued.slice(0, 2);
+const moreCount = queued.length - queuedShown.length;
+---
+
+<figure class:list={['tui-mock', className]}>
+  <div class="tui-mock-screen" role="group" aria-label={label}>
+    <div class="tui-mock-topbar" aria-hidden="true">
+      <span class="tui-mock-lights">
+        <span class="tui-mock-light tui-mock-light--close"></span>
+        <span class="tui-mock-light tui-mock-light--minimize"></span>
+        <span class="tui-mock-light tui-mock-light--zoom"></span>
+      </span>
+      <span class="tui-mock-topbar-title">Servo</span>
+    </div>
+
+    <div class="tui-mock-title">
+      <div class="tui-mock-title-left">
+        <span class="tui-mock-muted">{cwd}</span>
+        {branch && (
+          <span class="tui-mock-branch">
+            <span class="tui-mock-accent" aria-hidden="true">⤷</span>
+            <span>{branch}</span>
+          </span>
+        )}
+      </div>
+      {usage && <span class="tui-mock-muted tui-mock-usage">{usage}</span>}
+    </div>
+
+    <div class="tui-mock-transcript">
+      <slot />
+    </div>
+
+    {queuedShown.length > 0 && (
+      <div class="tui-mock-queue" role="group" aria-label="Queued messages">
+        <div class="tui-mock-queue-label">Queued Messages</div>
+        {queuedShown.map((item) => (
+          <div class="tui-mock-queued-turn">
+            <span class="tui-mock-queued-mark" aria-hidden="true">◆</span>
+            <span>{item}</span>
+          </div>
+        ))}
+        {moreCount > 0 && <div class="tui-mock-more">+ {moreCount} more</div>}
+      </div>
+    )}
+
+    {readout && (
+      <div class="tui-mock-readout">
+        <span class="tui-mock-spinner tui-mock-accent" aria-hidden="true">◜</span>
+        <span>{readout}</span>
+        {clock && <span class="tui-mock-clock">{clock}</span>}
+      </div>
+    )}
+
+    <div class="tui-mock-field" data-action={action}>
+      <span class="tui-mock-prompt">
+        {hasPrompt ? prompt : '\u00a0'}
+        {action !== 'idle' && <span class="tui-mock-caret" aria-hidden="true"></span>}
+      </span>
+      <span class="tui-mock-action">
+        {action === 'queue' && <span class="tui-mock-queue-word">queue</span>}
+        <span class="tui-mock-arrow" aria-hidden="true">→</span>
+      </span>
+    </div>
+
+    <div class="tui-mock-status">
+      <span class="tui-mock-model">{model}</span>
+      <span class="tui-mock-hints">
+        <span class="tui-mock-hint">
+          <kbd>Shift</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
+          <span class="tui-mock-verb">newline</span>
+        </span>
+        <span class="tui-mock-hint">
+          <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>O</kbd>
+          <span class="tui-mock-verb">expand</span>
+        </span>
+        {busy && (
+          <span class="tui-mock-hint">
+            <kbd>Ctrl</kbd><span class="tui-mock-plus">+</span><kbd>Enter</kbd>
+            <span class="tui-mock-verb">queue</span>
+          </span>
+        )}
+      </span>
+    </div>
+  </div>
+  {caption && <figcaption class="sr-only">{caption}</figcaption>}
+</figure>

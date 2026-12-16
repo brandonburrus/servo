@@ -1,0 +1,96 @@
+---
+title: Sessions
+description: "What a Servo session is and what it saves."
+order: 10
+---
+
+A session is one conversation in one working directory. Servo records your
+messages, model replies, and command results as the turn runs, so you can close
+the terminal and continue later.
+
+## What a session holds
+
+A session keeps the full state needed to pick up where you left off:
+
+- The system prompt rendered for the session.
+- Every turn: your message plus the model and command work it produced.
+- The session ID, working directory, model, and provider.
+
+Servo saves sessions to disk at `~/.servo/sessions/<session_id>/` on the file system. 
+
+## Working directory
+
+The working directory is the session's home base. Servo implicitly groups sessions by
+that stored path.
+
+```sh
+servo session ls            # List sessions from the current directory
+servo session ls --all      # List every session across all directories
+servo session resume        # Resume the latest session
+servo session resume <id>   # Resume a specific session by ID
+```
+
+## Resuming a session
+
+Leave the terminal interface with `/quit`, then reopen the conversation with
+`servo session resume`. Scripts and other one-shot callers can use `servo run`:
+
+```sh
+servo run --resume "Now run the failing test by itself."
+servo run --resume=<id> "Try the other approach."
+```
+
+Without an ID, `--resume` picks the latest session in the working directory.
+The new prompt becomes the next turn, and the earlier conversation stays in
+context.
+
+Resuming a session by ID uses the working directory stored in the session, not
+the directory where you typed the command. Project configuration and the
+terminal surface both come from that stored path. If the directory moved or was
+removed, the stored path may no longer exist.
+
+<Callout type="tip" label="Use Servo to find old sessions">
+If you ever move or rename a project directory, you can use Servo to help you find and update
+those old sessions. Try the following prompt:
+
+```txt wrap
+My project has moved from <old folder> to <new folder>. Help me update my servo sessions in ~/.servo/sessions that correspond to my project.
+```
+</Callout>
+
+## Switching models
+
+Use `/model` to switch the model between turns. The conversation carries over.
+A running turn has to finish or be interrupted before a switch takes effect. If the new model name cannot
+be resolved, the session stays on its current model and reports why.
+
+<Callout type="warning" label="Switching models causes a cache loss">
+When switching between models, you will incur the cost of a cache loss due to the entire session needing to be
+sent to the model being switched to.
+</Callout>
+
+## Interruption
+
+Servo writes each completed step as it happens, so a crash or closed terminal
+leaves finished work on disk. When you reopen the session, Servo marks the
+unfinished turn `interrupted` and keeps the completed steps.
+
+On resume, Servo checks commands that were running when the previous process
+stopped. If a command is still alive, Servo records its outcome. Otherwise
+Servo records that the outcome is unknown. 
+
+## Inspecting a session
+
+`servo session inspect` shows what Servo assembled and recorded:
+
+```sh
+servo session inspect --system-prompt       # prompt, tools, and contribution sizes
+servo session inspect request <session> <seq>    # stored request and hash check
+servo session inspect response <session> <seq>   # stored reply, usage, and hash check
+```
+
+## Where to go next
+
+- [Interactive sessions](/docs/interactive-sessions/) starts and drives a session from the terminal.
+- [Session events](/docs/architecture/session-events/) lists every event in the log.
+- [servo session reference](/reference/commands/session/) covers every flag and output field.

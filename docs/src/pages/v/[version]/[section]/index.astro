@@ -1,0 +1,43 @@
+---
+import { getCollection } from 'astro:content';
+import Redirect from '../../../../components/Redirect.astro';
+import { manifest } from '../../../../lib/site';
+import {
+  archivedReleases,
+  sectionLandingHref,
+  SECTION_ORDER,
+  type Section,
+} from '../../../../lib/versioning';
+import {
+  sectionNavGroups,
+  validateVersionedContent,
+  versionEntries,
+} from '../../../../lib/nav';
+
+export async function getStaticPaths() {
+  const archived = archivedReleases(manifest);
+  if (archived.length === 0) return [];
+  const all = await getCollection('versioned');
+  validateVersionedContent(all);
+  const paths = [];
+  for (const release of archived) {
+    const entries = await versionEntries(release.version);
+    for (const section of SECTION_ORDER) {
+      if (sectionNavGroups(entries, release.version, section).length === 0) continue;
+      paths.push({ params: { version: release.version, section }, props: { version: release.version, section } });
+    }
+  }
+  return paths;
+}
+
+interface Props {
+  version: string;
+  section: Section;
+}
+
+const { version, section } = Astro.props;
+const groups = sectionNavGroups(await versionEntries(version), version, section);
+const to = sectionLandingHref(groups);
+---
+
+<Redirect to={to} />

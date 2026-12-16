@@ -1,0 +1,88 @@
+---
+title: Hooks
+description: "Hook points, priorities, outcomes, per-session state, and failure handling."
+order: 40
+---
+
+A plugin observes or changes a session by implementing the `Hook` trait and registering it with `Registry::hook`.
+
+## Hooks
+
+```rust
+pub trait Hook: Send + Sync + 'static {
+    fn point(&self) -> HookPoint;
+    fn priority(&self) -> i32 { 0 }
+    async fn call(&self, event: &mut HookEvent<'_>, ctx: &SessionCtx)
+        -> Result<HookOutcome>;
+}
+```
+
+A hook handles one `HookPoint` and is called in ascending priority, then by
+plugin id.
+
+| Point | Wire name | Fires |
+|---|---|---|
+| `SessionStart` | `session_start` | A session opens. |
+| `SessionEnd` | `session_end` | A session ends. |
+| `TurnStart` | `turn_start` | A user turn begins. |
+| `UserMessage` | `user_message` | The user's message is recorded. |
+| `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, or prompt. |
+| `ModelResponse` | `model_response` | After a reply is parsed. |
+| `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
+| `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
+
+`HookOutcome` is `Continue`, `Stop { reason }` (ends the turn with reason
+`stopped`), or `Deny { reason }` (refuses the tool call; the `tool.vetoed`
+event carries the plugin and reason).
+
+`SessionCtx` gives `session_id()`, `cwd()`, `plugin()`, and
+`with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
+and type. The closure is synchronous; do not await inside it.
+
+An error, panic, or timeout in a hook disables all hooks owned by that plugin
+for the rest of the session, records `plugin.error`, and lets the turn continue
+as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds.
+
+`BashOutput::set_text` updates a command's returned text and recomputes its
+line and byte counts unless the output is truncated or binary.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Servo Events](/reference/servo-events/)
+- [Errors](/reference/plugin-sdk/errors/)
+
+## Example
+
+A `ToolBefore` hook that refuses a command containing `sudo`:
+
+```rust
+use async_trait::async_trait;
+use servo_agent_sdk::{
+    Hook, HookEvent, HookOutcome, HookPoint, Result, SessionCtx,
+};
+
+struct NoSudo;
+
+#[async_trait]
+impl Hook for NoSudo {
+    fn point(&self) -> HookPoint {
+        HookPoint::ToolBefore
+    }
+
+    async fn call(
+        &self,
+        event: &mut HookEvent<'_>,
+        _ctx: &SessionCtx,
+    ) -> Result<HookOutcome> {
+        if let HookEvent::ToolBefore { call } = event
+            && call.args.command.split_whitespace().any(|word| word == "sudo")
+        {
+            return Ok(HookOutcome::Deny {
+                reason: "sudo is not allowed in this session".to_owned(),
+            });
+        }
+        Ok(HookOutcome::Continue)
+    }
+}
+```

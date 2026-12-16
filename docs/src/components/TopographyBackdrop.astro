@@ -1,0 +1,69 @@
+---
+---
+
+<div class="topography" data-topography aria-hidden="true">
+  <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" focusable="false">
+    <defs>
+      <linearGradient
+        id="topography-light"
+        data-topography-sweep
+        gradientUnits="userSpaceOnUse"
+        x1="0"
+        y1="0"
+        x2="1600"
+        y2="700"
+      >
+        <stop offset="0" class="topography-light-edge"></stop>
+        <stop offset="0.05" class="topography-light-edge"></stop>
+        <stop offset="0.25" class="topography-light-core"></stop>
+        <stop offset="0.45" class="topography-light-edge"></stop>
+        <stop offset="0.55" class="topography-light-edge"></stop>
+        <stop offset="0.75" class="topography-light-core"></stop>
+        <stop offset="0.95" class="topography-light-edge"></stop>
+        <stop offset="1" class="topography-light-edge"></stop>
+      </linearGradient>
+    </defs>
+    <path class="topography-contours topography-contours--minor" data-topography-minor></path>
+    <path class="topography-contours topography-contours--major" data-topography-major></path>
+    <path class="topography-pulse topography-pulse--minor" data-topography-pulse-minor></path>
+    <path class="topography-pulse topography-pulse--major" data-topography-pulse-major></path>
+  </svg>
+</div>
+
+<script>
+  import { createTopography } from '../lib/topography';
+
+  const root = document.querySelector<HTMLElement>('[data-topography]');
+  if (root) {
+    const paths = createTopography();
+    for (const weight of ['minor', 'major'] as const) {
+      root.querySelector(`[data-topography-${weight}]`)?.setAttribute('d', paths[weight]);
+      root
+        .querySelector(`[data-topography-pulse-${weight}]`)
+        ?.setAttribute('d', paths[weight]);
+    }
+
+    const sweep = root.querySelector('[data-topography-sweep]');
+    if (sweep) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const motion = document.createElementNS('http://www.w3.org/2000/svg', 'animateTransform');
+      motion.setAttribute('attributeName', 'gradientTransform');
+      motion.setAttribute('type', 'translate');
+      motion.setAttribute('from', '-1600 -700');
+      motion.setAttribute('to', '2000 875');
+      motion.setAttribute('dur', '24s');
+      motion.setAttribute('calcMode', 'spline');
+      motion.setAttribute('keyTimes', '0;1');
+      motion.setAttribute('keySplines', '0.45 0 0.55 1');
+      motion.setAttribute('repeatCount', 'indefinite');
+      const updateMotion = () => {
+        if (reduced.matches) motion.remove();
+        else sweep.append(motion);
+      };
+      reduced.addEventListener('change', updateMotion);
+      updateMotion();
+    }
+
+    root.dataset.ready = 'true';
+  }
+</script>

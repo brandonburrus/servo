@@ -1,0 +1,30 @@
+---
+import Icon from './Icon.astro';
+
+interface Props {
+  title: string;
+  icon?: string;
+  meta?: string;
+  mono?: boolean;
+  wide?: boolean;
+  class?: string;
+}
+
+const {
+  title,
+  icon,
+  meta,
+  mono = false,
+  wide = false,
+  class: className,
+} = Astro.props;
+---
+
+<div class:list={['block', { 'block--wide': wide }, className]}>
+  <div class="block-head">
+    {icon && <span class="block-icon"><Icon name={icon} size={16} /></span>}
+    <p class:list={['block-title', { 'block-title--mono': mono }]}>{title}</p>
+    {meta && <span class="block-meta">{meta}</span>}
+  </div>
+  <div class="block-body"><slot /></div>
+</div>

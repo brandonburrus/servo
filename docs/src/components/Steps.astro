@@ -1,0 +1,7 @@
+---
+interface Props {
+  class?: string;
+}
+---
+
+<div class:list={['steps', Astro.props.class]}><slot /></div>

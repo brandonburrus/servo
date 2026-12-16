@@ -199,6 +199,36 @@ tasks:
     cmds:
       - python3 scripts/okf/validate.py spec {{.CLI_ARGS}}
 
+  docs:dev:
+    desc: Run the documentation site dev server
+    dir: docs
+    cmds:
+      - npm run dev
+
+  docs:build:
+    desc: Build the documentation site and search index
+    dir: docs
+    cmds:
+      - npm run build
+
+  docs:check:
+    desc: Check docs types, tests, build, and local links
+    dir: docs
+    cmds:
+      - npm run check
+
+  docs:archive:
+    desc: 'Freeze current docs as an archive (task docs:archive -- <version>)'
+    dir: docs
+    cmds:
+      - npm run archive -- {{.CLI_ARGS}}
+
+  docs:release:
+    desc: 'Advance the docs manifest (task docs:release -- <version> [--date YYYY-MM-DD] [--crates-published])'
+    dir: docs
+    cmds:
+      - npm run release -- {{.CLI_ARGS}}
+
   verify:
     desc: Everything CI runs (task verify:changed for the local subset)
     # The gates that do not drive the compiler run together, before it: formatting,
