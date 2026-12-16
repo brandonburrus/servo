@@ -1289,6 +1289,9 @@ svg {
   font-size: 0.84rem;
   line-height: 1.45;
   color: var(--dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @container (max-width: 760px) {
