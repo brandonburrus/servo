@@ -1,5 +1,5 @@
 ---
-title: Set up a provider
+title: Setup a Provider
 description: "Point Servo at an OpenAI-compatible endpoint, choose a default model, and keep the API key in your environment."
 order: 20
 updated: "2026-12-15"
@@ -128,14 +128,14 @@ provider schema.
 An `Error:` line names the file, key, or environment variable at fault, and the
 `Hint:` line names the fix. A 401 or 403 from the endpoint points at the auth
 variable, a 404 or 405 and connect failures point at `base_url`, and a rejected
-body points at the model. See [Configuration and
-trust](/docs/concepts/configuration-and-trust/) for how layers and project files
-interact.
+body points at the model. See
+[Configuration](/docs/concepts/configuration-and-trust/) for how layers and
+project files interact.
 </Callout>
 
 ## Next
 
-Run a first interactive session in [First interactive
-session](/docs/start/first-interactive-session/). For a local endpoint that
-needs no key, set `base_url` to an OpenAI-compatible server; [Providers and
-models](/docs/concepts/providers-and-models/) shows the shape.
+Run an interactive session in [Interactive
+Sessions](/docs/start/first-interactive-session/). For a local endpoint that
+needs no key, set `base_url` to an OpenAI-compatible server; [Models and
+Providers](/docs/concepts/providers-and-models/) shows the shape.
