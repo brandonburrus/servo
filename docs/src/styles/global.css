@@ -1961,7 +1961,6 @@ svg {
   justify-content: space-between;
   gap: 4px 16px;
   padding: 12px 18px 11px;
-  border-bottom: 1px solid var(--code-border);
   font-size: 0.95em;
 }
 
@@ -1969,7 +1968,7 @@ svg {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 12px;
+  gap: 2px 1ch;
   min-width: 0;
 }
 
@@ -1980,7 +1979,7 @@ svg {
 .tui-mock-branch {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
+  gap: 1ch;
   color: var(--code-dim);
 }
 
@@ -2003,7 +2002,7 @@ svg {
   display: none;
 }
 
-.tui-mock-transcript :where(p, ul, ol, li) {
+.tui-mock .tui-mock-transcript :is(p, ul, ol, li) {
   margin: 0;
   color: inherit;
   font-size: inherit;
@@ -2012,17 +2011,16 @@ svg {
 
 .tui-turn {
   display: grid;
-  grid-template-columns: 1.05em minmax(0, 1fr);
-  column-gap: 0.55em;
-  margin: 4px 0;
-  padding: 11px 18px;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  column-gap: 1ch;
+  margin: 6px 0;
+  padding: 4px 18px 4px calc(18px + 1ch);
   background: var(--code-band);
   color: var(--prose);
 }
 
 .tui-turn-mark {
-  color: var(--accent);
-  font-size: 0.92em;
+  color: var(--user);
 }
 
 .tui-turn-body {
@@ -2032,14 +2030,13 @@ svg {
 
 .tui-reply {
   display: grid;
-  grid-template-columns: 1.05em minmax(0, 1fr);
-  column-gap: 0.55em;
-  padding: 8px 18px 10px;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  column-gap: 1ch;
+  padding: 8px 18px 10px calc(18px + 1ch);
 }
 
 .tui-reply-mark {
   color: var(--accent);
-  font-size: 0.92em;
 }
 
 .tui-reply-body {
@@ -2048,13 +2045,13 @@ svg {
 }
 
 .tui-command {
-  padding: 7px 18px 8px;
+  padding: 7px 18px 8px calc(18px + 1ch);
 }
 
 .tui-command-row {
   display: grid;
-  grid-template-columns: 1.05em minmax(0, 1fr) auto;
-  column-gap: 0.55em;
+  grid-template-columns: 1ch minmax(0, 1fr) auto;
+  column-gap: 1ch;
   align-items: baseline;
 }
 
@@ -2096,22 +2093,19 @@ svg {
 
 .tui-command-detail {
   display: grid;
-  grid-template-columns: 1.05em minmax(0, 1fr);
-  column-gap: 0.55em;
-  padding-left: 0.55em;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  column-gap: 1ch;
   color: var(--code-dim);
   overflow-wrap: anywhere;
 }
 
 .tui-command-detail-mark {
   color: var(--code-dim);
-  opacity: 0.78;
 }
 
 .tui-command-output {
-  margin: 5px 0 0 calc(1.6em + 0.55em);
+  margin: 5px 0 0 2ch;
   color: var(--code-dim);
-  font-size: 0.94em;
 }
 
 .tui-command-output:empty {
@@ -2130,16 +2124,15 @@ svg {
 
 .tui-mock-queued-turn {
   display: grid;
-  grid-template-columns: 1.05em minmax(0, 1fr);
-  column-gap: 0.55em;
-  padding: 4px 18px;
+  grid-template-columns: 1ch minmax(0, 1fr);
+  column-gap: 1ch;
+  padding: 4px 18px 4px calc(18px + 1ch);
   background: var(--code-band);
   color: var(--prose);
 }
 
 .tui-mock-queued-mark {
   color: var(--queued);
-  font-size: 0.92em;
 }
 
 .tui-mock-more {
@@ -2149,22 +2142,28 @@ svg {
 
 .tui-mock-readout {
   display: flex;
-  align-items: center;
-  gap: 0.55em;
-  padding: 10px 18px 0;
+  align-items: baseline;
+  gap: 1ch;
+  padding: 10px 18px 0 calc(18px + 1ch);
+  color: var(--code-dim);
   font-size: 0.95em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tui-mock-clock {
+  margin-left: auto;
 }
 
 .tui-mock-field {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  margin: 10px 16px 8px;
+  margin: 10px 18px 8px;
   padding: 10px 12px 9px;
   min-height: 43px;
   border: 1px solid var(--rule-strong);
   border-radius: 12px;
-  background: var(--surface-strong);
+  background: transparent;
   color: var(--prose);
 }
 
@@ -2195,10 +2194,6 @@ svg {
   white-space: nowrap;
 }
 
-.tui-mock-field[data-action='idle'] .tui-mock-arrow {
-  opacity: 0.72;
-}
-
 .tui-mock-field[data-action='send'] .tui-mock-action,
 .tui-mock-field[data-action='send'] .tui-mock-arrow {
   color: var(--steer);
@@ -2221,7 +2216,7 @@ svg {
 }
 
 .tui-mock-model {
-  font-weight: 540;
+  color: var(--prose);
   white-space: nowrap;
 }
 
@@ -2236,7 +2231,7 @@ svg {
 .tui-mock-hint {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 0;
   white-space: nowrap;
 }
 
@@ -2252,6 +2247,10 @@ svg {
 .tui-mock-plus,
 .tui-mock-verb {
   color: var(--dim);
+}
+
+.tui-mock-verb {
+  margin-left: 1ch;
 }
 
 .tui-mock-spinner,
@@ -3379,30 +3378,34 @@ svg {
   }
 
   .tui-turn {
-    padding: 10px 14px;
+    padding: 4px 14px 4px calc(14px + 1ch);
   }
 
   .tui-reply {
-    padding: 7px 14px 9px;
+    padding: 7px 14px 9px calc(14px + 1ch);
   }
 
   .tui-command {
-    padding: 6px 14px 8px;
+    padding: 6px 14px 8px calc(14px + 1ch);
   }
 
   .tui-mock-queue-label,
-  .tui-mock-queued-turn,
   .tui-mock-more {
     padding-left: 14px;
     padding-right: 14px;
   }
 
+  .tui-mock-queued-turn {
+    padding-left: calc(14px + 1ch);
+    padding-right: 14px;
+  }
+
   .tui-mock-readout {
-    padding: 9px 14px 0;
+    padding: 9px 14px 0 calc(14px + 1ch);
   }
 
   .tui-mock-field {
-    margin: 10px 10px 8px;
+    margin: 10px 14px 8px;
     padding: 9px 10px 8px;
   }
 

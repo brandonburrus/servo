@@ -7,6 +7,7 @@ interface Props {
   prompt?: string;
   status?: 'idle' | 'busy';
   readout?: string;
+  clock?: string;
   queued?: string[];
   label?: string;
   caption?: string;
@@ -21,6 +22,7 @@ const {
   prompt = '',
   status = 'idle',
   readout,
+  clock,
   queued = [],
   label = 'Servo terminal interface example',
   caption,
@@ -69,7 +71,8 @@ const moreCount = queued.length - queuedShown.length;
     {readout && (
       <div class="tui-mock-readout">
         <span class="tui-mock-spinner tui-mock-accent" aria-hidden="true">◜</span>
-        <span class="tui-mock-accent">{readout}</span>
+        <span>{readout}</span>
+        {clock && <span class="tui-mock-clock">{clock}</span>}
       </div>
     )}
 

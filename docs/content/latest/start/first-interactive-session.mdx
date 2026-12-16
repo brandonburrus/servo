@@ -75,11 +75,12 @@ typed line, and the dock lists what is already ahead of it.
   usage="1.2k in · 340 out"
   status="busy"
   readout="Executing"
+  clock="4.2s"
   prompt="Check the retry budget"
   queued={['Fix the failing test', 'Rerun only that test', 'Summarize the change']}
   model="claude-sonnet-5"
   label="A busy Servo turn with a running command, three queued messages, and a typed line ready to queue"
-  caption="While the turn runs, the readout names the activity and Enter queues the typed line. The dock shows the first two queued messages and counts the rest."
+  caption="While the turn runs, the readout names the activity and counts the turn time, and Enter queues the typed line. The dock shows the first two queued messages and counts the rest."
 >
   <TuiTurn>Run the test suite</TuiTurn>
   <TuiCommand
