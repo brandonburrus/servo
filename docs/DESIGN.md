@@ -116,7 +116,7 @@ Lucide outline icons at `1.75` stroke. Every control, docs area, sidebar page, a
 | `queued` | `--queued` | Changelog, Architecture |
 | `user` | `--user` | Reserved for user state |
 
-The brand tile is `34px` filled `--accent` with `--on-accent` ink. Sidebar page rows use small plain `--faint` icons that turn `--accent` when current. The sidebar home head is static, not a link, and uses a plain `--accent` icon with no icon tile or hover treatment. The Lucide `cog` mark is the brand mark, the site icon, and the favicon. The GitHub link uses a solid brand glyph because Lucide ships no brand icons. No emoji icons, no mixed icon sets, no filled and outline styles in the same row.
+The brand tile is `34px` with a white Lucide `cog` mark on `color-mix(in srgb, var(--accent) 72%, #082421)`. Sidebar page rows use small plain `--faint` icons that turn `--accent` when current. The sidebar home head is static, not a link, and uses a plain `--accent` icon with no icon tile or hover treatment. The Lucide `cog` mark is the brand mark, the site icon, and the favicon; the favicon uses the dark-mode tile (`#268d81` with a white cog). The GitHub link uses a solid brand glyph because Lucide ships no brand icons. No emoji icons, no mixed icon sets, no filled and outline styles in the same row.
 
 ## Components
 
