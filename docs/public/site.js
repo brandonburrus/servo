@@ -101,8 +101,6 @@ document.addEventListener('keydown', (event) => {
 });
 
 /* ---------- Copy buttons ---------- */
-const COPY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon copy-icon" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></svg>';
-const CHECK_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="icon check-icon" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>';
 
 async function writeClipboard(text) {
   try {
@@ -129,29 +127,6 @@ for (const button of document.querySelectorAll('[data-copy-text]')) {
     const copied = await writeClipboard(button.dataset.copyText ?? '');
     if (copied) flashCopied(button);
   });
-}
-
-for (const pre of document.querySelectorAll('pre[data-code-block]')) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'copy-button';
-  button.innerHTML = `${COPY_ICON}${CHECK_ICON}<span class="copy-label">Copy</span>`;
-  button.setAttribute('aria-label', 'Copy code to clipboard');
-  button.addEventListener('click', async () => {
-    const code = pre.querySelector('code')?.innerText ?? pre.innerText;
-    let copied = await writeClipboard(code);
-    if (!copied) {
-      const selection = window.getSelection();
-      const range = document.createRange();
-      const target = pre.querySelector('code') ?? pre;
-      range.selectNodeContents(target);
-      selection?.removeAllRanges();
-      selection?.addRange(range);
-      copied = true;
-    }
-    if (copied) flashCopied(button);
-  });
-  pre.appendChild(button);
 }
 
 /* ---------- Progressive reveals ---------- */

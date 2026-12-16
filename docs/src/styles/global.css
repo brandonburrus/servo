@@ -31,6 +31,13 @@
   --glass-highlight: rgba(255, 255, 255, 0.62);
   --glass-shadow: rgba(28, 36, 48, 0.16);
 
+  --code-bg: #fdf6e3;
+  --code-band: #f7f1e1;
+  --code-selected: #efe5cd;
+  --code-border: #d9cfb8;
+  --code-dim: #5f5a66;
+  --code-fg: #707070;
+
   --sans: 'Geist Variable', 'Geist', ui-sans-serif, system-ui, sans-serif;
   --display: var(--sans);
   --mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -73,6 +80,13 @@
 
   --glass-highlight: rgba(255, 255, 255, 0.08);
   --glass-shadow: rgba(0, 0, 0, 0.55);
+
+  --code-bg: #201d26;
+  --code-band: #26222d;
+  --code-selected: #332d3f;
+  --code-border: #3a3444;
+  --code-dim: #a3adbc;
+  --code-fg: #e8e8e8;
 }
 
 /* ---------- Base ---------- */
@@ -699,12 +713,6 @@ svg {
   padding: 0;
 }
 
-.prose pre .copy-button {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-}
 
 /* ---------- Landing ---------- */
 
@@ -1442,7 +1450,7 @@ svg {
   font-weight: 620;
 }
 
-.prose code {
+.prose :not(pre) > code {
   font-size: 0.86em;
   padding: 1px 5px;
   border-radius: 5px;
@@ -1469,63 +1477,42 @@ svg {
   opacity: 1;
 }
 
-.prose pre {
-  position: relative;
-  margin: 14px 0 18px;
-  padding: 14px 16px 16px;
-  overflow-x: auto;
-  border-radius: 14px;
-  border: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
-  background: var(--band) !important;
-  font-size: 0.8rem;
-  line-height: 1.7;
+/* Expressive Code */
+.prose .expressive-code *,
+.prose .expressive-code .frame {
+  corner-shape: squircle;
+}
+
+.prose .expressive-code {
+  margin: 16px 0 20px;
+}
+
+.prose .expressive-code .frame .header,
+.prose .expressive-code .frame .title {
+  letter-spacing: 0.01em;
+}
+
+.prose .expressive-code .copy button {
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+}
+
+.prose .expressive-code .copy button::after {
+  margin: 0.44rem;
+}
+
+.prose .expressive-code .copy .feedback {
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.expressive-code .frame.is-terminal .header .title:empty::before {
+  content: 'Terminal';
+}
+
+.expressive-code pre {
   tab-size: 2;
   scrollbar-width: thin;
-}
-
-.prose pre code {
-  display: block;
-  min-width: max-content;
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: inherit;
-}
-
-.prose pre[data-code-block] {
-  padding: 0;
-  overflow: hidden !important;
-}
-
-.prose pre[data-code-block]::before {
-  content: attr(data-label);
-  display: block;
-  height: 48px;
-  padding: 0 92px 0 14px;
-  overflow: hidden;
-  border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
-  font-family: var(--mono);
-  font-size: 0.76rem;
-  line-height: 48px;
-  color: var(--dim);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.prose pre[data-code-block] code {
-  min-width: 0;
-  padding: 14px 16px 16px;
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-[data-theme='dark'] .astro-code,
-[data-theme='dark'] .astro-code span {
-  color: var(--shiki-dark) !important;
-  font-style: var(--shiki-dark-font-style) !important;
-  font-weight: var(--shiki-dark-font-weight) !important;
-  text-decoration: var(--shiki-dark-text-decoration) !important;
 }
 
 /* Tables */

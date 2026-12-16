@@ -23,6 +23,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
     "astro": "^7.5.2",
+    "astro-expressive-code": "^0.44.4",
     "lucide-static": "^1.92.0",
     "pagefind": "^1.6.0"
   },

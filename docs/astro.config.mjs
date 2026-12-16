@@ -3,20 +3,78 @@ import { defineConfig } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import sitemap from '@astrojs/sitemap';
 import { unified } from '@astrojs/markdown-remark';
-import { servoDark, servoLight } from './src/shiki-theme.mjs';
-import { remarkVersionLinks, remarkCodeTitle, rehypeDocEnhance } from './src/lib/markdown.ts';
+import { astroExpressiveCode, defineEcConfig } from 'astro-expressive-code';
+import { tuiDark, tuiLight, tuiTokenTransformer } from './src/tui-theme.mjs';
+import { remarkVersionLinks, rehypeDocEnhance } from './src/lib/markdown.ts';
 
-/** @type {import('shiki').ShikiTransformer} */
-const codeTitleTransformer = {
-  name: 'servo-code-title',
-  pre(node) {
-    const raw = /** @type {{ __raw?: string } | undefined} */ (this.options.meta)?.__raw;
-    const match = typeof raw === 'string' ? raw.match(/(?:^|\s)title="([^"]+)"/) : null;
-    if (match) {
-      node.properties = { ...node.properties, 'data-title': match[1] };
-    }
+const ecConfig = defineEcConfig({
+  themes: [tuiLight, tuiDark],
+  useDarkModeMediaQuery: false,
+  minSyntaxHighlightingColorContrast: 0,
+  defaultProps: {
+    wrap: false,
+    overridesByLang: {
+      'sh,bash,shell,zsh,shellscript,nu,nushell': { title: 'Terminal' },
+      rust: { title: 'Rust' },
+      json: { title: 'JSON' },
+      jsonc: { title: 'JSONC' },
+      toml: { title: 'TOML' },
+      text: { title: 'Text' },
+    },
   },
-};
+  frames: { extractFileNameFromCode: false },
+  shiki: {
+    engine: 'oniguruma',
+    transformers: [tuiTokenTransformer()],
+  },
+  styleOverrides: {
+    borderRadius: '14px',
+    borderWidth: '1px',
+    borderColor: 'var(--code-border)',
+    codeFontFamily: 'var(--mono)',
+    codeFontSize: '0.84rem',
+    codeLineHeight: '1.72',
+    codePaddingBlock: '0.95rem',
+    codePaddingInline: '1.1rem',
+    codeBackground: 'var(--code-bg)',
+    codeForeground: 'var(--code-fg)',
+    codeSelectionBackground: 'var(--code-selected)',
+    gutterForeground: 'var(--code-dim)',
+    uiFontFamily: 'var(--sans)',
+    uiFontSize: '0.74rem',
+    uiFontWeight: '600',
+    uiLineHeight: '1.2',
+    uiPaddingBlock: '1.05rem',
+    uiPaddingInline: '1rem',
+    frames: {
+      frameBoxShadowCssValue: 'none',
+      editorBackground: 'var(--code-bg)',
+      editorTabBarBackground: 'var(--code-band)',
+      editorTabBarBorderColor: 'var(--code-border)',
+      editorTabBarBorderBottomColor: 'var(--code-border)',
+      editorTabBorderRadius: '10px',
+      editorActiveTabBackground: 'var(--code-bg)',
+      editorActiveTabForeground: 'var(--code-fg)',
+      editorActiveTabBorderColor: 'var(--code-border)',
+      editorActiveTabIndicatorHeight: '0px',
+      terminalBackground: 'var(--code-bg)',
+      terminalTitlebarBackground: 'var(--code-band)',
+      terminalTitlebarForeground: 'var(--code-dim)',
+      terminalTitlebarBorderBottomColor: 'var(--code-border)',
+      terminalTitlebarDotsForeground: 'var(--code-dim)',
+      terminalTitlebarDotsOpacity: '0.8',
+      inlineButtonBackground: 'var(--code-band)',
+      inlineButtonBackgroundIdleOpacity: '1',
+      inlineButtonBackgroundHoverOrFocusOpacity: '1',
+      inlineButtonBackgroundActiveOpacity: '1',
+      inlineButtonForeground: 'var(--code-dim)',
+      inlineButtonBorder: 'var(--code-border)',
+      inlineButtonBorderOpacity: '1',
+      tooltipSuccessBackground: 'var(--accent)',
+      tooltipSuccessForeground: 'var(--on-accent)',
+    },
+  },
+});
 
 export default defineConfig({
   site: 'https://getservo.dev',
@@ -24,18 +82,13 @@ export default defineConfig({
   output: 'static',
   build: { format: 'directory' },
   integrations: [
+    astroExpressiveCode(ecConfig),
     mdx(),
     sitemap({ filter: (page) => !page.includes('/404') }),
   ],
   markdown: {
-    shikiConfig: {
-      themes: { light: servoLight, dark: servoDark },
-      defaultColor: false,
-      wrap: false,
-      transformers: [codeTitleTransformer],
-    },
     processor: unified({
-      remarkPlugins: [remarkVersionLinks, remarkCodeTitle],
+      remarkPlugins: [remarkVersionLinks],
       rehypePlugins: [rehypeDocEnhance],
     }),
   },
