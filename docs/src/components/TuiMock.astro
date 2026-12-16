@@ -38,6 +38,15 @@ const moreCount = queued.length - queuedShown.length;
 
 <figure class:list={['tui-mock', className]}>
   <div class="tui-mock-screen" role="group" aria-label={label}>
+    <div class="tui-mock-topbar" aria-hidden="true">
+      <span class="tui-mock-lights">
+        <span class="tui-mock-light tui-mock-light--close"></span>
+        <span class="tui-mock-light tui-mock-light--minimize"></span>
+        <span class="tui-mock-light tui-mock-light--zoom"></span>
+      </span>
+      <span class="tui-mock-topbar-title">Servo</span>
+    </div>
+
     <div class="tui-mock-title">
       <div class="tui-mock-title-left">
         <span class="tui-mock-muted">{cwd}</span>
