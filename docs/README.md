@@ -102,6 +102,7 @@ task docs:release -- <version> --crates-published
 ## Deployment
 
 `.github/workflows/ci.yml` builds and verifies the site in the `Docs` job on
-every PR and push. On pushes to `main`, the `Deploy docs` job uploads
-`docs/dist` with GitHub Pages and publishes it to the custom domain
-`getservo.dev` (configured by `public/CNAME`).
+every PR and push. `.github/workflows/docs-pages.yml` checks the site and
+publishes `docs/dist` to GitHub Pages on the custom domain `getservo.dev`
+(configured by `public/CNAME`) when a GitHub release is published or when the
+workflow is started manually with a chosen ref.

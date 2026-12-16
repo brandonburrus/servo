@@ -26,7 +26,7 @@ Content is Markdown/MDX in three collections, defined in `docs/src/content.confi
 
 | Collection | Source | Routes |
 |---|---|---|
-| `latest` | `docs/content/latest/` | `/docs/<group>/<slug>/` and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
+| `latest` | `docs/content/latest/` | `/docs/<slug>/` for `start/`, `/docs/<group>/<slug>/` for `concepts/` and `architecture/`, and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
 | `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
 | `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/#<anchor>` |
 
@@ -34,22 +34,24 @@ The current content has two content sections plus the changelog area:
 
 - **Documentation** (`start/`, `concepts/`, `architecture/`): install and
   first-session tutorials, the conceptual model, and architecture notes, served
-  at `/docs/<group>/<slug>/`. The first page in order is `start/install`. Group
-  labels are Getting Started, Concepts, and Architecture. The landing page and
-  topbar also expose it as `Documentation`.
+  at `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for
+  Concepts and Architecture. The first page in order is
+  `start/what-is-servo`. Group labels are Getting Started, Concepts, and
+  Architecture. The landing page and topbar also expose it as `Documentation`.
 - **Reference** (`reference/`): manual pages served flat at
-  `/reference/<slug>/`. The first page in order is `reference/cli`.
+  `/reference/<slug>/`. The first page in order is `reference/servo`.
 - **Changelog** (`/changelog/`): release notes, linked alongside Documentation
   and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 13 documentation pages plus the 0.1.0
-changelog entry.
+version and date. The current inventory is 12 documentation pages, 8 reference
+pages, and the 0.1.0 changelog entry.
 
-The four reference pages (`cli`, `configuration`, `plugin-sdk`,
-`session-and-protocol`) are manual truth and must move in the same change as the
-code they describe, the same rule the spec bundle follows. The site has no
+The eight reference pages (`configuration`, `help`, `plugin`, `plugin-sdk`,
+`run`, `servo`, `session`, `session-and-protocol`) are manual truth and must
+move in the same change as the code they describe, the same rule the spec
+bundle follows. The site has no
 backend: search, the footer version menu, and the theme toggle are static
 client scripts.
 
@@ -152,11 +154,12 @@ site is plain static HTML, CSS, and small scripts; there is no client framework.
 production build with Pagefind, and `verify-site.mjs`.
 
 CI runs the same checks in a `Docs` job on every pull request and push, and the
-`Verification gate` requires it beside the Rust jobs. On pushes to `main`, the
-`Deploy docs` job builds `docs/dist` and publishes it with GitHub Pages actions
-to the `github-pages` environment. The custom domain comes from
-`docs/public/CNAME`; repository Pages settings must keep `getservo.dev` as the
-custom domain.
+`Verification gate` requires it beside the Rust jobs. The separate
+`Deploy docs` workflow checks and deploys the site when a GitHub release is
+published, checking out the release tag, or on manual dispatch with a chosen
+ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the
+`github-pages` environment. The custom domain comes from `docs/public/CNAME`;
+repository Pages settings must keep `getservo.dev` as the custom domain.
 
 ## Out of scope
 
