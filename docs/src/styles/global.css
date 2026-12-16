@@ -53,8 +53,6 @@
   --code-border: #d3dae4;
   --code-dim: #566173;
   --code-fg: #6c6c6c;
-  --tui-bg: #dfe4ec;
-  --tui-turn-bg: #e5e9f0;
 
   --callout-note-bg: #e3f0ee;
   --callout-note-border: #a8ccc7;
@@ -119,8 +117,6 @@
   --code-border: #2a333f;
   --code-dim: #a3adbc;
   --code-fg: #e8e8e8;
-  --tui-bg: #10161f;
-  --tui-turn-bg: #1a222e;
 
   --callout-note-bg: #1b3032;
   --callout-note-border: #34605d;
@@ -1963,6 +1959,21 @@ svg {
 }
 
 .tui-mock-screen {
+  --prose: #e7ecf3;
+  --dim: #a3adbc;
+  --accent: #31b6a7;
+  --user: #7fd08a;
+  --queued: #f0a35e;
+  --steer: #6fc6f5;
+  --alert: #ff7b72;
+  --warn: #e3ba62;
+  --rule-strong: #3d4959;
+  --code-band: #1c222c;
+  --code-border: #2a333f;
+  --code-dim: #a3adbc;
+  --tui-bg: #10161f;
+  --tui-turn-bg: #1a222e;
+
   display: flex;
   flex-direction: column;
   aspect-ratio: 4 / 3;
