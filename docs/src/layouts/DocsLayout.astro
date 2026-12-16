@@ -2,11 +2,14 @@
 import BaseLayout from './BaseLayout.astro';
 import Sidebar from '../components/Sidebar.astro';
 import ArchiveBanner from '../components/ArchiveBanner.astro';
+import Icon from '../components/Icon.astro';
 import PrevNext from '../components/PrevNext.astro';
 import Toc from '../components/Toc.astro';
 import { manifest } from '../lib/site';
 import {
   assertKnownVersion,
+  docsRsAvailable,
+  docsRsUrl,
   type NavGroup,
   type Section,
 } from '../lib/versioning';
@@ -41,6 +44,9 @@ const {
 const release = assertKnownVersion(manifest, version);
 const { previous, next } = neighbours(groups, slug);
 const showPager = slug !== 'home';
+const showDocsRs =
+  (slug === 'reference/plugin-sdk' || slug.startsWith('reference/plugin-sdk/')) &&
+  docsRsAvailable(release);
 ---
 
 <BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
@@ -52,6 +58,12 @@ const showPager = slug !== 'home';
         <header class="article-head">
           <h1>{title}</h1>
           <p class="page-description">{description}</p>
+          {showDocsRs && (
+            <p class="sdk-api-link">
+              <Icon name="external-link" size={15} />
+              <a href={docsRsUrl(release.version)}>Rust API reference for servo-agent-sdk {release.version} on docs.rs</a>
+            </p>
+          )}
         </header>
         <hr class="article-rule" />
         <slot />

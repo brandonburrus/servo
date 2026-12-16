@@ -748,7 +748,7 @@ milestones continue at `M13`.
     - [x] **S448** — Build an Astro site at `getservo.dev` covering concepts, tutorials/cookbook guides, and manual reference for the CLI, configuration, session protocol, and plugin SDK, with Pagefind search and a reading-first visual system.
     - [x] **S449** — Serve the current release at `/docs/...` and frozen older editions at `/v/<version>/...`, driven by `versions.json`, with version-aware link rewriting, a slug-preserving version switcher, and archive/release tooling that refuses unsafe transitions.
     - [x] **S450** — Gate docs changes with type-checking, Node tooling tests, a production build, and static link/artifact verification (`task docs:check`), and require the `Docs` job in the verification gate.
-    - [x] **S451** — Publish `docs/dist` to GitHub Pages on pushes to `main` through the `github-pages` environment with the `getservo.dev` custom domain.
+    - [x] **S451** — Publish `docs/dist` to GitHub Pages through the `github-pages` environment with the `getservo.dev` custom domain when a GitHub release is published or on manual dispatch.
   - [ ] **F76 — Self-update** (M10) (P3)
     - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.
     - [ ] **S367** — `servo update [--check]` reports the running version against the latest available and installs only on an explicit request; `--check` changes nothing and returns a documented status when an update exists.

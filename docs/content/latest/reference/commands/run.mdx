@@ -40,8 +40,8 @@ printf 'summarize this repo' | servo run -
 Without `--json`, the answer goes to stdout and progress (command blocks,
 warnings, retries) goes to stderr. With `--json`, stdout is an event log and the
 plain answer stream stays empty. `model.error` and `command.reaped` also print a
-human line on stdout in JSON mode so a failure or a reaped command is not hidden
-inside the log.
+human line on stderr in JSON mode so a failure or a reaped command is not hidden
+inside the log, while stdout remains parseable JSONL.
 
 | Exit | Meaning |
 |---|---|

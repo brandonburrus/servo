@@ -32,7 +32,8 @@ Everything else the harness can do is exposed to it via commands.
 This means everything gets implicit progressive capability disclosure, reducing the size of the base system prompt to less than 100 tokens.
 
 To Servo, everything is a command. This gives it the flexibility to compose entire mini programs in a single
-tool call, or even in parallel tool calls.
+`bash` call, or to run shell commands in parallel inside that call. Multiple tool calls in one model reply run
+sequentially.
 
 It also encourages the model to use tools you probably already have installed, such as `ripgrep` or `jq`.
 

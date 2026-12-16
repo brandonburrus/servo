@@ -1561,6 +1561,25 @@ svg {
   color: var(--dim);
 }
 
+.article-head .sdk-api-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 0.9rem;
+  font-weight: 540;
+}
+
+.article-head .sdk-api-link a {
+  color: var(--accent);
+}
+
+.prose h2,
+.prose h3,
+.prose h4 {
+  scroll-margin-top: calc(var(--header-h) + 24px);
+}
+
 .prose h2 {
   margin: 2.4rem 0 0.7rem;
   font-size: clamp(1.35rem, 2.2vw, 1.65rem);
@@ -2046,24 +2065,28 @@ svg {
 
 .steps {
   counter-reset: step;
+  margin: 14px 0 18px;
+}
+
+.steps > ol {
   list-style: none;
-  margin: 14px 0 18px !important;
-  padding-left: 0 !important;
+  margin: 0;
+  padding-left: 0;
   display: flex;
   flex-direction: column;
   gap: 13px;
 }
 
-.steps > li {
+.steps > ol > li {
   counter-increment: step;
   position: relative;
   padding-left: 38px;
-  margin-bottom: 0 !important;
+  margin-bottom: 0;
   color: var(--dim);
   line-height: 1.58;
 }
 
-.steps > li::before {
+.steps > ol > li::before {
   content: counter(step);
   position: absolute;
   left: 0;
@@ -2081,11 +2104,11 @@ svg {
   background: color-mix(in srgb, var(--accent-soft) 75%, transparent);
 }
 
-.steps > li > p:last-child {
+.steps > ol > li > p:last-child {
   margin-bottom: 0;
 }
 
-.steps > li strong {
+.steps > ol > li strong {
   color: var(--prose);
 }
 

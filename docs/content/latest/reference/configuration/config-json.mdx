@@ -213,16 +213,18 @@ plugin with no settings rejects keys it does not declare
 (`config.expect_no_settings()`). A `jobs` block is rejected because no jobs
 plugin is installed in the build.
 
-## Dedicated user files
+## Dedicated user files (planned)
 
-These do not live in `config.json`:
+These files are not loaded in 0.1.0, so creating them currently has no effect.
+Their planned locations do not live in `config.json`:
 
-- **Keybinds:** `~/.servo/keybinds.json`, or `$SERVO_HOME/keybinds.json`.
-- **Themes:** `~/.servo/themes/<name>.json`, or `$SERVO_HOME/themes/`.
+- **Keybinds (planned):** `~/.servo/keybinds.json`, or `$SERVO_HOME/keybinds.json`.
+- **Themes (planned):** `~/.servo/themes/<name>.json`, or `$SERVO_HOME/themes/`.
 
-Both use the same strict JSONC parser as config. Config never points outside
-these fixed user locations. `SERVO_THEME=light` selects the light palette; an
-unset value follows the terminal's default.
+When loading ships, both will use the same strict JSONC parser as config, and
+config will never point outside these fixed user locations. For now, the shipped
+`SERVO_THEME=light` environment variable selects the light palette; an unset
+value follows the terminal's default.
 
 ## Refused keys and errors
 

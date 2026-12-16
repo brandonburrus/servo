@@ -18,16 +18,17 @@ function changelogFile(version) {
   return `${version.replace(/[^0-9A-Za-z]+/g, '-').replace(/-+$/g, '')}.md`;
 }
 
-export function releaseVersion(root, version, { date = today(), cratesPublished = false } = {}) {
+export function releaseVersion(root, version, { date, cratesPublished = false } = {}) {
   if (!VERSION_RE.test(version)) throw new Error(`"${version}" is not a semver version`);
-  if (!DATE_RE.test(date)) throw new Error(`"${date}" is not a YYYY-MM-DD date`);
+  const releaseDate = date ?? today();
+  if (!DATE_RE.test(releaseDate)) throw new Error(`"${releaseDate}" is not a YYYY-MM-DD date`);
 
   const manifestPath = join(root, 'versions.json');
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const existing = manifest.releases.find((entry) => entry.version === version);
 
   if (existing) {
-    existing.released = date;
+    if (date !== undefined) existing.released = date;
     if (cratesPublished) existing.cratesPublished = true;
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     return { manifest, updated: existing, created: false };
@@ -48,7 +49,7 @@ export function releaseVersion(root, version, { date = today(), cratesPublished 
     );
   }
 
-  const created = { version, released: date, archived: false, cratesPublished };
+  const created = { version, released: releaseDate, archived: false, cratesPublished };
   manifest.releases.push(created);
   manifest.current = version;
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);

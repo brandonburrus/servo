@@ -68,6 +68,18 @@ test('archive then release freezes the previous docs and advances current', (t) 
   assert.equal(updated.releases[1].released, '2026-02-02');
 });
 
+test('annotating cratesPublished preserves the existing release date', (t) => {
+  const root = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  archiveVersion(root, '0.1.0');
+  releaseVersion(root, '0.2.0', { date: '2026-02-01' });
+  releaseVersion(root, '0.2.0', { cratesPublished: true });
+  const manifest = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));
+  assert.equal(manifest.releases[1].cratesPublished, true);
+  assert.equal(manifest.releases[1].released, '2026-02-01');
+});
+
 test('release refuses to advance while previous current is not archived', (t) => {
   const root = fixture();
   t.after(() => rmSync(root, { recursive: true, force: true }));

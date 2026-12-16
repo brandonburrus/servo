@@ -90,8 +90,9 @@ Limits apply per command:
 - Binary output is detected and reported rather than pasted into the transcript.
 
 Timed-out, interrupted, and signalled commands are recorded as failures with the
-outcome named. A shell reset is recorded when a command leaves the working
-directory or shell state unusable for the next one.
+outcome named. Every call starts a fresh `bash -c` process, so working directory
+and shell state never carry over to the next call; `shell_reset` is always
+`false`. Named shells and their reset behavior are planned under F34.
 
 <Callout type="note" label="Sandboxing">
 `sandbox.mode` accepts only `"none"`. Sandboxing is the executor's job, so a
@@ -119,8 +120,9 @@ sentence, so its stated intent stays visible next to the command.
 | Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |
 
 Hooks at one point run in ascending priority, then by plugin id. A hook that
-returns `Err`, panics, or exceeds its timeout is turned off for the rest of the
-session and the loop continues as if it returned `Continue`. `Deny` is valid at
+returns `Err`, panics, or exceeds its timeout disables every hook owned by that
+plugin for the rest of the session, and the loop continues as if the hook
+returned `Continue`. `Deny` is valid at
 `ToolBefore`; `Stop` is valid at points inside a turn. A model's reply is
 read-only to hooks, because rewriting it would put words in the model's mouth in
 the transcript.

@@ -122,7 +122,9 @@ unverified body is never printed.
 For a reply, Servo writes the parsed reply to a blob before committing the
 `model.response` that cites it. The stored shape holds text, reasoning when
 present, tool calls, the effective finish reason, and usage. Raw provider wire
-bytes and server-sent event frames are not stored, and `raw_wire_bytes` says so.
+bytes and server-sent event frames are not stored; the event carries
+`interrupted` instead, and `servo session inspect response --json` reports
+`raw_wire_bytes: false` to make the distinction explicit.
 `servo session inspect response` reads the cited blob, verifies its SHA-256 and
 shape, and reconciles every field against the event. A mismatch fails without
 printing the response.

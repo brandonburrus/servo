@@ -39,9 +39,9 @@ event carries the plugin and reason).
 `with_state::<T, R>(|state| …)` for per-session plugin state keyed by plugin id
 and type. The closure is synchronous; do not await inside it.
 
-An error, panic, or timeout in a hook disables that hook for the rest of the
-session, records `plugin.error`, and lets the turn continue as `Continue`. The
-timeout is `tui.hook_timeout_s`, default 5 seconds.
+An error, panic, or timeout in a hook disables all hooks owned by that plugin
+for the rest of the session, records `plugin.error`, and lets the turn continue
+as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds.
 
 `BashOutput::set_text` updates a command's returned text and recomputes its
 line and byte counts unless the output is truncated or binary.

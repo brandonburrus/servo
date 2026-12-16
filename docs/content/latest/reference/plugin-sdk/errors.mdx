@@ -23,7 +23,7 @@ The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`, and
 `409`, `429`, and `5xx`). Construct the variant you mean, for example
 `Error::Invalid(...)` for bad arguments and `Error::Other(...)` for an unexpected
 plugin failure. Errors returned from a command become `-32003` and exit `1` at
-the shim; hook errors disable the hook for the session and emit `plugin.error`.
+the shim; hook errors disable all hooks owned by that plugin for the session and emit `plugin.error`.
 
 ## Related
 

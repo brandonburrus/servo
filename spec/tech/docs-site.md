@@ -39,17 +39,18 @@ The current content has two content sections plus the changelog area:
   `start/what-is-servo`. Group labels are Getting Started, Concepts, and
   Architecture. The landing page and topbar also expose it as `Documentation`.
 - **Reference** (`reference/`): manual pages served flat at
-  `/reference/<slug>/`. The first page in order is `reference/servo`.
+  `/reference/<slug>/`. The first page in order is `reference/commands`.
 - **Changelog** (`/changelog/`): release notes, linked alongside Documentation
   and Reference from the landing cards and topbar.
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 12 documentation pages, 8 reference
+version and date. The current inventory is 12 documentation pages, 28 reference
 pages, and the 0.1.0 changelog entry.
 
-The eight reference pages (`configuration`, `help`, `plugin`, `plugin-sdk`,
-`run`, `servo`, `session`, `session-and-protocol`) are manual truth and must
+The reference pages (`commands`, `configuration`, `help`, `keybinds`,
+`plugin-sdk`, `built-in-plugins`, `servo-events`, `servo-protocol`,
+`session-files`, `slash-commands`) are manual truth and must
 move in the same change as the code they describe, the same rule the spec
 bundle follows. The site has no
 backend: search, the footer version menu, and the theme toggle are static
