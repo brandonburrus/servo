@@ -448,6 +448,14 @@ svg {
   background: color-mix(in srgb, var(--accent) 88%, var(--prose));
 }
 
+.wordmark-mark svg {
+  transition: transform 600ms var(--ease-out);
+}
+
+.wordmark:hover .wordmark-mark svg {
+  transform: rotate(180deg);
+}
+
 .header-nav {
   display: flex;
   align-items: center;
@@ -3310,6 +3318,7 @@ svg {
   .mobile-nav a,
   .sidebar-group a,
   .theme-icon,
+  .wordmark-mark svg,
   .prose .expressive-code .copy button,
   .prose .expressive-code .copy button::before,
   .prose .expressive-code .copy button::after,
