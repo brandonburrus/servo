@@ -1280,19 +1280,6 @@ svg {
   color: var(--dim);
 }
 
-.index-card-chevron {
-  flex: none;
-  align-self: center;
-  margin-left: auto;
-  color: var(--faint);
-  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) ease;
-}
-
-.index-card:hover .index-card-chevron {
-  color: var(--accent);
-  transform: translateX(2px);
-}
-
 @container (max-width: 760px) {
   .index-group {
     display: flex;
