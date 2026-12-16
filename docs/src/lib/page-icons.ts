@@ -7,7 +7,7 @@ export const pageIcons: Record<string, IconName> = {
   'concepts/sessions': 'message-square-code',
   'concepts/providers-and-models': 'graph-star',
   'concepts/plugins': 'toy-brick',
-  'concepts/configuration-and-trust': 'cog',
+  'concepts/configuration-and-trust': 'settings',
   'architecture/agent-loop': 'bot',
   'architecture/session-events': 'square-asterisk',
   'architecture/session-storage': 'file-database',
