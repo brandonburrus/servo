@@ -18,7 +18,10 @@ const areas = await docsAreaLinks();
     </a>
     <nav class="header-nav" aria-label="Documentation">
       {areas.map((area) => (
-        <a href={area.href} aria-current={activeArea === area.section ? 'page' : undefined}>{area.label}</a>
+        <a href={area.href} aria-current={activeArea === area.section ? 'page' : undefined}>
+          <Icon name={area.icon} size={15} />
+          <span>{area.label}</span>
+        </a>
       ))}
     </nav>
     <div class="header-tools">
