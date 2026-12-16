@@ -445,7 +445,7 @@ svg {
 }
 
 .wordmark:hover .wordmark-mark {
-  background: color-mix(in srgb, var(--accent) 88%, var(--prose));
+  background: color-mix(in srgb, var(--accent) 60%, #082421);
 }
 
 .wordmark-mark svg {
