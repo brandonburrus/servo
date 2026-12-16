@@ -2277,14 +2277,6 @@ svg {
   border-color: var(--rule-strong);
 }
 
-.footer-label {
-  margin: 0;
-  font-size: 0.76rem;
-  font-weight: 500;
-  color: var(--dim);
-  white-space: nowrap;
-}
-
 .version-switcher {
   position: relative;
 }
