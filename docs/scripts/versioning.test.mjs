@@ -10,9 +10,11 @@ import {
   compareVersions,
   docsRsAvailable,
   docsRsUrl,
+  docRouteSlug,
   parseVersionedEntryId,
   sectionLandingHref,
   routeFor,
+  routeForVersion,
   switchVersionTarget,
   validateManifest,
   versionedEntryId,
@@ -90,14 +92,26 @@ test('routeFor handles home and nested slugs', () => {
   assert.equal(routeFor('/v/0.1.0/', 'reference/cli'), '/v/0.1.0/reference/cli/');
 });
 
+test('getting started routes omit the start group', () => {
+  assert.equal(docRouteSlug('start/install'), 'install');
+  assert.equal(docRouteSlug('concepts/sessions'), 'concepts/sessions');
+  assert.equal(docRouteSlug('architecture/agent-loop'), 'architecture/agent-loop');
+  assert.equal(docRouteSlug('reference/cli'), 'cli');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'start/install'), '/docs/install/');
+  assert.equal(routeForVersion(manifest, '0.1.0', 'start/install'), '/v/0.1.0/docs/install/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'concepts/sessions'), '/docs/concepts/sessions/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'architecture/agent-loop'), '/docs/architecture/agent-loop/');
+  assert.equal(routeForVersion(manifest, '0.2.0', 'reference/cli'), '/reference/cli/');
+});
+
 test('section roots land on the first page in navigation order', () => {
   const groups = [
     {
       area: 'start',
       label: 'Getting Started',
       items: [
-        { slug: 'start/install', title: 'Install', description: '', area: 'start', order: 10, href: '/docs/start/install/' },
-        { slug: 'start/setup-provider', title: 'Set up a provider', description: '', area: 'start', order: 20, href: '/docs/start/setup-provider/' },
+        { slug: 'start/install', title: 'Install', description: '', area: 'start', order: 10, href: '/docs/install/' },
+        { slug: 'start/setup-provider', title: 'Set up a provider', description: '', area: 'start', order: 20, href: '/docs/setup-provider/' },
       ],
     },
     {
@@ -109,7 +123,7 @@ test('section roots land on the first page in navigation order', () => {
     },
   ];
 
-  assert.equal(sectionLandingHref(groups), '/docs/start/install/');
+  assert.equal(sectionLandingHref(groups), '/docs/install/');
   assert.throws(() => sectionLandingHref([]), /no pages/);
 });
 
@@ -141,11 +155,11 @@ test('version switcher preserves slugs present in the target version', () => {
   );
   assert.equal(
     switchVersionTarget(manifest, '0.1.0', 'start/install', ['start/install']),
-    '/v/0.1.0/docs/start/install/',
+    '/v/0.1.0/docs/install/',
   );
   assert.equal(
     switchVersionTarget(manifest, '0.2.0', 'start/install', ['start/install']),
-    '/docs/start/install/',
+    '/docs/install/',
   );
   assert.equal(switchVersionTarget(manifest, '0.2.0', 'home', ['home']), '/docs/');
 });

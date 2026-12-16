@@ -126,6 +126,15 @@ export function sectionLandingHref(groups: NavGroup[]): string {
   return first.href;
 }
 
+/** Returns the URL segment for a doc key; the `start` group is omitted from its public path. */
+export function docRouteSlug(docKey: string): string {
+  const location = parseDocKey(docKey);
+  if (location.section === 'docs') {
+    return location.group === 'start' ? location.slug : `${location.group}/${location.slug}`;
+  }
+  return location.slug;
+}
+
 export function routeForVersion(manifest: Manifest, version: string, docKey: string): string {
   const clean = docKey.replace(/^\/+|\/+$/g, '');
   if (clean === '' || clean === 'home') return versionRoot(manifest, version);
@@ -136,7 +145,7 @@ export function routeForVersion(manifest: Manifest, version: string, docKey: str
   }
   const location = parseDocKey(clean);
   const currentPath =
-    location.section === 'docs' ? `/docs/${location.group}/${location.slug}/` : `/${location.section}/${location.slug}/`;
+    location.section === 'docs' ? `/docs/${docRouteSlug(clean)}/` : `/${location.section}/${location.slug}/`;
   if (version === manifest.current) return currentPath;
   return `/v/${version}${currentPath}`;
 }

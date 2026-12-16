@@ -37,7 +37,8 @@ Content lives in two sections under `content/latest/`, with release notes kept
 separately:
 
 - `start/`, `concepts/`, and `architecture/` serve Documentation at
-  `/docs/<group>/<slug>/`.
+  `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for the
+  other groups.
 - `reference/` serves Reference at `/reference/<slug>/`.
 - `content/changelog/` serves release notes at `/changelog/`.
 
