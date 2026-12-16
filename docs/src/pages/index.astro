@@ -17,31 +17,48 @@ const installCommand = 'cargo install servo-agent';
   <div class="landing-page landing-page--solo">
     <section class="landing-hero" aria-labelledby="landing-title">
       <div class="landing-front">
-        <h1 id="landing-title" class="landing-title enter reveal" style="--i: 0">Servo</h1>
-        <p class="landing-tagline enter reveal" style="--i: 1">An agent harness with one tool, infinite possibilities.</p>
-      </div>
-      <div class="landing-details">
-        <div class="landing-actions enter reveal" style="--i: 2">
-          <div class="install-bar">
-            <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
-            <button
-              type="button"
-              class="copy-button copy-button--inline copy-button--icon"
-              data-copy-text={installCommand}
-              aria-label="Copy install command"
-            >
-              <Icon name="copy" size={15} class="copy-icon" />
-              <Icon name="check" size={15} class="check-icon" />
-            </button>
-          </div>
-          <a class="button button--primary" href="/docs/">Get Started</a>
-        </div>
+        <h1
+          id="landing-title"
+          class="landing-title enter reveal"
+          style="--reveal-delay: 0ms; --reveal-duration: 660ms"
+        >
+          Servo
+        </h1>
+        <p
+          class="landing-tagline enter reveal"
+          style="--reveal-delay: 120ms; --reveal-duration: 660ms"
+        >
+          Agentic AI harness designed for simplicity, transparency, and extensibility.
+        </p>
       </div>
     </section>
 
-    <section class="landing-areas enter reveal" style="--i: 3" aria-label="Documentation">
-      {areas.map((area) => (
-        <a class:list={['area-card', `tone-${area.tone}`]} href={area.href}>
+    <div
+      class="landing-actions enter reveal reveal--fade"
+      style="--reveal-delay: 560ms; --reveal-duration: 680ms"
+    >
+      <div class="install-bar">
+        <code><span class="install-prompt" aria-hidden="true">$</span> {installCommand}</code>
+        <button
+          type="button"
+          class="copy-button copy-button--inline copy-button--icon"
+          data-copy-text={installCommand}
+          aria-label="Copy install command"
+        >
+          <Icon name="copy" size={15} class="copy-icon" />
+          <Icon name="check" size={15} class="check-icon" />
+        </button>
+      </div>
+      <a class="button button--primary" href="/docs/">Get Started</a>
+    </div>
+
+    <section class="landing-areas" aria-label="Documentation">
+      {areas.map((area, index) => (
+        <a
+          class:list={['area-card', `tone-${area.tone}`, 'enter', 'reveal']}
+          href={area.href}
+          style={`--reveal-delay: ${1220 + index * 170}ms; --reveal-duration: 720ms`}
+        >
           <span class="area-card-icon icon-tile">
             <Icon name={area.icon} size={20} />
           </span>

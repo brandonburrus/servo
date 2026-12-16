@@ -44,7 +44,7 @@ The current content has two content sections plus the changelog area:
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 15 documentation pages plus the 0.1.0
+version and date. The current inventory is 13 documentation pages plus the 0.1.0
 changelog entry.
 
 The four reference pages (`cli`, `configuration`, `plugin-sdk`,

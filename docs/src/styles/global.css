@@ -876,16 +876,10 @@ svg {
   margin: 26px 0 0;
   font-size: clamp(1.1rem, 2.4vw, 1.35rem);
   font-weight: 500;
+  line-height: 1.45;
   letter-spacing: -0.018em;
+  text-wrap: balance;
   color: var(--prose);
-}
-
-.landing-details {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-  padding-top: 34px;
 }
 
 .landing-actions {
@@ -894,6 +888,7 @@ svg {
   align-items: center;
   justify-content: center;
   gap: 12px;
+  margin-top: clamp(28px, 5vh, 52px);
 }
 
 .install-bar {
@@ -2960,14 +2955,27 @@ svg {
 
 /* ---------- Motion ---------- */
 
+.reveal--fade {
+  --reveal-animation: reveal-fade;
+}
+
 [data-motion='on'] :is(.enter, .reveal) {
   opacity: 0;
 }
 
 [data-motion='on'] :is(.enter, .reveal)[data-revealed='true'] {
   opacity: 1;
-  animation: sheet-rise var(--dur-slow) var(--ease-out) both;
-  animation-delay: calc(var(--i, 0) * 70ms);
+  animation: var(--reveal-animation, sheet-rise) var(--reveal-duration, var(--dur-slow)) var(--ease-out) both;
+  animation-delay: var(--reveal-delay, calc(var(--i, 0) * 70ms));
+}
+
+@keyframes reveal-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes sheet-rise {
