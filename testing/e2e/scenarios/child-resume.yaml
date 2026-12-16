@@ -28,8 +28,10 @@ reply:
       body_not: "- hello: "
     text: "still narrowed"
 actions:
-  - run: ["run", "--json", "delegate the work"]
-  - run: ["run", "--resume={child}", "--json", "carry on"]
+  - bin: servo-fixture
+    run: ["run", "--json", "delegate the work"]
+  - bin: servo-fixture
+    run: ["run", "--resume={child}", "--json", "carry on"]
 expect:
   requests: 4
   processes:

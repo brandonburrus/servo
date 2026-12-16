@@ -602,8 +602,13 @@ pub(crate) mod tests {
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
         let config = load(&sources, None).expect("a usable config");
-        let plugins = PluginSet::load(&plugins::builtins(), &config.plugins, plugins::REQUIRED)
-            .expect("the required plugins");
+        let plugins = PluginSet::load(
+            &plugins::builtins(),
+            &config.plugins,
+            plugins::REQUIRED,
+            "servo",
+        )
+        .expect("the required plugins");
         Prepared {
             config,
             cwd: dir.to_path_buf(),

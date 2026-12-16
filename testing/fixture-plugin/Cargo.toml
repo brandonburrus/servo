@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-fixture-plugin"
-description = "Test-only plugin that exercises the registry seam"
+description = "Servo agent harness test-only built-in plugin that exercises the registry seam"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

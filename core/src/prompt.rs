@@ -17,7 +17,7 @@ use servo_agent_sdk::{Contributions, PromptContribution};
 ///
 /// A test enforces it. The base prompt is the part every session pays for, so it
 /// is the one size that may not drift.
-pub const BASE_PROMPT_MAX_TOKENS: u64 = 400;
+pub const BASE_PROMPT_MAX_TOKENS: u64 = 100;
 
 /// What `budgets.system_prompt_warn_limit` defaults to.
 pub const SYSTEM_PROMPT_WARN_LIMIT: u64 = 4000;
@@ -41,6 +41,30 @@ const INDEX_INTRODUCTION: &str = "The commands below are installed on PATH for t
 before first use.";
 
 const CLOSING: &str = "When the task is complete, reply with an overview summary of what you did.";
+
+/// The most bytes of workspace path the environment block prints, ellipsis included.
+///
+/// The base prompt budget is fixed while a valid checkout path is not, so the one
+/// variable part is bounded: with the rest of the base at 197 bytes a 120-byte
+/// path keeps the whole contribution well inside [`BASE_PROMPT_MAX_TOKENS`].
+const CWD_MAX_BYTES: usize = 120;
+
+/// The workspace path as printed in the base prompt, keeping its tail.
+///
+/// The end of a path is the part that names the checkout, so a path too long for
+/// the budget loses its leading directories behind an ellipsis instead of the
+/// directory the model is working in. Cuts land on a character boundary so a
+/// non-ASCII path is never split.
+fn clip_cwd(cwd: &str) -> String {
+    if cwd.len() <= CWD_MAX_BYTES {
+        return cwd.to_owned();
+    }
+    let mut start = cwd.len() - (CWD_MAX_BYTES - '…'.len_utf8());
+    while !cwd.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("…{}", &cwd[start..])
+}
 
 /// One line of the command index: what the command is for, in the model's terms.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,7 +199,10 @@ impl PromptContribution for Base {
     fn render(&self, env: &PromptEnv) -> Option<String> {
         Some(format!(
             "{INTRODUCTION}\n\nEnvironment:\n- os: {}\n- arch: {}\n- cwd: {}\n- date: {}\n- shell: bash",
-            env.os, env.arch, env.workspace_root, env.date
+            env.os,
+            env.arch,
+            clip_cwd(&env.workspace_root),
+            env.date
         ))
     }
 }
@@ -430,19 +457,32 @@ mod tests {
 
     #[test]
     fn the_base_prompt_fits_its_budget() {
-        // A deep checkout is the realistic worst case for the one variable part.
-        let long = PromptEnv::new(
-            "macos",
-            "aarch64",
-            "/Users/someone/conductor/repos/very-long-checkout-name",
-            "2026-12-09",
-        );
+        // The workspace path is the one valid input with no natural length bound.
+        let long_path = format!("/Users/someone/{}", "checkout-name/".repeat(18));
+        assert!(long_path.len() > 250, "{}", long_path.len());
+        let long = PromptEnv::new("macos", "aarch64", long_path, "2026-12-09");
         let prompt = render(&long, &base_only(), &[], SYSTEM_PROMPT_WARN_LIMIT);
         assert!(
             prompt.base_tokens() <= BASE_PROMPT_MAX_TOKENS,
             "base prompt is about {} tokens",
             prompt.base_tokens()
         );
+        let cwd = prompt
+            .text()
+            .lines()
+            .find_map(|line| line.strip_prefix("- cwd: "))
+            .expect("the environment block names the cwd");
+        assert_eq!(cwd.len(), CWD_MAX_BYTES, "{cwd}");
+        assert!(cwd.starts_with('…'), "{cwd}");
+        assert!(cwd.ends_with("checkout-name/"), "{cwd}");
+    }
+
+    #[test]
+    fn a_long_cwd_is_cut_on_a_character_boundary() {
+        let unicode = format!("/{}", "é".repeat(100));
+        let cwd = clip_cwd(&unicode);
+        assert!(cwd.len() <= CWD_MAX_BYTES, "{}", cwd.len());
+        assert!(cwd.starts_with('…'));
     }
 
     #[test]

@@ -87,8 +87,13 @@ fn prepare_from(
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
     let config = load_with(&sources, selected).map_err(fail_from)?;
-    let plugins = PluginSet::load(&plugins::builtins(), &config.plugins, plugins::REQUIRED)
-        .map_err(fail_plugin)?;
+    let plugins = PluginSet::load(
+        &plugins::builtins(),
+        &config.plugins,
+        plugins::REQUIRED,
+        plugins::program(),
+    )
+    .map_err(fail_plugin)?;
     let home = sources
         .servo_home()
         .map(|home| crate::sessions::absolute_home(&home))
@@ -123,8 +128,13 @@ pub(crate) struct Rendered {
 pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let plugins = PluginSet::load(&plugins::builtins(), &setup.plugins, plugins::REQUIRED)
-        .map_err(fail_plugin)?;
+    let plugins = PluginSet::load(
+        &plugins::builtins(),
+        &setup.plugins,
+        plugins::REQUIRED,
+        plugins::program(),
+    )
+    .map_err(fail_plugin)?;
     let prompt = render_for(
         &sources.cwd.to_string_lossy(),
         setup.budgets.system_prompt_warn_limit,
@@ -152,7 +162,13 @@ pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
 pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
     let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    PluginSet::load(&plugins::builtins(), &setup.plugins, plugins::REQUIRED).map_err(fail_plugin)
+    PluginSet::load(
+        &plugins::builtins(),
+        &setup.plugins,
+        plugins::REQUIRED,
+        plugins::program(),
+    )
+    .map_err(fail_plugin)
 }
 
 /// The command level a surface starts on, read from a session's own workspace.
@@ -415,8 +431,8 @@ mod tests {
             prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None).expect("loads");
         let refs = prepared.plugins.refs();
         let ids: Vec<&str> = refs.iter().map(|plugin| plugin.id.as_str()).collect();
-        // A `fixtures` build appends the test plugin after these two, which is
-        // what "in load order" means: the list decides, not `Manifest::priority`.
+        // The shipped plugins load in this order; any extra plugins a binary
+        // installs come after them, so the prefix here is stable.
         assert_eq!(&ids[..2], ["core", "headless"]);
     }
 
@@ -549,8 +565,13 @@ mod tests {
     fn with_commands(mut prepared: Prepared) -> Prepared {
         let mut builtins = plugins::builtins();
         builtins.push(Arc::new(Hosts));
-        prepared.plugins = PluginSet::load(&builtins, &prepared.config.plugins, plugins::REQUIRED)
-            .expect("the test plugin registers");
+        prepared.plugins = PluginSet::load(
+            &builtins,
+            &prepared.config.plugins,
+            plugins::REQUIRED,
+            "servo",
+        )
+        .expect("the test plugin registers");
         prepared
     }
 
@@ -800,6 +821,24 @@ mod tests {
             budget_warning(&prepared.prompt_for("/work")),
             None,
             "a prompt that fits its budget warned anyway"
+        );
+    }
+
+    /// A long checkout path is valid input, so it must not spend the base budget
+    /// or make startup warn about a prompt this build rendered.
+    #[test]
+    fn a_long_workspace_path_does_not_warn_about_the_base_budget() {
+        let (_dir, prepared) = configured(&[(
+            ".servo.json",
+            r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
+        )]);
+        let long = format!("/work/{}", "checkout-name/".repeat(20));
+        let prompt = prepared.prompt_for(&long);
+        assert!(prompt.text().contains("- cwd: …"), "{}", prompt.text());
+        assert_eq!(
+            budget_warning(&prompt),
+            None,
+            "a valid long workspace path tripped the base budget"
         );
     }
 

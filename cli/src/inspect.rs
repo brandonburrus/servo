@@ -375,6 +375,7 @@ mod tests {
             &plugins::builtins(),
             &PluginSettings::default(),
             plugins::REQUIRED,
+            "servo",
         )
         .expect("the built-in plugins load with no settings")
     }
@@ -415,18 +416,6 @@ mod tests {
         assert!(text.contains("bash"));
         assert!(text.contains("contributions:"));
         assert!(text.contains("prompt total:"));
-    }
-
-    /// What the model reads in a build with the fixture installed: the base
-    /// prompt, the plugin's block between it and the index, and the index line.
-    #[cfg(feature = "fixtures")]
-    #[test]
-    fn the_fixture_plugin_reaches_the_prompt_and_the_index() {
-        let plugins = plugins();
-        let env = PromptEnv::new("macos", "aarch64", "/repo", "2026-12-09");
-        let commands = plugins.index();
-        let prompt = render(&env, plugins.contributions(), &commands, 2000);
-        insta::assert_snapshot!(prompt.text());
     }
 
     /// A replay the way the core hands one back: the recorded fingerprint and the

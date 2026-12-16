@@ -21,3 +21,4 @@ deliverable, it cites the `F` ID instead of a milestone.
 | 0009 | [Record a reaped command in the log, and say so in the interrupted result](0009-record-a-reaped-command-in-the-log.md) | Proposed | 2026-12-09 |
 | 0010 | [Publish under the servo-agent prefix, with the SDK as one MIT crate](0010-publishable-crates.md) | Proposed | 2026-12-13 |
 | 0011 | [JSONC config with model roles, top-level plugin entries, and project trust boundaries](0011-config-shape-and-trust.md) | Proposed | 2026-12-13 |
+| 0012 | [Publish crates from a GitHub Release with crates.io Trusted Publishing](0012-publish-releases-with-oidc.md) | Proposed | 2026-12-14 |

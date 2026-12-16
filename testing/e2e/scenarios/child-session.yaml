@@ -24,10 +24,12 @@ reply:
 actions:
   # `--no-stream` reaches the child too: it asks the same endpoint, and an answer
   # in the shape the run refused is an answer it cannot read.
-  - run: ["run", "--no-stream", "--json", "delegate the work"]
+  - bin: servo-fixture
+    run: ["run", "--no-stream", "--json", "delegate the work"]
   # The child is a session the store lists: a sibling of its parent's directory,
   # one spawn below it, and pointing back at what started it.
-  - run: ["session", "ls", "--json"]
+  - bin: servo-fixture
+    run: ["session", "ls", "--json"]
 expect:
   requests: 3
   processes:

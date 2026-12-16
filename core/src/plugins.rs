@@ -105,10 +105,13 @@ impl PluginSet {
     /// top-level plugin entries from the configuration. `required` names the ids this
     /// build cannot run without: `servo-agent-core` does not know which plugins a
     /// links, so the composition root passes its own set rather than core guessing.
+    /// `program` is the binary's own name, which a command cannot take: a shim
+    /// sharing it could not be told apart from starting the harness.
     pub fn load(
         plugins: &[Arc<dyn Plugin>],
         settings: &PluginSettings,
         required: &[&str],
+        program: &str,
     ) -> std::result::Result<Self, PluginError> {
         let manifests = collect(plugins)?;
         check_configured_ids(&manifests, settings)?;
@@ -150,7 +153,7 @@ impl PluginSet {
             });
         }
 
-        check_command_names(&contributions)?;
+        check_command_names(&contributions, program)?;
         check_frontends(&contributions)?;
         check_slash_commands(&contributions)?;
         let mut warnings = summary_warnings(&contributions);
@@ -250,7 +253,10 @@ impl PluginSet {
 /// `PATH` ambiguous and the index list the same name twice. Registration order would
 /// settle it silently, which is exactly the kind of bug that shows up as "the wrong
 /// command ran".
-fn check_command_names(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+fn check_command_names(
+    contributions: &Contributions,
+    program: &str,
+) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(String, &str)> = Vec::new();
     for registered in contributions.commands() {
         let spec = registered.spec();
@@ -266,6 +272,20 @@ fn check_command_names(contributions: &Contributions) -> std::result::Result<(),
                     spec.name
                 ),
                 format!("{why}; rename it"),
+            ));
+        }
+        if spec.name == program {
+            return Err(PluginError::new(
+                format!(
+                    "the `{}` plugin installs a command named `{}`, which the harness answers to \
+                     itself",
+                    registered.plugin(),
+                    spec.name
+                ),
+                format!(
+                    "the harness binary is named `{program}`, so a shim with that name would start \
+                     the CLI instead of the command; rename it"
+                ),
             ));
         }
         if !CommandSpec::is_valid_name(&spec.name) {
@@ -899,7 +919,7 @@ mod tests {
             TestPlugin::new("core").with_block("base", 0),
             TestPlugin::new("jobs").with_block("jobs", 120),
         ]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap();
         let ids: Vec<&str> = set
             .contributions()
             .prompts()
@@ -919,6 +939,7 @@ mod tests {
             &plugins,
             &settings(r#"{"jobs": {"disabled": true}}"#),
             &["core"],
+            "servo",
         )
         .expect("a disabled plugin does not register");
         let ids: Vec<&str> = set.enabled().map(|manifest| manifest.id).collect();
@@ -928,7 +949,7 @@ mod tests {
     #[test]
     fn the_enabled_set_is_the_static_list_order() {
         let plugins = arced(vec![TestPlugin::new("zeta"), TestPlugin::new("alpha")]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
         let ids: Vec<&str> = set.enabled().map(|manifest| manifest.id).collect();
         assert_eq!(ids, ["zeta", "alpha"], "priority does not reorder plugins");
     }
@@ -936,7 +957,7 @@ mod tests {
     #[test]
     fn the_log_records_id_and_version() {
         let plugins = arced(vec![TestPlugin::new("core")]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
         let refs: Vec<(String, String)> = set
             .refs()
             .into_iter()
@@ -952,6 +973,7 @@ mod tests {
             &plugins,
             &settings(r#"{"core": {"disabled": true}}"#),
             &["core"],
+            "servo",
         )
         .unwrap_err();
         assert!(
@@ -968,6 +990,7 @@ mod tests {
             &plugins,
             &settings(r#"{"jobs": {"disabled": true}}"#),
             &["core"],
+            "servo",
         )
         .unwrap();
         assert_eq!(set.enabled().count(), 1);
@@ -980,6 +1003,7 @@ mod tests {
             &plugins,
             &settings(r#"{"jobs": {"disabled": true}}"#),
             &["core"],
+            "servo",
         )
         .unwrap();
         let installed: Vec<(&str, bool)> = set
@@ -997,15 +1021,21 @@ mod tests {
     #[test]
     fn a_false_disable_leaves_the_plugin_on() {
         let plugins = arced(vec![TestPlugin::new("jobs")]);
-        let set =
-            PluginSet::load(&plugins, &settings(r#"{"jobs": {"disabled": false}}"#), &[]).unwrap();
+        let set = PluginSet::load(
+            &plugins,
+            &settings(r#"{"jobs": {"disabled": false}}"#),
+            &[],
+            "servo",
+        )
+        .unwrap();
         assert_eq!(set.enabled().count(), 1);
     }
 
     #[test]
     fn an_unknown_plugin_block_is_refused() {
         let plugins = arced(vec![TestPlugin::new("core")]);
-        let error = PluginSet::load(&plugins, &settings(r#"{"seats": {}}"#), &[]).unwrap_err();
+        let error =
+            PluginSet::load(&plugins, &settings(r#"{"seats": {}}"#), &[], "servo").unwrap_err();
         assert!(error.problem().contains("no plugin"), "{error}");
         assert!(error.hint().contains("core"), "{error}");
     }
@@ -1024,7 +1054,7 @@ mod tests {
             "plugins",
         ] {
             let plugins = arced(vec![TestPlugin::new(id)]);
-            let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+            let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
             assert!(
                 error
                     .problem()
@@ -1033,8 +1063,13 @@ mod tests {
             );
         }
 
-        PluginSet::load(&arced(vec![TestPlugin::new("tui")]), &settings("{}"), &[])
-            .expect("`tui` is the documented shared-root exception");
+        PluginSet::load(
+            &arced(vec![TestPlugin::new("tui")]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .expect("`tui` is the documented shared-root exception");
     }
 
     #[test]
@@ -1044,6 +1079,7 @@ mod tests {
             &plugins,
             &settings(r#"{"tui": {"disabled": true, "bash_verbosity": "command"}}"#),
             &[],
+            "servo",
         )
         .unwrap_err();
         assert!(
@@ -1058,13 +1094,14 @@ mod tests {
             &with_tui,
             &settings(r#"{"tui": {"disabled": true, "hook_timeout_s": 5}}"#),
             &[],
+            "servo",
         )
         .expect("a build that links `tui` owns the host settings");
     }
 
     #[test]
     fn an_empty_build_names_no_plugins_to_configure() {
-        let error = PluginSet::load(&[], &settings(r#"{"seats": {}}"#), &[]).unwrap_err();
+        let error = PluginSet::load(&[], &settings(r#"{"seats": {}}"#), &[], "servo").unwrap_err();
         assert!(
             error.hint().contains("plugins in this build: none"),
             "{error}"
@@ -1074,7 +1111,7 @@ mod tests {
     #[test]
     fn a_malformed_id_is_refused() {
         let plugins = arced(vec![TestPlugin::new("Bad_Id")]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("not a usable plugin id"),
             "{error}"
@@ -1084,7 +1121,7 @@ mod tests {
     #[test]
     fn two_plugins_with_one_id_are_refused() {
         let plugins = arced(vec![TestPlugin::new("jobs"), TestPlugin::new("jobs")]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(error.problem().contains("named `jobs`"), "{error}");
         assert_eq!(
             error.hint(),
@@ -1096,7 +1133,8 @@ mod tests {
     fn a_plugin_from_another_api_major_is_refused() {
         let mut plugin = TestPlugin::new("jobs");
         plugin.manifest.api_version = API_VERSION + 1;
-        let error = PluginSet::load(&arced(vec![plugin]), &settings("{}"), &[]).unwrap_err();
+        let error =
+            PluginSet::load(&arced(vec![plugin]), &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("targets servo-agent-sdk"),
             "{error}"
@@ -1106,7 +1144,7 @@ mod tests {
     #[test]
     fn a_register_failure_names_the_plugin() {
         let plugins = arced(vec![TestPlugin::new("jobs").failing()]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("`jobs` plugin could not register"),
             "{error}"
@@ -1121,7 +1159,7 @@ mod tests {
             TestPlugin::new("jobs").with_command("job", "run a command"),
             TestPlugin::new("shell").with_command("job", "wait for one"),
         ]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
         assert_eq!(
             error.problem(),
             "the `jobs` and `shell` plugins both install a command named `job`"
@@ -1135,7 +1173,7 @@ mod tests {
             TestPlugin::new("core"),
             TestPlugin::new("jobs").with_command("servo", "be the harness"),
         ]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
         assert_eq!(
             error.problem(),
             "the `jobs` plugin installs a command named `servo`, which the harness answers to \
@@ -1147,6 +1185,30 @@ mod tests {
         );
     }
 
+    /// A downstream binary has its own name, and a command taking that name would
+    /// be read as starting the CLI instead of running.
+    #[test]
+    fn a_command_cannot_take_a_downstream_programs_own_name() {
+        let plugins = arced(vec![
+            TestPlugin::new("core"),
+            TestPlugin::new("jobs").with_command("servo-fixture", "be the test binary"),
+        ]);
+        let error =
+            PluginSet::load(&plugins, &settings("{}"), &["core"], "servo-fixture").unwrap_err();
+        assert_eq!(
+            error.problem(),
+            "the `jobs` plugin installs a command named `servo-fixture`, which the harness answers \
+             to itself"
+        );
+        assert!(
+            error
+                .hint()
+                .contains("harness binary is named `servo-fixture`"),
+            "{error}"
+        );
+        assert!(error.hint().contains("start the CLI"), "{error}");
+    }
+
     /// Every `bash` call is looked up on the `PATH` that has the shims on it, so a
     /// command called `bash` would make the harness run itself.
     #[test]
@@ -1155,7 +1217,7 @@ mod tests {
             TestPlugin::new("core"),
             TestPlugin::new("jobs").with_command("bash", "run a shell"),
         ]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
         assert!(error.problem().contains("named `bash`"), "{error}");
         assert!(error.hint().contains("looked up by name"), "{error}");
     }
@@ -1170,7 +1232,8 @@ mod tests {
             TestPlugin::new("core"),
             TestPlugin::new("jobs").with_command("if", "branch on a condition"),
         ]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &["core"]).expect("a warning only");
+        let set =
+            PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").expect("a warning only");
         assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
         assert!(
             set.warnings()[0].contains("shell keyword"),
@@ -1190,7 +1253,8 @@ mod tests {
             TestPlugin::new("core"),
             TestPlugin::new("jobs").with_command("printf", "print something"),
         ]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &["core"]).expect("a warning only");
+        let set =
+            PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").expect("a warning only");
         assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
         assert!(
             set.warnings()[0].contains("shell builtin"),
@@ -1210,7 +1274,7 @@ mod tests {
             TestPlugin::new("core"),
             TestPlugin::new("jobs").with_command("Job_List", "run a command"),
         ]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &["core"]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &["core"], "servo").unwrap_err();
         assert_eq!(
             error.problem(),
             "the `jobs` plugin installs a command named `Job_List`, which is not a shape `PATH` \
@@ -1223,8 +1287,8 @@ mod tests {
         let summary = "word ".repeat(SUMMARY_MAX_WORDS + 1);
         let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
         let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", summary)]);
-        let set =
-            PluginSet::load(&plugins, &settings("{}"), &[]).expect("a warning is not a failure");
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+            .expect("a warning is not a failure");
         assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
         assert!(
             set.warnings()[0].contains("over the 60"),
@@ -1237,7 +1301,7 @@ mod tests {
     #[test]
     fn a_command_with_no_summary_warns() {
         let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", "  ")]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
         assert_eq!(set.warnings().len(), 1, "{:?}", set.warnings());
         assert!(
             set.warnings()[0].contains("`job` command has no summary"),
@@ -1251,7 +1315,7 @@ mod tests {
         let plugins = arced(vec![
             TestPlugin::new("jobs").with_command("job", "run\n  a  command\tin the background"),
         ]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
         assert_eq!(set.index()[0].summary, "run a command in the background");
     }
 
@@ -1260,7 +1324,7 @@ mod tests {
         let summary = "word ".repeat(SUMMARY_MAX_WORDS);
         let summary: &'static str = Box::leak(summary.trim_end().to_owned().into_boxed_str());
         let plugins = arced(vec![TestPlugin::new("jobs").with_command("job", summary)]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
         assert!(set.warnings().is_empty(), "{:?}", set.warnings());
     }
 
@@ -1279,7 +1343,7 @@ mod tests {
                 .with_priority(-10)
                 .with_command("sessions", "list sessions"),
         ]);
-        let set = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap();
         let index = set.index();
         let names: Vec<&str> = index.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(
@@ -1291,8 +1355,13 @@ mod tests {
 
     #[test]
     fn the_core_plugin_registers_the_base_prompt() {
-        let set =
-            PluginSet::load(&arced(vec![TestPlugin::new("core")]), &settings("{}"), &[]).unwrap();
+        let set = PluginSet::load(
+            &arced(vec![TestPlugin::new("core")]),
+            &settings("{}"),
+            &[],
+            "servo",
+        )
+        .unwrap();
         assert!(set.contributions().prompts().is_empty());
 
         let mut registry = Registry::new("core");
@@ -1314,6 +1383,7 @@ mod tests {
             &plugins,
             &settings(r#"{"jobs": {"disabled": false, "hook_timeout_s": 5, "mine": 7}}"#),
             &[],
+            "servo",
         )
         .expect("the keys core reserved are not the plugin's to parse");
     }
@@ -1331,6 +1401,7 @@ mod tests {
             &plugins,
             &settings(r#"{"core": {"disabled": true}}"#),
             &["core"],
+            "servo",
         )
         .unwrap_err();
         assert!(
@@ -1342,8 +1413,13 @@ mod tests {
     #[test]
     fn a_plugin_with_no_settings_refuses_a_table() {
         let plugins = vec![Arc::new(CorePlugin) as Arc<dyn Plugin>];
-        let error = PluginSet::load(&plugins, &settings(r#"{"core": {"disabeld": true}}"#), &[])
-            .unwrap_err();
+        let error = PluginSet::load(
+            &plugins,
+            &settings(r#"{"core": {"disabeld": true}}"#),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
         assert!(
             error.problem().contains("`core` plugin could not register"),
             "{error}"
@@ -1354,7 +1430,8 @@ mod tests {
                 .contains("takes none, but was given `disabeld`"),
             "{error}"
         );
-        PluginSet::load(&plugins, &settings("{}"), &[]).expect("no settings is the normal case");
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+            .expect("no settings is the normal case");
     }
 
     #[test]
@@ -1363,7 +1440,7 @@ mod tests {
             TestPlugin::new("core").with_frontend("tui"),
             TestPlugin::new("jobs").with_frontend("tui"),
         ]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("both install a `tui` frontend"),
             "{error}"
@@ -1373,7 +1450,7 @@ mod tests {
     #[test]
     fn a_frontend_id_has_to_be_one_the_config_can_name() {
         let plugins = arced(vec![TestPlugin::new("core").with_frontend("Tui")]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("not a shape the config can name"),
             "{error}"
@@ -1386,7 +1463,7 @@ mod tests {
             TestPlugin::new("core").with_slash("resume", &[]),
             TestPlugin::new("jobs").with_slash("continue", &["resume"]),
         ]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("`/resume` reaches a command"),
             "{error}"
@@ -1396,23 +1473,25 @@ mod tests {
     #[test]
     fn a_slash_command_can_carry_aliases_of_its_own() {
         let plugins = arced(vec![TestPlugin::new("core").with_slash("model", &["mode"])]);
-        PluginSet::load(&plugins, &settings("{}"), &[]).expect("`/mode` collides with nothing");
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+            .expect("`/mode` collides with nothing");
     }
 
     #[test]
     fn a_name_is_held_to_the_length_a_slash_can_carry() {
         let short = arced(vec![TestPlugin::new("core").with_slash("model", &["m"])]);
-        PluginSet::load(&short, &settings("{}"), &[]).expect("`/m` is a spelling `/model` carries");
+        PluginSet::load(&short, &settings("{}"), &[], "servo")
+            .expect("`/m` is a spelling `/model` carries");
 
         let long = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
         assert_eq!(long.chars().count(), 32);
         let fits = arced(vec![TestPlugin::new("core").with_slash(long, &[])]);
-        PluginSet::load(&fits, &settings("{}"), &[]).expect("32 characters is a name");
+        PluginSet::load(&fits, &settings("{}"), &[], "servo").expect("32 characters is a name");
 
         let too_long = arced(vec![
             TestPlugin::new("core").with_slash("mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm", &[]),
         ]);
-        let error = PluginSet::load(&too_long, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&too_long, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("cannot be typed as one"),
             "{error}"
@@ -1422,7 +1501,7 @@ mod tests {
     #[test]
     fn a_slash_command_name_has_to_be_typeable() {
         let plugins = arced(vec![TestPlugin::new("core").with_slash("Resume", &[])]);
-        let error = PluginSet::load(&plugins, &settings("{}"), &[]).unwrap_err();
+        let error = PluginSet::load(&plugins, &settings("{}"), &[], "servo").unwrap_err();
         assert!(
             error.problem().contains("cannot be typed as one"),
             "{error}"

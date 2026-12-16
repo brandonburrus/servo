@@ -1,13 +1,17 @@
 [package]
 name = "servo-agent-core"
-description = "Agent loop, sessions, command runtime, and the built-in provider and executor"
+description = "Servo agent harness agentic loop, sessions, command runtime, and built-in provider and executor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish.workspace = true
+homepage.workspace = true
+readme.workspace = true
+publish = true
 license = "FSL-1.1-MIT"
+keywords = ["servo", "agent", "ai", "llm", "harness"]
+categories = ["artificial-intelligence", "asynchronous"]
 
 [dependencies]
 async-trait.workspace = true

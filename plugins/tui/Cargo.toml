@@ -1,13 +1,17 @@
 [package]
 name = "servo-agent-tui"
-description = "The terminal frontend plugin"
+description = "Servo agent harness interactive terminal UI built-in plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish.workspace = true
+homepage.workspace = true
+readme.workspace = true
+publish = true
 license = "FSL-1.1-MIT"
+keywords = ["servo", "agent", "tui", "terminal", "ai"]
+categories = ["command-line-interface"]
 
 [dependencies]
 servo-agent-sdk.workspace = true

@@ -31,7 +31,7 @@ The contracts themselves live in the deep dives: [agent loop](tech/agent-loop.md
 The design-relevant requirements are:
 
 - **The core stays small and fixed.** After Terminal MVP, extensions do not change the loop. Optional plugins, including the TUI, can be disabled.
-- **The model-facing surface stays tiny.** The base prompt is ≤400 tokens and there is exactly one tool.
+- **The model-facing surface stays tiny.** The base prompt is ≤100 tokens and there is exactly one tool.
 - **Crash safety.** 100% of sessions killed mid-turn resume with full history.
 - **Byte-exact request reproduction.** Full response inspection without logging credentials; see the [open format question](product/open-questions.md).
 - **Headless operation.** `servo run` is independent of the TUI and is the entry point for evals inside Linux containers.
@@ -99,13 +99,13 @@ flowchart LR
 | `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, built-in `none` executor, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
-| `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command. Behind the `servo-agent` `fixtures` feature, so no released binary carries it | sdk |
-| `cli` | `servo-agent` | FSL | yes | `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugins |
+| `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |
-| `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, and scenario files | testkit |
+| `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, testkit, fixture-plugin |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
-The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). Every crate is still `publish = false`; the four marked `Ships` are the ones that will be published, bottom-up in the same order as this table.
+The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The four marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from the GitHub Release workflow described in [ADR-0012](adr/0012-publish-releases-with-oidc.md).
 
 Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crate self-contained.
 

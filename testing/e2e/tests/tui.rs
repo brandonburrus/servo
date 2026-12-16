@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use common::harness;
 use common::mock::Mock;
 use common::scenario::{Assert, Reply};
 use common::screen::Screen;
@@ -39,7 +40,12 @@ struct Surface {
 impl Surface {
     /// Start `servo` with no arguments, which is the interactive surface.
     fn start(home: &Path, mock: &Mock) -> Self {
-        Self::start_in(home, home, &[], mock)
+        Self::start_with("servo", home, home, &[], mock)
+    }
+
+    /// [`Surface::start`], with the fixture plugin linked in.
+    fn start_fixture(home: &Path, mock: &Mock) -> Self {
+        Self::start_with("servo-fixture", home, home, &[], mock)
     }
 
     /// [`Surface::start`], in a directory that is not the home and with arguments.
@@ -49,6 +55,10 @@ impl Surface {
     /// session runs, so the two directories have to be different to tell them
     /// apart.
     fn start_in(cwd: &Path, home: &Path, args: &[&str], mock: &Mock) -> Self {
+        Self::start_with("servo", cwd, home, args, mock)
+    }
+
+    fn start_with(binary: &str, cwd: &Path, home: &Path, args: &[&str], mock: &Mock) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -58,7 +68,7 @@ impl Surface {
             })
             .expect("a pty");
 
-        let mut command = CommandBuilder::new(binary());
+        let mut command = CommandBuilder::new(harness::binary(binary));
         command.cwd(cwd);
         command.env_clear();
         command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
@@ -197,7 +207,6 @@ impl Drop for Surface {
     }
 }
 
-/// The binary under test, found the way the scenario harness finds it.
 /// What a read decoded, holding back the bytes of a character it ended inside.
 ///
 /// A pty hands over whatever has been written, not whole lines or whole
@@ -217,23 +226,6 @@ fn decode(carry: &mut Vec<u8>, read: &[u8]) -> Option<String> {
     let text = String::from_utf8_lossy(&carry[..cut]).into_owned();
     carry.drain(..cut);
     Some(text)
-}
-
-fn binary() -> std::path::PathBuf {
-    if let Some(path) = std::env::var_os("SERVO_BIN") {
-        return std::path::PathBuf::from(path);
-    }
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
-        std::path::PathBuf::from,
-    );
-    let binary = target.join("debug").join("servo");
-    assert!(
-        binary.exists(),
-        "{} does not exist; build it first (`cargo build -p servo-agent`, or run the suite with `task test:e2e`)",
-        binary.display()
-    );
-    binary
 }
 
 /// A reply that takes long enough for an interrupt to land mid-turn.
@@ -392,7 +384,7 @@ fn ctrl_c_stops_a_turn_that_is_still_running() {
 fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
-    let mut surface = Surface::start(scratch.path(), &mock);
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
     surface.wait_for(SETTLED);
 
     surface.type_at("/fixture-thing two words\r");
@@ -414,7 +406,7 @@ fn a_slash_command_runs_in_the_surface_and_is_not_a_turn() {
 fn help_lists_the_commands_this_build_has() {
     let scratch = tempfile::TempDir::new().expect("a scratch directory");
     let mock = Mock::start(Vec::new());
-    let mut surface = Surface::start(scratch.path(), &mock);
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
     surface.wait_for(SETTLED);
 
     surface.type_at("/help\r");

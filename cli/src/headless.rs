@@ -398,9 +398,263 @@ fn here() -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use servo_agent_testkit::{FakeManager, FakeTurn};
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use servo_agent_sdk::{
+        ChildSpec, EventStream, ListFilter, Listing, ModelInfo, SessionId, SessionSnapshot,
+        Spawned, TurnId, TurnOutcome,
+    };
+    use tokio::sync::Notify;
 
     use super::*;
+
+    #[derive(Clone)]
+    struct LocalTurn {
+        input: String,
+        reply: String,
+        reason: TurnReason,
+    }
+
+    impl LocalTurn {
+        fn new(input: &str, reply: &str) -> Self {
+            Self {
+                input: input.to_owned(),
+                reply: reply.to_owned(),
+                reason: TurnReason::Completed,
+            }
+        }
+
+        fn interrupted(self) -> Self {
+            Self {
+                reason: TurnReason::Interrupted,
+                ..self
+            }
+        }
+    }
+
+    struct SessionState {
+        plan: Option<LocalTurn>,
+        busy: bool,
+        outcome: Option<TurnOutcome>,
+        closed: Option<EndReason>,
+        refuse_wait: Option<String>,
+    }
+
+    /// The handful of session behavior the headless tests observe, without the
+    /// testkit crate that a published crate cannot depend on.
+    struct LocalSession {
+        id: SessionId,
+        state: Mutex<SessionState>,
+        idle: Notify,
+    }
+
+    impl LocalSession {
+        fn new(id: &str, plan: Option<LocalTurn>, refuse_wait: Option<String>) -> Self {
+            Self {
+                id: SessionId::from(id),
+                state: Mutex::new(SessionState {
+                    plan,
+                    busy: false,
+                    outcome: None,
+                    closed: None,
+                    refuse_wait,
+                }),
+                idle: Notify::new(),
+            }
+        }
+
+        fn is_busy(&self) -> bool {
+            self.state.lock().unwrap().busy
+        }
+
+        fn closed(&self) -> Option<EndReason> {
+            self.state.lock().unwrap().closed
+        }
+
+        fn finish_turn(&self) {
+            let plan = self
+                .state
+                .lock()
+                .unwrap()
+                .plan
+                .take()
+                .expect("the session finished a turn it was never sent");
+            let outcome = TurnOutcome {
+                turn_id: TurnId::from("turn-1"),
+                reason: plan.reason,
+                text: plan.reply,
+            };
+            let mut state = self.state.lock().unwrap();
+            state.busy = false;
+            state.outcome = Some(outcome);
+            self.idle.notify_waiters();
+        }
+    }
+
+    #[async_trait]
+    impl SessionHandle for LocalSession {
+        fn id(&self) -> SessionId {
+            self.id.clone()
+        }
+
+        fn depth(&self) -> u8 {
+            0
+        }
+
+        async fn spawn(&self, _spec: ChildSpec) -> Result<Spawned> {
+            Err(Error::Invalid(
+                "a local session starts no children".to_owned(),
+            ))
+        }
+
+        async fn ask(&self, _task: &str) -> Result<String> {
+            Err(Error::Invalid("a local session has no ask".to_owned()))
+        }
+
+        async fn send(&self, input: &str) -> Result<TurnId> {
+            let mut state = self.state.lock().unwrap();
+            if let Some(reason) = state.closed {
+                return Err(Error::Invalid(format!(
+                    "session {} is closed: {reason:?}",
+                    self.id
+                )));
+            }
+            match &state.plan {
+                Some(plan) if plan.input == input => {}
+                Some(plan) => {
+                    return Err(Error::Invalid(format!(
+                        "session {} was sent {input:?} but its script answers {:?}",
+                        self.id, plan.input
+                    )));
+                }
+                None => {
+                    return Err(Error::Invalid(format!(
+                        "session {} was sent {input:?} with nothing left in its script",
+                        self.id
+                    )));
+                }
+            }
+            state.busy = true;
+            Ok(TurnId::from("turn-1"))
+        }
+
+        async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
+            Err(Error::Invalid("a local session has no stream".to_owned()))
+        }
+
+        async fn snapshot(&self) -> Result<SessionSnapshot> {
+            Ok(SessionSnapshot::default())
+        }
+
+        async fn interrupt(&self) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait_idle(&self) -> Result<TurnOutcome> {
+            if let Some(message) = self.state.lock().unwrap().refuse_wait.clone() {
+                return Err(Error::Other(message));
+            }
+            loop {
+                let idle = self.idle.notified();
+                tokio::pin!(idle);
+                idle.as_mut().enable();
+                {
+                    let state = self.state.lock().unwrap();
+                    if !state.busy
+                        && let Some(outcome) = &state.outcome
+                    {
+                        return Ok(outcome.clone());
+                    }
+                }
+                idle.await;
+            }
+        }
+
+        async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
+            Err(Error::Invalid(
+                "a local session has no model switch".to_owned(),
+            ))
+        }
+    }
+
+    struct LocalManager {
+        sessions: Mutex<Vec<Arc<LocalSession>>>,
+        script: Mutex<VecDeque<LocalTurn>>,
+        refuse_wait: Option<String>,
+        refuse_close: Option<String>,
+    }
+
+    impl LocalManager {
+        fn new() -> Self {
+            Self {
+                sessions: Mutex::new(Vec::new()),
+                script: Mutex::new(VecDeque::new()),
+                refuse_wait: None,
+                refuse_close: None,
+            }
+        }
+
+        fn scripting(mut self, turns: impl IntoIterator<Item = LocalTurn>) -> Self {
+            self.script = Mutex::new(turns.into_iter().collect());
+            self
+        }
+
+        fn refusing_wait(mut self, message: impl Into<String>) -> Self {
+            self.refuse_wait = Some(message.into());
+            self
+        }
+
+        fn refusing_close(mut self, message: impl Into<String>) -> Self {
+            self.refuse_close = Some(message.into());
+            self
+        }
+
+        fn opened(&self) -> Vec<Arc<LocalSession>> {
+            self.sessions.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl SessionManager for LocalManager {
+        async fn create(&self, _opts: CreateOpts) -> Result<Opened> {
+            let plan = self.script.lock().unwrap().pop_front();
+            let local = Arc::new(LocalSession::new(
+                "local-session",
+                plan,
+                self.refuse_wait.clone(),
+            ));
+            self.sessions.lock().unwrap().push(Arc::clone(&local));
+            Ok(Opened {
+                session: local,
+                warnings: Vec::new(),
+            })
+        }
+
+        async fn resume(&self, _opts: ResumeOpts) -> Result<Opened> {
+            Err(Error::Invalid("a local manager resumes nothing".to_owned()))
+        }
+
+        async fn list(&self, _filter: ListFilter) -> Result<Listing> {
+            Ok(Listing::default())
+        }
+
+        fn models(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
+            if let Some(message) = &self.refuse_close {
+                return Err(Error::Other(message.clone()));
+            }
+            for local in self.sessions.lock().unwrap().iter() {
+                if local.id() == session.id() {
+                    local.state.lock().unwrap().closed = Some(reason);
+                }
+            }
+            Ok(())
+        }
+    }
 
     /// A start with a task to run and nothing else asked for.
     fn start(task: &str) -> FrontendStart {
@@ -411,7 +665,7 @@ mod tests {
     }
 
     /// End the first turn the run sends, the way a provider would answer it.
-    fn ending_the_first_turn(manager: Arc<FakeManager>) -> JoinHandle<()> {
+    fn ending_the_first_turn(manager: Arc<LocalManager>) -> JoinHandle<()> {
         tokio::spawn(async move {
             loop {
                 if let Some(session) = manager.opened().first()
@@ -429,7 +683,7 @@ mod tests {
     async fn a_turn_that_could_not_be_sent_is_closed_as_an_error_and_exits_one() {
         // A session with no script refuses the turn it is sent, which is the
         // surface finding out that the session it opened cannot be asked.
-        let manager = Arc::new(FakeManager::new());
+        let manager = Arc::new(LocalManager::new());
         let code = Headless
             .run(manager.clone(), start("hello"))
             .await
@@ -438,15 +692,15 @@ mod tests {
         assert_eq!(
             manager.opened()[0].closed(),
             Some(EndReason::Error),
-            "a session whose turn was never sent is closed as the error it was"
+            "a session whose turn was never sent is closed as the error it is"
         );
     }
 
     #[tokio::test]
     async fn a_session_that_could_not_be_waited_on_is_read_out_and_closed_as_an_error() {
         let manager = Arc::new(
-            FakeManager::new()
-                .scripting([[FakeTurn::new("hello", "hi")]])
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi")])
                 .refusing_wait("the log went missing"),
         );
         let code = Headless
@@ -464,8 +718,8 @@ mod tests {
     #[tokio::test]
     async fn a_close_that_failed_exits_one_over_a_turn_that_succeeded() {
         let manager = Arc::new(
-            FakeManager::new()
-                .scripting([[FakeTurn::new("hello", "hi")]])
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi")])
                 .refusing_close("the session directory is read-only"),
         );
         let ending = ending_the_first_turn(Arc::clone(&manager));
@@ -488,8 +742,8 @@ mod tests {
     #[tokio::test]
     async fn a_close_that_failed_after_an_interrupt_still_exits_three() {
         let manager = Arc::new(
-            FakeManager::new()
-                .scripting([[FakeTurn::new("hello", "hi").interrupted()]])
+            LocalManager::new()
+                .scripting([LocalTurn::new("hello", "hi").interrupted()])
                 .refusing_close("the session directory is read-only"),
         );
         let ending = ending_the_first_turn(Arc::clone(&manager));

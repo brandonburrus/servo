@@ -1,9 +1,10 @@
 //! A plugin that exists to be installed by the tests.
 //!
 //! The reference plugin used to ship as `plugins/hello`, which meant every build
-//! carried a plugin no product used. This one is behind the `servo-agent`
-//! `fixtures` feature instead: the end-to-end suite installs it so a hosted
-//! command can be invoked for real, and no released binary does.
+//! carried a plugin no product used. This crate is now installed only by the
+//! unpublished `servo-agent-e2e` fixture binary, `servo-fixture`: the end-to-end
+//! suite installs it so a hosted command can be invoked for real, and no
+//! published crate depends on it.
 //!
 //! It is written the way a third-party plugin would be, against
 //! `servo-agent-sdk` only, so it exercises the seam an outside plugin uses: a

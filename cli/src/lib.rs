@@ -1,0 +1,259 @@
+//! The Servo harness: argument parsing, plugin wiring, and surface selection.
+//!
+//! The `servo` binary is a thin shell around [`run`]. The same entry point lets a
+//! test build link additional plugins without shipping them in the published CLI.
+
+mod app;
+mod args;
+mod assemble;
+mod child;
+mod headless;
+mod hint;
+mod inspect;
+mod logging;
+mod manager;
+mod plugins;
+mod run;
+mod sessions;
+mod shim;
+mod sink;
+mod style;
+mod table;
+mod telemetry;
+mod version;
+
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use servo_agent_sdk::{FrontendStart, Plugin, ResumeTarget, SessionManager};
+
+use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
+
+/// Parse the arguments, assemble the plugin set, and run the requested surface.
+///
+/// `program` is the binary's own name, which distinguishes an ordinary start from
+/// a plugin command shim. `plugins` are appended after the shipped plugins. This is
+/// a process entry point and installs its plugin list once per process.
+pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
+    plugins::install(program, plugins);
+    let mut args = std::env::args_os();
+    // Started under a command's name, this binary is that command's shim and the
+    // arguments are the command's, not servo's.
+    if let Some(name) = args
+        .next()
+        .as_deref()
+        .and_then(|argv0| shim::invoked_as(argv0, program))
+    {
+        let argv: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
+        return as_command(&name, &argv);
+    }
+    let command = match args::parse(std::env::args_os().skip(1)) {
+        Ok(command) => command,
+        Err(fail) => return usage(fail),
+    };
+    match command {
+        Command::Help(topic) => {
+            print!("{}", args::help(topic));
+            ExitCode::SUCCESS
+        }
+        Command::Version => {
+            println!("{}", version::line());
+            ExitCode::SUCCESS
+        }
+        Command::Run(run_args) => match runtime() {
+            Ok(runtime) => match runtime.block_on(run::run(run_args)) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            },
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Inspect(InspectArgs::SystemPrompt { json })) => {
+            inspect_prompt(json)
+        }
+        Command::Session(SessionArgs::Inspect(InspectArgs::Request { session, seq })) => {
+            match inspect::request(&session, seq) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Session(SessionArgs::Inspect(InspectArgs::Response { session, seq, json })) => {
+            match inspect::response(&session, seq, json) {
+                Ok(code) => ExitCode::from(code),
+                Err(fail) => usage(fail),
+            }
+        }
+        Command::Tui => surface(
+            "tui",
+            started(None),
+            "the terminal frontend is not in this build",
+            "use `servo run <task>` for a headless run",
+        ),
+        Command::Session(SessionArgs::Resume { id }) => surface(
+            "tui",
+            started(Some(ResumeTarget::from_arg(id.as_deref()))),
+            "`session resume` needs the terminal frontend",
+            "use `servo run --resume` to continue a session headlessly",
+        ),
+        Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Session(SessionArgs::Ls { all, json }) => match sessions::ls(all, json) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+    }
+}
+
+/// What the terminal surface is asked to start on.
+///
+/// How much of a command to show is the one thing it takes from config, and
+/// [`surface`] reads that once the session has said which workspace it runs in:
+/// a resume of another project's session reads that project's setting, so the
+/// reading cannot happen before the workspace is known.
+fn started(resume: Option<ResumeTarget>) -> FrontendStart {
+    FrontendStart {
+        resume,
+        ..FrontendStart::default()
+    }
+}
+
+/// One plugin command, run the way a shim would run it.
+fn as_command(name: &str, argv: &[String]) -> ExitCode {
+    let client = match shim::Client::from_env() {
+        Ok(client) => client,
+        Err(error) => {
+            error.print();
+            return ExitCode::from(error.code());
+        }
+    };
+    match client.call(name, argv) {
+        // A command's code reaches the shell the way any process's does: its low
+        // byte, so a plugin returning 300 is what a script would call 44.
+        Ok(code) => ExitCode::from(code.rem_euclid(256) as u8),
+        Err(error) => {
+            error.print();
+            ExitCode::from(error.code())
+        }
+    }
+}
+
+fn inspect_prompt(json: bool) -> ExitCode {
+    let rendered = match app::render_prompt() {
+        Ok(rendered) => rendered,
+        Err(fail) => return usage(fail),
+    };
+    let app::Rendered { prompt, plugins } = rendered;
+    let commands = plugins.index();
+    let tools = vec![servo_agent_sdk::bash_tool_schema()];
+    for warning in plugins.warnings() {
+        eprintln!("warning: {warning}");
+    }
+    if json {
+        match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
+            Ok(text) => {
+                println!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => missing(
+                &format!("the report could not be serialized: {error}"),
+                "this is a bug in servo",
+            ),
+        }
+    } else {
+        print!("{}", inspect::human(&prompt, &tools));
+        if let Some(warning) = app::budget_warning(&prompt) {
+            eprintln!("warning: {warning}");
+        }
+        ExitCode::SUCCESS
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            Fail::new(
+                format!("the async runtime could not start: {error}"),
+                "this is a bug in servo",
+            )
+        })
+}
+
+/// Run the frontend the build has under `id`, or say what is missing instead.
+///
+/// Which surface to start is a contribution like any other: the build decides it by
+/// which plugin registered a frontend under that id, so a build that links the
+/// terminal frontend starts it with no change here.
+fn surface(id: &str, mut start: FrontendStart, problem: &str, hint: &str) -> ExitCode {
+    // A resume settles what a killed servo left running before anything that can
+    // fail: a config that will not load must not end the command with those
+    // processes still writing to the workspace. The resume itself is what commits
+    // the verdicts, so this pass only stops what is still running.
+    //
+    // It also says where the session was stored, and that is where the settings
+    // come from: a resume runs in the directory the session was started in, so
+    // resuming project A from project B must read A's config and not B's.
+    let at = start.resume.as_ref().and_then(manager::settle_leftovers);
+    // The surface is chosen from the plugins the configuration left on, so a
+    // config that will not load is the config's problem, said as one.
+    let plugins_on = match app::load_plugins_at(at.as_deref().map(Path::new)) {
+        Ok(plugins) => plugins,
+        Err(fail) => {
+            // A resume settles what a killed servo left running before anything
+            // reads the config, so a config that will not load still must not
+            // leave a command editing the workspace unwatched.
+            if let Some(target) = start.resume.as_ref() {
+                manager::settle_leftovers(target);
+            }
+            return usage(fail);
+        }
+    };
+    let Some(chosen) = plugins::surface(id, &plugins_on) else {
+        // A build that cannot start the surface still opened the session's store,
+        // so the run it is giving up on is settled here as well.
+        if let Some(target) = start.resume.as_ref() {
+            manager::settle_leftovers(target);
+        }
+        // A surface the settings turned off and one this build never linked are
+        // both absent here, and only the first is the person's to turn back on.
+        return match plugins::owner(id).ok().flatten() {
+            Some(plugin) => missing(
+                &format!("the `{id}` frontend is off: the `{plugin}` plugin is disabled"),
+                &format!("remove `{plugin}.disabled` to start it"),
+            ),
+            None => missing(problem, hint),
+        };
+    };
+    // The level comes from the workspace the session runs in, which is known
+    // only here: `started` read it from the directory the command was typed in,
+    // and that is the wrong project whenever one is resumed from another.
+    start.commands = app::commands_at(at.as_deref().map(Path::new));
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(fail) => return usage(fail),
+    };
+    // The commands go in before the surface can accept a typed line, so a
+    // `/name` line always has somewhere to go.
+    chosen.frontend.install(chosen.commands);
+    let manager: Arc<dyn SessionManager> = Arc::new(manager::Sessions::new());
+    match runtime.block_on(chosen.frontend.run(manager, start)) {
+        Ok(code) => ExitCode::from(code),
+        Err(error) => missing(&error.to_string(), "the session could not be started"),
+    }
+}
+
+/// A usage or configuration problem: two lines, exit 2.
+fn usage(fail: Fail) -> ExitCode {
+    fail.print();
+    ExitCode::from(2)
+}
+
+/// Something this build does not have yet. Not a usage error, but still an exit
+/// 2: the command line asked for something unavailable here.
+fn missing(problem: &str, hint: &str) -> ExitCode {
+    Fail::new(problem, hint).print();
+    ExitCode::from(2)
+}

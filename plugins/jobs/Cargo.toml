@@ -1,6 +1,6 @@
 [package]
 name = "servo-agent-plugin-jobs"
-description = "Background job commands"
+description = "Servo agent harness background job built-in plugin"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

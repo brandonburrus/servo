@@ -501,7 +501,8 @@ mod tests {
     }
 
     fn hosting() -> PluginSet {
-        PluginSet::load(&[Arc::new(Hosts)], &PluginSettings::default(), &[]).expect("registers")
+        PluginSet::load(&[Arc::new(Hosts)], &PluginSettings::default(), &[], "servo")
+            .expect("registers")
     }
 
     fn names(commands: &[RegisteredCommand]) -> Vec<&str> {

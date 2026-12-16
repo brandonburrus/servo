@@ -98,6 +98,9 @@ pub struct ToolCall {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
+    /// The binary to run, when the scenario needs the fixture plugin.
+    #[serde(default = "default_bin")]
+    pub bin: String,
     /// Arguments after `servo`, e.g. `["run", "say hello"]`.
     pub run: Vec<String>,
     /// What to write to stdin, which is then closed.
@@ -143,6 +146,10 @@ pub struct Replace {
 
 fn default_wait_ms() -> u64 {
     10_000
+}
+
+fn default_bin() -> String {
+    "servo".to_owned()
 }
 
 /// One signal, and when to send it.

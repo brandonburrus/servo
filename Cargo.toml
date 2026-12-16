@@ -17,9 +17,12 @@ edition = "2024"
 rust-version = "1.94"
 authors = ["Brandon Burrus"]
 repository = "https://github.com/brandonburrus/servo"
+homepage = "https://getservo.dev/"
+readme = "README.md"
 publish = false
 
 [workspace.dependencies]
+servo-agent = { path = "cli", version = "0.1.0" }
 servo-agent-core = { path = "core", version = "0.1.0" }
 servo-agent-sdk = { path = "sdk", version = "0.1.0" }
 servo-agent-testkit = { path = "testing/testkit", version = "0.1.0" }

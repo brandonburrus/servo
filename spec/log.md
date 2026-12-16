@@ -33,6 +33,21 @@
   `logging.file` warning once without failing a turn; `S376` remains deferred to
   `F90`. The [config](tech/config.md), [sessions](tech/sessions.md), and
   [quality](tech/quality.md) specs record the contract.
+- Automated crates.io publishing for GitHub Releases (`F81`, `S452`, `S453`): only the
+  four crates named in [ADR-0010](adr/0010-publishable-crates.md) set
+  `publish = true`; `servo-agent` is now a library plus thin `servo` binary with
+  no test-only dependencies, and the fixture-enabled `servo-fixture` binary
+  moved to the unpublished `servo-agent-e2e` crate. The new release workflow uses
+  a protected `release` environment and GitHub OIDC exchanged for a short-lived
+  crates.io token instead of a stored secret, and `scripts/publish-crates.sh`
+  publishes the four crates in dependency order, skipping versions already in
+  the sparse index and waiting for each to appear. The crate version comes from
+  the release tag (`vX.Y.Z`, or `vX.Y.Z-rc.N` for a GitHub prerelease) through
+  `scripts/set-release-version.py`, which rewrites the workspace version,
+  internal dependency constraints, and lockfile before publishing. The `0.1.0`
+  bootstrap remains a manual owner step because Trusted Publishing requires each
+  crate to exist; [ADR-0012](adr/0012-publish-releases-with-oidc.md) records the
+  decision and the release specs record the setup steps.
 - Resolved the review on stored-request replay. `model.request` now carries
   `messages_blob` and `tools_blob` when a `ModelRequest` hook rewrote the message
   list or the tool list, and replay sends those instead of the transcript and the

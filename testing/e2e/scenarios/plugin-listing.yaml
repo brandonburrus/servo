@@ -3,8 +3,10 @@
 # The fixture plugin is in this build, so its command shows up under its own id.
 reply: []
 actions:
-  - run: ["plugin", "ls"]
-  - run: ["plugin", "ls", "--json"]
+  - bin: servo-fixture
+    run: ["plugin", "ls"]
+  - bin: servo-fixture
+    run: ["plugin", "ls", "--json"]
 expect:
   requests: 0
   processes:
