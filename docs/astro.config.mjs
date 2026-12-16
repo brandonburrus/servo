@@ -55,7 +55,7 @@ const ecConfig = defineEcConfig({
       editorTabBarBorderColor: 'var(--code-border)',
       editorTabBarBorderBottomColor: 'var(--code-border)',
       editorTabBorderRadius: '10px',
-      editorActiveTabBackground: 'var(--code-band)',
+      editorActiveTabBackground: 'transparent',
       editorActiveTabForeground: 'var(--code-dim)',
       editorActiveTabBorderColor: 'transparent',
       editorActiveTabIndicatorHeight: '0px',
