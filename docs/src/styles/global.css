@@ -977,7 +977,6 @@ svg {
 
 .area-card:hover .icon-tile,
 .index-card:hover .icon-tile,
-.sidebar-home-link:hover .icon-tile,
 .mobile-nav a:hover .icon-tile,
 .sidebar-group a:hover .icon-tile {
   background: color-mix(in srgb, var(--accent-soft) 92%, transparent);
@@ -1080,36 +1079,27 @@ svg {
   margin-bottom: 8px;
 }
 
-.sidebar-home-link {
+.sidebar-home {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
   min-width: 0;
   padding: 6px 10px;
-  border-radius: 10px;
   color: var(--prose);
   font-size: 0.88rem;
   font-weight: 600;
-  text-decoration: none;
-  transition:
-    background var(--dur-fast) ease,
-    color var(--dur-fast) ease;
-}
-
-.sidebar-home-link:hover {
-  color: var(--prose);
-  background: color-mix(in srgb, var(--selected) 70%, transparent);
-}
-
-.sidebar-home-link[aria-current='page'] {
-  background: color-mix(in srgb, var(--accent-soft) 78%, transparent);
+  line-height: 1.35;
 }
 
 .sidebar-home-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
 }
 
 .sidebar-toggle {
@@ -1608,6 +1598,115 @@ svg {
 }
 
 /* ---------- MDX components ---------- */
+
+.blocks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0 20px;
+}
+
+.blocks--1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 13px 15px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rule) 78%, transparent);
+}
+
+.block--wide {
+  grid-column: 1 / -1;
+}
+
+.block-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.block-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: var(--accent);
+}
+
+.blocks .block-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--prose);
+  font-size: 0.86rem;
+  font-weight: 620;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+}
+
+.blocks .block-title--mono {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 560;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+.block-meta {
+  flex: none;
+  margin-left: auto;
+  padding-top: 1px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.block-body {
+  min-width: 0;
+  color: var(--dim);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.blocks .block-body p {
+  margin: 0 0 0.45rem;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.blocks .block-body ul,
+.blocks .block-body ol {
+  margin: 0 0 0.45rem;
+  padding-left: 1.15rem;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.blocks .block-body li {
+  margin-bottom: 0.2rem;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.blocks .block-body > :last-child {
+  margin-bottom: 0;
+}
+
+.blocks .block-body code {
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
 
 .callout {
   --callout-bg: var(--callout-note-bg);
@@ -3092,6 +3191,10 @@ svg {
   .docs-main > .prose {
     padding: 26px 20px 28px;
     border-radius: 18px;
+  }
+
+  .blocks {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .standalone {

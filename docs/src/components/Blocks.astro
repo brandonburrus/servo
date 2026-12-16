@@ -1,0 +1,12 @@
+---
+interface Props {
+  cols?: 1 | 2;
+  class?: string;
+}
+
+const { cols = 2, class: className } = Astro.props;
+---
+
+<div class:list={['blocks', `blocks--${cols}`, className]}>
+  <slot />
+</div>

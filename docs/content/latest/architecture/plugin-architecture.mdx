@@ -12,16 +12,32 @@ split follows the same line.
 
 ## The crates
 
-| Crate | Owns | License |
-|---|---|---|
-| `servo-agent-core` | Loop, sessions, command runtime, prompt, built-in provider and executor | FSL-1.1-MIT |
-| `servo-agent-sdk` | Wire types, plugin contract, palette | MIT |
-| `servo-agent` | The `servo` binary and composition root; `tui` feature | FSL-1.1-MIT |
-| `servo-agent-tui` | Terminal frontend and its slash commands | FSL-1.1-MIT |
-| `servo-agent-plugin-jobs` | Background-job commands (a stub, not installed) | FSL-1.1-MIT |
-| `servo-agent-fixture-plugin` | Test-only plugin behind the `fixtures` feature | FSL-1.1-MIT |
-| `servo-agent-testkit` | In-process test fakes | FSL-1.1-MIT |
-| `servo-agent-e2e` | End-to-end tests against the real binary | FSL-1.1-MIT |
+<Blocks>
+  <Block title="servo-agent-core" mono meta="FSL-1.1-MIT">
+    Loop, sessions, command runtime, prompt, built-in provider and executor.
+  </Block>
+  <Block title="servo-agent-sdk" mono meta="MIT">
+    Wire types, plugin contract, and palette.
+  </Block>
+  <Block title="servo-agent" mono meta="FSL-1.1-MIT">
+    The `servo` binary and composition root; carries the `tui` feature.
+  </Block>
+  <Block title="servo-agent-tui" mono meta="FSL-1.1-MIT">
+    Terminal frontend and its slash commands.
+  </Block>
+  <Block title="servo-agent-plugin-jobs" mono meta="FSL-1.1-MIT">
+    Background-job commands. A stub, not installed.
+  </Block>
+  <Block title="servo-agent-fixture-plugin" mono meta="FSL-1.1-MIT">
+    Test-only plugin behind the `fixtures` feature.
+  </Block>
+  <Block title="servo-agent-testkit" mono meta="FSL-1.1-MIT">
+    In-process test fakes.
+  </Block>
+  <Block title="servo-agent-e2e" mono meta="FSL-1.1-MIT">
+    End-to-end tests against the real binary.
+  </Block>
+</Blocks>
 
 The vendored OKF scripts under `scripts/okf/` are Apache-2.0 and stay unmodified.
 Every workspace crate sets `publish = false`.
@@ -35,11 +51,17 @@ the plugins it installs, which is why it is the composition root.
 
 Two compile checks hold the separation:
 
-- `servo-agent-core` compiles and passes its tests with no frontend linked, so
-  the desktop surface is never forced to include the terminal UI.
-- `cargo check -p servo-agent --no-default-features` checks the CLI without the
-  default `tui` feature. What it loses is the terminal surface; `servo run` and
-  the session commands remain.
+<Blocks>
+  <Block title="Core with no frontend linked" icon="check">
+    `servo-agent-core` compiles and passes its tests with no frontend linked, so
+    the desktop surface is never forced to include the terminal UI.
+  </Block>
+  <Block title="CLI without the TUI" icon="terminal">
+    `cargo check -p servo-agent --no-default-features` checks the CLI without the
+    default `tui` feature. What it loses is the terminal surface; `servo run` and
+    the session commands remain.
+  </Block>
+</Blocks>
 
 <Callout type="note" label="Why the SDK is MIT">
 The SDK is the contract people write plugins against. Keeping it permissively
@@ -59,23 +81,35 @@ hooks at the same point; it never reorders the plugin list.
 A plugin contributes through one registry. The host freezes the registry after
 registration, so all contributions are known before any session starts.
 
-| Contribution | What it adds |
-|---|---|
-| Command | A program reachable through the model's `bash` tool, with a spec and help |
-| Hook | A callback at a session, turn, model, or tool point |
-| Prompt contribution | A named block in the system prompt with an ordering weight |
-| Frontend | A way to start and drive a session, such as the TUI or headless run |
-| Slash command | A command a person types at a frontend, such as `/model` |
+<Blocks>
+  <Block title="Command" icon="square-terminal">
+    A program reachable through the model's `bash` tool, with a spec and help.
+  </Block>
+  <Block title="Hook" icon="plug">
+    A callback at a session, turn, model, or tool point.
+  </Block>
+  <Block title="Prompt contribution" icon="scroll-text">
+    A named block in the system prompt with an ordering weight.
+  </Block>
+  <Block title="Frontend" icon="layers">
+    A way to start and drive a session, such as the TUI or headless run.
+  </Block>
+  <Block title="Slash command" icon="message-square-code" wide>
+    A command a person types at a frontend, such as `/model`. Slash command
+    names and aliases share another namespace across the build.
+  </Block>
+</Blocks>
 
 Each contribution is tagged with the registering plugin's id. That tag appears in
 the prompt budget breakdown and in `servo plugin ls`. Two plugins cannot register
 the same command name or frontend id; that is a startup error naming both
-plugins. Slash command names and aliases share another namespace across the
-build.
+plugins.
 
 ### Startup checks
 
 Before a contribution runs, Servo validates the installed set:
+
+<Steps>
 
 1. Manifest ids match the plugin id rule, are unique, and declare the host's
    `api_version`.
@@ -83,6 +117,8 @@ Before a contribution runs, Servo validates the installed set:
 3. Required plugins are present, and any plugin configured as `disabled: true`
    is dropped before it registers.
 4. Each enabled plugin registers in load order; the first error stops startup.
+
+</Steps>
 
 The enabled plugin ids and versions are written into `session.created`, so a
 stored session names the build that produced it.
@@ -101,13 +137,23 @@ contributions, frontends, and slash commands.
 
 ## Where a new capability goes
 
-A model-facing capability is a command in a plugin, reachable through the single
-`bash` tool. A frontend is a plugin that registers a `Frontend` and runs sessions
-through `SessionManager`; it can live outside the core and be left out of a
-build. A provider or executor is compiled-in code behind the core's traits, and
-no config switch swaps a sandbox: a different sandbox is a different `Executor`.
-A shared type used across the boundary belongs in `servo-agent-sdk` rather than
-the host.
+<Blocks>
+  <Block title="Model-facing capability" icon="square-terminal">
+    A command in a plugin, reachable through the single `bash` tool.
+  </Block>
+  <Block title="Frontend" icon="layers">
+    A plugin that registers a `Frontend` and runs sessions through
+    `SessionManager`; it can live outside the core and be left out of a build.
+  </Block>
+  <Block title="Provider or executor" icon="cog">
+    Compiled-in code behind the core's traits. No config switch swaps a sandbox:
+    a different sandbox is a different `Executor`.
+  </Block>
+  <Block title="Shared type" icon="package">
+    A type used across the boundary belongs in `servo-agent-sdk` rather than the
+    host.
+  </Block>
+</Blocks>
 
 ## Naming and packaging
 

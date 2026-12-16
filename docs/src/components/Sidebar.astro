@@ -1,34 +1,29 @@
 ---
 import Icon from './Icon.astro';
-import type { IconTone, NavGroup } from '../lib/versioning';
+import type { NavGroup } from '../lib/versioning';
 import { pageIcons } from '../lib/page-icons';
 
 interface Props {
-  base: string;
   groups: NavGroup[];
   activeSlug: string;
   homeTitle: string;
   homeIcon?: string;
-  homeTone?: IconTone;
 }
 
 const {
-  base,
   groups,
   activeSlug,
   homeTitle,
   homeIcon = 'book-open',
-  homeTone = 'accent',
 } = Astro.props;
-const isHome = activeSlug === 'home';
 ---
 
 <aside class="docs-sidebar" aria-label="Section index" data-pagefind-ignore="all">
   <div class="sidebar-head">
-    <a class="sidebar-home-link" href={base} aria-current={isHome ? 'page' : undefined}>
-      <span class:list={['sidebar-home-icon', 'icon-tile', `tone-${homeTone}`]}><Icon name={homeIcon} size={16} /></span>
+    <div class="sidebar-home">
+      <span class="sidebar-home-icon"><Icon name={homeIcon} size={16} /></span>
       <span>{homeTitle}</span>
-    </a>
+    </div>
     <button
       type="button"
       class="sidebar-toggle"
@@ -47,7 +42,7 @@ const isHome = activeSlug === 'home';
         <ul>
           {group.items.map((item) => (
             <li>
-              <a href={item.href} aria-current={!isHome && activeSlug === item.slug ? 'page' : undefined}>
+              <a href={item.href} aria-current={activeSlug === item.slug ? 'page' : undefined}>
                 <Icon name={pageIcons[item.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
                 <span>{item.title}</span>
               </a>
