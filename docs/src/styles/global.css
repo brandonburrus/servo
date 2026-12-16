@@ -1365,11 +1365,11 @@ svg {
 }
 
 .article-head {
-  margin-bottom: 7px;
+  margin-bottom: 14px;
 }
 
 .prose > .article-rule {
-  margin: 0 0 11px;
+  margin: 0 0 22px;
   border: 0;
   border-top: 1px solid var(--rule);
 }
