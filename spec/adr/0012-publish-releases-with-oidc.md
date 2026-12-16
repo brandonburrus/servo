@@ -1,13 +1,13 @@
 ---
 type: Architecture Decision Record
-title: "ADR-0011: Publish crates from a GitHub Release with crates.io Trusted Publishing"
+title: "ADR-0012: Publish crates from a GitHub Release with crates.io Trusted Publishing"
 description: Publish the four crates from a GitHub Release using crates.io Trusted Publishing over GitHub OIDC, with a manual first-release bootstrap.
 tags: [spec, adr]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-14T00:00:00Z" }
 ---
 
-# ADR-0011: Publish crates from a GitHub Release with crates.io Trusted Publishing
+# ADR-0012: Publish crates from a GitHub Release with crates.io Trusted Publishing
 
 **Status**: Proposed
 **Date**: 2026-12-14
@@ -104,7 +104,7 @@ crates.io Trusted Publishing over GitHub OIDC.
 
 - **Easier**: A final or prerelease GitHub Release publishes all four crates without a stored credential or a workspace version bump, a rerun after a partial failure finishes the sequence, and the tag/flag check stops a mismatch before anything is uploaded.
 - **Harder**: Every release must use a supported tag shape and keep the GitHub prerelease flag aligned with the `-rc` suffix, a prerelease cannot be replaced after upload because crates.io versions are immutable, and a new publishable crate needs a manual first publish plus its own Trusted Publisher configuration before automation can cover it.
-- **Follow-ups**: The owner performs the manual `0.1.0` bootstrap and configures the `release` environment and Trusted Publishers; `S213` stays open until that is done. Subsequent releases run through `S433`.
+- **Follow-ups**: The owner performs the manual `0.1.0` bootstrap and configures the `release` environment and Trusted Publishers; `S213` stays open until that is done. Subsequent releases run through `S453`.
 
 ## Revisit When
 

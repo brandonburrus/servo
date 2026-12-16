@@ -55,6 +55,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests and the `servo-fixture` test binary |
 | `evals/benchmark/` | `servo-bench` (Python) | Harbor benchmark adapter |
+| `docs/` | `servo-docs` (Astro) | Public docs site: `content/latest`, versioned archives, changelog, release tooling |
 
 ## Commands
 
@@ -69,6 +70,10 @@ task run -- ...       # run the binary
 task test:e2e         # end-to-end only
 task coverage         # line coverage + the per-crate floors
 task spec:validate    # OKF conformance for the spec bundle (needs PyYAML)
+task docs:check       # Astro types, docs tooling tests, build, and link check
+task docs:dev         # docs site dev server
+task docs:archive -- <version>   # freeze current docs as /v/<version>/
+task docs:release -- <version>   # advance the current docs version
 ```
 
 Run the minimum the change needs locally; CI runs the whole gate. `task
@@ -79,15 +84,18 @@ the lockfile, `rust-toolchain.toml`, `Taskfile.yml`, `scripts/`, `.github/`) or
 when reproducing a CI failure, and before a commit whose code you did not
 otherwise run. CI (`.github/workflows/ci.yml`) fans the gate out into parallel
 jobs on every PR (`Format`, `Lint`, `Dependency audit`, `Test`,
-`End-to-end`), and the `Verification gate` job that requires all of them is the
-check to put in branch protection. The coverage job is the test job: the suite
+`End-to-end`, `Docs`), and the `Verification gate` job that requires all of them
+is the check to put in branch protection. The coverage job is the test job: the suite
 runs once, under instrumentation, and the floors are enforced from that one run.
 Coverage is a floor per crate rather than a workspace total (95% for
 `servo-agent-core`, 85% for the rest); `task coverage`
 reproduces it, and new code is expected to arrive with the tests that keep its
 crate above its floor. `servo-agent-fixture-plugin` is the one crate reported without
 a floor: it is installed only by tests. A change that touches only `spec/` runs
-`task spec:validate` and no Rust gate.
+`task spec:validate` and no Rust gate. A change that touches only `docs/` runs
+`task docs:check` and no Rust gate; if it also moves the spec, run
+`task spec:validate` too. Frozen editions under `docs/content/versions/` are
+never edited after archiving.
 
 `task build:musl` needs `zig` (`brew install zig`) and a rustup-managed
 toolchain with the musl targets installed; Homebrew `rust` has no cross-target

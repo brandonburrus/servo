@@ -12,25 +12,34 @@ generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
 **Status**: Draft for review · **Owner**: @brandonburrus
 **Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md)
 
-Config is JSON, layered farthest to nearest, and four of those layers may not come from a project file at all — a cloned repository must not be able to redirect a key or weaken a sandbox.
+Config is JSONC, layered farthest to nearest, and several of those settings may not come from a project file at all — a cloned repository must not be able to redirect a key, register code, or weaken a sandbox.
 
 ## Configuration
 
-Config is JSON, loaded in layers. Each layer overrides the ones before it:
+Config is loaded in layers. Each layer overrides the ones before it:
 
 | Order | Source | Notes |
 |---|---|---|
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
-| 4 (highest) | CLI flags: `-m/--model` | Same syntax as `model` |
+| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL` | Model value (`provider/model` or `model`); or a `tui.bash_verbosity` level (`description`, `command`, `output`) |
 
-```json
+Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
+
+The following minimal file loads as written against the current build:
+
+```jsonc
 {
-  "model": "openai/gpt-5",
+  // Model roles; only `default` is required. Omitted roles fall back to it.
+  "model": {
+    "default": "openai/gpt-5",
+    "summarizer": "openai/gpt-5-mini",
+    "decision": "openai/gpt-5-mini"
+  },
   "providers": {
     "openai": {
-      "api": "chat-completions",
+      "api": "chat_completions",
       "base_url": "https://api.openai.com/v1",
       "api_key_env": "OPENAI_API_KEY",
       "extra_body": {},
@@ -42,8 +51,7 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
     }
   },
   "sandbox": { "mode": "none" },
-  "prompt": { "soft_budget_tokens": 2000 },
-  "tui": { "commands": "command" },
+  "budgets": { "system_prompt_warn_limit": 4000 },
   "bash": {
     "default_timeout_s": 120,
     "max_timeout_s": 3600,
@@ -51,54 +59,78 @@ Config is JSON, loaded in layers. Each layer overrides the ones before it:
     "inline_output_lines": 400,
     "env_strip": []
   },
-  "plugin": {
-    "tui": { "disabled": true }
-  }
+  // Built-ins and plugins are top-level entries keyed by id; there is no wrapper.
+  "tui": { "disabled": false, "bash_verbosity": "command" }
 }
 ```
 
-This example loads as written against the current build. Keys that are specified
-but rejected today are shown separately, because they fail loudly instead of being
-ignored:
+The accepted `tui` shape is `{ "bash_verbosity": "command", "disabled": false, "hook_timeout_s": 5 }`;
+all three are optional, `bash_verbosity` defaults to `"command"`, and an omitted
+`hook_timeout_s` uses the five-second hook default.
+Keys reserved for later slices fail loudly with a hint naming the owning roadmap
+item rather than being ignored or mistaken for plugin ids. For example:
 
-```json
+```jsonc
 {
   "providers": {
     "openai": {
       "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 }
     }
   },
-  "plugin": {
-    "jobs": { "max_log_bytes": 52428800 }
-  }
+  "jobs": { "max_log_bytes": 52428800 }
 }
 ```
 
-`providers.<name>.pricing` arrives with the budgeting plugin (`F12`). Until then the
-schema refuses it, with a message saying the key is read in a later milestone, so a
-config written against it fails loudly rather than silently losing a setting.
-`plugin.jobs` is different: the schema accepts it, because a plugin validates its own
-keys, but this build installs no jobs plugin, so loading refuses the block with an
-error saying no plugin in this build is named `jobs`. The setting arrives with
-background jobs (`F33`).
+`providers.openai.pricing` is refused with a hint pointing to explicit pricing
+(`F12`/`S31`) and models.dev inference (`F118`/`S447`). `jobs` is structurally a
+valid top-level plugin entry, because a plugin owns its keys, but this build
+installs no jobs plugin, so plugin lookup refuses it with the installed-plugin list.
+The setting arrives with background jobs (`F33`).
 
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and `api_key_env`: where requests go and which environment variable holds the key.
-  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat-completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format.
+  - `api`: the `Provider` implementation that encodes for that endpoint. It defaults to `chat_completions`, the only one in core, which is the OpenAI-compatible Chat Completions wire format. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships.
   - `extra_body`: merged into every request body (for example, reasoning params).
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
-  - `pricing`: reserved for cost display and evals; this build rejects it with the other later-milestone keys (`F12`), so the benchmark prices tokens from its own fixed table.
+  - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
+  - `models.<id>`: planned per-model profile. Explicit pricing and cache pricing override models.dev inference; `default_reasoning_effort` sets that model's default and is overridden by session flags and slash commands. There is no top-level `reasoning` root.
+  - `capabilities` (provider and model): planned declarations of roles, parts, request params, and reasoning echo/efforts. Configured declarations are authoritative; omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
-  Two names can share an `api`. For example, `openai` and `github` both speak `chat-completions`. Servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment.
-- **Model resolution.** `model` is `<provider>/<model-id>` or a bare `<model-id>`:
-  - With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
+  Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute them later. Until then, every provider is defined in config or environment. Every configured provider's `api` is validated eagerly, even if it is not selected, so an unsupported encoder cannot sit dormant until selected.
+- **Model roles and resolution.** `model` is an object:
+  - `default`: required after environment and flag precedence. It is the model for the session's primary work.
+  - `summarizer`: optional, used when content is summarized; falls back to the resolved default.
+  - `decision`: optional, used for lightweight decision-type calls such as Jev; falls back to the resolved default.
+  - Every value is `<provider>/<model-id>` or a bare `<model-id>`. With a prefix, the text before the first `/` must name a defined provider. Everything after it is the model id sent on the wire, so `openrouter/meta-llama/llama-4` sends `meta-llama/llama-4` to `openrouter`. An unknown prefix is an error listing the defined provider names.
   - A bare id is matched against a family table in core: `gpt-*`, `o<digit>*`, `codex-*` → `openai`; `claude-*`, `sonnet-*`, `opus-*`, `haiku-*` → `anthropic`; `gemini-*` → `google`. The inferred name must be a defined provider. No match, or no such provider, is an error whose hint suggests the `<provider>/<model-id>` form.
+  - Each explicitly configured role resolves and validates its provider and credentials; an error names `model.<role>` and the file that supplied it. Project files may set all roles.
   - The resolved provider name and model id are recorded in `meta.json` and in each `model.request` event.
 - **Environment overrides.**
-  - `SERVO_MODEL` overrides `model`.
+  - `SERVO_MODEL` and `-m/--model` override only the default role; configured `summarizer` and `decision` roles remain in effect.
   - `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`.
-  - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file.
-- **Merge:** objects merge key by key; scalars and arrays replace.
+  - If the resolved provider is not defined in any file, these variables define it. Setting `SERVO_MODEL`, `SERVO_BASE_URL`, and `SERVO_API_KEY_ENV` is therefore enough to run with no config file. An environment-only provider may stand in for the selected default role; a different explicitly configured role still needs a provider defined in config (or supplied by the environment only when it matches the selected default).
+- **Environment variable inventory.** This is the complete list of environment variables Servo reads or sets. A new environment variable is a configuration-contract change: it requires owner approval before implementation and must be added to this inventory in the same change. No additional variables are planned; future secret references resolve through existing provider credential variables or a named credential source without adding named variables.
+
+  Config and runtime controls, read from the process environment:
+
+  | Variable | Meaning |
+  |---|---|
+  | `SERVO_CONFIG` | Replaces the user config file path (`~/.servo/config.json`). |
+  | `SERVO_HOME` | Replaces `~/.servo` for config, sessions, history, logs, and future keybind and theme paths. An empty value counts as unset. |
+  | `SERVO_MODEL` | Overrides `model` (or only the default role when `model` is a role object). |
+  | `SERVO_BASE_URL` | Overrides the resolved provider's `base_url`. |
+  | `SERVO_API_KEY_ENV` | Overrides the resolved provider's `api_key_env`; its value names another variable, it is not the key itself. |
+  | `SERVO_LOG_LEVEL` | Overrides `logging.level` for the local log only. Empty counts as unset; an invalid value is an error. It never affects OTLP or `include_content`. |
+  | `SERVO_THEME` | `light` selects the light palette. |
+  | `SERVO_TUI_TRACE` | Names the file that receives TUI frame timings; unset writes nothing. |
+
+  Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), and `XDG_RUNTIME_DIR` / `TMPDIR` (choose the dispatcher socket root, with `/tmp` as the fallback; see [Sessions and storage](sessions.md)). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`); Servo reads them for auth and strips them from command environments.
+
+  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. These are session wiring, not user configuration.
+
+  Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, and `SERVO_BIN` selects the binary in the benchmark Taskfile.
+- **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice.
+- **Budgets.** `budgets.system_prompt_warn_limit` (default `4000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
 - `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables tracing
   and exports nothing.
 - **OTLP tracing.** `telemetry.otlp` holds:
@@ -129,32 +161,236 @@ background jobs (`F33`).
   - Config is reloaded for each session create or resume, so level, content
     permission, and redaction values follow that session's config while the file
     writer and failure latch stay shared by the process.
-- **Required, no defaults:** `model`, plus the resolved provider's `base_url` and `api_key_env`. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request.
+- **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and `api_key_env` for every explicitly configured role. The variable that `api_key_env` names must be set and non-empty. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set:
-  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, or `providers.*.headers`
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (when added), or a provider model's `capabilities` / `default_reasoning_effort` (when added)
   - anything under `sandbox`
-  - `plugin.*.disabled`
   - `bash.env_strip`
   - anything under `telemetry`
   - anything under `logging`
+  - `experimental`
+  - any plugin/built-in top-level block, including `tui.disabled`, `tui.hook_timeout_s`, and planned `permissions` and `session`; plugin registration waits for the trust contract (`F37`)
+  - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
-  A cloned repository could otherwise send the API key or transcripts elsewhere, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model`, including a provider prefix, because it can only choose among endpoints the user defined.
-- **`tui` is the terminal surface's own preferences.** `tui.commands` is
+  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, and future `tui.transcript_verbosity` / `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
+- **`tui` is the terminal surface's shared block.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
   the output too. A failure shows its output at every level. The level is read by
   the `servo run` stream and the `tui` plugin alike, so one setting keeps the two
-  surfaces in agreement, and `servo run --commands LEVEL` overrides it for one
+  surfaces in agreement, and `servo run --bash-verbosity LEVEL` overrides it for one
   run without touching the setting; an unreadable value is an error naming the
-  three levels rather than quietly falling back. `tui.components.*` — the six
-  `title_left|title_center|title_right|status_left|status_center|status_right` keys
-  that assign what each row segment shows — is **not yet available**: the rows are
-  drawn at their defaults and the schema rejects the block until the rows are
-  built to read it.
-- Unknown keys are errors. Inside `plugin.<id>`, core reserves `disabled` and `hook_timeout_s` and the plugin validates the rest. A `plugin.<id>` for a plugin that isn't compiled in is an error, so a typo can't silently leave a plugin enabled. Planned keys such as `pricing` are rejected with a hint until the code that reads them ships.
-- **Errors are actionable:** each names the source (file path, environment variable, or flag), the key path, and the fix, in the standard shape:
+  three levels rather than quietly falling back. Planned rendering keys are
+  `tui.transcript_verbosity` (`full`/`collapsed`) and
+  `tui.components.titleline` / `tui.components.statusline` (each with `left`,
+  `center`, and `right` segment arrays); they are rejected with hints until their
+  slices ship. Host-owned keys in the same block (`disabled`, `hook_timeout_s`) are
+  stripped before the TUI plugin reads its settings; presentation-only `tui` config
+  is not passed to plugin settings, so a build without the TUI plugin linked still
+  accepts `tui.bash_verbosity`, while those host-owned keys require the TUI plugin.
+- **Dedicated user files.** Two surfaces do not live in `config.json`:
+  - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
+    `SERVO_HOME` is set). There is no `keybinds` config key and no project-level
+    keybind file.
+  - Themes live in `~/.servo/themes/<theme_name>.json` (`$SERVO_HOME/themes/` when
+    set). The top-level `theme` selector is the file stem (without `.json`), never a
+    project-supplied path. Theme selection is planned (`S75`/`S353`).
+
+  Both files parse with the same strict JSONC parser as config. Config never points
+  outside these fixed user locations.
+- **Plugins and built-ins are top-level entries.** Each entry is keyed by plugin id
+  directly at the root: `jobs`, `mcp`, `budgeting`, `context`, `compaction`, `hooks`,
+  `agent-files`, or an external `<id>`. There is no `plugin`/`plugins` wrapper and
+  no `external` marker; an external plugin entry uses host-owned `command` and
+  `args` directly once the subprocess host exists (`F53`/`S142`), and until then an
+  entry setting either field is rejected with a hint naming that ownership. Core
+  validates and strips `disabled` and `hook_timeout_s` before the plugin reads its
+  settings; the plugin validates the rest. A plugin id that collides with a current,
+  planned, or legacy core root is rejected (the documented `tui` shared root is the
+  exception). An id that is not compiled into the build is an error listing the
+  installed plugins and the core keys, so a typo cannot silently leave a plugin
+  enabled.
+- **Experimental and planned keys.** `experimental` is an opaque object accepted
+  only in user config and ignored by validation; no known key names inside it
+  produce hints. Every planned core root is reserved now so a plugin cannot claim
+  it: `permissions` and `session` get hints naming their owning slices, and
+  `providers.*.pricing`/`caching`/`models`, provider/model `capabilities`,
+  `default_reasoning_effort`, `sandbox.network`, and planned plugin blocks are
+  rejected with hints until the code that reads them ships. Unknown keys elsewhere
+  are errors naming the accepted keys. JSONC syntax errors name the file and
+  line/column.
+- **Errors are actionable:** every config error uses the two-line standard shape
+  naming the source (file path, environment variable, or flag), the key path, and
+  the fix:
 
 ```text
-error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
-hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
+Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
+Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ```
+
+## Future config structure
+
+The shapes below are the agreed target for slices that have not shipped. Keys not
+present in the "Configuration" example above remain rejected with a hint naming the
+owning roadmap item; they are not accepted early.
+
+```jsonc
+{
+  "model": {
+    "default": "openai/gpt-5",
+    "summarizer": "openai/gpt-5-mini",
+    "decision": "openai/gpt-5-mini"
+  },
+
+  // PLANNED F36/S103, F38/S107/S370 — user-only. Bash is the only model-facing
+  // tool, so rules match commands (no `tool` field or per-tool matrix). Ordered
+  // first-match rules never widen sandbox containment; --approve overrides
+  // approval.headless for a run.
+  "permissions": {
+    "approval": { "headless": "never" },
+    "rules": [
+      { "command": "cargo *", "decision": "allow" },
+      { "command": "git push *", "decision": "ask" },
+      { "command": "rm -rf *", "decision": "deny" }
+    ]
+  },
+
+  // PLANNED S75/S353 — theme file stem; loads ~/.servo/themes/<theme_name>.json.
+  "theme": "dark",
+
+  "providers": {
+    "openai": {
+      "api": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY",
+      "extra_body": {},
+      "headers": {},
+
+      // PLANNED F112/S421/S424/S425 — explicit declarations win; omitted
+      // endpoint capabilities are sniffed once per endpoint and cached.
+      "capabilities": {
+        "roles": ["default", "summarizer", "decision"],
+        "parts": ["text", "image"],
+        "request_params": ["temperature"],
+        "reasoning": { "echo": true, "efforts": ["low", "medium", "high"] }
+      },
+
+      "models": {
+        "gpt-5": {
+          "capabilities": { "parts": ["text", "image"] },
+
+          // PLANNED F87/S277/S278/S301 — default for new sessions; flags and
+          // slash commands override per session. There is no top-level
+          // `reasoning` root.
+          "default_reasoning_effort": "medium",
+
+          // PLANNED F12/S31 — explicit provider/model pricing wins over
+          // models.dev inference (F118/S447).
+          "pricing": { "input_per_mtok": 0.0, "output_per_mtok": 0.0 },
+
+          // PLANNED F102/S348/S349 — cache pricing also wins over inference.
+          "caching": {
+            "read_per_mtok": 0.0,
+            "write_per_mtok": 0.0
+          }
+        }
+      }
+    }
+  },
+
+  "budgets": { "system_prompt_warn_limit": 4000 },
+
+  "bash": {
+    "default_timeout_s": 120,
+    "max_timeout_s": 3600,
+    "inline_output_bytes": 16384,
+    "inline_output_lines": 400,
+    "env_strip": []
+  },
+
+  // PLANNED F35/S303 — deny beats allow.
+  "sandbox": {
+    "mode": "none",
+    "network": { "mode": "deny", "allow": [], "deny": [] }
+  },
+
+  // PLANNED F101/S342/S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
+  // 1000) and IEC (KiB/MiB/GiB/TiB, powers of 1024) size strings, case-insensitive
+  // for the prefix (`"10mb"` and `"100KiB"` are valid). Bare byte numbers are
+  // rejected. Proposed default: "32GiB".
+  "session": {
+    "worktree_root": "~/worktrees",
+    "storage_limit": "32GiB"
+  },
+
+  "tui": {
+    "bash_verbosity": "command",
+
+    // PLANNED F117/S446 — collapsed coalesces consecutive thinking and bash calls
+    // into one line.
+    "transcript_verbosity": "full",
+
+    // PLANNED F114/S393/S430/S433 — each segment is an array.
+    "components": {
+      "titleline": { "left": [], "center": [], "right": [] },
+      "statusline": { "left": [], "center": [], "right": [] }
+    }
+  },
+
+  "logging": { "level": "info", "include_content": false },
+  "telemetry": {
+    "otlp": {
+      "endpoint": "http://localhost:4317",
+      "protocol": "grpc",
+      "include_content": false
+    }
+  },
+
+  // PLANNED plugin/built-in entries (top-level, user-only until project trust).
+  "budgeting": { "limits": {}, "reminder": {} },
+  "context": {},
+  "compaction": { "auto": false, "auto_threshold_percent": 80 },
+  "hooks": { "handlers": [] },
+  "agent-files": { "files": [], "nested": true },
+  "mcp": { "servers": [] },
+
+  // An external plugin uses host-owned command/args directly; no wrapper.
+  "hello": { "command": "servo-plugin-hello", "args": [] }
+}
+```
+
+Future domains, owned by existing roadmap slices, are:
+
+- **Permissions** (`F36`/`F38`): `permissions.approval.headless` and ordered
+  command-centric `permissions.rules` (`{ command, decision: allow|ask|deny }`, no
+  `tool` field). Rules never widen sandbox containment.
+- **Providers and models** (`F12`/`F13`/`F87`/`F102`/`F112`): explicit pricing and
+  cache pricing, per-model `default_reasoning_effort`, explicit `capabilities`, and
+  credential references. Explicit declarations are authoritative; unconfigured
+  endpoint capabilities are sniffed once per endpoint and cached, never re-guessed
+  per reply. `F118`/`S447` adds models.dev pricing fetch/caching as a fallback when
+  no explicit pricing is configured, with explicit values always winning, a local
+  cache with refresh, and offline/failure behavior that never blocks a request.
+- **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The
+  storage limit grammar is a non-negative number followed by a case-insensitive
+  unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
+  (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
+  proposed default is `"32GiB"`.
+- **Sandbox network** (`F35`): `sandbox.network = { mode, allow, deny }` with
+  `deny` taking precedence over `allow`.
+- **Plugins and built-ins** (`F33`/`F48`/`F53`/...): `budgeting.limits` (no limits
+  means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
+  with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage
+  of the resolved model's context window, used only when `auto` is true),
+  `hooks.handlers`, `agent-files.files` / `agent-files.nested`, MCP servers, and
+  external plugins declared directly with `command` and `args` (`F53`/`S142`,
+  rejected until the subprocess host exists).
+- **TUI** (`F76`/`F114`/`F117`): dedicated `~/.servo/keybinds.json`, theme files in
+  `~/.servo/themes/<theme_name>.json` selected by stem, `tui.transcript_verbosity`,
+  and `tui.components.titleline`/`statusline` segments. `tui.submit_while_running`
+  remains user-only session behavior.
+- **Writes:** config writers preserve JSONC and only ever target user config, never
+  project `.servo.json` files; provider credentials are stored through the secrets
+  plugin, never in config.
+- **Trust is not a config boolean.** Project trust (`F37`) has its own contract and
+  state; project config does not gain plugin registration by setting a key.

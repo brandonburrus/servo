@@ -1,0 +1,39 @@
+---
+interface Props {
+  description: string;
+  command?: string;
+  status?: 'ok' | 'failed' | 'stopped' | 'running';
+  result?: string;
+  class?: string;
+}
+
+const { description, command, status = 'ok', result, class: className } = Astro.props;
+const marks = { ok: '✓', failed: '✗', stopped: '■', running: '◜' };
+const labels = {
+  ok: 'completed',
+  failed: 'failed',
+  stopped: 'stopped',
+  running: 'running',
+};
+const mark = marks[status] ?? marks.ok;
+const statusLabel = labels[status] ?? labels.ok;
+---
+
+<div class:list={['tui-command', `tui-command--${status}`, className]}>
+  <div class="tui-command-row">
+    <span class="tui-command-mark" aria-hidden="true">$</span>
+    <span class="tui-command-description">{description}</span>
+    <span class="tui-command-result">
+      <span class:list={['tui-command-outcome', `is-${status}`]} aria-hidden="true">{mark}</span>
+      <span class="sr-only">{statusLabel}</span>
+      {result && <span class="tui-command-duration">{result}</span>}
+    </span>
+  </div>
+  {command && (
+    <div class="tui-command-detail">
+      <span class="tui-command-detail-mark" aria-hidden="true">↳</span>
+      <span>{command}</span>
+    </div>
+  )}
+  <div class="tui-command-output"><slot /></div>
+</div>

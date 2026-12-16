@@ -24,7 +24,7 @@ use servo_agent_core::PluginSettings;
 
 /// The ids this build cannot start a session without.
 ///
-/// Configuring `plugin.<id>.disabled` for one of these is an error rather than a
+/// Configuring `<id>.disabled` for one of these is an error rather than a
 /// silent no-op: a person who set it meant to turn something off, and the build
 /// cannot do that.
 pub(crate) const REQUIRED: &[&str] = &["core", "headless"];

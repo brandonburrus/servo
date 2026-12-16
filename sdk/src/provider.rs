@@ -19,7 +19,7 @@ use crate::Result;
 /// configured endpoints sharing a dialect share an `id` but not a `base_url`.
 #[async_trait]
 pub trait Provider: Send + Sync {
-    /// The `api` value this implementation answers to, e.g. `chat-completions`.
+    /// The `api` value this implementation answers to, e.g. `chat_completions`.
     fn id(&self) -> &str;
 
     /// Encode the canonical request into wire bytes.

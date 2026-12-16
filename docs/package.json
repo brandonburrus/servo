@@ -1,0 +1,35 @@
+{
+  "name": "servo-docs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Public documentation site for Servo",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build && pagefind --site dist",
+    "preview": "astro preview",
+    "check": "astro check && node --test scripts/*.test.mjs && npm run build && node scripts/verify-site.mjs",
+    "test": "node --test scripts/*.test.mjs",
+    "archive": "node scripts/archive.mjs",
+    "release": "node scripts/release.mjs"
+  },
+  "keywords": [],
+  "author": "Brandon Burrus",
+  "license": "FSL-1.1-MIT",
+  "dependencies": {
+    "@astrojs/markdown-remark": "^7.4.0",
+    "@astrojs/mdx": "^8.2.0",
+    "@astrojs/sitemap": "^3.7.8",
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/geist-mono": "^5.3.1",
+    "astro": "^7.5.2",
+    "astro-expressive-code": "^0.44.4",
+    "jetbrains-mono": "^1.0.6",
+    "lucide-static": "^1.92.0",
+    "pagefind": "^1.6.0"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "typescript": "^6.0.3"
+  }
+}

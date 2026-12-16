@@ -62,7 +62,7 @@ published set and an unrelated one behind it. They stay `publish = false`.
 
 Nothing is published by this decision and no publish flags are set here. The
 four crates above now carry `publish = true`; the release mechanism is
-[ADR-0011](0011-publish-releases-with-oidc.md).
+[ADR-0012](0012-publish-releases-with-oidc.md).
 
 ## Alternatives Considered
 
@@ -100,4 +100,4 @@ four crates above now carry `publish = true`; the release mechanism is
 
 ## Related
 
-[ADR-0006](0006-licensing.md) · [ADR-0011](0011-publish-releases-with-oidc.md) · [Tech spec: Workspace and crates](../ARCHITECTURE.md#workspace-and-crates) · [Roadmap: S413](../ROADMAP.md)
+[ADR-0006](0006-licensing.md) · [ADR-0012](0012-publish-releases-with-oidc.md) · [Tech spec: Workspace and crates](../ARCHITECTURE.md#workspace-and-crates) · [Roadmap: S452](../ROADMAP.md)

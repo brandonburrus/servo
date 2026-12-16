@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use servo_agent_core::{
-    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy, SOFT_BUDGET_TOKENS,
-    Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog, fold, render,
+    DiscardEvents, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
+    SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
+    StoredLog, fold, render,
 };
 use servo_agent_sdk::{CallId, Event, EventPayload, Message, PromptEnv, TurnReason};
 use servo_agent_testkit::{RecordingSink, Script, ScriptedProvider, text_reply, tool_calls_reply};
@@ -31,7 +32,7 @@ fn settings(cwd: &Path, model: &str) -> SessionSettings {
         cwd: cwd.display().to_string(),
         model: model.to_owned(),
         provider: "test".to_owned(),
-        api: "chat-completions".to_owned(),
+        api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         servo_version: "0.0.0".to_owned(),
         plugins: Vec::new(),
@@ -54,7 +55,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 
@@ -232,7 +233,7 @@ async fn a_stored_session_resumes_where_the_log_stopped() {
                 cwd: cwd.display().to_string(),
                 model: "test-model".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a new session"),

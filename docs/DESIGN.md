@@ -1,0 +1,161 @@
+# Servo docs design system
+
+Status: locked. The docs site implements this system.
+
+## The idea
+
+Quiet glass over cool daylight.
+
+The docs keep their cool blue-grey ground, dark ink, and teal accent. Glassmorphism is one material used to show depth: the header, sidebar, footer, search dialog, and floating cards sit as frosted panes above the page, while the words rest on the calmest, strongest pane.
+
+Three rules keep it minimal and elegant:
+
+1. Prose sits on the strongest pane. Reading surfaces are nearly opaque, and long-form text never floats over color, imagery, or motion.
+2. Depth comes from blur, hairline edges, and soft shadows. Corners are squircles (`corner-shape: squircle`) over rounded radii so every pane, control, and pill carries the same soft superellipse, with a graceful round fallback where unsupported. No hard offset shadows, no square corners, no neon glow, no gradient text, no glass applied to every box.
+3. Teal is the only interactive accent. Green, amber, blue, and red keep their state meanings. Every glass value derives from the tokens already in use.
+
+## Palette (kept)
+
+The hue palette stays. The dark accent sits one step deeper so it reads as teal on dark glass instead of pale mint, and it still clears 4.5:1 on every dark surface. Glass tints, borders, and shadows derive from these values with alpha and `color-mix`.
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `--page` | `#e9edf3` | `#151a22` | Ground behind everything |
+| `--surface` | `#edf1f6` | `#1a202a` | Quiet panel surface |
+| `--surface-strong` | `#f3f6fa` | `#1e2530` | Reading pane and glass base |
+| `--band` | `#e5e9f0` | `#1c222c` | Code wells and inset bands |
+| `--selected` | `#dce8e7` | `#1f3436` | Selected rows and active areas |
+| `--prose` | `#1c2430` | `#e7ecf3` | Body text and headings |
+| `--dim` | `#566173` | `#a3adbc` | Secondary text |
+| `--faint` | `#6c7788` | `#929cab` | Metadata and quiet labels |
+| `--accent` | `#0e746b` | `#31b6a7` | Links, actions, focus, active markers |
+| `--accent-soft` | `#cfe6e2` | `#1e3d3d` | Accent washes and hover fills |
+| `--on-accent` | `#f3fbf9` | `#0c1a1a` | Text on accent fills |
+| `--rule` | `#d3dae4` | `#2a333f` | Hairlines and dividers |
+| `--rule-strong` | `#b3bfce` | `#3d4959` | Stronger edges |
+| `--user` | `#2a6e35` | `#7fd08a` | Success and user state |
+| `--queued` | `#9a5a09` | `#f0a35e` | Queued and pending state |
+| `--steer` | `#14628f` | `#6fc6f5` | Informational and steering state |
+| `--alert` | `#b33a32` | `#ff7b72` | Errors and destructive actions |
+| `--warn` | `#7f5a08` | `#e3ba62` | Warnings |
+
+Code scopes alias `--surface`, `--band`, `--selected`, `--rule`, and `--dim` as `--code-bg`, `--code-band`, `--code-selected`, `--code-border`, and `--code-dim`, so code wells and TUI mocks share the cool docs surfaces. Callouts use dedicated opaque `--callout-*-bg`, `--callout-*-border`, and `--callout-*-ink` tokens per semantic variant.
+
+## Glass material
+
+One material, three strengths. Blur radius stays under 28px.
+
+| Layer | Blur | Background | Used on |
+|---|---|---|---|
+| Chrome glass | `20px`, saturate `1.35` | `color-mix(in srgb, var(--surface-strong) 72%, transparent)` | Sticky header, sidebar rail, area cards |
+| Reading glass | `16px`, saturate `1.25` | `color-mix(in srgb, var(--surface-strong) 90%, transparent)` | Article sheet, standalone pages |
+| Footer band | `18px`, saturate `1.3` | `color-mix(in srgb, var(--surface-strong) 62%, transparent)` | Footer only |
+| Floating glass | `24px` to `28px`, saturate `1.4` | `color-mix(in srgb, var(--surface-strong) 82% to 94%, transparent)` | Search dialog, mobile nav sheet, version menu |
+
+Edges and light:
+
+- Hairline border: `1px solid color-mix(in srgb, #ffffff 55%, var(--rule))` in light mode, `color-mix(in srgb, #ffffff 12%, var(--rule))` in dark mode.
+- Top edge highlight: `inset 0 1px 0 rgba(255, 255, 255, 0.7)` in light mode, `rgba(255, 255, 255, 0.07)` in dark mode.
+- Soft shadow, light: `0 1px 2px rgba(28, 36, 48, 0.05), 0 18px 40px -20px rgba(28, 36, 48, 0.28)`.
+- Soft shadow, dark: `0 1px 0 rgba(255, 255, 255, 0.03), 0 22px 48px -24px rgba(0, 0, 0, 0.7)`.
+- Topography backdrop: the landing cover draws a contour field directly on the page ground. Contours use flat `--dim` strokes: minor contours hold 26% light or 8.5% dark stroke opacity and index contours 38% light or 13% dark. Twenty evenly spaced elevation levels trace a fresh random surface on each load. Each landscape has a peak and a valley. All such features stay outside the central 75% of the frame and at least 45% of the frame height apart. A radial mask quiets the field behind the hero and lets it settle toward the edges. Two low-opacity `--accent` light bands sweep along the contour paths as ambient motion. The field appears only on the cover and is hidden under `prefers-contrast: more`.
+- Fallback: when `backdrop-filter` is unsupported or the visitor asks for reduced transparency or more contrast, glass surfaces become solid `--surface` with the same border and shadow. Text contrast never depends on the blur.
+
+## Layering
+
+1. Ground: `--page`, with the topography backdrop on the cover.
+2. Reading plane: article sheet and standalone pages at reading glass strength, `22px` radius, soft shadow.
+3. Chrome: sticky header at chrome glass strength, hairline bottom border, deeper shadow once the page scrolls. The sidebar sits on a glass rail. The footer is a quiet glass band with a hairline top border, not a dark bar.
+4. Floating: search dialog over a blurred scrim, mobile nav sheet, footer version menu, copy feedback tooltip.
+
+## Radii and spacing
+
+| Token | Value | Used on |
+|---|---|---|
+| `--radius-sm` | `10px` | small controls, icon tiles |
+| `--radius` | `14px` | buttons, inputs, code blocks, callouts |
+| `--radius-lg` | `22px` | article sheet, cards, dialogs |
+| `--radius-pill` | `999px` | status chips only |
+
+Every rounded element also sets `corner-shape: squircle` on the base universal rule, so cards, sheets, controls, icon tiles, callouts, code frames, pills, and copy controls share superellipse corners. Browsers without `corner-shape` fall back to the matching `border-radius`. Spacing follows a 4px scale. Section gap is `4rem` to `6rem`; card padding is `1.25rem` to `1.75rem`. Buttons stay at `12px` radius. The install-bar and code-block copy controls share the same `10px` squircle, so the page does not turn into a field of pill shapes.
+
+## Typography
+
+Geist sets headings, body, and controls. Geist Mono sets code, commands, literal output, and small metadata. JetBrains Mono sets the TUI mock. No display serif, no all-caps eyebrows, no gradient text.
+
+| Role | Face | Size | Weight | Notes |
+|---|---|---|---|---|
+| Landing title | Geist | `clamp(4.2rem, 14vw, 9.5rem)` | 680 | line-height 0.9, tracking `-0.06em` |
+| Article title | Geist | `clamp(2rem, 1.6rem + 1.5vw, 2.75rem)` | 650 | line-height 1.1, tracking `-0.03em` |
+| Section heading | Geist | `clamp(1.5rem, 1.2rem + 1vw, 2rem)` | 620 | line-height 1.2 |
+| Body | Geist | `1rem` | 400 | line-height 1.65, measure `69ch` |
+| UI and buttons | Geist | `0.92rem` | 560 | no uppercase labels |
+| Code and metadata | Geist Mono | `0.85rem` | 400 to 500 | literal strings only |
+| TUI mock | JetBrains Mono | `0.8rem` | 400 and 600 | terminal preview face, separate from code |
+
+## Motion
+
+The feel is float and settle. Elements rise a short distance, decelerate, and stop. Nothing bounces, snaps, or shifts layout on hover.
+
+- Tokens: `--dur-fast: 160ms`, `--dur: 240ms`, `--dur-slow: 520ms`, `--ease-out: cubic-bezier(0.16, 1, 0.3, 1)`.
+- Entrance: `14px` rise plus fade, staggered `70ms` across cards and list rows.
+- Hover: nothing moves and no glow or inset edge appears. Area cards deepen their glass, take a fixed cyan accent outline, and turn their title cyan. Index cards fill with a soft selected well. Icon tiles deepen their cyan wash and border. Controls brighten their glass edge and icons pick up the accent. No transform, no hard offsets, no box-shadow change.
+- Header: glass opacity and shadow tighten after `12px` of scroll.
+- Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
+- Page changes: internal navigations cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without cross-document View Transitions navigate normally.
+- Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover reveals in sequence: the title enters first, the tagline settles, the install row fades in, then the three area cards rise one by one with a slower duration and wider stagger. Each element takes its timing from `--reveal-duration` and `--reveal-delay`. All motion and the fade stop under `prefers-reduced-motion`.
+- Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
+
+## Iconography
+
+Lucide outline icons at `1.75` stroke. Every control, docs area, sidebar page, and index card has its own icon. Icon tiles are `38px` squares at `12px` radius (with `26px` to `38px` variants in the sidebar and cards) that pair the cyan `--accent` foreground with an `--accent-soft` wash and a matching hairline border. One cyan icon treatment runs across every tile; icons never sit on a wash of their own non-accent color. The tones are:
+
+| Tone | Color | Used on |
+|---|---|---|
+| `accent` | `--accent` | Documentation, brand, default edges, and every icon tile |
+| `steer` | `--steer` | Reference, Concepts |
+| `queued` | `--queued` | Changelog, Architecture |
+| `user` | `--user` | Reserved for user state |
+
+The brand tile is `34px` with a white Lucide `cog` mark on `color-mix(in srgb, var(--accent) 72%, #082421)`. Sidebar page rows use small plain `--faint` icons that turn `--accent` when current. The sidebar starts with the first navigation group and has no section header, so compact viewports show only the Browse control above the collapsed list. The Lucide `cog` mark is the brand mark, the site icon, and the favicon; the favicon uses the dark-mode tile (`#268d81` with a white cog). The GitHub link uses a solid brand glyph because Lucide ships no brand icons. No emoji icons, no mixed icon sets, no filled and outline styles in the same row.
+
+## Components
+
+- Header: sticky chrome glass, `68px` tall, tightening shadow and opacity after `12px` of scroll. Left is the filled accent cog tile and wordmark. The three areas, Documentation, Reference, and Changelog, sit in one flat row, each with its own icon. Search and GitHub sit on the right, with the mobile menu toggle replacing the row below `860px`. No product tab switcher.
+- Landing cover: no site header and no footer. The oversized Servo title, a balanced short tagline, and the install command in a glass command bar with a `10px` squircle icon-only copy control and a primary button to the docs sit centered as one group above three glass area cards for Documentation, Reference, and Changelog that anchor the bottom over the topography backdrop, each with a cyan accent icon tile. A quiet `v<version>` label sits under the cards at `0.45` opacity. The cover holds at least the large viewport height (`100lvh`, with `100svh` fallback). The bottom padding and the version label margin share `--landing-bottom-space` (`52px` desktop, `40px` mobile), so the label sits equidistant from the cards and the viewport bottom. Below `720px` the cards stack, the actions stack, and the spacing tightens.
+- Docs shell: three columns, `230px` sidebar, fluid article, `184px` table of contents. The sidebar is a section-scoped running index, grouped under Getting Started, Concepts, and Architecture for Documentation, with a Lucide icon per page, the current page in `--selected`, and a teal icon marker. The sidebar starts directly with its first group and has no section header. The article sheet uses reading glass, with a hairline rule between the page subtitle and the body. Archived releases open on a centered overview of section cards linking into that edition, then continue in the same three-column shell. The table of contents is quiet, with an accent marker on the active heading.
+- Block grid: `Blocks` and `Block` (MDX) lay out at-a-glance architecture facts in a two-column grid that collapses to one column at `720px`. Each block is a quiet recessed well with a `14px` squircle radius, a hairline `--rule` border, and no shadow or hover state. A block may carry a plain `--accent` icon, a mono title for crate names, a quiet mono meta label on the right, or `wide` to span both columns. Body copy uses `--dim`, with no nested cards or lists.
+- Inline code: transparent ground with a `1px` hairline outline tinted from `--rule-strong`, a `5px` radius, and cloned line decorations when wrapping. Inside a callout, the outline tints from the callout ink instead.
+- Code blocks: rendered by Expressive Code as cool code wells with a `14px` radius, squircle corners, a `1px` `--code-border` hairline, compact `7px` block and `13px` inline padding matching the install bar, a `32px` minimum line area so single-line blocks match the install bar's `48px` height, and horizontal scrolling inside the block. Shell languages (`bash`, `sh`, `zsh`, `console`, `shell`, `fish`, `nu`, `powershell`, and other shell dialects) drop the title bar entirely. Other languages carry a flat `34px` `--code-band` title bar with a hairline bottom border and a `--code-dim` label inset to align with the code, naming the filename when one is given and otherwise `Rust`, `JSON`, `JSONC`, `TOML`, or `Text`; no default `Terminal` title appears. The title bar matches the TUI mock topbar instead of rendering editor-style tabs. The copy control matches the install-bar control exactly: a `32px` squared `10px` button in the top-right corner of the block, inset `8px` from the edge on headerless blocks and centered in the title bar on titled blocks, with a `14px` gap before the first line on headerless blocks and a Lucide copy icon, `--surface-strong` at 78% fill, a `--rule` hairline at 82%, and a `--dim` stroke icon, hovering to a `--rule-strong` border and `--prose` icon. Single-line blocks keep the control visible, while multi-line blocks reveal it on hover or keyboard focus. On copy, it switches to the accent check, border, and soft fill for the same duration and shows no tooltip. Light and dark code surfaces use the cool docs surfaces (`#edf1f6` and `#1a202a`) with cool bands (`#e5e9f0` and `#1c222c`) and borders (`#d3dae4` and `#2a333f`), never the TUI paper grounds. Syntax colors reproduce the terminal highlighter's neonchalk palette and text-aware rules: keywords italic magenta, strings red, functions blue, variables green, types teal, constants violet, delimiters ink, with light hues contrast-adjusted for the cool ground.
+- Callouts: note, tip, warning, and archived variants use opaque semantic fills, hairline borders, and semantic label and icon inks from the `--callout-*` token set. Labels are `0.95rem` semibold with `20px` plain icons. Icons sit plain, with no tile or background. They stay solid inside prose, with no translucent color-mix patches layered over the card, and do not blur.
+- TUI mock: `TuiMock`, `TuiTurn`, `TuiReply`, and `TuiCommand` reproduce the Servo terminal surface inside tutorial pages without implying a live session. The screen sits in a 4:3 window under a macOS-style topbar: a `--code-band` strip divided by a `--code-border` hairline, with three plain traffic-light dots on the left and a centered `Servo` title in `--code-dim`. The transcript grows to fill the window so the prompt and status stay anchored at the bottom; below `720px` the window drops the fixed ratio so wrapped content does not clip. The screen sets its text in JetBrains Mono at weights 400 and 600, separate from the Geist Mono used by code blocks, while the topbar title stays in the sans stack. The screen keeps its dark palette in both docs themes, scoping dark prose, accent, and `--code-*` tones locally while captions and surrounding page follow the active theme. The screen uses `--tui-bg` and user turns use `--tui-turn-bg` for a subtler highlight against it, while the topbar and hairline keep the `--code-*` tones, with a title row for working directory, accent `⤷` branch, and usage, then the transcript slot. User turns are full-width `◆` bands, assistant replies are `●` rows, and commands show `$` descriptions with status, duration, and `↳` detail and output rows. A queue dock shows `Queued Messages` with at most the first two queued turns and `+ N more`; a busy readout pairs the accent spinner with a dim activity word and a right-aligned turn clock. The prompt field switches among a dim idle arrow, a `--steer` send arrow, and a `--queued` arrow after the dim `queue` word. The status row puts the model name in the prose tone on the left and the hints on the right: `Shift+Enter newline`, `Ctrl+O expand`, and, while busy, `Ctrl+Enter queue`. Mock captions explain the interaction, not the component. The mock uses only the TUI's real glyph vocabulary (`◆`, `●`, `$`, `↳`, `→`, `◜`, `…`) and stops the caret and spinner under reduced motion.
+- Search dialog: compact floating glass panel (`660px` max width, `22px` radius, `28px` blur) over a `6px` blurred scrim. Header has a tone-washed search icon, autofocused input with placeholder "Search documentation", and a close button. Footer has the version scope select, result count pill, keycap hints (`↑↓`, `Enter`, `Esc`), and a "Pagefind" label. Result rows show a title, an optional version chip (omitted when the Pinned build has no version fragment), and an excerpt. Selection is an `--accent-soft` well with an accent-tinted hairline and no inset edge. Empty states are plain centered prose. On mobile the panel fills nearly the viewport width and the input stays at `16px`.
+- Version menu: sits in the footer, opens upward, and stays bottom-anchored. The trigger shows the current edition (`x.y.z (latest)` or the release label). The floating glass menu has a search field that filters by version number or label, a scrollable list of editions with the current one marked, and a no-match state. `Enter` opens the first visible edition. Switching maps the current path into the chosen edition when the page exists there and otherwise lands on that edition's home. This is the only edition picker; there is no `/versions` page.
+- Footer: quiet glass band with the plain `Servo` wordmark on the left (no icon, no link columns) and the version menu plus theme toggle on the right. It sticks to the bottom of short docs pages; the landing cover has no footer. Below `720px` the footer stacks with the brand above the controls.
+- Changelog, archived edition home, 404: standalone glass sheets on the ambient ground.
+
+## Layout and voice
+
+The top nav is flat across the three areas: Documentation, Reference, and Changelog, each with its area icon. Nesting stays low: Documentation groups pages by Getting Started, Concepts, and Architecture, while Reference stays flat and Changelog is a release log. Landing and archived edition overviews lead with the title and a short description; article headings carry their own meaning without kickers. Copy is humanized: present tense, active voice, no em dashes, no emoji, no version-pinned welcome framing. The landing label and the footer version menu are the only places a release number appears by default.
+
+## Accessibility and performance
+
+- Body text holds at least 7:1 contrast on the composited reading pane. Secondary text holds 4.5:1. Accent text holds 4.5:1 on the page, glass, and band surfaces; full `--accent-soft` fills carry prose, icons, or a lighter tint behind accent text rather than accent text directly.
+- Focus rings are `2px` `--accent` with a `3px` offset. Mobile targets are at least `44px`.
+- At most four blurred layers render in one viewport: header, sidebar, one sheet, and a dialog when open. Rows inside lists do not each get their own blur.
+- `prefers-reduced-motion` stops drift, reveals, and page transitions. `prefers-contrast: more` and `prefers-reduced-transparency: reduce` drop blur and raise opacity to solid.
+- Glass never wraps a scrolling container's content in a filtered ancestor that would break sticky positioning. Ambient motion uses `transform` only.
+- No client framework. Existing script hooks and behavior stay as they are.
+
+## Do and do not
+
+| Do | Do not |
+|---|---|
+| Use blur to separate floating layers from the ground | Blur paragraphs, tables, or code inside prose |
+| Keep one teal accent and let state colors mean state | Add purple, neon, or decorative gradients |
+| Hold hairline edges and soft layered shadows | Bring back hard offset shadows or square corners |
+| Give cards and controls room to breathe | Wrap every row and box in glass |
+| Let icons carry navigation and action meaning | Add eyebrows, kickers, or all-caps section labels |
+| Keep icon tiles on the cyan `--accent` on `--accent-soft` pairing | Pair an icon with a wash of its own non-accent color |
+| Change hover with fill, border, and wash only | Shift, lift, glow, or add inset edges on hover |
+| Stop motion for visitors who ask for less | Bounce, wobble, or keep ambient motion on |

@@ -201,6 +201,29 @@ jobs:
       - name: Run end-to-end tests
         run: task test:e2e
 
+  # Builds and verifies the public docs site. It is fast and needs no Rust
+  # toolchain, so it runs beside the code gates rather than behind them.
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Install docs dependencies
+        working-directory: docs
+        run: npm ci
+      - name: Check docs site
+        working-directory: docs
+        run: npm run check
+
   # The only check branch protection needs. It stays green only when every gate
   # above ran and passed; a skipped or cancelled gate fails it. It also reports
   # the time cap, because the rule is about how long this run took, which only a
@@ -208,7 +231,7 @@ jobs:
   verify:
     name: Verification gate
     if: always()
-    needs: [format, lint, audit, test, e2e]
+    needs: [format, lint, audit, test, e2e, docs]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

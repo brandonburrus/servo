@@ -40,9 +40,10 @@ in either. The trace holds only lines written under the `servo_agent_tui` target
 at debug is not a frame. Delta arrival to render is instrumented but needs a provider stream, so the
 harness does not cover it.
 
-The CLI reports the model-facing budgets (base prompt ≤100 tokens, soft
-total 2000) through `servo session inspect --system-prompt --json`. It warns
-on the soft limit. Wiring the base budget into `task verify` is separate work.
+The CLI reports the model-facing prompt budget (base prompt ≤100 tokens) through
+`servo session inspect --system-prompt --json`. It warns when the total exceeds
+`budgets.system_prompt_warn_limit` (default `4000`) without trimming context.
+Wiring the base budget into `task verify` is separate work.
 
 ## Failure Modes
 
@@ -63,7 +64,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 | Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
-| Prompt over soft budget | Estimate > budget | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
+| Prompt over warn limit | Estimate > `budgets.system_prompt_warn_limit` (default 4000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the limit |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
 | OTLP exporter down | Exporter error, timeout, or redirect | One bounded warning for the process, export stops, and the session continues (`F16`). A stalled export never blocks observation; a full queue drops spans. | — |
 | Local log cannot be written | Directory, lock, open, write, rotate, or prune failure | One fixed warning for the process (`logging.file`), the file sink latches off, and the session, turn, or tool continues (`F104`). The warning never triggers another log write attempt. | Free space or fix the log path and restart |
@@ -89,7 +90,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 - **Plugins:**
   - Compiled-in plugins are trusted code.
   - The planned external plugin host trusts plugins listed in global config.
-  - Project-level config cannot define provider endpoints or change the sandbox (user-only keys). Letting it register commands or external plugins requires trusting the directory once.
+  - Project-level config cannot define provider endpoints or capabilities, change the sandbox, telemetry, logging, or `experimental`, or define any plugin/built-in top-level entry (except TUI presentation preferences). Letting it register commands or external plugins requires trusting the directory once.
 
 ## Testing Strategy
 
@@ -114,7 +115,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
   - The Harbor installed-agent adapter installs the Linux musl `servo` binary in each task container and runs `servo run --no-stream --json -` with a writable `SERVO_HOME`. It parses `model.response` usage and `turn.finished` completions from `servo.jsonl`, captures stderr and the exit status in `servo.stderr` and `servo.exit_code` sidecar artifacts, and prices tokens from a fixed table: $2.00 per million input tokens, $0.10 per million cached input tokens, and $10.00 per million output tokens. `task benchmark` checks the runtime prerequisites, builds the musl binary, and runs the fixed subset.
   - Results go to one JSON report per run: pass, fail, or infrastructure error per task, tokens, cost, and wall time, with totals and an aggregate pass rate. Infrastructure errors are excluded from the pass rate and named in a note.
   - The task subset is 10 Terminal-Bench 2.0 tasks, sampled once with seed 62 from tasks with timeouts of at most 1800 seconds and stratified by difficulty. It was committed to `evals/benchmark/tasks.txt` before the first baseline and never changes after that; a new subset means a new file and a new baseline.
-  - The harness and its unit tests are in `evals/benchmark`. The first live baseline (`S173`) remains an owner step, so `F62` and the M2 gate are not complete.
+  - The harness and its unit tests are in `evals/benchmark`. The first live baseline (`S173`) and FreeHand parity (`F63`) are deferred, so `F62` provides the harness and fixed task subset without claiming benchmark results; that does not block the closed M2 gate.
 - **Coverage:** line coverage over the unit and integration suite, measured with `cargo llvm-cov nextest` and the same package selector as `task test:unit`, so the number describes the tests the gate already runs rather than a second suite. The end-to-end suite is out: it drives a separate binary built with a different feature set, and counting it would report on code the run never exercises.
   - **Floors are per crate**, because a workspace percentage lets a crate lose half its tests behind another crate's growth. `servo-agent-core` holds 95% and every other crate 85%, compared as integers (`covered * 100 >= floor * total`) so 84.995% fails an 85% floor. A crate with no executable lines is skipped rather than divided by zero.
   - **The suite runs once.** The coverage measurement *is* the test job: it runs the same package selector the unit suite always has, under instrumentation, and enforces the floors from that run. A second, uninstrumented test job would build the workspace twice to execute the same assertions.
@@ -127,7 +128,7 @@ on the soft limit. Wiring the base budget into `task verify` is separate work.
 ## Rollout and Observability
 
 - **Distribution:** published to crates.io, so `cargo install servo-agent` installs the `servo` binary with the default-on TUI feature, plus planned GitHub Release binaries for macOS (arm64, x86_64) and Linux musl (x86_64, aarch64). The Linux binaries use `task build:musl`; attach verified builds to a tag manually.
-- **crates.io publishing:** `.github/workflows/release.yml` runs when a GitHub Release is published. The tag supplies the crate version: `v<major>.<minor>.<patch>` for a final release and `v<major>.<minor>.<patch>-rc.<n>` for a prerelease, whose GitHub prerelease flag must be set; `scripts/set-release-version.py` validates that pairing and rewrites the workspace version, internal dependency constraints, and `Cargo.lock` before publishing. The job runs in a protected `release` environment with `contents: read` and `id-token: write`, exchanges GitHub OIDC for a short-lived crates.io token with `rust-lang/crates-io-auth-action@v1`, and stores no crates.io secret. `scripts/publish-crates.sh` publishes `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, then `servo-agent`; it skips versions already in the sparse index, waits for each new version to appear before publishing its dependents, and fails clearly on timeout. Only the four ADR-0010 crates carry `publish = true`; the test-only `servo-agent-fixture-plugin` and `servo-agent-testkit` stay unpublished, and the fixture binary lives in the unpublished `servo-agent-e2e` crate. Because Trusted Publishing requires each crate to exist, the `0.1.0` bootstrap is manual with a temporary token, followed by configuring the `release` GitHub environment and each crate's Trusted Publisher (owner `brandonburrus`, repository `servo`, workflow `release.yml`, environment `release`) and revoking that token. See [ADR-0011](../adr/0011-publish-releases-with-oidc.md).
+- **crates.io publishing:** `.github/workflows/release.yml` runs when a GitHub Release is published. The tag supplies the crate version: `v<major>.<minor>.<patch>` for a final release and `v<major>.<minor>.<patch>-rc.<n>` for a prerelease, whose GitHub prerelease flag must be set; `scripts/set-release-version.py` validates that pairing and rewrites the workspace version, internal dependency constraints, and `Cargo.lock` before publishing. The job runs in a protected `release` environment with `contents: read` and `id-token: write`, exchanges GitHub OIDC for a short-lived crates.io token with `rust-lang/crates-io-auth-action@v1`, and stores no crates.io secret. `scripts/publish-crates.sh` publishes `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, then `servo-agent`; it skips versions already in the sparse index, waits for each new version to appear before publishing its dependents, and fails clearly on timeout. Only the four ADR-0010 crates carry `publish = true`; the test-only `servo-agent-fixture-plugin` and `servo-agent-testkit` stay unpublished, and the fixture binary lives in the unpublished `servo-agent-e2e` crate. Because Trusted Publishing requires each crate to exist, the `0.1.0` bootstrap is manual with a temporary token, followed by configuring the `release` GitHub environment and each crate's Trusted Publisher (owner `brandonburrus`, repository `servo`, workflow `release.yml`, environment `release`) and revoking that token. See [ADR-0012](../adr/0012-publish-releases-with-oidc.md).
 - **Versioning:**
   - semver.
   - The event schema carries `schema_version` in `session.created`. Readers handle older versions, and only additive changes are allowed within a major version.

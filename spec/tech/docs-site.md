@@ -1,0 +1,171 @@
+---
+type: Technical Spec
+title: Documentation site
+description: "The public documentation site at getservo.dev: content model, versioned archives, search, validation, and GitHub Pages deployment."
+tags: [spec, tech, docs, release]
+status: draft
+generated: { by: "copilot-cli/1.0.126-4", at: "2026-12-15T19:28:54Z" }
+---
+
+# Documentation site
+
+**Status**: Draft for review · **Owner**: @brandonburrus
+**Part of**: [Architecture](../ARCHITECTURE.md) · **Delivery**: [Roadmap](../ROADMAP.md)
+
+The public documentation for Servo lives in `docs/` as an Astro site deployed to
+GitHub Pages at `getservo.dev`. It serves the current release at `/docs/` and
+`/reference/`, release notes at `/changelog/`, and every older release as an
+immutable archive that mirrors those paths under `/v/<version>/...`, with one
+Pagefind search index covering both. Section roots (`/docs/`, `/reference/`, and
+archived `/v/<version>/<section>/`) redirect to the first page in navigation
+order rather than rendering an index.
+
+## Content model
+
+Content is Markdown/MDX in three collections, defined in `docs/src/content.config.ts`:
+
+| Collection | Source | Routes |
+|---|---|---|
+| `latest` | `docs/content/latest/` | `/docs/<slug>/` for `start/`, `/docs/<group>/<slug>/` for `concepts/` and `architecture/`, and `/reference/<slug>/`; `/docs/` and `/reference/` redirect to the first page |
+| `versioned` | `docs/content/versions/<version>/` | `/v/<version>/<section>/...` mirroring the current routes, with section roots redirecting to the first archived page and the edition overview at `/v/<version>/` |
+| `changelog` | `docs/content/changelog/` | `/changelog/` and `/changelog/#<anchor>` |
+
+The current content has two content sections plus the changelog area:
+
+- **Documentation** (`start/`, `concepts/`, `architecture/`): install and
+  first-session tutorials, the conceptual model, and architecture notes, served
+  at `/docs/<slug>/` for Getting Started and `/docs/<group>/<slug>/` for
+  Concepts and Architecture. The first page in order is
+  `start/what-is-servo`. Group labels are Getting Started, Concepts, and
+  Architecture. The landing page and topbar also expose it as `Documentation`.
+- **Reference** (`reference/`): manual pages served flat at
+  `/reference/<slug>/`. The first page in order is `reference/commands`.
+- **Changelog** (`/changelog/`): release notes, linked alongside Documentation
+  and Reference from the landing cards and topbar.
+
+Every entry carries `title` and `description` frontmatter and may set `order`
+(default `100`) and `updated` (ISO date). Changelog entries carry the release
+version and date. The current inventory is 12 documentation pages, 28 reference
+pages, and the 0.1.0 changelog entry.
+
+The reference pages (`commands`, `configuration`, `help`, `keybinds`,
+`plugin-sdk`, `built-in-plugins`, `servo-events`, `servo-protocol`,
+`session-files`, `slash-commands`) are manual truth and must
+move in the same change as the code they describe, the same rule the spec
+bundle follows. The site has no
+backend: search, the footer version menu, and the theme toggle are static
+client scripts.
+
+Internal links are root-relative and point at `/docs/...` or `/reference/...`. A remark plugin in `docs/src/lib/markdown.ts` rewrites those
+prefixes to `/v/<version>/...` inside a frozen archive, so an archived page
+never cross-links into a newer release. Authoring an archived page still writes
+the current root-relative path.
+
+## Versioning contract
+
+`docs/versions.json` is the single manifest:
+
+```json
+{
+  "current": "0.1.0",
+  "releases": [
+    { "version": "0.1.0", "released": "2026-12-15", "archived": false, "cratesPublished": false }
+  ]
+}
+```
+
+`docs/src/lib/versioning.ts` owns every rule over that manifest:
+
+- `current` is the version served at `/docs/` and `/reference/`.
+  `archived: true` records that a frozen snapshot exists under
+  `docs/content/versions/<version>/`; the current release may carry it while its
+  successor is being prepared without leaving `/docs/`. Every archived release
+  older than `current` is served under `/v/<version>/` with the same section and
+  group layout as the current release.
+- Versions are semver; release order is newest first and prereleases sort below
+  their matching release (`compareVersions`).
+- `current` must appear in `releases`, and versions must be unique.
+- The root for a version is `/docs/` when it is current (a redirect to the first
+  documentation page), or `/v/<version>/` for an archived older release (the
+  edition overview); an unknown or unarchived non-current version is a build
+  error.
+- The footer version menu maps the current page's doc key into the target
+  edition when that page exists there and otherwise lands on the target's home.
+  Archived pages whose target is current point at the current section path.
+- Section roots are static redirect pages, so `/docs/`, `/reference/`, and
+  archived `/v/<version>/<section>/` all resolve to real HTML files in `dist/`.
+- Each release records whether its Rust crates are published; only a release
+  with `cratesPublished: true` links to the version-pinned docs.rs API docs.
+
+The archive is immutable once written. New releases follow the two-step flow
+documented in `docs/README.md`: `task docs:archive -- <outgoing>` copies the
+current `content/latest/` tree into `content/versions/<outgoing>/` and marks the
+release archived; `task docs:release -- <new> [--date ...] [--crates-published]`
+advances `current` after verifying the previous release is archived and a
+changelog entry exists. After `docs:archive`, the manifest remains valid and the
+current docs stay in place; the snapshot starts routing under `/v/<outgoing>/`
+only once `docs:release` names the successor. `task docs:archive` refuses to
+overwrite an existing archive or to archive a version other than `current`, and
+`task docs:release` refuses to reuse a version or to advance while the previous
+release lacks archived pages.
+
+`docs/scripts/verify-site.mjs` runs after the build and fails on:
+
+- root-relative links or asset paths that do not resolve in `dist/`, and any
+  relative link;
+- a missing `/docs/index.html` (the section redirect) for the current release or
+  `/v/<version>/index.html` for an archived older release;
+- `dist/CNAME` not equal to `getservo.dev`, or a missing sitemap or Pagefind
+  index.
+
+`docs/scripts/*.test.mjs` cover the pure versioning rules and the archive,
+release, and verification tools under Node's test runner.
+
+## Search and visual system
+
+Pagefind indexes the built HTML after `astro build` and emits `dist/pagefind/`.
+Templates mark the main content with `data-pagefind-body` and tag each page with
+its version as a filter and meta value, so results stay within the site and
+show which release a hit belongs to.
+
+The visual direction is recorded in `.impeccable/surfaces/docs.md` and
+`docs/DESIGN.md`: minimal elegant glassmorphism with Geist for headings, body,
+and controls and Geist Mono for code and metadata, and glass strengths for
+chrome, reading, and floating layers. Glass covers the header, sidebar rail,
+footer, reading pane, and floating panels. Lucide outline icons are used
+throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
+cards take a fixed cyan accent outline and a cyan title on hover.
+The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
+so it reads deeper on dark glass. The header nav is flat across Documentation,
+Reference, and Changelog, each with its icon. The landing page is a clean
+full-height cover without a header or footer, with a quiet flat `--dim`
+topographic contour backdrop drawn from a fresh random height map on each page
+load, three area cards with cyan accent icon tiles, and a quiet `v<version>`
+label under the cards. The footer carries a plain `Servo` wordmark and, on the
+right, a theme toggle and a bottom-anchored version menu with an in-menu search
+field, defaulting to the latest release. Hover changes alter fill, border, and
+wash only; nothing shifts, glows, or gains an inset edge.
+Light and dark themes follow system preference with a persistent override. The
+site is plain static HTML, CSS, and small scripts; there is no client framework.
+
+## Delivery
+
+`task docs:dev`, `task docs:build`, and `task docs:check` wrap the npm scripts.
+`task docs:check` is the local gate: `astro check`, the Node tooling tests, a
+production build with Pagefind, and `verify-site.mjs`.
+
+CI runs the same checks in a `Docs` job on every pull request and push, and the
+`Verification gate` requires it beside the Rust jobs. The separate
+`Deploy docs` workflow checks and deploys the site when a GitHub release is
+published, checking out the release tag, or on manual dispatch with a chosen
+ref. It builds `docs/dist` and publishes it with GitHub Pages actions to the
+`github-pages` environment. The custom domain comes from `docs/public/CNAME`;
+repository Pages settings must keep `getservo.dev` as the custom domain.
+
+## Out of scope
+
+- Auto-generated Rust API docs in the site; the SDK reference is hand-curated
+  and links to version-pinned docs.rs pages when published.
+- Versioned archives of the internal spec bundle; the site publishes the public
+  product docs only.
+- A CMS, comments, analytics, or server-side rendering.

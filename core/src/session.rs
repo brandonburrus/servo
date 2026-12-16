@@ -60,7 +60,7 @@ pub struct ModelChoice {
     /// The configured endpoint name, e.g. `local`.
     pub provider: String,
     pub model: String,
-    /// The encoder serving it, e.g. `chat-completions`.
+    /// The encoder serving it, e.g. `chat_completions`.
     pub api: String,
 }
 
@@ -90,7 +90,7 @@ pub struct SessionSettings {
     pub model: String,
     /// The configured endpoint name, e.g. `local`.
     pub provider: String,
-    /// The encoder serving it, e.g. `chat-completions`.
+    /// The encoder serving it, e.g. `chat_completions`.
     pub api: String,
     pub executor: String,
     pub servo_version: String,
@@ -113,7 +113,7 @@ pub struct SessionSettings {
     pub providers: Option<Arc<dyn Providers>>,
     /// The hooks the enabled plugins registered, in registration order.
     pub hooks: Vec<RegisteredHook>,
-    /// Per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
+    /// Per-plugin hook timeouts, from `<id>.hook_timeout_s`.
     pub hook_timeouts: BTreeMap<String, Duration>,
 }
 
@@ -2138,7 +2138,7 @@ mod tests {
     use super::leftover_of;
     use crate::recover::Leftover;
     use crate::{
-        DiscardEvents, LocalExecutor, RetryPolicy, SOFT_BUDGET_TOKENS, Shell, ShellSettings,
+        DiscardEvents, LocalExecutor, RetryPolicy, SYSTEM_PROMPT_WARN_LIMIT, Shell, ShellSettings,
     };
 
     use super::{CallId, Emitter, EndReason, Message, MsgId, Session, SessionSettings, ToolCall};
@@ -2220,7 +2220,7 @@ mod tests {
             cwd: cwd.display().to_string(),
             model: "test".to_owned(),
             provider: "test".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             executor: "none".to_owned(),
             servo_version: "0.0.0".to_owned(),
             plugins: Vec::new(),
@@ -2247,7 +2247,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
@@ -2286,7 +2286,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2406,7 +2406,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2447,7 +2447,7 @@ mod tests {
                 super::ModelChoice {
                     provider: provider.to_owned(),
                     model: model.to_owned(),
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                 },
             ))
         }
@@ -2469,7 +2469,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2513,7 +2513,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2754,7 +2754,7 @@ mod tests {
     #[async_trait]
     impl Provider for Answers {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, req: &ModelRequest) -> super::Result<WireRequest> {
@@ -2814,7 +2814,7 @@ mod tests {
                 super::ModelChoice {
                     provider: provider.to_owned(),
                     model: model.to_owned(),
-                    api: "chat-completions".to_owned(),
+                    api: "chat_completions".to_owned(),
                 },
             ))
         }
@@ -2842,7 +2842,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::clone(&alpha) as Arc<dyn Provider>,
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2910,7 +2910,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2941,7 +2941,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -2988,7 +2988,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3027,7 +3027,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3190,7 +3190,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3391,7 +3391,7 @@ mod tests {
     #[async_trait]
     impl Provider for FallsOver {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3420,7 +3420,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             provider,
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
@@ -3481,7 +3481,7 @@ mod tests {
     #[async_trait]
     impl Provider for CallsOut {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3598,7 +3598,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(CallsOut),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3645,7 +3645,7 @@ mod tests {
     #[async_trait]
     impl Provider for CallsOnce {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3706,7 +3706,7 @@ mod tests {
     #[async_trait]
     impl Provider for ReusesTheId {
         fn id(&self) -> &str {
-            "chat-completions"
+            "chat_completions"
         }
 
         fn encode(&self, _req: &ModelRequest) -> super::Result<WireRequest> {
@@ -3770,7 +3770,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(ReusesTheId::default()),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3809,7 +3809,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(Answers::default()),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3853,7 +3853,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(Answers::default()),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3897,7 +3897,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(CallsOnce::default()),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -3964,7 +3964,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::clone(&executor), shell_settings),
@@ -4253,7 +4253,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             provider,
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
@@ -5100,7 +5100,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             provider.clone(),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
@@ -5221,7 +5221,7 @@ mod tests {
                 &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                 &servo_agent_sdk::Contributions::default(),
                 &[],
-                SOFT_BUDGET_TOKENS,
+                SYSTEM_PROMPT_WARN_LIMIT,
             ),
             Arc::new(UnusedProvider),
             Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),

@@ -30,6 +30,30 @@ pub(super) fn resolve(
     env_provides: bool,
     source: &str,
 ) -> Result<ResolvedModel, ConfigError> {
+    resolve_with_env_hint(spec, defined, env_provides, source, true)
+}
+
+/// Resolve a secondary role's model string.
+///
+/// `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` can only define the selected default
+/// provider, so an undefined provider error for another role instructs the reader
+/// to define it in config instead of pointing at variables that cannot help.
+pub(super) fn resolve_role(
+    spec: &str,
+    defined: &BTreeMap<String, ProviderConfig>,
+    env_provides: bool,
+    source: &str,
+) -> Result<ResolvedModel, ConfigError> {
+    resolve_with_env_hint(spec, defined, env_provides, source, false)
+}
+
+fn resolve_with_env_hint(
+    spec: &str,
+    defined: &BTreeMap<String, ProviderConfig>,
+    env_provides: bool,
+    source: &str,
+    env_hint: bool,
+) -> Result<ResolvedModel, ConfigError> {
     let spec = spec.trim();
     if spec.is_empty() {
         return Err(ConfigError::global(
@@ -54,7 +78,7 @@ pub(super) fn resolve(
             ));
         }
         if !defined.contains_key(provider) && !env_provides {
-            return Err(undefined(provider, defined, source));
+            return Err(undefined(provider, defined, source, env_hint));
         }
         return Ok(ResolvedModel {
             provider: provider.to_owned(),
@@ -73,7 +97,7 @@ pub(super) fn resolve(
     };
 
     if !defined.contains_key(provider) && !env_provides {
-        return Err(undefined(provider, defined, source));
+        return Err(undefined(provider, defined, source, env_hint));
     }
     Ok(ResolvedModel {
         provider: provider.to_owned(),
@@ -85,16 +109,25 @@ fn undefined(
     provider: &str,
     defined: &BTreeMap<String, ProviderConfig>,
     source: &str,
+    env_hint: bool,
 ) -> ConfigError {
+    let hint = if env_hint {
+        format!(
+            "add providers.{provider} to ~/.servo/config.json, or set SERVO_BASE_URL and \
+             SERVO_API_KEY_ENV, or write model as <provider>/<model-id> naming a defined provider"
+        )
+    } else {
+        format!(
+            "add providers.{provider} to ~/.servo/config.json, or write model as \
+             <provider>/<model-id> naming a defined provider"
+        )
+    };
     ConfigError::global(
         format!(
             "model (from {source}) needs provider `{provider}`, which is not defined; defined: {}",
             names(defined)
         ),
-        format!(
-            "add providers.{provider} to ~/.servo/config.json, or set SERVO_BASE_URL and \
-             SERVO_API_KEY_ENV, or write model as <provider>/<model-id> naming a defined provider"
-        ),
+        hint,
     )
 }
 
@@ -149,7 +182,7 @@ mod tests {
                 (
                     (*name).to_owned(),
                     ProviderConfig {
-                        api: "chat-completions".to_owned(),
+                        api: "chat_completions".to_owned(),
                         base_url: Some(format!("https://{name}.test/v1")),
                         api_key_env: Some("KEY".to_owned()),
                         extra_body: Map::new(),

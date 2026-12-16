@@ -29,7 +29,7 @@ continuing.
 
 ## Technical specs
 
-* [Technical specs](tech/index.md) - The agent loop, providers, executors, sessions, configuration, surfaces, quality gates, extensions, the plugin system, and the protocols.
+* [Technical specs](tech/index.md) - The agent loop, providers, executors, sessions, configuration, surfaces, quality gates, extensions, the plugin system, the protocols, and the documentation site.
 
 ## Decisions
 

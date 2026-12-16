@@ -1,0 +1,11 @@
+---
+import Redirect from '../../components/Redirect.astro';
+import { latestEntries, sectionNavGroups } from '../../lib/nav';
+import { manifest } from '../../lib/site';
+import { sectionLandingHref } from '../../lib/versioning';
+
+const groups = sectionNavGroups(await latestEntries(), manifest.current, 'reference');
+const to = sectionLandingHref(groups);
+---
+
+<Redirect to={to} />

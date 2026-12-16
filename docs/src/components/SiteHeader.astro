@@ -1,0 +1,66 @@
+---
+import Icon from './Icon.astro';
+import { docsAreaLinks } from '../lib/nav';
+
+interface Props {
+  activeArea?: string;
+}
+
+const { activeArea } = Astro.props;
+const areas = await docsAreaLinks();
+---
+
+<header class="site-header" data-pagefind-ignore="all">
+  <div class="header-inner">
+    <a class="wordmark" href="/" aria-label="Servo home">
+      <span class="wordmark-mark"><Icon name="cog" size={20} /></span>
+      <span>Servo</span>
+    </a>
+    <nav class="header-nav" aria-label="Documentation">
+      {areas.map((area) => (
+        <a href={area.href} aria-current={activeArea === area.key ? 'page' : undefined}>
+          <Icon name={area.icon} size={15} />
+          <span>{area.label}</span>
+        </a>
+      ))}
+    </nav>
+    <div class="header-tools">
+      <button
+        type="button"
+        class="search-trigger"
+        id="search-trigger"
+        aria-label="Search documentation"
+        aria-haspopup="dialog"
+        aria-controls="search-dialog"
+      >
+        <Icon name="search" size={16} />
+        <span class="search-trigger-label">Search</span>
+        <kbd>/</kbd>
+      </button>
+      <a class="icon-button header-github" href="https://github.com/brandonburrus/servo" aria-label="Servo on GitHub">
+        <Icon name="brand-github" size={18} />
+      </a>
+      <button
+        type="button"
+        class="menu-toggle"
+        id="menu-toggle"
+        aria-label="Open navigation"
+        aria-expanded="false"
+        aria-controls="mobile-nav"
+      >
+        <Icon name="menu" size={19} class="menu-icon menu-icon--open" />
+        <Icon name="x" size={19} class="menu-icon menu-icon--close" />
+      </button>
+    </div>
+  </div>
+  <div class="mobile-nav" id="mobile-nav" data-open="false">
+    <nav class="mobile-nav-primary" aria-label="Documentation">
+      {areas.map((area) => (
+        <a href={area.href} aria-current={activeArea === area.key ? 'page' : undefined}>
+          <span class="mobile-link-label"><Icon name={area.icon} size={17} /> {area.label}</span>
+          <Icon name="chevron-right" size={16} />
+        </a>
+      ))}
+    </nav>
+  </div>
+</header>

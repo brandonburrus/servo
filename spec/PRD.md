@@ -63,8 +63,8 @@ Planned safeguards include macOS workspace containment with network off by
 default, and explicit escalation. Spend and length limits and automatic
 compaction stay out of core: each is a plugin (`F12`, `F11`) that does nothing
 unless it is installed and configured, so an unconfigured install has no cap and
-never compacts on its own. Product telemetry is opt-in. None of it is required
-for local operation.
+never compacts on its own. OTLP tracing is opt-in and only for user-configured
+or automated-testing tracing, never for product analytics.
 
 ### Out of scope
 

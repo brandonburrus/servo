@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use servo_agent_core::{
     BashConfig, BlobStore, Emitter, LocalExecutor, NewSession, Prompt, RetryPolicy,
-    SOFT_BUDGET_TOKENS, Session, SessionSettings, SessionStore, Shell, ShellSettings, StoredLog,
-    fold, render, sha256_hex,
+    SYSTEM_PROMPT_WARN_LIMIT, Session, SessionSettings, SessionStore, Shell, ShellSettings,
+    StoredLog, fold, render, sha256_hex,
 };
 use servo_agent_sdk::{Error, Provider};
 use servo_agent_sdk::{
@@ -26,7 +26,7 @@ fn settings(cwd: &Path) -> SessionSettings {
         cwd: cwd.display().to_string(),
         model: "test-model".to_owned(),
         provider: "test".to_owned(),
-        api: "chat-completions".to_owned(),
+        api: "chat_completions".to_owned(),
         executor: "none".to_owned(),
         servo_version: "0.0.0".to_owned(),
         plugins: Vec::new(),
@@ -49,7 +49,7 @@ fn prompt(cwd: &Path) -> Prompt {
         &PromptEnv::new("linux", "x86_64", cwd.display().to_string(), "2026-12-09"),
         &servo_agent_sdk::Contributions::default(),
         &[],
-        SOFT_BUDGET_TOKENS,
+        SYSTEM_PROMPT_WARN_LIMIT,
     )
 }
 
@@ -818,7 +818,7 @@ async fn a_model_response_blob_is_written_before_it_is_cited() {
                 cwd: dir.display().to_string(),
                 model: "test-model".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a new session"),
@@ -877,7 +877,7 @@ async fn a_model_response_blob_records_reasoning_and_the_effective_finish() {
                 cwd: dir.display().to_string(),
                 model: "test-model".to_owned(),
                 provider: "test".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 servo_version: "0.0.0".to_owned(),
             })
             .expect("a new session"),

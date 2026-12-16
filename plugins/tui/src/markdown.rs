@@ -60,6 +60,23 @@ impl Chrome {
             paper: palette.paper(),
         }
     }
+
+    /// The same frame stripped of every role colour and snippet highlight.
+    ///
+    /// Markdown's marks and modifiers stay: headings keep their weight, lists
+    /// their bullets, quotes their spine, and code its outline. Only the hues
+    /// are gone, which is what lets a thought take the thought's own tone.
+    pub(crate) fn monochrome(&self) -> Self {
+        Self {
+            dim: Style::new(),
+            faint: Style::new(),
+            accent: Style::new(),
+            heading: Style::new(),
+            steer: Style::new(),
+            plain: true,
+            paper: self.paper,
+        }
+    }
 }
 
 /// One line as the markdown said it, before the terminal's width is known.
@@ -83,6 +100,19 @@ struct Logical {
 /// table's columns and inline code each take one of the roles in [`Chrome`], and
 /// nothing here picks a colour of its own.
 pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'static>> {
+    render_styled(text, width, chrome, Style::new())
+}
+
+/// A reply laid out under a base style that every span inherits.
+///
+/// Used for the thought, whose markdown keeps its shapes and modifiers but
+/// sits in the thought's `DIM` italic instead of the reply's palette.
+pub(crate) fn render_styled(
+    text: &str,
+    width: usize,
+    chrome: Chrome,
+    base: Style,
+) -> Vec<Line<'static>> {
     let width = width.max(1);
     let mut cur = Cursor::new(text);
     let blocks = normalize_blocks(parse_blocks(&mut cur));
@@ -97,7 +127,13 @@ pub(crate) fn render(text: &str, width: usize, chrome: Chrome) -> Vec<Line<'stat
     );
     logicals
         .into_iter()
-        .map(|line| Line::from(line.spans))
+        .map(|line| {
+            let mut spans = line.spans;
+            for span in &mut spans {
+                span.style = base.patch(span.style);
+            }
+            Line::from(spans)
+        })
         .collect()
 }
 

@@ -1,0 +1,337 @@
+export interface Release {
+  version: string;
+  released: string;
+  archived: boolean;
+  cratesPublished: boolean;
+}
+
+export interface Manifest {
+  current: string;
+  releases: Release[];
+}
+
+export interface NavEntry {
+  slug: string;
+  title: string;
+  description: string;
+  area: string;
+  order: number;
+  href: string;
+  children?: NavEntry[];
+}
+
+export interface NavGroup {
+  area: string;
+  label: string;
+  items: NavEntry[];
+}
+
+export const SECTION_ORDER = ['docs', 'reference'] as const;
+
+export type Section = (typeof SECTION_ORDER)[number];
+
+export const SECTION_LABELS: Record<Section, string> = {
+  docs: 'Documentation',
+  reference: 'Reference',
+};
+
+export const SECTION_ICONS: Record<Section, string> = {
+  docs: 'book',
+  reference: 'code-xml',
+};
+
+export const SECTION_DESCRIPTIONS: Record<Section, string> = {
+  docs: 'Get started learning about the Servo agent harness.',
+  reference: 'Complete reference guide to commands, config, and SDK.',
+};
+
+export type IconTone = 'accent' | 'steer' | 'queued' | 'user';
+
+export const SECTION_TONES: Record<Section, IconTone> = {
+  docs: 'accent',
+  reference: 'steer',
+};
+
+export const CHANGELOG_AREA = {
+  key: 'changelog',
+  label: 'Changelog',
+  icon: 'file-cog',
+  description: 'Release notes on changes from the latest version.',
+  tone: 'queued',
+} as const;
+
+export const DOC_GROUP_ORDER = ['start', 'concepts', 'architecture'] as const;
+
+export type DocGroup = (typeof DOC_GROUP_ORDER)[number];
+
+export const DOC_GROUP_LABELS: Record<DocGroup, string> = {
+  start: 'Getting Started',
+  concepts: 'Concepts',
+  architecture: 'Architecture',
+};
+
+export const DOC_GROUP_TONES: Record<DocGroup, IconTone> = {
+  start: 'accent',
+  concepts: 'steer',
+  architecture: 'queued',
+};
+
+export function toneForArea(area: string): IconTone {
+  if ((DOC_GROUP_ORDER as readonly string[]).includes(area)) return DOC_GROUP_TONES[area as DocGroup];
+  if ((SECTION_ORDER as readonly string[]).includes(area)) return SECTION_TONES[area as Section];
+  return 'accent';
+}
+
+export interface DocLocation {
+  section: Section;
+  group?: DocGroup;
+  slug: string;
+  key: string;
+}
+
+export function isDocGroup(value: string): value is DocGroup {
+  return (DOC_GROUP_ORDER as readonly string[]).includes(value);
+}
+
+export function isSection(value: string): value is Section {
+  return (SECTION_ORDER as readonly string[]).includes(value);
+}
+
+/** Parses a content-relative doc key such as `start/install` or `reference/servo`. */
+export function parseDocKey(docKey: string): DocLocation {
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') {
+    return { section: 'docs', slug: 'home', key: 'home' };
+  }
+  const [first, ...rest] = clean.split('/');
+  if (isDocGroup(first) && rest.length > 0) {
+    return { section: 'docs', group: first, slug: rest.join('/'), key: clean };
+  }
+  if (first === 'reference' && rest.length > 0) {
+    return { section: first, slug: rest.join('/'), key: clean };
+  }
+  throw new Error(`content path "${docKey}" must start with start/, concepts/, architecture/, or reference/`);
+}
+
+export function sectionOfKey(docKey: string): Section {
+  return parseDocKey(docKey).section;
+}
+
+export function sectionHref(version: string, section: Section, current: string): string {
+  return version === current ? `/${section}/` : `/v/${version}/${section}/`;
+}
+
+export function sectionLandingHref(groups: NavGroup[]): string {
+  const first = groups.flatMap((group) => group.items)[0];
+  if (!first) throw new Error('section has no pages to land on');
+  return first.href;
+}
+
+/** Nests entries beneath the closest existing ancestor slug, preserving sorted order. */
+export function nestNavEntries(entries: NavEntry[]): NavEntry[] {
+  const nodes = new Map(entries.map((entry) => [entry.slug, { ...entry }]));
+  const roots: NavEntry[] = [];
+  for (const entry of entries) {
+    const node = nodes.get(entry.slug)!;
+    const parts = entry.slug.split('/');
+    let parent: NavEntry | undefined;
+    for (let end = parts.length - 1; end > 0; end -= 1) {
+      const candidate = nodes.get(parts.slice(0, end).join('/'));
+      if (candidate) {
+        parent = candidate;
+        break;
+      }
+    }
+    if (parent) {
+      parent.children = [...(parent.children ?? []), node];
+    } else {
+      roots.push(node);
+    }
+  }
+  return roots;
+}
+
+/** Returns the URL segment for a doc key; the `start` group is omitted from its public path. */
+export function docRouteSlug(docKey: string): string {
+  const location = parseDocKey(docKey);
+  if (location.section === 'docs') {
+    return location.group === 'start' ? location.slug : `${location.group}/${location.slug}`;
+  }
+  return location.slug;
+}
+
+export function routeForVersion(manifest: Manifest, version: string, docKey: string): string {
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') return versionRoot(manifest, version);
+  parseDocKey(clean);
+  const release = assertKnownVersion(manifest, version);
+  if (release.version !== manifest.current && !release.archived) {
+    throw new Error(`version ${version} is neither current nor archived; archive it before publishing`);
+  }
+  const location = parseDocKey(clean);
+  const currentPath =
+    location.section === 'docs' ? `/docs/${docRouteSlug(clean)}/` : `/${location.section}/${location.slug}/`;
+  if (version === manifest.current) return currentPath;
+  return `/v/${version}${currentPath}`;
+}
+
+export function versionRoot(manifest: Manifest, version: string): string {
+  assertKnownVersion(manifest, version);
+  if (version === manifest.current) return '/docs/';
+  return `/v/${version}/`;
+}
+
+const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export function validateManifest(manifest: Manifest): Manifest {
+  if (!manifest || typeof manifest.current !== 'string' || !Array.isArray(manifest.releases)) {
+    throw new Error('versions.json must have a current version and a releases array');
+  }
+  if (!VERSION_RE.test(manifest.current)) {
+    throw new Error(`versions.json current version "${manifest.current}" is not a semver version`);
+  }
+  const seen = new Set<string>();
+  for (const release of manifest.releases) {
+    if (!VERSION_RE.test(release.version)) {
+      throw new Error(`versions.json release "${release.version}" is not a semver version`);
+    }
+    if (seen.has(release.version)) {
+      throw new Error(`versions.json lists ${release.version} twice`);
+    }
+    seen.add(release.version);
+  }
+  const current = manifest.releases.find((release) => release.version === manifest.current);
+  if (!current) throw new Error(`versions.json has no release entry for current ${manifest.current}`);
+  return manifest;
+}
+
+export function currentRelease(manifest: Manifest): Release {
+  const release = manifest.releases.find((entry) => entry.version === manifest.current);
+  if (!release) throw new Error(`unknown current version ${manifest.current}`);
+  return release;
+}
+
+export function archivedReleases(manifest: Manifest): Release[] {
+  return manifest.releases
+    .filter((release) => release.archived && release.version !== manifest.current)
+    .sort((a, b) => compareVersions(b.version, a.version));
+}
+
+export function allReleases(manifest: Manifest): Release[] {
+  return [...manifest.releases].sort((a, b) => compareVersions(b.version, a.version));
+}
+
+export function compareVersions(a: string, b: string): number {
+  const split = (value: string) => {
+    const [core, ...rest] = value.split('-');
+    const numbers = core.split('.').map((part) => Number(part) || 0);
+    return { numbers: [numbers[0] ?? 0, numbers[1] ?? 0, numbers[2] ?? 0], pre: rest.join('-') };
+  };
+  const left = split(a);
+  const right = split(b);
+  for (let index = 0; index < 3; index += 1) {
+    const delta = left.numbers[index] - right.numbers[index];
+    if (delta !== 0) return delta;
+  }
+  if (left.pre === right.pre) return 0;
+  if (left.pre === '') return 1;
+  if (right.pre === '') return -1;
+  return left.pre.localeCompare(right.pre, undefined, { numeric: true });
+}
+
+export function isCurrent(manifest: Manifest, version: string): boolean {
+  return manifest.current === version;
+}
+
+export function assertKnownVersion(manifest: Manifest, version: string): Release {
+  const release = manifest.releases.find((entry) => entry.version === version);
+  if (!release) throw new Error(`version ${version} is not listed in versions.json`);
+  return release;
+}
+
+export function baseForVersion(manifest: Manifest, version: string): string {
+  const release = assertKnownVersion(manifest, version);
+  if (release.version === manifest.current) return '/docs/';
+  if (!release.archived) throw new Error(`version ${version} is neither current nor archived; archive it before publishing`);
+  return `/v/${version}/`;
+}
+
+export function routeFor(base: string, slug: string): string {
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') return base;
+  return `${base}${clean}/`;
+}
+
+export function normalizeSlug(slug: string | undefined): string {
+  if (!slug) return 'home';
+  const clean = slug.replace(/^\/+|\/+$/g, '');
+  return clean === '' ? 'home' : clean;
+}
+
+export function versionedEntryId(version: string, slug: string): string {
+  return `${version}/${normalizeSlug(slug)}`;
+}
+
+export function parseVersionedEntryId(id: string): { version: string; slug: string } {
+  const [version, ...rest] = id.split('/');
+  if (!version || rest.length === 0) throw new Error(`versioned entry id "${id}" has no slug`);
+  return { version, slug: rest.join('/') };
+}
+
+export function switchVersionTarget(
+  manifest: Manifest,
+  targetVersion: string,
+  docKey: string,
+  targetKeys: Iterable<string>,
+): string {
+  const clean = docKey.replace(/^\/+|\/+$/g, '');
+  if (clean === '' || clean === 'home') return versionRoot(manifest, targetVersion);
+  const available = new Set(targetKeys);
+  if (!available.has(clean)) return versionRoot(manifest, targetVersion);
+  return routeForVersion(manifest, targetVersion, clean);
+}
+
+export function changelogHref(version: string): string {
+  return `/changelog/#${changelogAnchor(version)}`;
+}
+
+export function changelogAnchor(version: string): string {
+  return `v${version.replace(/[^0-9A-Za-z]+/g, '-').replace(/-+$/g, '')}`;
+}
+
+export function docsRsUrl(version: string): string {
+  return `https://docs.rs/servo-agent-sdk/${version}/servo_agent_sdk/`;
+}
+
+export function docsRsAvailable(release: Release): boolean {
+  return release.cratesPublished === true;
+}
+
+export function releaseLabel(manifest: Manifest, release: Release): string {
+  return release.version === manifest.current ? `${release.version} (latest)` : release.version;
+}
+
+export function formatDate(iso: string): string {
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return iso;
+  const [, year, month, day] = match;
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return `${months[Number(month) - 1]} ${Number(day)}, ${year}`;
+}
+
+export function sortNavEntries<T extends { order: number; title: string }>(entries: T[]): T[] {
+  return [...entries].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+}
+
+export function groupNav(entries: NavEntry[]): NavGroup[] {
+  const groups: NavGroup[] = [];
+  for (const group of DOC_GROUP_ORDER) {
+    const items = entries.filter((entry) => entry.area === group).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    if (items.length > 0) groups.push({ area: group, label: DOC_GROUP_LABELS[group], items });
+  }
+  for (const section of SECTION_ORDER) {
+    const items = entries.filter((entry) => entry.area === section).sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+    if (items.length > 0) groups.push({ area: section, label: SECTION_LABELS[section], items });
+  }
+  return groups;
+}

@@ -24,7 +24,9 @@ Servo reads its user config from `~/.servo/config.json`. For a first-time setup 
 
 ```json
 {
-  "model": "openai/gpt-6.2-sol",
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  },
   "providers": {
     "openai": {
       "base_url": "https://api.openai.com/v1",
@@ -41,7 +43,7 @@ export OPENAI_API_KEY="your-api-key"
 ```
 
 To use another OpenAI-compatible endpoint, add a provider under `providers`
-with its `base_url` and `api_key_env`, and point `model` at it as
+with its `base_url` and `api_key_env`, and point `model.default` at it as
 `<provider>/<model-id>`.
 
 Servo currently only supports the OpenAI-compatible chat completions API model (future providers are planned but not implemented yet).
@@ -56,8 +58,12 @@ Servo is designed with three key tenets in mind:
 
 ## Docs
 
+Public documentation for the current release and archived versions lives at
+[getservo.dev](https://getservo.dev).
+
 | Doc | What it answers |
 |---|---|
+| [`docs/`](https://github.com/brandonburrus/servo/blob/main/docs/README.md) | Authoring, versioning, and deployment for the public docs site |
 | [`spec/ARCHITECTURE.md`](https://github.com/brandonburrus/servo/blob/main/spec/ARCHITECTURE.md) | Constraints, system context, crate map, and the decision register |
 | [`spec/PRD.md`](https://github.com/brandonburrus/servo/blob/main/spec/PRD.md) | What Servo is for, who it is for, and what it must do |
 | [`spec/ROADMAP.md`](https://github.com/brandonburrus/servo/blob/main/spec/ROADMAP.md) | Component deliverables, implementation status, and milestone gates |

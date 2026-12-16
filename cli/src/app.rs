@@ -87,7 +87,7 @@ fn prepare_from(
         .map(|model| (model, "--model"))
         .or(inherited.map(|inherited| (inherited, "the parent session's model")));
     let config = load_with(&sources, selected).map_err(fail_from)?;
-    let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
+    let plugins = PluginSet::load(&plugins::builtins(), &config.plugins, plugins::REQUIRED)
         .map_err(fail_plugin)?;
     let home = sources
         .servo_home()
@@ -123,11 +123,11 @@ pub(crate) struct Rendered {
 pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    let plugins = PluginSet::load(&plugins::builtins(), &setup.plugin, plugins::REQUIRED)
+    let plugins = PluginSet::load(&plugins::builtins(), &setup.plugins, plugins::REQUIRED)
         .map_err(fail_plugin)?;
     let prompt = render_for(
         &sources.cwd.to_string_lossy(),
-        setup.prompt.soft_budget_tokens,
+        setup.budgets.system_prompt_warn_limit,
         &plugins,
     );
     Ok(Rendered { prompt, plugins })
@@ -152,14 +152,14 @@ pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
 pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
     let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
-    PluginSet::load(&plugins::builtins(), &setup.plugin, plugins::REQUIRED).map_err(fail_plugin)
+    PluginSet::load(&plugins::builtins(), &setup.plugins, plugins::REQUIRED).map_err(fail_plugin)
 }
 
 /// The command level a surface starts on, read from a session's own workspace.
 ///
 /// `cwd` is the same override [`load_plugins_at`] takes and for the same reason:
 /// a resumed session runs where it was stored, so resuming project A from
-/// project B shows A's `tui.commands` rather than B's. A config this cannot read
+/// project B shows A's `tui.bash_verbosity` rather than B's. A config this cannot read
 /// is a display setting's failure, not a reason to refuse to open, so it falls
 /// back to the level a run with no setting shows.
 pub(crate) fn commands_at(cwd: Option<&Path>) -> CommandLevel {
@@ -172,7 +172,7 @@ pub(crate) fn commands_at(cwd: Option<&Path>) -> CommandLevel {
 /// The level one set of layers names, or the level a config that will not load
 /// leaves the surface on.
 fn command_level(sources: &Sources) -> CommandLevel {
-    load_tui_config(sources).map_or_else(|_| CommandLevel::default(), |tui| tui.commands)
+    load_tui_config(sources).map_or_else(|_| CommandLevel::default(), |tui| tui.bash_verbosity)
 }
 
 /// Render the prompt for a workspace from what the plugins contributed.
@@ -180,12 +180,12 @@ fn command_level(sources: &Sources) -> CommandLevel {
 /// The plugin set is an argument rather than something this reads itself, so
 /// `inspect` — which never builds a `Prepared` — renders the same prompt a
 /// session would, from the same contributions.
-fn render_for(cwd: &str, soft_budget_tokens: u64, plugins: &PluginSet) -> Prompt {
+fn render_for(cwd: &str, system_prompt_warn_limit: u64, plugins: &PluginSet) -> Prompt {
     render(
         &env_for(cwd),
         plugins.contributions(),
         &plugins.index(),
-        soft_budget_tokens,
+        system_prompt_warn_limit,
     )
 }
 
@@ -201,7 +201,11 @@ impl Prepared {
     /// A resumed session keeps the directory it was started in, so the prompt it
     /// gets back describes that directory and not wherever the resume was typed.
     pub(crate) fn prompt_for(&self, cwd: &str) -> Prompt {
-        render_for(cwd, self.config.prompt.soft_budget_tokens, &self.plugins)
+        render_for(
+            cwd,
+            self.config.budgets.system_prompt_warn_limit,
+            &self.plugins,
+        )
     }
 
     /// The prompt a child runs on: `filter` decides which commands it is told
@@ -224,7 +228,7 @@ impl Prepared {
             &env_for(cwd),
             self.plugins.contributions(),
             &index,
-            self.config.prompt.soft_budget_tokens,
+            self.config.budgets.system_prompt_warn_limit,
             base,
         )
     }
@@ -307,7 +311,7 @@ pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
     Shell::new(std::sync::Arc::new(LocalExecutor::new()), settings)
 }
 
-/// The soft budget's own warning, or the one `Prompt` does not raise for the
+/// The warn limit's own warning, or the one `Prompt` does not raise for the
 /// base contribution: nothing else checks it, and it is the one that grows with
 /// edits to `servo-agent-core`.
 pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
@@ -349,7 +353,7 @@ mod tests {
     use super::*;
 
     const USER_CONFIG: &str = r#"{
-        "model": "openai/gpt-5",
+        "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {
                 "base_url": "https://api.openai.com/v1",
@@ -371,7 +375,7 @@ mod tests {
     /// resumed from another project shows the project it belongs to.
     #[test]
     fn the_command_level_comes_from_the_workspace_that_asked_for_it() {
-        let dir = tree(&[(".servo.json", r#"{"tui": {"commands": "output"}}"#)]);
+        let dir = tree(&[(".servo.json", r#"{"tui": {"bash_verbosity": "output"}}"#)]);
         assert_eq!(
             command_level(&Sources::new(dir.path())),
             CommandLevel::Output
@@ -432,10 +436,19 @@ mod tests {
 
     #[test]
     fn a_configured_plugin_this_build_lacks_stops_startup() {
-        let dir = tree(&[
-            ("home/config.json", USER_CONFIG),
-            (".servo.json", r#"{"plugin": {"jobs": {"tail": 50}}}"#),
-        ]);
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{
+                "model": {"default": "openai/gpt-5"},
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K"
+                    }
+                },
+                "jobs": {"tail": 50}
+            }"#,
+        )]);
         let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
             .expect_err("a block naming no plugin is an error");
         assert!(
@@ -447,19 +460,19 @@ mod tests {
 
     #[test]
     fn a_required_plugin_cannot_be_disabled_in_the_config() {
-        // `disabled` is user-only: a project layer may not turn off what the
-        // person running servo chose to install.
+        // `disabled` is user-only, so only the user layer may turn off what
+        // the person running servo chose to install.
         let dir = tree(&[(
             "home/config.json",
             r#"{
-                "model": "openai/gpt-5",
+                "model": {"default": "openai/gpt-5"},
                 "providers": {
                     "openai": {
                         "base_url": "https://api.openai.com/v1",
                         "api_key_env": "K"
                     }
                 },
-                "plugin": {"headless": {"disabled": true}}
+                "headless": {"disabled": true}
             }"#,
         )]);
         let fail = prepare_from(sources_in(dir.path(), "."), Some("openai/gpt-5"), None)
@@ -536,7 +549,7 @@ mod tests {
     fn with_commands(mut prepared: Prepared) -> Prepared {
         let mut builtins = plugins::builtins();
         builtins.push(Arc::new(Hosts));
-        prepared.plugins = PluginSet::load(&builtins, &prepared.config.plugin, plugins::REQUIRED)
+        prepared.plugins = PluginSet::load(&builtins, &prepared.config.plugins, plugins::REQUIRED)
             .expect("the test plugin registers");
         prepared
     }
@@ -765,18 +778,23 @@ mod tests {
         );
     }
 
-    /// A prompt past its soft budget says what it cost and what the largest
+    /// A prompt past its warn limit says what it cost and what the largest
     /// contributors were, and one under its budget says nothing.
     #[test]
-    fn a_prompt_past_its_soft_budget_says_what_it_cost() {
-        let (_dir, prepared) =
-            configured(&[(".servo.json", r#"{"prompt": {"soft_budget_tokens": 4}}"#)]);
+    fn a_prompt_past_its_warn_limit_says_what_it_cost() {
+        let (_dir, prepared) = configured(&[(
+            ".servo.json",
+            r#"{"budgets": {"system_prompt_warn_limit": 4}}"#,
+        )]);
         let warning = budget_warning(&prepared.prompt_for("/work")).expect("the prompt is over 4");
-        assert!(warning.contains("over the soft budget of 4"), "{warning}");
+        assert!(
+            warning.contains("over budgets.system_prompt_warn_limit of 4"),
+            "{warning}"
+        );
 
         let (_dir, prepared) = configured(&[(
             ".servo.json",
-            r#"{"prompt": {"soft_budget_tokens": 100000}}"#,
+            r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
         )]);
         assert_eq!(
             budget_warning(&prepared.prompt_for("/work")),
@@ -792,7 +810,7 @@ mod tests {
     fn a_base_over_its_own_budget_is_reported_even_when_the_prompt_fits() {
         let (_dir, prepared) = configured(&[(
             ".servo.json",
-            r#"{"prompt": {"soft_budget_tokens": 100000}}"#,
+            r#"{"budgets": {"system_prompt_warn_limit": 100000}}"#,
         )]);
         let long = "spend it on the task at hand. ".repeat(200);
         let prompt = prepared.child_prompt("/work", &[], Some(&long));
@@ -816,7 +834,7 @@ mod tests {
         let file = fail_from(ConfigError::file(
             Path::new("/repo/.servo.json"),
             "names a model this build has no provider for",
-            "set `model` to one of the configured providers",
+            "set `model.default` to one of the configured providers",
         ));
         assert_eq!(
             file.to_string(),
@@ -825,7 +843,7 @@ mod tests {
         assert_eq!(
             file.message(),
             "/repo/.servo.json names a model this build has no provider for \
-             (set `model` to one of the configured providers)"
+             (set `model.default` to one of the configured providers)"
         );
 
         let global = fail_from(ConfigError::global("model is not set", "pass -m"));

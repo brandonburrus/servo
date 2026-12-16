@@ -146,24 +146,26 @@ The bash tool's mechanics — one fresh process per call, `timeout`, truncation 
 
 `dir` is a bet to measure, not a settled feature: it costs about 57 tokens of schema and one more way to name a path the model can get wrong. The first benchmark run records how often it is used on tasks that need a second directory, and whether dropping it changes the pass rate. If a `cd` in the command or a plain absolute path does the same job, `dir` is deleted before the tool surface is frozen.
 
-`session` ships with the shell manager. Until then the tool schema omits it: a parameter that always errors would teach the model something false.
+`session` is planned with the shell manager (`F34`). Until named shells ship, the tool schema omits it: a parameter that always errors would teach the model something false.
 
 **Semantics**
+
+Rows marked planned describe the named-shell contract (`F34`) rather than current behavior.
 
 | Concern | Behavior |
 |---|---|
 | Fresh call (no `session`) | `bash -c <command>` in a new process group. The cwd is the session's workspace root, unless `dir` names another one. stdin is `/dev/null`. stdout and stderr are merged into one pipe. |
-| Persistent call (`session: "x"`) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
-| Shells per session | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
-| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3). |
+| Persistent call (`session: "x"`) (planned) | The first use spawns `bash --noprofile --norc` in a new process group with merged output. Each call writes `{ <command>\n} </dev/null; printf '\n\x1e%s %d %s\n' "$NONCE" "$?" "$PWD"` and reads until the sentinel line with the per-call nonce. The result header reports the shell's cwd. |
+| Shells per session (planned) | At most 8 named shells. The 9th name gets an error listing the open shells. A `shell` builtin is not offered. Shells die with the session. |
+| Timeout | `timeout` is clamped to `[1, bash.max_timeout_s]` (default max 3600). On expiry: SIGINT to the process group, a 2s grace period, then SIGKILL. A persistent shell that does not return its sentinel within the grace period is reset (A3, planned). |
 | `dir` | Resolved once, before spawn: a value starting with `/` is used as given, `~` and `~/…` expand to the user's home directory, anything else is joined onto the session cwd, and `~user` is left literal. Expansion makes the result depend on `$HOME`, which is acceptable because `tool.finished.cwd` records the path that was actually used. The path must exist and be a directory, otherwise the call fails without running anything, so a typo cannot quietly run in the wrong place. |
-| Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
+| Detached children | A call completes when the `bash` process exits (fresh) or the sentinel arrives (persistent, planned). It does **not** wait for pipe EOF. Output is drained for 100ms, then the reader detaches, so `cmd &` does not hang the call. |
 | Output | Bytes are decoded as UTF-8 lossily. Output with more than 1% NUL or invalid bytes is classed as binary and replaced by `[binary output, N bytes]`. |
 | Escapes | A terminal acts on escape sequences and reads the words between them, and the model has no terminal, so the inline result carries the words: `ESC [ … m` (colour, weight, underline), `ESC ] … BEL`/`ESC \` (titles and device replies), other sequences, and the control characters that move a cursor instead of drawing one — `\r`, `\0`, `\a` — are stripped from the text, and a sequence cut short by the end of the output takes nothing after it. `\n` and `\t` stay, because they are the line and the columns of the text. Stripping happens in the model's copy only: `output_bytes` and `output_lines` keep describing what the command wrote, the spill file keeps the bytes it received, and a frontend still gets the raw text while the command runs so it can draw the colour rather than the sequence. A result the loop wrote itself — the shell refusing a directory that holds a carriage return, an argument that will not parse — is stripped the same way for the model's copy while the log keeps the text as it was made, so a resumed transcript is the one the live one carried and a replayed request matches the bytes sent. |
 | Truncation | The inline limit is 16 KiB **or** 400 lines, whichever comes first. Truncated output keeps a 40% head and a 60% tail. The marker is `[… N lines / M bytes omitted; full output: $SESSION/outputs/bash-<n>.txt]`. The full output is written next to the log as `outputs/bash-<n>.txt`, counted from 1 and never reusing a number, so a result's file keeps holding what that result saw; the marker names it through `$SESSION`, which the same shell expands, so the model reads the file back by copying the marker into its next call. The counts in the marker are the command's own totals, not what survived the limit. When the full output cannot be stored, the same marker carries the reason instead of a path (`[… N lines / M bytes omitted; full output could not be saved: <error>]`, or the same suffix on `[binary output, N bytes…]`): the command still ran and still exits as it did, and the model is told the full text is gone rather than being pointed at a file that is not there. |
 | Environment | The user's environment, minus every variable named by a provider `api_key_env` and minus `bash.env_strip`. Plus `SESSION` (the session's directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`. The session `bin/` directory is prepended to `PATH`. `SESSION` is set after the strip, so a result that names a file through it cannot point at a variable the command is not given. |
 | Several calls in one reply | Run sequentially in the order given. If one fails, the rest still run. |
-| Result format | First line `exit=<code>[ signal=<sig>][ timeout][ shell=<name> cwd=<path>] <duration>`, then the output. |
+| Result format | First line `exit=<code>[ signal=<sig>][ timeout] <duration>`, then the output. The planned named-shell header adds `[ shell=<name> cwd=<path>]`. |
 
 These rows are two jobs, deliberately. The shell manager owns everything about a
 single call — spawn, the clamp, the process-group kill, the drain, decoding,
@@ -171,7 +173,7 @@ truncation, the header — so no executor can change how a command looks to the 
 The session supplies what a call inherits: `SESSION`, `SERVO_SESSION_ID`,
 `SERVO_SOCKET`, `SERVO_TOKEN`, the `bin/` entry on `PATH`, and the `outputs/`
 directory the truncation marker points at. Persistent shell selection and its `shell=` and
-`cwd=` result fields are part of the named-shell contract.
+`cwd=` result fields are part of the planned named-shell contract (`F34`).
 
 ## Commands and progressive disclosure
 
@@ -229,5 +231,5 @@ Three contributions produce it, and the split is what lets a plugin place its ow
 The plugin-system spec owns the ordering rule, the duplicate-name and reserved-name errors, the builtin-name warning, and the contribution trait.
 - Budget:
   - Base contribution: ≤100 tokens. The CLI reports it through `servo session inspect --system-prompt --json`; the verification gate is tracked on the roadmap.
-  - Base plus index plus contributions: the soft budget `prompt.soft_budget_tokens` (default 2000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors.
+  - Base plus index plus contributions: the warning-only budget `budgets.system_prompt_warn_limit` (default 4000). Exceeding it warns at startup and in `servo session inspect --system-prompt`, listing the top contributors, without trimming context.
 - `servo session inspect --system-prompt` prints the exact rendered prompt and tool schema, with per-contribution size estimates. The planned `/system-prompt` brings inspection to the TUI.

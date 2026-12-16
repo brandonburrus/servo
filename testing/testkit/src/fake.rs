@@ -143,7 +143,7 @@ impl FakeSession {
             model: Mutex::new(ModelInfo {
                 provider: "fake".to_owned(),
                 model: "fake".to_owned(),
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
             }),
             closed: Mutex::new(None),
             fails_to_wait: Mutex::new(None),
@@ -188,7 +188,7 @@ impl FakeSession {
         *self.model.lock().unwrap_or_else(PoisonError::into_inner) = ModelInfo {
             provider: provider.to_owned(),
             model: model.to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
         };
         // A session opened on a model is one whose log says so, which is the
         // switch a snapshot and a listing read the model from. A builder that has

@@ -25,4 +25,4 @@ expression: "drawn(&view(&blocks, &Status::Idle), 24)"
 │ run the tests                                              → │
 ╰──────────────────────────────────────────────────────────────╯
 
-claude-sonnet-5               Shift+Enter newline  Ctrl+O output
+claude-sonnet-5               Shift+Enter newline  Ctrl+O expand

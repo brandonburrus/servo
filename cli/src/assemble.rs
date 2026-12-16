@@ -452,7 +452,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         blobs: Some(blobs),
         dispatcher,
         hooks: prepared.plugins.hooks().to_vec(),
-        hook_timeouts: hook_timeouts(&prepared.config.plugin),
+        hook_timeouts: hook_timeouts(&prepared.config.plugins),
     };
     let mut session = if resuming {
         Session::resume(
@@ -509,7 +509,7 @@ pub(crate) fn store_prompt(open: &OpenSession, prompt: &str) -> Result<(), Fail>
         })
 }
 
-/// The per-plugin hook timeouts, from `plugin.<id>.hook_timeout_s`.
+/// The per-plugin hook timeouts, from `<id>.hook_timeout_s`.
 ///
 /// Seconds, and at least one: a zero would turn every hook into an instant
 /// timeout, which is a plugin quietly switched off. A plugin that should not run
@@ -583,7 +583,7 @@ pub(crate) mod tests {
     /// gives the `Sources` a value of its own. The test is that the endpoint is
     /// set up at all, not what the key holds.
     const CONFIG: &str = r#"{
-        "model": "openai/gpt-5",
+        "model": {"default": "openai/gpt-5"},
         "providers": {
             "openai": {
                 "base_url": "https://api.example.test/v1",
@@ -602,7 +602,7 @@ pub(crate) mod tests {
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
         let config = load(&sources, None).expect("a usable config");
-        let plugins = PluginSet::load(&plugins::builtins(), &config.plugin, plugins::REQUIRED)
+        let plugins = PluginSet::load(&plugins::builtins(), &config.plugins, plugins::REQUIRED)
             .expect("the required plugins");
         Prepared {
             config,
@@ -618,7 +618,7 @@ pub(crate) mod tests {
             cwd: cwd.to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             servo_version: "0.1.0".to_owned(),
         }
     }
@@ -651,7 +651,7 @@ pub(crate) mod tests {
             cwd: "/work".to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             executor: "local".to_owned(),
             servo_version: "0.1.0".to_owned(),
             plugins: Vec::new(),

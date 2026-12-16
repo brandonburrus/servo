@@ -1,7 +1,7 @@
 ---
 type: Technical Spec
 title: Protocols
-description: "Wire and log formats: the dispatcher protocol, the event schema, the planned serve protocol, and the external plugin protocol."
+description: "Wire and log formats: the dispatcher protocol, the event schema, the planned session RPC protocol, and the external plugin protocol."
 tags: [spec, tech, protocols]
 status: draft
 generated: { by: "copilot-cli/1.0.124-3", at: "2026-12-13T05:30:00Z" }
@@ -128,9 +128,10 @@ The system message is the session's current system prompt: from `session.resumed
 
 ## Serve protocol
 
-This planned protocol exposes `SessionManager` and `SessionHandle` to an
-out-of-process client through `servo serve --stdio`. The transport is
-JSON-RPC 2.0 NDJSON over stdin/stdout. The server writes logs only to stderr.
+This proposed operation surface exposes `SessionManager` and `SessionHandle`
+to an out-of-process client over a wire-protocol RPC. The transport, framing,
+and wire format are chosen later; clients do not depend on stdio. The method
+names below are provisional and may change when the RPC is chosen.
 
 | Method | Params | Result |
 |---|---|---|
@@ -149,8 +150,8 @@ JSON-RPC 2.0 NDJSON over stdin/stdout. The server writes logs only to stderr.
 
 Notification `event`: `{session_id, event}`, where `event` is any event above, including transient ones.
 
-A planned loopback test drives a full scenario through these method and
-notification types over an in-process duplex pipe.
+A planned loopback test drives a full scenario through these operation and
+notification types over an in-process transport once the RPC contract is chosen.
 
 <a id="external-plugin-protocol-m1"></a>
 
@@ -176,7 +177,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 | Method | Maps to |
 |---|---|
 | `session.spawn_child` | `SessionHandle::spawn` → `{child_id}` |
-| `session.fork` | `SessionHandle::fork` → `{child_id}` |
+| `session.fork` | Pending `S246`; no `SessionHandle::fork` method exists yet |
 | `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
 | `session.request_approval` | `SessionHandle::request_approval` |
 | `ui.print` | `FrontendServices::print` during `slash.run` |
