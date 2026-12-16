@@ -18,7 +18,6 @@ use crate::sessions;
 use crate::table::{printable, printable_lines};
 
 /// What `--json` prints. Stable from M0: the evals and `task verify` read it.
-/// Version 2 renamed `soft_budget_tokens` to `system_prompt_warn_limit`.
 pub(crate) fn report(
     prompt: &Prompt,
     tools: &[ToolDefinition],
@@ -56,12 +55,12 @@ pub(crate) fn report(
         })
         .collect();
     serde_json::json!({
-        "schema_version": 2,
+        "schema_version": 1,
         "system_prompt_warn_limit": prompt.system_prompt_warn_limit(),
         "base_budget_tokens": BASE_PROMPT_MAX_TOKENS,
         "base_tokens": prompt.base_tokens(),
         "total_tokens": prompt.total_tokens(),
-        "over_soft_budget": prompt.over_soft_budget(),
+        "over_system_prompt_warn_limit": prompt.over_system_prompt_warn_limit(),
         "contributions": contributions,
         "commands": commands_json,
         "tools": tools_json,
@@ -392,7 +391,7 @@ mod tests {
     fn the_json_report_carries_the_budget_numbers_the_check_reads() {
         let (prompt, tools, commands) = sample();
         let report = report(&prompt, &tools, &commands);
-        assert_eq!(report["schema_version"], 2);
+        assert_eq!(report["schema_version"], 1);
         assert_eq!(
             report["system_prompt_warn_limit"],
             prompt.system_prompt_warn_limit()
@@ -400,7 +399,7 @@ mod tests {
         assert_eq!(report["base_budget_tokens"], BASE_PROMPT_MAX_TOKENS);
         assert_eq!(report["base_tokens"], prompt.base_tokens());
         assert_eq!(report["total_tokens"], prompt.total_tokens());
-        assert_eq!(report["over_soft_budget"], false);
+        assert_eq!(report["over_system_prompt_warn_limit"], false);
         assert_eq!(report["contributions"][0]["id"], "core.base");
         assert_eq!(report["tools"][0]["name"], "bash");
         assert_eq!(report["prompt"], prompt.text());
@@ -440,7 +439,7 @@ mod tests {
             req_id: ReqId::from("req_3"),
             attempt: 1,
             provider: "mock".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             encoder_version: 3,
             model: "scenario".to_owned(),
             messages: 2,
@@ -468,7 +467,7 @@ mod tests {
         assert!(accounting.contains("req_3"), "{accounting}");
         assert!(accounting.contains("provider mock"), "{accounting}");
         assert!(
-            accounting.contains("api chat-completions v3"),
+            accounting.contains("api chat_completions v3"),
             "{accounting}"
         );
         assert!(accounting.contains("messages:  2"), "{accounting}");
@@ -525,7 +524,7 @@ mod tests {
         let mut replay = replayed(body, &hash);
         replay.provider = "mock\nverified:  forged".to_owned();
         replay.model = "scenario\u{1b}[2J".to_owned();
-        replay.api = "chat-completions\u{7f}".to_owned();
+        replay.api = "chat_completions\u{7f}".to_owned();
         replay.turn_id = TurnId::from("turn_1\r");
         replay.req_id = ReqId::from("req_3\u{9b}");
 
@@ -551,7 +550,7 @@ mod tests {
             "an escape in a model id is spelled: {accounting}"
         );
         assert!(
-            accounting.contains(r"chat-completions\u{7f}"),
+            accounting.contains(r"chat_completions\u{7f}"),
             "{accounting}"
         );
         assert!(accounting.contains(r"turn_1\u{d}"), "{accounting}");

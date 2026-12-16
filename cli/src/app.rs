@@ -311,7 +311,7 @@ pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
     Shell::new(std::sync::Arc::new(LocalExecutor::new()), settings)
 }
 
-/// The soft budget's own warning, or the one `Prompt` does not raise for the
+/// The warn limit's own warning, or the one `Prompt` does not raise for the
 /// base contribution: nothing else checks it, and it is the one that grows with
 /// edits to `servo-agent-core`.
 pub(crate) fn budget_warning(prompt: &Prompt) -> Option<String> {
@@ -778,10 +778,10 @@ mod tests {
         );
     }
 
-    /// A prompt past its soft budget says what it cost and what the largest
+    /// A prompt past its warn limit says what it cost and what the largest
     /// contributors were, and one under its budget says nothing.
     #[test]
-    fn a_prompt_past_its_soft_budget_says_what_it_cost() {
+    fn a_prompt_past_its_warn_limit_says_what_it_cost() {
         let (_dir, prepared) = configured(&[(
             ".servo.json",
             r#"{"budgets": {"system_prompt_warn_limit": 4}}"#,

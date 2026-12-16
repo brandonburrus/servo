@@ -530,7 +530,7 @@ mod tests {
             updated_at: updated_at.to_owned(),
             model: "gpt-5".to_owned(),
             provider: "openai".to_owned(),
-            api: "chat-completions".to_owned(),
+            api: "chat_completions".to_owned(),
             parent_id: None,
             depth: 0,
             status: servo_agent_sdk::SessionStatus::Idle,

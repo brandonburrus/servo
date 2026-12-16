@@ -7,7 +7,7 @@
 //!
 //! The design lives in `spec/ARCHITECTURE.md`; this crate holds the module layout,
 //! the configuration loader, the plugin loader, the system prompt builder, the
-//! local executor and shell manager, the `chat-completions` encoder, and the retry
+//! local executor and shell manager, the `chat_completions` encoder, and the retry
 //! wrapper so far.
 
 mod actor;

@@ -63,7 +63,7 @@ fn extract_providers(
         if !AVAILABLE_APIS.contains(&api.as_str()) {
             let hint = if api == "messages" {
                 "the Anthropic-compatible `messages` encoder is planned with the Anthropic provider \
-                 plugin (F13 / S361); this build implements chat-completions only"
+                 plugin (F13 / S361); this build implements chat_completions only"
             } else {
                 return Err(located(
                     origins,

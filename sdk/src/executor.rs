@@ -137,7 +137,7 @@ pub enum Reaped {
     },
 }
 
-/// What an executor says about itself, for `servo inspect` and the prompt.
+/// What an executor says about itself, for `servo session inspect` and the prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExecutorInfo {
     /// Whether commands are confined. The model is told, because it changes what

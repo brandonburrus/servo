@@ -182,7 +182,7 @@ mod tests {
                 (
                     (*name).to_owned(),
                     ProviderConfig {
-                        api: "chat-completions".to_owned(),
+                        api: "chat_completions".to_owned(),
                         base_url: Some(format!("https://{name}.test/v1")),
                         api_key_env: Some("KEY".to_owned()),
                         extra_body: Map::new(),

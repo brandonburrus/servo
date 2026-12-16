@@ -64,7 +64,7 @@ Wiring the base budget into `task verify` is separate work.
 | Plugin startup failure | `register` returns Err | Servo refuses to start and names the plugin | Disable it in config |
 | Duplicate command name | Registry insert | Startup error naming both plugins | Disable or rename one |
 | Command named `servo` | Registry validation | Startup error naming the plugin, because the shim would shadow the harness | Rename the command |
-| Prompt over soft budget | Estimate > `budgets.system_prompt_warn_limit` (default 4000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the budget |
+| Prompt over warn limit | Estimate > `budgets.system_prompt_warn_limit` (default 4000) | Warning listing top contributors. Session proceeds. | Trim plugins or raise the limit |
 | Socket token misuse | Token mismatch | Request rejected, warning logged | — |
 | OTLP exporter down | Exporter error, timeout, or redirect | One bounded warning for the process, export stops, and the session continues (`F16`). A stalled export never blocks observation; a full queue drops spans. | — |
 | Local log cannot be written | Directory, lock, open, write, rotate, or prune failure | One fixed warning for the process (`logging.file`), the file sink latches off, and the session, turn, or tool continues (`F104`). The warning never triggers another log write attempt. | Free space or fix the log path and restart |

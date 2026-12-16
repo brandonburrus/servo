@@ -16,7 +16,7 @@ A provider is a thin deterministic encoder from the canonical transcript to one 
 
 ## Providers
 
-The core ships one provider, `chat-completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](../adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](config.md#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
+The core ships one provider, `chat_completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](../adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait. A configured endpoint (`providers.<name>`, see [Configuration](config.md#configuration)) names its implementation through `api`, and one implementation can serve many endpoints:
 
 ```rust
 #[async_trait]

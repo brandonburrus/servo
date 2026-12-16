@@ -630,7 +630,7 @@ mod tests {
             "model": {"default": "openai/gpt-5"},
             "providers": {
                 "openai": {
-                    "api": "chat-completions",
+                    "api": "chat_completions",
                     "base_url": "https://api.openai.com/v1",
                     "api_key_env": "OPENAI_API_KEY",
                     "extra_body": { "reasoning": { "effort": "low" } }

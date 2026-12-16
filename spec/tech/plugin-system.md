@@ -359,7 +359,7 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
 | Plugin id | Crate | Contributes |
 |---|---|---|
-| `core` (not disableable) | servo-agent-core | `chat-completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
+| `core` (not disableable) | servo-agent-core | `chat_completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
 | `headless` (not disableable) | servo-agent | `headless` frontend |
 | `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |

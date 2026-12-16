@@ -1469,7 +1469,7 @@ mod tests {
             },
             ReplayError::EncoderVersion {
                 seq: 5,
-                api: "chat-completions".to_owned(),
+                api: "chat_completions".to_owned(),
                 recorded: 1,
                 current: 3,
             },
