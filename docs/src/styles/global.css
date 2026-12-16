@@ -1142,8 +1142,14 @@ svg {
 
 /* ---------- Index pages ---------- */
 
-.docs-shell--index {
-  grid-template-columns: 230px minmax(0, 1fr);
+.docs-shell.docs-shell--index {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.docs-shell--index .docs-main {
+  max-width: 980px;
+  margin-inline: auto;
+  width: 100%;
 }
 
 .index-masthead {
