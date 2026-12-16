@@ -1511,52 +1511,77 @@ svg {
   letter-spacing: 0.01em;
 }
 
-.prose .expressive-code .copy button {
-  border-radius: 9px;
-  background: var(--code-bg);
+.prose .expressive-code .frame .copy button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-strong) 78%, transparent);
+  opacity: 1;
   transition:
     opacity var(--dur-fast) var(--ease-out),
-    background var(--dur-fast) var(--ease-out);
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease;
 }
 
-.prose .expressive-code .copy button div {
+.prose .expressive-code .frame:hover .copy button:not(:hover),
+.prose .expressive-code .frame:focus-within :focus-visible ~ .copy button:not(:hover),
+.prose .expressive-code .frame .copy .feedback.show ~ button:not(:hover) {
+  opacity: 1;
+}
+
+.prose .expressive-code .frame .copy button div {
   border-radius: inherit;
-  background: var(--code-band);
+  background: transparent;
 }
 
-.prose .expressive-code .copy button::before {
+.prose .expressive-code .frame .copy button::before {
   border-radius: inherit;
-  border-color: var(--code-border);
+  border-color: color-mix(in srgb, var(--rule) 82%, transparent);
+  transition: border-color var(--dur-fast) ease;
 }
 
-.prose .expressive-code .copy button::after {
-  background-color: var(--code-dim);
-  transition: background-color var(--dur-fast) var(--ease-out);
+.prose .expressive-code .frame .copy button::after {
+  inset: 8.5px;
+  margin: 0;
+  background-color: var(--dim);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='1.75'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='14'%20height='14'%20x='8'%20y='8'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='1.75'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Crect%20width='14'%20height='14'%20x='8'%20y='8'%20rx='2'%20ry='2'/%3E%3Cpath%20d='M4%2016c-1.1%200-2-.9-2-2V4c0-1.1.9-2%202-2h10c1.1%200%202%20.9%202%202'/%3E%3C/svg%3E");
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  transition: background-color var(--dur-fast) ease;
 }
 
-.prose .expressive-code .copy button:hover div,
-.prose .expressive-code .copy button:focus-visible div {
-  background: var(--code-selected);
+.prose .expressive-code .frame .copy button:hover::before {
+  border-color: var(--rule-strong);
 }
 
-.prose .expressive-code .copy button:hover::before,
-.prose .expressive-code .copy button:focus-visible::before {
-  border-color: var(--accent);
+.prose .expressive-code .frame .copy button:hover::after {
+  background-color: var(--prose);
 }
 
-.prose .expressive-code .copy button:hover::after,
-.prose .expressive-code .copy button:focus-visible::after {
-  background-color: var(--accent);
-}
-
-.prose .expressive-code .copy button:focus-visible {
-  outline: 2px solid var(--accent);
+.prose .expressive-code .frame .copy button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 85%, transparent);
   outline-offset: 2px;
 }
 
+.prose .expressive-code .frame .copy:has(.feedback.show) button {
+  background: color-mix(in srgb, var(--accent-soft) 60%, transparent);
+}
+
+.prose .expressive-code .frame .copy:has(.feedback.show) button::before {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--rule));
+}
+
+.prose .expressive-code .frame .copy:has(.feedback.show) button::after {
+  background-color: var(--accent);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='1.75'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M20%206%209%2017l-5-5'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2024%2024'%20fill='none'%20stroke='black'%20stroke-width='1.75'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M20%206%209%2017l-5-5'/%3E%3C/svg%3E");
+}
+
 .prose .expressive-code .copy .feedback {
-  border-radius: 8px;
-  font-weight: 600;
+  display: none;
 }
 
 .expressive-code pre {
