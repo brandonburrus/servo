@@ -1,7 +1,7 @@
 ---
 title: Session Storage
 description: "How Servo lays out a session directory, keeps the log authoritative, and recovers a locked session."
-order: 30
+order: 20
 ---
 
 Servo stores each session as a directory under `$SERVO_HOME/sessions/<ulid>/`.
@@ -12,7 +12,7 @@ it safely, and what happens when a process dies mid-turn.
 
 For the event vocabulary, see
 [Session Events](/docs/architecture/session-events/). For the full field list,
-see the [session and protocol reference](/reference/session-and-protocol/).
+see the [Servo Events](/reference/servo-events/) and [Session Files](/reference/session-files/) references.
 
 ## One directory per session
 
@@ -202,5 +202,5 @@ synthetic events so the next model request remains valid.
 ## Next
 
 Read [Session Events](/docs/architecture/session-events/) for the event log and
-fold, or the [session and protocol reference](/reference/session-and-protocol/)
-for directory fields, resume details, and the dispatcher protocol.
+fold, or the [Session Files](/reference/session-files/) and [Servo Protocol](/reference/servo-protocol/)
+references for directory fields, resume details, and the dispatcher protocol.

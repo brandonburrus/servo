@@ -11,6 +11,7 @@ import {
   docsRsAvailable,
   docsRsUrl,
   docRouteSlug,
+  nestNavEntries,
   parseVersionedEntryId,
   sectionLandingHref,
   routeFor,
@@ -102,6 +103,26 @@ test('getting started routes omit the start group', () => {
   assert.equal(routeForVersion(manifest, '0.2.0', 'concepts/sessions'), '/docs/concepts/sessions/');
   assert.equal(routeForVersion(manifest, '0.2.0', 'architecture/agent-loop'), '/docs/architecture/agent-loop/');
   assert.equal(routeForVersion(manifest, '0.2.0', 'reference/servo'), '/reference/servo/');
+});
+
+test('nested navigation nests children under their closest parent in order', () => {
+  const entry = (slug, order) => ({ slug, title: slug, description: '', area: 'reference', order, href: `/${slug}/` });
+  const nested = nestNavEntries([
+    entry('reference/commands', 10),
+    entry('reference/commands/plugin', 30),
+    entry('reference/commands/run', 20),
+    entry('reference/commands/run/deep', 10),
+    entry('reference/slash-commands', 20),
+  ]);
+
+  assert.deepEqual(nested.map((item) => item.slug), ['reference/commands', 'reference/slash-commands']);
+  assert.deepEqual(nested[0].children.map((item) => item.slug), [
+    'reference/commands/plugin',
+    'reference/commands/run',
+  ]);
+  assert.deepEqual(nested[0].children[1].children.map((item) => item.slug), [
+    'reference/commands/run/deep',
+  ]);
 });
 
 test('section roots land on the first page in navigation order', () => {

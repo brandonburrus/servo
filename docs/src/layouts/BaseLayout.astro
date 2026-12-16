@@ -35,7 +35,7 @@ const site = Astro.site ?? new URL('https://getservo.dev');
 const path = canonicalPath ?? Astro.url.pathname;
 const normalizedPath = path.endsWith('/') || path.includes('.') ? path : `${path}/`;
 const canonical = new URL(normalizedPath, site).toString();
-const pageTitle = title === 'Servo' ? 'Servo: a personal coding agent harness' : `${title} | Servo docs`;
+const pageTitle = title === 'Servo' ? 'Servo: Agentic AI harness designed for simplicity, transparency, and extensibility.' : `${title} | Servo docs`;
 const ogImage = new URL('/og/default.png', site).toString();
 ---
 

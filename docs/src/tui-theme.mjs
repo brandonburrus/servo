@@ -326,6 +326,10 @@ function isIdentifier(text) {
   return /^[\p{L}_$][\p{L}\p{N}_$]*$/u.test(text);
 }
 
+function isShellWord(text) {
+  return /^[\p{L}_$][\p{L}\p{N}_$-]*$/u.test(text);
+}
+
 function startsUpper(text) {
   return /^\p{Lu}/u.test(text);
 }
@@ -385,7 +389,8 @@ export function tuiTokenTransformer() {
           } else if (kind === 'toml') {
             if (group === 'normal' && isIdentifier(trimmed)) group = 'variable';
           } else if (kind === 'other' || kind === 'javascript' || kind === 'typescript' || kind === 'tsx') {
-            if (group === 'normal' && isIdentifier(trimmed)) {
+            const isWord = kind === 'other' ? isShellWord(trimmed) : isIdentifier(trimmed);
+            if (group === 'normal' && isWord) {
               group = startsUpper(trimmed) ? 'type' : 'variable';
             } else if (group === 'normal' && isPunctuation(trimmed)) {
               group = 'delimiter';

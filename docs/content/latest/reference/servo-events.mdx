@@ -1,0 +1,75 @@
+---
+title: Servo Events
+description: "The event vocabulary stored in the session log and broadcast on the live stream."
+order: 110
+---
+
+The event log is the session's source of truth. Every committed event is appended to `events.jsonl`, broadcast to live listeners, and folded into the transcript for the next model request.
+
+## Events
+
+An event is `{ seq?, ts?, type, …fields }`. Committed events carry `seq` and
+`ts`, are appended to `events.jsonl`, and have a gap-free `seq` starting at 1.
+Transient events are broadcast only and carry neither `seq` nor `ts`; they are
+folded into a later committed event. Schema version for this build is `1`.
+
+| Type | Persisted | Fields |
+|---|---|---|
+| `session.created` | Yes | `schema_version`, `session_id`, `parent_id?`, `depth`, `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [{`id`, `version`}], `system_prompt_sha256`, `system_prompt_blob` |
+| `session.resumed` | Yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?` (only when this run differs) |
+| `model.changed` | Yes | `provider`, `model`, `api` |
+| `user.message` | Yes | `msg_id`, `content` [`ContentPart`] |
+| `turn.started` | Yes | `turn_id` |
+| `model.request` | Yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids`, `messages_blob?`, `tools_blob?`, `params`, `system_prompt_sha256`, `body_sha256` |
+| `model.delta` | No | `req_id` and exactly one of `reasoning`, `text`, `tool_call_delta` (`{index, id?, name?, arguments?}`) |
+| `model.retry` | Yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
+| `model.response` | Yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `raw_wire_bytes` |
+| `model.error` | Yes | `req_id`, `error_kind`, `status?`, `message` |
+| `tool.started` | Yes | `call_id`, `description`, `command`, `timeout_s`, `shell?` |
+| `tool.output` | No | `call_id`, `data` |
+| `tool.finished` | Yes | `call_id`, `exit_code?`, `signal?`, `timed_out`, `interrupted`, `shell_reset`, `cwd?`, `duration_ms`, `output_inline`, `output_path?`, `output_bytes`, `output_lines`, `binary` |
+| `tool.vetoed` | Yes | `call_id`, `plugin`, `reason` |
+| `command.invoked` | Yes | `call_id?`, `invocation_id`, `name`, `argv` |
+| `command.finished` | Yes | `invocation_id`, `exit_code`, `duration_ms` |
+| `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
+| `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
+| `plugin.error` | Yes | `plugin`, `point`, `message` |
+| `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
+| `warning` | Yes | `code`, `message` |
+
+`raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
+when present, tool calls, effective finish reason, and usage. It does not hold
+provider wire bytes. `raw_wire_bytes` is `false` when the server did not send
+its raw wire body. Credentials are redacted before any event is written.
+
+Readers ignore unknown fields and unknown event types; this build emits only
+the events listed above.
+
+### Content parts
+
+Text is `{"type":"text","text":…}`. Image content is not supported by the
+shipped `chat_completions` encoder.
+
+### Fold to messages
+
+The default `core.identity` view builds the next request in log order:
+
+| Event | Message |
+|---|---|
+| `user.message` | `{role:"user", content}` |
+| `model.response` | `{role:"assistant", content: text, reasoning?, tool_calls}` |
+| `tool.finished`, `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`; a vetoed call reads `denied by <plugin>: <reason>` |
+| `command.invoked`, `command.finished` | Nothing; an invocation is a record, not a message |
+
+The system message is the session's current system prompt: from
+`session.resumed` when present, otherwise `session.created`. It is never part
+of `message_ids`. A `model.request` hook that replaces the prompt changes the
+prompt and its hash in that request without changing the session's own prompt
+record. A `command.invoked` with no matching `command.finished` is closed with
+exit code `1` on resume before the synthesized `tool.finished` of its turn.
+
+## Related
+
+- [Event types](/docs/architecture/session-events/)
+- [Session Files](/reference/session-files/)
+- [Servo Protocol](/reference/servo-protocol/)

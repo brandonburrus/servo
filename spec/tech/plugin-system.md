@@ -26,7 +26,8 @@ sequenceDiagram
   loop each enabled plugin (static list order)
     CLI->>P: manifest()
     CLI->>P: register(&mut Registry, &PluginConfig)
-    P->>R: add commands / hooks / providers / ...
+    P->>R: add commands / hooks / prompt blocks / frontends / ...
+    Note over P,R: providers, executors, and context policies are planned
   end
   CLI->>R: validate (names, required capabilities)
   R-->>CLI: frozen Registry (Arc)

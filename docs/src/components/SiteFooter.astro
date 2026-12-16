@@ -15,7 +15,10 @@ const switcherOptions = options ?? versionOptions(manifest, version, 'home', new
 
 <footer class="site-footer" data-pagefind-ignore="all">
   <div class="footer-inner">
-    <p class="footer-brand">Servo</p>
+    <p class="footer-brand">
+      <span class="footer-brand-mark" aria-hidden="true"><Icon name="cog" size={20} /></span>
+      <span>Servo</span>
+    </p>
     <div class="footer-controls">
       <div class="footer-version">
         <VersionSwitcher options={switcherOptions} activeVersion={version} />

@@ -1,0 +1,48 @@
+---
+title: Error Handling
+description: "The SDK Error enum, retry classification, and how plugin errors become exit codes and events."
+order: 70
+---
+
+Plugins return `servo_agent_sdk::Error` from fallible SDK calls. The variant tells callers whether a failure is retryable and how the host reports it.
+
+## Errors
+
+```rust
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+pub enum Error {
+    Connect(..), Timeout(..), Status { status, message, retry_after_ms },
+    Stream(..), Decode(..), Process(..), Invalid(..), Reentrant(..),
+    Locked(..), Other(..),
+}
+```
+
+The enum is `#[non_exhaustive]`. Helpers: `retry_after()`, `status()`, and
+`is_retryable()` (true for `Connect`, `Timeout`, `Stream`, and statuses `408`,
+`409`, `429`, and `5xx`). Construct the variant you mean, for example
+`Error::Invalid(...)` for bad arguments and `Error::Other(...)` for an unexpected
+plugin failure. Errors returned from a command become `-32003` and exit `1` at
+the shim; hook errors disable the hook for the session and emit `plugin.error`.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Hooks](/reference/plugin-sdk/hooks/)
+- [Commands](/reference/plugin-sdk/commands/)
+
+## Example
+
+Validate an optional numeric argument with `Error::Invalid`:
+
+```rust
+use servo_agent_sdk::{Error, Result};
+
+fn parse_limit(raw: Option<&str>) -> Result<u32> {
+    let raw = raw.ok_or_else(|| Error::Invalid("limit needs a number".to_owned()))?;
+    raw.parse()
+        .map_err(|_| Error::Invalid(format!("not a number: {raw}")))
+}
+```
+
+Calling `parse_limit(None)` returns `Err(Error::Invalid(...))`, which a command reports as `-32003` and exit `1` at the shim. `Error::Status { status: 429, .. }` and `Error::Timeout(..)` return `true` from `is_retryable()`.

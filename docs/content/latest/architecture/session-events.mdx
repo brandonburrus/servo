@@ -1,7 +1,7 @@
 ---
 title: Session Events
 description: "How Servo's append-only event log, transient stream, and pure fold produce the canonical transcript."
-order: 20
+order: 30
 ---
 
 A Servo session records what happened as a sequence of events. The transcript a
@@ -11,7 +11,7 @@ written, which events persist, how the fold shapes the conversation, and how
 recovery and inspection use the same records.
 
 For the event vocabulary and field list, see the
-[session and protocol reference](/reference/session-and-protocol/#events). For
+[Servo Events reference](/reference/servo-events/). For
 the directory those records live in, see
 [Session Storage](/docs/architecture/session-storage/).
 
@@ -165,14 +165,13 @@ also carries the new model and provider. `command.reaped` records each process
 group a resume stopped or could not confirm stopped. Together these records
 make a resumed session a continuous log rather than a new file.
 
-## Child sessions and forks
+## Child sessions
 
 A parent session can ask the session API for a child. A child is a sibling
 session directory with its own log, working directory, and depth in the tree.
-A fork starts from a copy of the parent's history; a plain child starts fresh.
-`child.spawned` on the parent records the child ID, kind, and task spec. The
-child's own `session.created` carries `parent_id` and `depth`, so losing its
-`meta.json` cache does not erase the relationship.
+`child.spawned` on the parent records the child ID and task spec. The child's own
+`session.created` carries `parent_id` and `depth`, so losing its `meta.json`
+cache does not erase the relationship.
 
 Because a child records ordinary events, every surface and inspector reads it
 the same way as any other session. The parent does not receive the child's
@@ -189,7 +188,7 @@ Another assumption is that the event log is a debug trace separate from the
 real conversation. The log is the source of truth. The provider request, the
 inspector, and a resumed session all derive their view from it.
 
-A third is that `inspect` opened a session for writing or repaired its tail.
+A third is that `servo session inspect` opened a session for writing or repaired its tail.
 Inspector commands read committed records and blobs without taking the writer
 lock and leave the files alone. A session another process is running is
 therefore safe to inspect.
@@ -211,5 +210,5 @@ therefore safe to inspect.
 
 Read [Session Storage](/docs/architecture/session-storage/) for the directory
 layout, cache rebuild, and lock flow, or the
-[session and protocol reference](/reference/session-and-protocol/) for every
+[Servo Events](/reference/servo-events/) and [Servo Protocol](/reference/servo-protocol/) references for every
 event field and the dispatcher protocol.

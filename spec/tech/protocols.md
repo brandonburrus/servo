@@ -177,7 +177,7 @@ stdin/stdout. The plugin's stderr goes to `~/.servo/logs`.
 | Method | Maps to |
 |---|---|
 | `session.spawn_child` | `SessionHandle::spawn` → `{child_id}` |
-| `session.fork` | `SessionHandle::fork` → `{child_id}` |
+| `session.fork` | Pending `S246`; no `SessionHandle::fork` method exists yet |
 | `session.send` / `session.wait_idle` / `session.snapshot` / `session.interrupt` | Same-named handle methods, on children the plugin created |
 | `session.request_approval` | `SessionHandle::request_approval` |
 | `ui.print` | `FrontendServices::print` during `slash.run` |

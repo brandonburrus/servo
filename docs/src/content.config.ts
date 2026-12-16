@@ -7,6 +7,7 @@ const docSchema = z.object({
   title: z.string(),
   description: z.string(),
   order: z.number().default(100),
+  hidden: z.boolean().default(false),
 });
 
 const latest = defineCollection({

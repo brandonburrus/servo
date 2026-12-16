@@ -5,40 +5,35 @@ order: 40
 ---
 
 Servo is a Cargo workspace with a small core, a public SDK, a CLI, and plugins.
-The boundaries are part of the design: a surface can be left out of a build, a
-plugin can depend on the contract without pulling in the host, and the license
-split follows the same line.
+The boundaries are part of the design: a surface can be left out of a build and
+a plugin can depend on the contract without pulling in the host.
 
 ## The crates
 
 <Blocks>
-  <Block title="servo-agent-core" mono meta="FSL-1.1-MIT">
+  <Block title="servo-agent-core" mono>
     Loop, sessions, command runtime, prompt, built-in provider and executor.
   </Block>
-  <Block title="servo-agent-sdk" mono meta="MIT">
+  <Block title="servo-agent-sdk" mono>
     Wire types, plugin contract, and palette.
   </Block>
-  <Block title="servo-agent" mono meta="FSL-1.1-MIT">
+  <Block title="servo-agent" mono>
     The `servo` binary and composition root; carries the `tui` feature.
   </Block>
-  <Block title="servo-agent-tui" mono meta="FSL-1.1-MIT">
+  <Block title="servo-agent-tui" mono>
     Terminal frontend and its slash commands.
   </Block>
-  <Block title="servo-agent-plugin-jobs" mono meta="FSL-1.1-MIT">
-    Background-job commands. A stub, not installed.
-  </Block>
-  <Block title="servo-agent-fixture-plugin" mono meta="FSL-1.1-MIT">
+  <Block title="servo-agent-fixture-plugin" mono>
     Test-only plugin behind the `fixtures` feature.
   </Block>
-  <Block title="servo-agent-testkit" mono meta="FSL-1.1-MIT">
+  <Block title="servo-agent-testkit" mono>
     In-process test fakes.
   </Block>
-  <Block title="servo-agent-e2e" mono meta="FSL-1.1-MIT">
+  <Block title="servo-agent-e2e" mono>
     End-to-end tests against the real binary.
   </Block>
 </Blocks>
 
-The vendored OKF scripts under `scripts/okf/` are Apache-2.0 and stay unmodified.
 Every workspace crate sets `publish = false`.
 
 ## Directions of dependency
@@ -53,7 +48,7 @@ Two compile checks hold the separation:
 <Blocks>
   <Block title="Core with no frontend linked" icon="check">
     `servo-agent-core` compiles and passes its tests with no frontend linked, so
-    the desktop surface is never forced to include the terminal UI.
+    a surface links only the frontend it needs.
   </Block>
   <Block title="CLI without the TUI" icon="terminal">
     `cargo check -p servo-agent --no-default-features` checks the CLI without the
@@ -61,12 +56,6 @@ Two compile checks hold the separation:
     the session commands remain.
   </Block>
 </Blocks>
-
-<Callout type="note" label="Why the SDK is MIT">
-The SDK is the contract people write plugins against. Keeping it permissively
-licensed while the host stays FSL makes a plugin a normal dependency choice rather
-than a licensing decision.
-</Callout>
 
 ## How plugins load
 
@@ -153,13 +142,6 @@ contributions, frontends, and slash commands.
     host.
   </Block>
 </Blocks>
-
-## Naming and packaging
-
-Crate names are prefixed `servo-agent` so nothing collides with `servo` on
-crates.io. The CLI's `[[bin]]` remains `servo`. A plugin's manifest id is shorter
-and is what config and `servo plugin ls` use; the crate name is an implementation
-detail.
 
 ## Next
 

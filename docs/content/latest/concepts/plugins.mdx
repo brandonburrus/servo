@@ -1,125 +1,108 @@
 ---
 title: Plugins
-description: "How plugins extend Servo, what the shipped plugins add, and how to see which plugins a build includes."
+description: "What plugins are and an overview of how Servo's plugin architecture works"
 order: 30
 ---
 
-Servo starts with a small core and builds most features as plugins. A plugin
-can add a command the model can call, a hook that reacts during a turn, a block
-of system prompt instructions, a user interface, or a slash command. This page
-gives you the mental model: what plugins add to Servo, which ones ship today,
-and how to see or disable them.
+Servo is assembled from plugins around a small core. The core owns the agent
+loop, sessions, the command runtime, and the prompt. Features that sit around
+that loop, such as a group of commands or a terminal surface, arrive as plugins.
 
-You need basic familiarity with the idea of a coding agent. You do not need to
-write Rust or understand the plugin API to use Servo. The
-[plugin architecture](/docs/architecture/plugin-architecture/) and
-[plugin SDK reference](/reference/plugin-sdk/) cover building one.
+A plugin is a Rust crate compiled into the Servo binary. It declares itself
+through the SDK and registers its contributions at startup, before any session
+begins. A build chooses which plugins it links, and the loop stays the same.
 
-## Core stays fixed while plugins add pieces
+## What a plugin contributes
 
-Think of Servo as a small engine with a fixed set of moving parts. The core
-runs the agent loop, records events, and talks to the model and the shell.
-Plugins attach to that engine before a session starts. Each plugin declares
-what it contributes, and the core uses those contributions while the loop runs.
+A plugin registers one or more contributions into a single registry:
 
-Plugins are compiled into the `servo` binary. Version 0.1.0 does not download or
-install plugins at runtime. The set of plugins in a build is fixed when you
-install or build Servo, and `servo plugin ls` shows exactly what that binary
-contains.
-
-## What a plugin can contribute
-
-| Contribution | What it adds | Example |
+| Contribution | What it does | Example |
 |---|---|---|
-| Command | A program the model can invoke through its `bash` tool, documented through `--help`. | The built-in `bash` command. |
-| Hook | Code that runs at a fixed point, such as before a tool or around a turn, and can observe or stop an action. | A policy that refuses a command. |
-| Prompt contribution | A named block placed in the system prompt with an ordering weight. | Extra instructions for a skill. |
-| Frontend | A user interface that starts and drives sessions. | The terminal interface and the headless `servo run` surface. |
-| Slash command | A command a person types in a frontend. | `/help` and `/model`. |
+| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help`. | Built-in `bash` |
+| Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
+| Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
+| Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
 
-Every contribution carries the ID of the plugin that registered it. The prompt
-budget report from `servo session inspect --system-prompt` and the listing from
-`servo plugin ls` both show those IDs, so you can trace a behavior back to its
-source.
+Every contribution carries the ID of the plugin that registered it. That ID
+appears in `servo session inspect --system-prompt` and `servo plugin ls`.
 
-## What ships in this build
+The host freezes the registry after registration. All contributions are known
+before a session starts, and two plugins cannot register the same command or
+slash command name. A collision stops startup with an error naming both plugins.
 
-| Plugin | Required | What it contributes |
+## What the core keeps
+
+Plugins add to the loop without replacing it. A plugin does not run its own loop
+or edit the transcript directly. The core decides when a command runs, when a
+hook fires, how the prompt is assembled, and how turns are recorded.
+
+The model-facing surface stays the same as well. Servo has one model-facing
+tool, `bash`, so a new capability for the model is a command registered by a
+plugin. Providers and executors are compiled code behind core traits rather than
+plugin contributions. A different sandbox is a different `Executor`.
+
+## Built-in plugins
+
+The default build links three plugins:
+
+| Plugin | Required | Contributes |
 |---|---|---|
-| `core` | Yes | The `bash` command, base system prompt blocks, the command index, and core settings. |
-| `headless` | Yes | The non-interactive frontend used by `servo run`. |
-| `tui` | No, on by default | The terminal interface and its slash commands. |
+| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, and core settings |
+| [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive session entry point used by `servo run` |
+| [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 
-Test builds can also include a `fixtures` plugin. Release builds do not install
-it. No `jobs` plugin ships in 0.1.0, and a config block for one is rejected at
-startup.
+## Loading and startup checks
 
-## Turning a plugin off
+Plugins register in a fixed order: `core`, `headless`, then `tui` when its
+feature is compiled in. The composition root lists the plugins for the build.
+A plugin's manifest priority orders its own contributions within a kind, such as
+prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
-Each non-required plugin has a settings block named after its ID. The `tui`
-plugin reads a `disabled` setting from its block:
+Before a session starts, Servo checks the installed set:
 
-```jsonc
+- Manifest IDs are valid, unique, and agree with the host API version.
+- Every top-level config block names an installed plugin or a core setting.
+- Required plugins are present and disabled plugins are dropped before they
+  register.
+- Each enabled plugin registers in load order. The first error stops startup and
+  names the plugin.
+
+`core` and `headless` are required, so disabling either makes startup fail.
+`tui` is optional. Setting `tui.disabled` turns off the terminal interface and
+its slash commands while `servo run` continues to work.
+
+## Inspecting and configuring plugins
+
+```sh
+servo plugin ls
+servo plugin ls --json
+```
+
+The list follows load order and includes plugins that settings left disabled.
+Each row shows the ID, version, description, whether the plugin is enabled,
+whether it is required, and its commands, hook points, and prompt blocks.
+`--json` prints one JSON object per line.
+
+Each plugin owns a top-level block in your user config, keyed by its ID:
+
+```jsonc title="~/.servo/config.json"
 {
-  "tui": {
-    "disabled": true
-  }
+  "tui": { "disabled": true }
 }
 ```
 
-With that setting, the terminal interface and its slash commands are left out.
-`servo plugin ls` still lists `tui` because it is compiled into the binary, and
-its `enabled` field becomes `false`. `core` and `headless` are required. Trying
-to disable either one stops startup with an error naming the plugin.
+The host owns `disabled` and `hook_timeout_s`. A plugin may add its own settings
+inside the same block. A disabled plugin still appears in `servo plugin ls`,
+with `enabled: false`, and its contributions stay out of the session. An
+unknown plugin block stops startup with the list of plugins the build installs.
 
-Plugin settings belong in your user config, not in a project's `.servo.json`.
-A repository can change presentation settings such as `tui.bash_verbosity`, but
-it cannot turn whole plugins on or off. The
-[configuration concept](/docs/concepts/configuration-and-trust/) explains that
-trust line.
+Project `.servo.json` files cannot disable plugins or change plugin settings. A
+repository can adjust presentation settings such as `tui.bash_verbosity`, but
+plugin setup stays in user config.
 
-## Seeing what a build installs
+## Where to go next
 
-Run `servo plugin ls` to see every plugin compiled into the binary, in load
-order, including plugins your settings disabled. The listing shows each
-plugin's ID, version, description, enabled and required state, and the
-commands, hooks, and prompt blocks it contributes.
-
-`servo plugin ls --json` prints one JSON object per line for scripts. The
-[servo plugin reference](/reference/plugin/) describes each field.
-
-## What plugins do not do
-
-A common assumption is that a plugin can replace the agent loop or edit the
-conversation record directly. Servo keeps one loop and one event log so every
-surface behaves the same way and every session can be inspected. A plugin adds
-capabilities to that fixed loop through commands, hooks, prompt blocks,
-frontends, and slash commands.
-
-Another assumption is that installing a plugin is a separate step from
-installing Servo. In 0.1.0 a plugin has to be compiled into the binary. If a
-command or slash command does not appear in `servo plugin ls`, that build does
-not include it.
-
-Model providers and command executors are separate seams compiled into the core
-rather than contributions a plugin registers. A different sandbox, for
-example, is a different executor. The
-[plugin architecture](/docs/architecture/plugin-architecture/) explains where
-each kind of capability belongs.
-
-## Recap
-
-| Idea | Remember it as |
-|---|---|
-| Core | Runs the fixed agent loop and records every session. |
-| Plugin | A compiled-in module that adds commands, hooks, prompt blocks, frontends, or slash commands. |
-| Shipped plugins | `core` and `headless` are required, `tui` is optional and on by default. |
-| Disable | Set `disabled: true` in the plugin's settings block in user config. |
-| Inspect | `servo plugin ls` shows what the binary contains and what each plugin adds. |
-| Boundary | Plugins contribute to the fixed loop and cannot edit the transcript directly. |
-
-## Next
-
-Read [Plugin Architecture](/docs/architecture/plugin-architecture/) for how
-plugins load, register contributions, and stay isolated, or use the
-[Plugin SDK reference](/reference/plugin-sdk/) when you are ready to build one.
+- [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
+- [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
+- [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.
+- [servo plugin reference](/reference/commands/plugin/) lists flags and output fields.

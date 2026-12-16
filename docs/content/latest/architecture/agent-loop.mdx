@@ -128,9 +128,8 @@ the transcript.
 ## Child sessions
 
 A session can spawn a child through the session API. A child starts with its own
-log, working directory, and depth in the session tree; a fork starts with a copy
-of its parent's history. `child.spawned` records the child id, whether it is a
-child or a fork, and the task spec on the parent. A session cannot ask itself
+log, working directory, and depth in the session tree. `child.spawned` records
+the child ID and the task spec on the parent. A session cannot ask itself
 reentrantly; `ask` on its own session returns an error.
 
 Child work is recorded as ordinary events in the child's log, so inspecting a
@@ -146,6 +145,6 @@ plugin rather than a second loop.
 
 ## Next
 
-The [session and protocol reference](/reference/session-and-protocol/) lists the
+The [Servo Events reference](/reference/servo-events/) lists the
 event log and recovery behavior, and the [SDK reference](/reference/plugin-sdk/)
 shows the registration API.

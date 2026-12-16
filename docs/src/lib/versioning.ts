@@ -17,6 +17,7 @@ export interface NavEntry {
   area: string;
   order: number;
   href: string;
+  children?: NavEntry[];
 }
 
 export interface NavGroup {
@@ -124,6 +125,30 @@ export function sectionLandingHref(groups: NavGroup[]): string {
   const first = groups.flatMap((group) => group.items)[0];
   if (!first) throw new Error('section has no pages to land on');
   return first.href;
+}
+
+/** Nests entries beneath the closest existing ancestor slug, preserving sorted order. */
+export function nestNavEntries(entries: NavEntry[]): NavEntry[] {
+  const nodes = new Map(entries.map((entry) => [entry.slug, { ...entry }]));
+  const roots: NavEntry[] = [];
+  for (const entry of entries) {
+    const node = nodes.get(entry.slug)!;
+    const parts = entry.slug.split('/');
+    let parent: NavEntry | undefined;
+    for (let end = parts.length - 1; end > 0; end -= 1) {
+      const candidate = nodes.get(parts.slice(0, end).join('/'));
+      if (candidate) {
+        parent = candidate;
+        break;
+      }
+    }
+    if (parent) {
+      parent.children = [...(parent.children ?? []), node];
+    } else {
+      roots.push(node);
+    }
+  }
+  return roots;
 }
 
 /** Returns the URL segment for a doc key; the `start` group is omitted from its public path. */
@@ -283,7 +308,7 @@ export function docsRsAvailable(release: Release): boolean {
 }
 
 export function releaseLabel(manifest: Manifest, release: Release): string {
-  return release.version === manifest.current ? `Latest (${release.version})` : release.version;
+  return release.version === manifest.current ? `${release.version} (latest)` : release.version;
 }
 
 export function formatDate(iso: string): string {

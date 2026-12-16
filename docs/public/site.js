@@ -83,6 +83,19 @@ docsSidebar?.addEventListener('click', (event) => {
   if (event.target.closest('.sidebar-body a')) setDocsMenu(false);
 });
 
+for (const button of document.querySelectorAll('.sidebar-disclosure')) {
+  button.addEventListener('click', () => {
+    const item = button.closest('.sidebar-item');
+    const panelId = button.getAttribute('aria-controls');
+    const panel = panelId ? document.getElementById(panelId) : null;
+    if (!item || !panel) return;
+    const collapsed = button.getAttribute('aria-expanded') !== 'false';
+    button.setAttribute('aria-expanded', String(!collapsed));
+    panel.dataset.collapsed = String(collapsed);
+    panel.inert = collapsed;
+  });
+}
+
 /* ---------- Version switcher ---------- */
 const detailsList = Array.from(document.querySelectorAll('details.version-switcher'));
 for (const details of detailsList) {

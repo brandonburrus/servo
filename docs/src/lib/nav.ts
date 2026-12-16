@@ -9,6 +9,7 @@ import {
   groupNav,
   parseDocKey,
   parseVersionedEntryId,
+  nestNavEntries,
   routeForVersion,
   SECTION_DESCRIPTIONS,
   SECTION_ICONS,
@@ -54,27 +55,31 @@ export function sectionEntries(entries: DocEntry[], section: Section): DocEntry[
 }
 
 export function sectionNavGroups(entries: DocEntry[], version: string, section: Section): NavGroup[] {
-  const items: NavEntry[] = sectionEntries(entries, section).map((entry) => {
-    const key = docKeyOf(entry);
-    const location = parseDocKey(key);
-    const area = section === 'docs' ? (location.group ?? 'start') : section;
-    return {
-      slug: key,
-      title: entry.data.title,
-      description: entry.data.description,
-      area,
-      order: entry.data.order,
-      href: routeForVersion(manifest, version, key),
-    };
-  });
+  const items: NavEntry[] = sectionEntries(entries, section)
+    .filter((entry) => !entry.data.hidden)
+    .map((entry) => {
+      const key = docKeyOf(entry);
+      const location = parseDocKey(key);
+      const area = section === 'docs' ? (location.group ?? 'start') : section;
+      return {
+        slug: key,
+        title: entry.data.title,
+        description: entry.data.description,
+        area,
+        order: entry.data.order,
+        href: routeForVersion(manifest, version, key),
+      };
+    });
   if (section === 'docs') return groupNav(items);
   if (items.length === 0) return [];
   const sorted = [...items].sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
-  return [{ area: section, label: SECTION_LABELS[section], items: sorted }];
+  return [{ area: section, label: SECTION_LABELS[section], items: nestNavEntries(sorted) }];
 }
 
 export function flattenedNav(groups: NavGroup[]): NavEntry[] {
-  return groups.flatMap((group) => group.items);
+  const flatten = (items: NavEntry[]): NavEntry[] =>
+    items.flatMap((item) => [item, ...flatten(item.children ?? [])]);
+  return groups.flatMap((group) => flatten(group.items));
 }
 
 export function neighbours(groups: NavGroup[], docKey: string): { previous?: NavEntry; next?: NavEntry } {
@@ -126,7 +131,7 @@ export function versionOptions(
     .filter((release) => release.version === manifest.current || release.archived)
     .map((release) => ({
       version: release.version,
-      label: release.version === manifest.current ? `Latest (${release.version})` : release.version,
+      label: release.version === manifest.current ? `${release.version} (latest)` : release.version,
       href: switchVersionTarget(manifest, release.version, docKey, slugs.get(release.version) ?? []),
       current: release.version === activeVersion,
     }));

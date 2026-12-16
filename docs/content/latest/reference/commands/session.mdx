@@ -1,7 +1,7 @@
 ---
 title: servo session
 description: "List, resume, and inspect stored sessions with servo session."
-order: 30
+order: 20
 ---
 
 `servo session` manages the sessions Servo keeps on disk. Use it to find a
@@ -22,7 +22,7 @@ By default only sessions started in the current directory. `--all` includes
 every directory. `--json` prints one JSON object per line, not an array:
 
 ```json
-{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat-completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.1.0"}
+{"id":"01J...","cwd":"/work/repo","title":"Fix the failing test","created_at":"2026-12-15T11:58:00.000Z","updated_at":"2026-12-15T12:00:02.000Z","model":"gpt-5","provider":"openai","api":"chat_completions","parent_id":"01H...","depth":1,"status":"idle","servo_version":"0.1.0"}
 ```
 
 | Field | Notes |
@@ -51,17 +51,16 @@ layers come from the session's stored working directory, not the current one.
 | `response <session> <seq> --json` | The verified report below. |
 
 `--system-prompt --json` writes the same budget numbers the verification suite
-reads. `schema_version` is `2`; version 2 renamed `soft_budget_tokens` to
-`system_prompt_warn_limit`.
+reads. `schema_version` is `1`.
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 1,
   "system_prompt_warn_limit": 4000,
   "base_budget_tokens": 400,
   "base_tokens": 380,
   "total_tokens": 510,
-  "over_soft_budget": false,
+  "over_system_prompt_warn_limit": false,
   "contributions": [{ "id": "core.base", "bytes": 1680, "tokens": 420 }],
   "commands": [{ "name": "bash", "summary": "Run a shell command." }],
   "tools": [{ "name": "bash", "bytes": 820, "tokens": 205 }],
@@ -94,12 +93,12 @@ reads. `schema_version` is `2`; version 2 renamed `soft_budget_tokens` to
 }
 ```
 
-A failed hash check reports a failure rather than a warning. `inspect` loads
+A failed hash check reports a failure rather than a warning. `servo session inspect` loads
 configuration without requiring a configured model or key, so it can report what
 the build would assemble.
 
 ## Related
 
-- [servo command](/reference/servo/)
-- [servo run](/reference/run/)
-- [Session and protocol reference](/reference/session-and-protocol/)
+- [servo command](/reference/commands/)
+- [servo run](/reference/commands/run/)
+- [Session Files](/reference/session-files/) and [Servo Protocol](/reference/servo-protocol/) references

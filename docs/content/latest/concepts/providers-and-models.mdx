@@ -1,154 +1,77 @@
 ---
 title: Models and Providers
-description: "How Servo connects to a model service, how model names resolve, and what happens when a request fails or you switch models."
+description: "How Servo connects to a model provider, resolves model names, and handles failures and switches."
 order: 20
 ---
 
-Servo does not include a language model. It sends your conversation to a model
-service you configure, called a provider, and asks a specific model to answer.
-This page explains that connection in plain terms: what a provider entry
-describes, how Servo reads a model name, and how failures and model switches
-affect a session.
+Servo does not include a model. It sends each session to a provider you
+configure in your own settings. In 0.1.0 the built-in encoder speaks
+OpenAI-compatible Chat Completions only.
 
-The [Setup a Provider](/docs/setup-provider/) tutorial gives the steps and a
-working config. The [configuration reference](/reference/configuration/) lists
-every field and default.
+## Provider entries
 
-## The provider is the bridge to a model
+Choose a name for each provider and put an entry under `providers` in your user
+config:
 
-Servo keeps the conversation in its own session record. A provider turns that
-record into an HTTP request for the model service and turns the reply back into
-Servo's own message format. This keeps sessions portable: the same transcript
-can be sent through any configured provider that speaks the supported API.
-
-In 0.1.0, the built-in encoder speaks the OpenAI-compatible Chat Completions
-API. A provider entry with the name `openai`, `github`, or `local` is a
-configuration key for one such connection. The name itself does not select a
-different client.
-
-## What a provider entry describes
-
-Each key under `providers` is a connection you name. The entry tells Servo
-where to send requests and which environment variable holds the credential:
-
-```jsonc
+```jsonc title="~/.servo/config.json"
 {
   "providers": {
-    "local": {
-      "base_url": "http://localhost:11434/v1",
-      "api_key_env": "LOCAL_API_KEY"
+    "openai": {
+      "api": "chat_completions",
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    },
+    "gateway": {
+      "base_url": "https://gateway.example.com/v1",
+      "api_key_env": "GATEWAY_API_KEY",
+      "headers": { "x-project": "servo" },
+      "extra_body": { "reasoning_effort": "high" }
     }
   }
 }
 ```
 
-- `base_url` is the endpoint for the service.
-- `api_key_env` names an environment variable. Servo reads the key from that
-  variable at startup. The config never contains the key. The variable still
-  has to be set even when a local server ignores its value.
-- `api`, optional, selects the wire API. It defaults to `chat-completions`, the
-  only value supported in 0.1.0.
-- `headers` adds headers to every request, and `extra_body` merges fields into
-  every request body. Gateways use these for routing or reasoning options.
-  Servo owns several transport headers and rejects attempts to override them.
+The provider name is yours to choose. Names such as `openai`, `github`, and
+`local` are labels for connections and do not select a different client. The
+fields control the request:
 
-## How a model name finds its provider
+- `base_url` is the endpoint root, including its API prefix. Servo appends the Chat Completions path to it.
+- `api_key_env` names the environment variable that holds the key. Never put the key itself in config.
+- `api` is optional and defaults to `chat_completions`, the only value this version accepts.
+- `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error.
 
-Servo accepts two forms for a model value.
+Every explicit model role is validated at startup, including its provider,
+endpoint, and credential variable. The `api` value of every configured provider
+is checked eagerly, even one you do not select. `SERVO_BASE_URL` and
+`SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`
+for a run. The [config.json reference](/reference/configuration/config-json/) lists every
+provider field.
 
-The prefixed form is `<provider>/<model-id>`. The text before the first `/`
-names an entry under `providers`, and everything after it goes to the service
-as the model ID. `openrouter/meta-llama/llama-4` uses the provider entry
-`openrouter` and asks for `meta-llama/llama-4`.
+## Failures and retries
 
-The bare form has no provider prefix. Servo infers a provider from the model
-family:
+A request can fail because of network trouble, an HTTP error, or a stream that
+stops early. Servo records each failed attempt with its error kind, status, and
+message. Retries add `model.retry` events with the attempt number and delay, so
+every attempt stays in the record.
 
-| Model ID starts with | Inferred provider |
-|---|---|
-| `gpt-`, `o` followed by a digit, `codex-` | `openai` |
-| `claude-`, `sonnet-`, `opus-`, `haiku-` | `anthropic` |
-| `gemini-` | `google` |
+If the model still fails, the turn ends with an error. The session remains valid
+and can be inspected or resumed. The failed turn and every retry stay in its
+history.
 
-The inferred provider still has to appear in your config. For any other model
-name, use the prefixed form.
+## Switching models
 
-Servo resolves a model when a session starts, when you ask for it with `/model`
-or `servo run -m`, and when you inspect a system prompt. A name that cannot be
-resolved fails at the point where you asked for it. A bad `/model` name leaves
-the session on its current model.
+`/model` shows the model and switches it between turns while keeping the
+conversation. A running turn has to finish or be interrupted first. Servo
+records the change, and later requests use the new model while the earlier
+conversation stays in the session.
 
-## Roles and where the model comes from
+<Callout type="warning" label="Switching models causes a cache loss">
+When switch between models, you will incur the cost of a cache loss due to the entire session needing to be
+sent to the model being switched to.
+</Callout>
 
-The `default` role is the model Servo uses for ordinary tasks. Optionally, you
-can set `summarizer` and `decision` roles to give background work its own
-model. Leave those roles unset and the feature that would use them falls back
-to the default model.
+## Where to go next
 
-Servo takes the default model from your user config. `SERVO_MODEL` overrides
-it for the environment. The `-m` or `--model` flag on `servo run` overrides
-both for that run without rewriting any config file.
-
-## What a turn asks of the model
-
-At the start of a session, Servo builds a system prompt from the core
-instructions and the contributions of enabled plugins. It renders the prompt
-once for that session, then sends it ahead of the conversation on requests.
-
-Servo encodes the request and reads the reply into structured parts: the text
-you see, optional reasoning, any tool calls, a finish reason, usage numbers,
-and latency. When the model asks for a tool call, Servo runs the command,
-records the result, and sends another request with that result included. The
-turn ends when the model replies without another tool call, or when you
-interrupt it.
-
-Servo stores the parsed reply in the session. It does not keep the raw HTTP
-stream, so `servo session inspect response` can verify the parsed fields and
-cannot show the exact bytes on the wire.
-
-## When a request fails or is retried
-
-A model request can fail before any reply arrives. A service may refuse the
-connection, return an HTTP error, or stop mid-stream. Servo records each failed
-attempt with its kind, status when available, and message. When the retry
-policy tries again, it records that attempt and the delay too.
-
-Every attempt becomes part of the record, so inspect commands show what really
-happened instead of only the final result. A model failure ends the turn with
-an error. The session remains valid, and you can resume it or inspect it later.
-
-## Switching models between turns
-
-Use `/model` in the terminal to see or change the model for a session. Servo
-records the change and keeps the full conversation. Requests after the switch
-use the new model. A running turn must finish or be interrupted before the
-change applies.
-
-## Common assumptions
-
-You might expect the name `openai` to turn on a special OpenAI integration.
-Provider names are labels you choose. What matters is the `base_url`,
-credential variable, and the `chat-completions` API.
-
-Switching models also leaves the session in place. It keeps its identity and
-transcript, and only the model used for later requests changes. A failed model
-call does not corrupt the session either. Servo records the failure as an event,
-which keeps the session resumable and inspectable.
-
-## Recap
-
-| Idea | Remember it as |
-|---|---|
-| Provider | A named connection that sends a chat-completions request to an endpoint. |
-| Credential | Stored in an environment variable named by `api_key_env`, never in config. |
-| Model name | `<provider>/<model-id>`, or a bare id from a recognized family. |
-| Default model | Comes from config, overridden by `SERVO_MODEL` or `servo run -m`. |
-| Tool calls | Servo runs the requested command, records the result, and sends the next request. |
-| Failure | Recorded attempt by attempt; the session stays valid and resumable. |
-| Switch | `/model` changes the model between turns without losing the conversation. |
-
-## Next
-
-Read [Sessions](/docs/concepts/sessions/) to see how these requests become one
-continuous conversation, or the [configuration reference](/reference/configuration/)
-for every provider option.
+- [Set up a provider](/docs/setup-provider/) configures and checks your first connection.
+- [Sessions](/docs/concepts/sessions/) explains how turns and model changes are stored.
+- [config.json reference](/reference/configuration/config-json/) covers every provider and model key.

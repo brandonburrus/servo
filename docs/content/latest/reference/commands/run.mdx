@@ -1,7 +1,7 @@
 ---
 title: servo run
 description: "Run one task headlessly, with flags, streams, exit codes, and JSON event output."
-order: 20
+order: 10
 ---
 
 `servo run` sends one task to the model, lets the turn finish, prints the
@@ -30,7 +30,7 @@ printf 'summarize this repo' | servo run -
 |---|---|
 | `--json` | Write every event to stdout as one JSON line per event. |
 | `--no-stream` | Request the reply whole instead of streaming deltas. The answer prints when the turn ends. |
-| `--commands LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
+| `--bash-verbosity LEVEL` | Command block detail: `description`, `command`, or `output`. Overrides `tui.bash_verbosity` for this run. |
 | `-q`, `--quiet` | Keep the command block, drop its output and progress. |
 | `-m`, `--model <spec>` | Use `provider/model`, or a bare `model` on the inferred provider; overrides `model.default`. |
 | `-r`, `--resume[=<id>]` | Continue a session: the id after `=`, or the latest session in this directory. |
@@ -65,11 +65,11 @@ Committed events have gap-free `seq` starting at 1 and are written to
 `events.jsonl`. Transient events (`model.delta` and `tool.output`) exist only on
 the live stream and carry neither `seq` nor `ts`. `model.delta` has
 `req_id` plus whichever of `reasoning`, `text`, or `tool_call_delta` the delta
-carries. The complete vocabulary is on the [session and protocol
-reference](/reference/session-and-protocol/#events).
+carries. The complete vocabulary is on the [Servo Events
+reference](/reference/servo-events/).
 
 ## Related
 
-- [servo command](/reference/servo/)
-- [servo session](/reference/session/)
+- [servo command](/reference/commands/)
+- [servo session](/reference/commands/session/)
 - [Configuration reference](/reference/configuration/)
