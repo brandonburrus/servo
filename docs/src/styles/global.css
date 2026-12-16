@@ -1602,12 +1602,31 @@ svg {
   inset-inline-end: 8px;
 }
 
+.prose .expressive-code .frame.has-title:not(.is-terminal) .copy {
+  inset-block-start: 1px;
+}
+
 .prose .expressive-code .frame:not(.has-title):not(.is-terminal) .copy {
   inset-block-start: 8px;
 }
 
 .prose .expressive-code .frame:not(.has-title):not(.is-terminal) .ec-line:nth-child(1 of .ec-line) .code {
   padding-inline-end: 53px;
+}
+
+@media (hover: hover) {
+  .prose .expressive-code .frame:has(.ec-line + .ec-line) .copy {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+
+  .prose .expressive-code .frame:has(.ec-line + .ec-line):hover .copy,
+  .prose .expressive-code .frame:has(.ec-line + .ec-line):focus-within .copy,
+  .prose .expressive-code .frame:has(.ec-line + .ec-line) .copy:has(.feedback.show) {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 /* Tables */
@@ -3548,6 +3567,7 @@ svg {
   .sidebar-group a,
   .theme-icon,
   .wordmark-mark svg,
+  .prose .expressive-code .copy,
   .prose .expressive-code .copy button,
   .prose .expressive-code .copy button::before,
   .prose .expressive-code .copy button::after,
