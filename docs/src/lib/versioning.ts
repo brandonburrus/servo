@@ -35,8 +35,8 @@ export const SECTION_LABELS: Record<Section, string> = {
 };
 
 export const SECTION_ICONS: Record<Section, string> = {
-  docs: 'book-open',
-  reference: 'square-code',
+  docs: 'book',
+  reference: 'code-xml',
 };
 
 export const SECTION_DESCRIPTIONS: Record<Section, string> = {
@@ -54,7 +54,7 @@ export const SECTION_TONES: Record<Section, IconTone> = {
 export const CHANGELOG_AREA = {
   key: 'changelog',
   label: 'Changelog',
-  icon: 'list-todo',
+  icon: 'file-cog',
   description: 'Release notes on changes from the latest version.',
   tone: 'queued',
 } as const;
