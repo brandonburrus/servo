@@ -101,6 +101,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 - Hover: nothing moves and no glow or inset edge appears. Area cards deepen their glass, take a fixed cyan accent outline, and turn their title cyan. Index cards fill with a soft selected well. Icon tiles deepen their cyan wash and border. Controls brighten their glass edge and icons pick up the accent. No transform, no hard offsets, no box-shadow change.
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
+- Page changes: internal navigations cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without cross-document View Transitions navigate normally.
 - Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover reveals in sequence: the title enters first, the tagline settles, the install row fades in, then the three area cards rise one by one with a slower duration and wider stagger. Each element takes its timing from `--reveal-duration` and `--reveal-delay`. All motion and the fade stop under `prefers-reduced-motion`.
 - Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
 
@@ -140,7 +141,7 @@ The top nav is flat across the three areas: Documentation, Reference, and Change
 - Body text holds at least 7:1 contrast on the composited reading pane. Secondary text holds 4.5:1. Accent text holds 4.5:1 on the page, glass, and band surfaces; full `--accent-soft` fills carry prose, icons, or a lighter tint behind accent text rather than accent text directly.
 - Focus rings are `2px` `--accent` with a `3px` offset. Mobile targets are at least `44px`.
 - At most four blurred layers render in one viewport: header, sidebar, one sheet, and a dialog when open. Rows inside lists do not each get their own blur.
-- `prefers-reduced-motion` stops drift and reveals. `prefers-contrast: more` and `prefers-reduced-transparency: reduce` drop blur and raise opacity to solid.
+- `prefers-reduced-motion` stops drift, reveals, and page transitions. `prefers-contrast: more` and `prefers-reduced-transparency: reduce` drop blur and raise opacity to solid.
 - Glass never wraps a scrolling container's content in a filtered ancestor that would break sticky positioning. Ambient motion uses `transform` only.
 - No client framework. Existing script hooks and behavior stay as they are.
 
