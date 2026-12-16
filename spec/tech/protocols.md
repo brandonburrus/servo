@@ -21,7 +21,7 @@ Carries hosted command invocations from the `servo` shim client, running inside 
 - **Transport:** Unix domain socket at `SERVO_SOCKET`. One connection per invocation. JSON-RPC 2.0 messages, one per line (NDJSON, UTF-8, `\n`-terminated).
 - **Auth:** every request carries `token`, the value of `SERVO_TOKEN`. A mismatch returns error `-32001` and closes the connection.
 - **Client constraints:** the shim uses blocking std I/O only, so startup does not pay for an async runtime.
-- **Shims:** a session installs one symlink per hosted command in `<session>/bin/`, each pointing at the `servo` binary, and prepends that directory to the shell's `PATH`. `argv[0]`'s basename is the only thing that says which command was asked for: `servo` under any other name is a shim. A name that another binary on the resolved `PATH` already answers to is printed as a startup warning, because inside the session the shim wins.
+- **Shims:** a session installs one symlink per hosted command in `<session>/bin/`, each pointing at the `servo` binary, and prepends that directory to the shell's `PATH`. `argv[0]`'s basename is the only thing that says which command was asked for: the binary under any name other than its own program name is a shim, and a command cannot take that program name. A name that another binary on the resolved `PATH` already answers to is printed as a startup warning, because inside the session the shim wins.
 - **`--help`:** `--help` and `-h` never reach the plugin. The server answers from the command's `CommandSpec::help` and exits 0, so a command cannot be broken by the one invocation every user tries first.
 
 ### `command.invoke` (client → server, request)

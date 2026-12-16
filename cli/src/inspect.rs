@@ -375,6 +375,7 @@ mod tests {
             &plugins::builtins(),
             &PluginSettings::default(),
             plugins::REQUIRED,
+            "servo",
         )
         .expect("the built-in plugins load with no settings")
     }

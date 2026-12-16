@@ -29,15 +29,24 @@ use servo_agent_core::PluginSettings;
 /// cannot do that.
 pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 
+/// The name the binary was started under, for reserving a command name it answers to.
+static PROGRAM: OnceLock<String> = OnceLock::new();
+
 /// Plugins supplied by a library caller, appended after the shipped plugins.
 static EXTRA: OnceLock<Vec<Arc<dyn Plugin>>> = OnceLock::new();
 
-/// Add the caller's plugins to this process's built-in set.
+/// Record the library caller's program name and add its plugins to the built-in set.
 ///
 /// The library entry point runs once per process, so the first list wins and a
 /// later call in the same process is ignored.
-pub(crate) fn install_extra(plugins: Vec<Arc<dyn Plugin>>) {
+pub(crate) fn install(program: &str, plugins: Vec<Arc<dyn Plugin>>) {
+    let _ = PROGRAM.set(program.to_owned());
     let _ = EXTRA.set(plugins);
+}
+
+/// The binary's own name, which a plugin command cannot take.
+pub(crate) fn program() -> &'static str {
+    PROGRAM.get().map_or("servo", String::as_str)
 }
 
 /// The plugins this build installs, in load order.
@@ -366,7 +375,8 @@ mod tests {
             "tui".to_owned(),
             serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
         )]);
-        let set = PluginSet::load(&builtins(), &settings, REQUIRED).expect("the build loads");
+        let set =
+            PluginSet::load(&builtins(), &settings, REQUIRED, "servo").expect("the build loads");
         assert!(
             surface("tui", &set).is_none(),
             "a turned-off plugin registers no surface to start"
@@ -406,7 +416,7 @@ mod tests {
     }
 
     fn loaded(settings: &PluginSettings) -> PluginSet {
-        PluginSet::load(&builtins(), settings, REQUIRED).expect("the build loads")
+        PluginSet::load(&builtins(), settings, REQUIRED, "servo").expect("the build loads")
     }
 
     fn rows_of(settings: &PluginSettings) -> Vec<Row> {
@@ -496,7 +506,7 @@ mod tests {
             "hooked".to_owned(),
             serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
         )]);
-        let set = PluginSet::load(&plugins, &settings, &["core"]).expect("the list loads");
+        let set = PluginSet::load(&plugins, &settings, &["core"], "servo").expect("the list loads");
         let rows = rows(&set);
         let hooked = row(&rows, "hooked");
         assert!(!hooked.enabled);
@@ -546,7 +556,7 @@ mod tests {
     #[test]
     fn a_plugin_is_listed_with_the_hooks_it_registered() {
         let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Hooked)];
-        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"])
+        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
             .expect("the list loads");
         let rows = rows(&set);
         let hooked = row(&rows, "hooked");
@@ -621,7 +631,7 @@ mod tests {
         }
 
         let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(CorePlugin), Arc::new(Commands)];
-        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"])
+        let set = PluginSet::load(&plugins, &PluginSettings::default(), &["core"], "servo")
             .expect("the list loads");
         let rows = rows(&set);
         let commands = row(&rows, "commands");

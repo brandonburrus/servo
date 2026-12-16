@@ -36,7 +36,7 @@ use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 /// a plugin command shim. `plugins` are appended after the shipped plugins. This is
 /// a process entry point and installs its plugin list once per process.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
-    plugins::install_extra(plugins);
+    plugins::install(program, plugins);
     let mut args = std::env::args_os();
     // Started under a command's name, this binary is that command's shim and the
     // arguments are the command's, not servo's.
