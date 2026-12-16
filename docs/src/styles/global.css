@@ -53,6 +53,7 @@
   --code-border: #d3dae4;
   --code-dim: #566173;
   --code-fg: #6c6c6c;
+  --tui-bg: #dfe4ec;
 
   --callout-note-bg: #e3f0ee;
   --callout-note-border: #a8ccc7;
@@ -117,6 +118,7 @@
   --code-border: #2a333f;
   --code-dim: #a3adbc;
   --code-fg: #e8e8e8;
+  --tui-bg: #10161f;
 
   --callout-note-bg: #1b3032;
   --callout-note-border: #34605d;
@@ -1965,7 +1967,7 @@ svg {
   overflow: hidden;
   border: 1px solid var(--code-border);
   border-radius: var(--radius);
-  background: var(--code-bg);
+  background: var(--tui-bg);
   color: var(--prose);
   font-family: var(--tui-mono);
   font-size: 0.8rem;
