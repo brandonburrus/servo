@@ -100,14 +100,14 @@ flowchart LR
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
-| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | no | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit) | sdk |
+| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
 | `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-secrets, plugin-sandbox, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, testkit, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
-The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The five marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md), which supersedes [ADR-0015](adr/0012-publish-releases-with-oidc.md) and amends [ADR-0013](adr/0013-publish-the-secrets-plugin.md).
+The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The six marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md), which supersedes [ADR-0012](adr/0012-publish-releases-with-oidc.md) and amends [ADR-0013](adr/0013-publish-the-secrets-plugin.md), whose published set is extended by [ADR-0016](adr/0016-publish-the-sandbox-plugin.md).
 
 Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crate self-contained.
 
@@ -149,7 +149,7 @@ planned, not an existing out-of-process session transport.
 | Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
 | Process model | One process per session | Always-on daemon | [0005](adr/0005-process-per-session.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
-| Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0012](adr/0015-macos-containment-policy-and-egress.md) |
+| Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |
 | Jobs as a command | `job` command plugin | `background` tool field | Not an ADR (A1) |
 

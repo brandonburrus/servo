@@ -15,8 +15,10 @@ the same plugin.
   `sandbox.mode` (available only on macOS).
 - A loopback HTTP/CONNECT egress broker for sessions whose effective
   `sandbox.network.mode` is `allowlist`.
-- Metadata-only network denial audit records: a `plugin.event` session event with
-  `kind: "network.denied"` and lines in `<servo_home>/logs/network-denials.jsonl`.
+- Metadata-only network denial audit records with redacted hosts: a
+  `plugin.event` session event with `kind: "network.denied"` and lines in
+  `<servo_home>/logs/network-denials.jsonl`, written to a private `0700`
+  directory and `0600` file without following symlinks.
 - The `/sandbox` slash command.
 
 ## Availability
@@ -36,17 +38,21 @@ The generated profile starts from `(deny default)` and then allows:
 
 - reading files generally, except the protected paths below, which are denied
   for read and write;
-- reading the session's own directory;
 - writing the workspace, the session directory, the temporary directory,
-  `/private/tmp`, `/dev/null`, `/dev/tty`, `/dev/random`, and `/dev/urandom`;
+  `/private/tmp`, `/dev/null`, and `/dev/tty`;
 - process creation, signalling only the command's own process group, and the
   system services commands need to start (`sysctl-read`, `mach-lookup`);
+  `/dev/random` and `/dev/urandom` are readable;
 - outbound network according to `sandbox.network` (below).
 
-Protected paths are resolved from the user's home directory when they exist:
-`~/.ssh`, `~/.gnupg`, `~/Library/Keychains`, `~/.servo/config.json`,
-`~/.servo/secrets.json`, `~/.servo/credentials.json`, and
-`~/.servo/sessions`. They are canonicalized and deduplicated.
+Protected paths are resolved from two roots when they exist. The user's home
+(`HOME`) contributes `~/.ssh`, `~/.gnupg`, and `~/Library/Keychains`; the Servo
+home (`SERVO_HOME`, defaulting to `~/.servo`) contributes `config.json`,
+`secrets.json`, `credentials.json`, and `sessions`. Paths are canonicalized and
+deduplicated. The current command's own session directory is allowed after the
+protected denies, except its `run` guard directory, and writes to
+`<servo_home>/logs` are denied even when the session directory or servo home
+would otherwise allow them.
 
 In every mode except `open`, the profile allows a connection to the dispatcher's
 Unix socket (`SERVO_SOCKET`) when the command has that variable, so command shims
@@ -58,7 +64,7 @@ can call back into Servo. Direct network egress remains denied.
 |---|---|
 | `off` (default; alias `deny`) | Deny all outbound network except the dispatcher socket. |
 | `allowlist` | Deny direct egress; start a loopback HTTP/CONNECT broker and allow connections to it only. |
-| `open` | Allow outbound network with no host filter. |
+| `open` | Allow outbound network with no host filter. User configuration only; combining it with deny rules is a configuration error. |
 
 In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
 command spawn, the executor mints a fresh 24-byte random credential scoped to
@@ -66,13 +72,23 @@ that command, sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lowercase
 forms to `http://servo:<token>@127.0.0.1:<port>`, and replaces `no_proxy` with
 `NO_PROXY=localhost,127.0.0.1,::1`. Requests without a valid credential get
 `407`. A destination outside the effective allowlist or inside the deny list is
-refused and audited; deny rules win over allow rules. `CONNECT` tunnels forward
-only to matching destinations and do not forward the proxy credential. DNS and
-raw non-HTTP egress from a command are not proxied and fail closed.
+refused and audited; deny rules win over allow rules. `CONNECT` is refused with
+`403` and audited whenever the policy has any hostname deny rules, because a
+tunnel cannot inspect the hostname inside TLS. Plain HTTP requests validate the
+authority, rewrite `Host` to the checked destination, and drop client proxy
+headers before forwarding. DNS and raw non-HTTP egress from a command are not
+proxied and fail closed.
+
+`servo sandbox status` reports `egress broker: per-session loopback` in
+`allowlist` mode without starting a broker or minting credentials; a running
+session's posture reports the actual `127.0.0.1:<port>` address.
 
 Denial records carry only metadata: timestamp, destination host, destination
-port, reason, and the session and command ids when known. Paths, query strings,
-headers, and bodies are never recorded.
+port, reason, and the session and command ids when known. The host is redacted
+with the session's redactor before the event or audit line is written. Paths,
+query strings, headers, and bodies are never recorded. Audit lines live at
+`<servo_home>/logs/network-denials.jsonl` in a real `0700` directory, opened as
+a `0600` file without following symlinks.
 
 ## Hosted commands and escalation
 

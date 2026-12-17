@@ -392,10 +392,12 @@ impl Hosting {
         }
     }
 
-    /// The same session, sharing the slot its executor posture is installed in.
+    /// The same session, reporting its posture from the slot its caller installs.
     ///
-    /// A child inherits the parent's slot through its own hosting, so a handle
-    /// built before the shell still reports the live posture afterwards.
+    /// The caller fills the slot once the shell exists, so a handle that
+    /// outlives the shell still reports the live posture. A spawned child does
+    /// not inherit its parent's slot: its hosting starts with `posture: None`
+    /// unless a caller installs one with this method.
     #[must_use]
     pub fn with_posture(
         mut self,

@@ -38,8 +38,9 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The five
-  crates named in `spec/adr/0013-publish-the-secrets-plugin.md` set `publish = true`;
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The six
+  crates named in `spec/adr/0013-publish-the-secrets-plugin.md` and
+  `spec/adr/0016-publish-the-sandbox-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
 - **Releases use the `release` skill.** Cut every release with `/release`
   (`.agents/skills/release/SKILL.md`); never publish crates, push a release tag,

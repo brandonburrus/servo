@@ -1,5 +1,14 @@
 # Log
 
+## 2026-12-17
+
+- Made `servo-agent-plugin-sandbox` the sixth published crate
+  ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)): the CLI links it
+  unconditionally, so it sets `publish = true`, ships its own `LICENSE.md`, and
+  joins `scripts/publish-crates.sh` and the `release` skill between
+  `servo-agent-plugin-secrets` and `servo-agent`. Updated the published-set
+  records, architecture table, quality spec, roadmap, and docs.
+
 ## 2026-12-16
 
 - Implemented secrets (`F13`): the removable `servo-agent-plugin-secrets` plugin
@@ -66,7 +75,7 @@
   `scripts/set-release-version.py`, which rewrites the workspace version,
   internal dependency constraints, and lockfile before publishing. The `0.1.0`
   bootstrap remains a manual owner step because Trusted Publishing requires each
-  crate to exist; [ADR-0015](adr/0012-publish-releases-with-oidc.md) records the
+  crate to exist; [ADR-0012](adr/0012-publish-releases-with-oidc.md) records the
   decision and the release specs record the setup steps.
 - Resolved the review on stored-request replay. `model.request` now carries
   `messages_blob` and `tools_blob` when a `ModelRequest` hook rewrote the message

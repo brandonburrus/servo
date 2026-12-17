@@ -46,33 +46,48 @@ the core registers `LocalExecutorFactory` for `none`, and a plugin may register
 another. Duplicate executor ids are rejected at plugin load.
 
 The Seatbelt profile denies by default, allows process operations, self-signals,
-`sysctl-read`, `mach-lookup`, and file reads, denies reads and writes under
-protected paths (`~/.ssh`, `~/.gnupg`, `~/.servo/config.json`,
-`~/.servo/secrets.json`, `~/.servo/credentials.json`, `Library/Keychains`, and
-`~/.servo/sessions`), and allows writes only to the workspace, the session's own
-directory, the session temp directory, `/private/tmp`, and `/dev/null`/`/dev/tty`.
-Network is allowed only as the selected network policy permits, plus outbound connections to the session's dispatcher Unix socket (`SERVO_SOCKET`) when it is set, which are not external network access.
+`sysctl-read`, `mach-lookup`, and file reads, and denies reads and writes under
+protected paths split by root: the OS user home (`HOME`) contributes existing
+`.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home (`SERVO_HOME`,
+defaulting to `~/.servo`) contributes `config.json`, `secrets.json`,
+`credentials.json`, and `sessions`. Writable allows cover the workspace, the
+session's own directory, the session temp directory, `/private/tmp`, and
+`/dev/null`/`/dev/tty` (`/dev/random` and `/dev/urandom` are readable). Protected
+read/write denies are emitted after broad writable allows, followed by an
+own-session read/write allow, then write-only denies for `<session>/run` and
+`<servo_home>/logs` so guard records and audit logs cannot be replaced through a
+writable path. Network is allowed only as the selected network policy permits,
+plus outbound connections to the session's dispatcher Unix socket
+(`SERVO_SOCKET`) when it is set, which are not external network access.
 
 ### Network policy
 
 `sandbox.network` is an object with `mode` (`off`, `allowlist`, or `open`; `deny`
 is an alias for `off`), `allow`, and `deny`, each rule a host with an optional
 port (`host`, `host:port`, `[ipv6]:port`; a leading `*.` matches strict
-subdomains; an omitted port matches every port). Deny rules always beat allow rules.
-The default is `mode = "off"` with empty lists. `open` grants the child the
-executor's native network access with no broker.
+subdomains; an omitted port matches every port). Deny rules always beat allow rules,
+and IPv4/IPv6 literals are canonicalized before comparison. The default is
+`mode = "off"` with empty lists. `open` grants the child the executor's native
+network access with no broker; combining `open` with non-empty `deny` rules is
+rejected by config extraction and by executor/broker validation because open mode
+cannot enforce the denials.
 
 In `allowlist` mode the executor starts a loopback HTTP/CONNECT proxy on
 `127.0.0.1` with an ephemeral port and sets `HTTP_PROXY`, `HTTPS_PROXY`,
 `ALL_PROXY`, and their lower-case forms to
 `http://servo:<per-command-token>@127.0.0.1:<port>`, with `NO_PROXY` set to
 loopback addresses. The broker mints a random credential per command, attributes
-the credential to the command's `command_id`, requires it with a `407` otherwise,
-enforces the same deny-before-allow policy on each destination, stops accepting
-when the executor is dropped, and clears its credential table. The Seatbelt
-profile permits outbound connections only to the broker's loopback port (and the
-session's dispatcher Unix socket when present). The allowlist therefore covers
-proxy-aware HTTP/HTTPS clients only; other network traffic fails closed.
+the credential to the command's `command_id`, and requires it with a `407`
+otherwise. It enforces deny-before-allow on each destination. `CONNECT` is
+refused with `403` and audited whenever the policy has hostname deny rules,
+because a tunnel cannot inspect the hostname inside TLS. Plain HTTP validates the
+authority, rewrites `Host` to the checked destination, drops client proxy
+headers, and relays request and response bodies concurrently. Broker shutdown
+stops accepting, tracks and shuts down active client/upstream streams, waits
+boundedly for handlers, and clears its credential table and listener state. The
+Seatbelt profile permits outbound connections only to the broker's loopback port
+(and the session's dispatcher Unix socket when present). The allowlist therefore
+covers proxy-aware HTTP/HTTPS clients only; other network traffic fails closed.
 
 ### Project narrowing and trust
 
@@ -81,27 +96,37 @@ replace `sandbox.mode = "none"` with a confined executor, but cannot remove an
 executor or switch a confined executor to another one. The network mode rank is
 `off < allowlist < open`; a project layer may lower it but not raise it. In
 `allowlist` mode, every project allow rule must be matched by a user allow rule.
-Project deny rules are appended to the user's deny list. Opening the network, or
-setting a project sandbox block that would weaken the user's setting, is a config
-error naming the file and the fix. The sandbox block is shape-checked in project
-files like any other block.
+Project deny rules are appended to the user's deny list; appending a deny rule
+when the user mode is `open` is also a config error because open mode cannot
+enforce deny rules. Opening the network, or setting a project sandbox block that
+would weaken the user's setting, is a config error naming the file and the fix.
+The sandbox block is shape-checked in project files like any other block.
 
 ### Denial audit and status
 
 Network denials are recorded as metadata only: timestamp, optional session id,
-optional `command_id`, destination host and port, and a reason. The broker appends
-one JSON object per denial to `<servo_home>/logs/network-denials.jsonl` (mode
-`0600`), and a session's broker also emits a `plugin.event` with plugin `sandbox`,
-kind `network.denied`, and the same data. No request or response payload is written.
+optional `command_id`, destination host and port, and a reason. The destination
+host is redacted through the session's `TextRedactor` before either the session
+event or audit line is written (the CLI also redacts event `command_id` and
+reason before commit). The broker appends one JSON object per denial to the
+host-wide `<servo_home>/logs/network-denials.jsonl` in a real `0700` directory,
+opening the `0600` file with `O_NOFOLLOW`, and a session's broker also emits a
+`plugin.event` with plugin `sandbox`, kind `network.denied`, and the same
+redacted data. No request or response payload is written.
 
 Posture is reported by `Executor::posture()` and exposed as `servo sandbox status
-[--json]` (versioned JSON, `schema_version: 1`) and `/sandbox` in the TUI. The
-report includes the selected executor, availability, sandboxed flag and summary,
-effective network policy (including `effective_allow`), writable and protected
-paths, the egress broker address when running, `hosted_boundary_outside_containment`,
-and `escalation_grants` (zero until `F36`). Status surfaces are read-only and cannot
-widen the policy. Hosted plugin commands run in the session process and therefore
-outside containment; the status surfaces state that boundary explicitly.
+[--json]` (versioned JSON, `schema_version: 1`) and `/sandbox` in the TUI. `servo
+sandbox status` asks `ExecutorFactory::posture` for a status-only posture so the
+macOS factory reports availability and `egress_broker: "per-session loopback"`
+without binding a listener or minting credentials; a running executor reports
+the actual `127.0.0.1:<port>` address. The `none` executor reports its enforced
+`open` policy with empty rules. The report includes the selected executor,
+availability, sandboxed flag and summary, effective network policy (including
+`effective_allow`), writable and protected paths, egress broker,
+`hosted_boundary_outside_containment`, and `escalation_grants` (zero until
+`F36`). Status surfaces are read-only and cannot widen the policy. Hosted plugin
+commands run in the session process and therefore outside containment; the
+status surfaces state that boundary explicitly.
 
 ## Alternatives Considered
 
@@ -132,7 +157,8 @@ outside containment; the status surfaces state that boundary explicitly.
 - **Easier**: adding Linux or Docker executors needs no core change beyond
   registering an `ExecutorFactory`; status surfaces read one posture type.
 - **Harder**: allowlist enforcement only covers proxy-aware HTTP/HTTPS clients;
-  raw TCP and DNS through the broker fail closed and must be documented. Seatbelt
+  raw TCP and DNS through the broker fail closed, and hostname deny rules cannot
+  be enforced through `CONNECT`, which is refused when any are configured. Seatbelt
   remains deprecated by Apple and may break in a future macOS.
 - **Follow-ups**: escalation handling, denial-driven escalation, and `--approve`
   are `F36`; Linux containment is `F39`; a container executor is `F40`. `F35`

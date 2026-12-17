@@ -2758,7 +2758,7 @@ mod tests {
         let dir = tree(&[
             (
                 "home/config.json",
-                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"mode": "none", "network": {"mode": "open", "deny": ["blocked.example.com"]}}}"#,
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"mode": "none", "network": {"mode": "open"}}}"#,
             ),
             (
                 ".servo.json",
@@ -2779,10 +2779,45 @@ mod tests {
             .iter()
             .map(|rule| (rule.host.as_str(), rule.port))
             .collect();
+        assert_eq!(deny, [("local.example.com", None)]);
+    }
+
+    #[test]
+    fn open_network_mode_with_deny_rules_is_refused() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"mode": "open", "deny": ["blocked.example.com"]}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("open cannot enforce deny rules");
         assert_eq!(
-            deny,
-            [("blocked.example.com", None), ("local.example.com", None)]
+            error.problem(),
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`"
         );
+        assert!(error.hint().contains("allowlist"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_project_deny_rule_cannot_combine_with_an_open_network() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"sandbox": {"network": {"mode": "open"}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"network": {"deny": ["blocked.example.com"]}}}"#,
+            ),
+        ]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("open cannot enforce deny rules");
+        assert_eq!(
+            error.problem(),
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`"
+        );
+        assert!(error.hint().contains("allowlist"), "{}", error.hint());
     }
 
     #[test]

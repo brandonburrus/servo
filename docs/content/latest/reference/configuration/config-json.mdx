@@ -135,9 +135,9 @@ or model. Each fails with a hint naming the key.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `mode` | string | `"macos"` on macOS, `"none"` elsewhere | Executor id. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id learned from config is an error naming the installed executors. |
-| `network.mode` | `"off"` \| `"allowlist"` \| `"open"` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. |
+| `network.mode` | `"off"` \| `"allowlist"` \| `"open"` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. `"open"` cannot be combined with a non-empty `network.deny`. |
 | `network.allow` | array of rules | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. |
-| `network.deny` | array of rules | `[]` | Destinations always denied. Deny wins over allow. |
+| `network.deny` | array of rules | `[]` | Destinations always denied. Deny wins over allow. Non-empty rules require a mode that can enforce them; `open` is a configuration error. |
 
 ```jsonc
 {
@@ -164,9 +164,16 @@ is a different `Executor`, and plugins register executor factories by id.
   variables; the broker rejects missing or wrong credentials with `407`, denies
   destinations outside `allow` or inside `deny`, and records only metadata
   (`host`, `port`, `reason`) to the session event log and
-  `<servo_home>/logs/network-denials.jsonl`. Raw non-HTTP egress and DNS from a
+  `<servo_home>/logs/network-denials.jsonl`. The host is redacted before
+  recording; the audit file is written to a real `0700` directory and `0600`
+  file opened without following symlinks. `CONNECT` is refused with `403` whenever the
+  policy has hostname deny rules, because a tunnel cannot inspect the hostname
+  inside TLS. Plain HTTP requests validate and rewrite `Host` to the checked
+  destination and drop client proxy headers. Raw non-HTTP egress and DNS from a
   command are not proxied and fail closed.
-- `open` allows outbound network with no host filter. It is user-level only.
+- `open` allows outbound network with no host filter. It is user-level only and
+  cannot carry deny rules; `network.mode = "open"` with a non-empty `network.deny`
+  is a configuration error.
 
 ### Project narrowing
 
@@ -175,8 +182,9 @@ user file and environment. It can replace `mode: "none"` with a confined
 executor, cannot weaken a confined mode to `none` or swap it for another,
 cannot raise `network.mode` (`off` < `allowlist` < `open`), cannot allow a
 destination outside the user's allowlist, and cannot remove a user deny rule.
-Project denials are appended. A widening attempt is a configuration error naming
-the file and key.
+Project denials are appended; appending one while the user mode is `open` is a
+configuration error because open mode cannot enforce deny rules. A widening
+attempt is a configuration error naming the file and key.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
 session to see the resolved policy, writable and protected paths, and whether

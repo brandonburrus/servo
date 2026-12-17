@@ -6,9 +6,9 @@ order: 50
 
 `servo sandbox status` reports what would confine a session's commands. It reads
 the user and project configuration, resolves the executor named by
-`sandbox.mode`, and prints its posture without opening a session or running a
-command. Use it to check the effective policy before trusting a task with
-sensitive files.
+`sandbox.mode`, and prints its posture without opening a session, running a
+command, or starting an egress broker. Use it to check the effective policy
+before trusting a task with sensitive files.
 
 ## Synopsis
 
@@ -31,15 +31,18 @@ network: allowlist
 containment: sandboxed
 summary: macOS seatbelt: workspace, session, and temp writes only
 writable paths: /Users/me/project, /private/tmp, ...
-protected paths: /Users/me/.ssh, /Users/me/.gnupg, ...
-egress broker: 127.0.0.1:54321
+protected paths: /Users/me/.ssh, /Users/me/.gnupg, /Users/me/Library/Keychains, /Users/me/.servo/config.json, ...
+egress broker: per-session loopback
 hosted commands outside containment: yes
 ```
 
 When the configured executor is unavailable, `available` shows `no` with the
 reason and the posture lines are omitted. `allow` appears only when the
 effective allowlist is non-empty, `deny` only when deny rules are configured,
-and `egress broker` only in `allowlist` network mode.
+and `egress broker` only in `allowlist` network mode. Status reports the
+`per-session loopback` marker without binding a listener or minting
+credentials; a running session's posture carries the actual
+`127.0.0.1:<port>` address.
 
 ## `--json`
 
@@ -49,13 +52,13 @@ Prints one JSON object with `schema_version: 1`:
 |---|---|
 | `configured_mode` | The resolved `sandbox.mode`. |
 | `executor` | The reporting executor's id, or `null` when unavailable. |
-| `available` | Whether the executor could be created on this machine. |
+| `available` | Whether the executor reported a usable posture on this machine. |
 | `unavailable_reason` | Why not, or `null`. |
 | `sandboxed` | Whether commands are confined, or `null` when unavailable. |
 | `summary` | One-line description of the confinement. |
-| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies access to. |
-| `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The configured policy and the allow rules left after deny rules are applied. |
-| `egress_broker` | `127.0.0.1:<port>` in allowlist mode, otherwise `null`. |
+| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. The profile also write-denies the session `run` guard directory and `<servo_home>/logs`. |
+| `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The policy the executor enforces and the allow rules left after deny rules are applied. `none` reports `open` with empty rules; when the executor is unavailable, this is the configured policy. |
+| `egress_broker` | `per-session loopback` in allowlist mode, otherwise `null`. Status starts no broker; a live session posture reports `127.0.0.1:<port>`. |
 | `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox. |
 | `escalation_grants` | Reserved; always `0` in this build. |
 | `available_executors` | Executor ids this build can create on this machine. |

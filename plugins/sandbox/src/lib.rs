@@ -10,23 +10,32 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as URL64};
 use servo_agent_sdk::{
     AuditSink, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory, ExecutorInfo,
     HostPort, Manifest, NetworkDenial, NetworkMode, NetworkPolicy, Plugin, PluginConfig,
-    ProcessExecutor, Registry, Result, SandboxPosture, SessionId, SpawnSpec,
+    ProcessExecutor, Registry, Result, SandboxPosture, SessionId, SpawnSpec, TextRedactor,
 };
 
 /// The manifest id.
 pub const PLUGIN_ID: &str = "sandbox";
 /// The `sandbox.mode` value this plugin implements.
 pub const EXECUTOR_ID: &str = "macos";
+
+const SUMMARY: &str = "macOS seatbelt: workspace, session, and temp writes only";
+
+#[cfg(target_os = "macos")]
+const O_NOFOLLOW: i32 = 0x0100;
+#[cfg(target_os = "linux")]
+const O_NOFOLLOW: i32 = 0o400_000;
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
+const O_NOFOLLOW: i32 = 0x0100;
 
 /// The base sandbox plugin, for the CLI composition root.
 #[must_use]
@@ -71,29 +80,115 @@ impl ExecutorFactory for MacosExecutorFactory {
     }
 
     fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>> {
+        validate_policy(&context.policy)?;
         self.availability().map_err(|reason| {
             Error::Invalid(format!("the macos executor is unavailable: {reason}"))
         })?;
+        let layout = Layout::from_context(context);
+        let broker = if context.policy.mode == NetworkMode::Allowlist {
+            let audit_path = context.audit_path.clone().or_else(|| {
+                resolved_servo_home(context).map(|home| home.join("logs/network-denials.jsonl"))
+            });
+            Some(Arc::new(Broker::start(
+                context.policy.clone(),
+                audit_path,
+                context.audit.clone(),
+                context.session_id.clone(),
+                context.redactor.clone(),
+            )?))
+        } else {
+            None
+        };
+        let profile = Profile {
+            writable: layout.writable,
+            protected: layout.protected,
+            own_session: layout.own_session,
+            write_denied: layout.write_denied,
+            policy: context.policy.clone(),
+            broker_port: broker.as_ref().map(|broker| broker.port),
+        };
+        Ok(Arc::new(MacosExecutor {
+            inner: ProcessExecutor::new(EXECUTOR_ID, ExecutorInfo::new(true, SUMMARY)),
+            profile,
+            broker,
+        }))
+    }
+
+    fn posture(&self, context: &ExecutorContext) -> Result<SandboxPosture> {
+        validate_policy(&context.policy)?;
+        self.availability().map_err(|reason| {
+            Error::Invalid(format!("the macos executor is unavailable: {reason}"))
+        })?;
+        let layout = Layout::from_context(context);
+        Ok(SandboxPosture {
+            executor: EXECUTOR_ID.to_owned(),
+            available: true,
+            sandboxed: true,
+            summary: SUMMARY.to_owned(),
+            workspace: None,
+            writable_paths: layout.writable,
+            protected_paths: layout.protected,
+            network: context.policy.clone(),
+            egress_broker: (context.policy.mode == NetworkMode::Allowlist)
+                .then(|| "per-session loopback".to_owned()),
+            hosted_boundary_outside_containment: true,
+            escalation_grants: 0,
+        })
+    }
+}
+
+/// Reject a policy the seatbelt profile or broker cannot enforce.
+fn validate_policy(policy: &NetworkPolicy) -> Result<()> {
+    if policy.mode == NetworkMode::Open && !policy.deny.is_empty() {
+        return Err(Error::Invalid(
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`; \
+             use `allowlist` to enforce deny rules, or remove the deny rules"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn resolved_servo_home(context: &ExecutorContext) -> Option<PathBuf> {
+    context
+        .servo_home
+        .clone()
+        .or_else(|| context.home.as_ref().map(|home| home.join(".servo")))
+}
+
+#[derive(Debug)]
+struct Layout {
+    writable: Vec<PathBuf>,
+    protected: Vec<PathBuf>,
+    own_session: Option<PathBuf>,
+    write_denied: Vec<PathBuf>,
+}
+
+impl Layout {
+    fn from_context(context: &ExecutorContext) -> Self {
         let canonical =
             |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let servo_home = resolved_servo_home(context);
         let mut protected = Vec::new();
         if let Some(home) = &context.home {
-            for relative in [
-                ".ssh",
-                ".gnupg",
-                "Library/Keychains",
-                ".servo/config.json",
-                ".servo/secrets.json",
-                ".servo/credentials.json",
-            ] {
+            for relative in [".ssh", ".gnupg", "Library/Keychains"] {
                 let path = home.join(relative);
                 if path.exists() {
                     protected.push(canonical(&path));
                 }
             }
-            let sessions = home.join(".servo/sessions");
-            if sessions.exists() {
-                protected.push(canonical(&sessions));
+        }
+        if let Some(servo_home) = &servo_home {
+            for relative in [
+                "config.json",
+                "secrets.json",
+                "credentials.json",
+                "sessions",
+            ] {
+                let path = servo_home.join(relative);
+                if path.exists() {
+                    protected.push(canonical(&path));
+                }
             }
         }
         protected.dedup();
@@ -107,35 +202,24 @@ impl ExecutorFactory for MacosExecutorFactory {
             writable.push(session.clone());
         }
         writable.dedup();
-
-        let broker = if context.policy.mode == NetworkMode::Allowlist {
-            Some(Arc::new(Broker::start(
-                context.policy.clone(),
-                context.audit_path.clone(),
-                context.audit.clone(),
-                context.session_id.clone(),
-            )?))
-        } else {
-            None
-        };
-        let profile = Profile {
+        let mut write_denied = Vec::new();
+        if let Some(session) = &own_session {
+            write_denied.push(session.join("run"));
+        }
+        if let Some(servo_home) = &servo_home {
+            let logs = servo_home.join("logs");
+            write_denied.push(if logs.exists() {
+                canonical(&logs)
+            } else {
+                canonical(servo_home).join("logs")
+            });
+        }
+        Self {
             writable,
             protected,
             own_session,
-            policy: context.policy.clone(),
-            broker_port: broker.as_ref().map(|broker| broker.port),
-        };
-        Ok(Arc::new(MacosExecutor {
-            inner: ProcessExecutor::new(
-                EXECUTOR_ID,
-                ExecutorInfo::new(
-                    true,
-                    "macOS seatbelt: workspace, session, and temp writes only",
-                ),
-            ),
-            profile,
-            broker,
-        }))
+            write_denied,
+        }
     }
 }
 
@@ -175,7 +259,7 @@ impl Executor for MacosExecutor {
             executor: EXECUTOR_ID.to_owned(),
             available: true,
             sandboxed: true,
-            summary: "macOS seatbelt: workspace, session, and temp writes only".to_owned(),
+            summary: SUMMARY.to_owned(),
             workspace: None,
             writable_paths: self.profile.writable.clone(),
             protected_paths: self.profile.protected.clone(),
@@ -254,6 +338,7 @@ struct Profile {
     writable: Vec<PathBuf>,
     protected: Vec<PathBuf>,
     own_session: Option<PathBuf>,
+    write_denied: Vec<PathBuf>,
     policy: NetworkPolicy,
     broker_port: Option<u16>,
 }
@@ -265,6 +350,10 @@ fn quote(value: &str) -> String {
 
 impl Profile {
     fn render(&self, socket: Option<&str>) -> String {
+        debug_assert!(
+            self.policy.mode != NetworkMode::Open || self.policy.deny.is_empty(),
+            "open network mode cannot enforce deny rules"
+        );
         let mut out = String::from(
             "(version 1)\n\
              (deny default)\n\
@@ -274,6 +363,14 @@ impl Profile {
              (allow mach-lookup)\n\
              (allow file-read*)\n",
         );
+        for path in &self.writable {
+            if Some(path) == self.own_session.as_ref() {
+                continue;
+            }
+            if let Some(text) = path.to_str() {
+                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+            }
+        }
         for path in &self.protected {
             if let Some(text) = path.to_str() {
                 out.push_str(&format!("(deny file-read* (subpath {}))\n", quote(text)));
@@ -284,10 +381,11 @@ impl Profile {
             && let Some(text) = path.to_str()
         {
             out.push_str(&format!("(allow file-read* (subpath {}))\n", quote(text)));
+            out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
         }
-        for path in &self.writable {
+        for path in &self.write_denied {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
+                out.push_str(&format!("(deny file-write* (subpath {}))\n", quote(text)));
             }
         }
         out.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))\n");
@@ -326,6 +424,8 @@ struct Broker {
     policy: Arc<NetworkPolicy>,
     audit: Audit,
     credentials: Credentials,
+    connections: Connections,
+    handlers: Handlers,
 }
 
 impl std::fmt::Debug for Broker {
@@ -340,7 +440,9 @@ impl Broker {
         audit_path: Option<PathBuf>,
         sink: Option<Arc<dyn AuditSink>>,
         session_id: Option<SessionId>,
+        redactor: Option<Arc<dyn TextRedactor>>,
     ) -> Result<Self> {
+        validate_policy(&policy)?;
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|error| {
             Error::Process(format!("could not start the egress broker: {error}"))
         })?;
@@ -352,11 +454,14 @@ impl Broker {
             .set_nonblocking(true)
             .map_err(|error| Error::Process(format!("could not configure the broker: {error}")))?;
         let shutdown = Arc::new(AtomicBool::new(false));
+        let connections = Connections::new(Arc::clone(&shutdown));
+        let handlers = Handlers::new();
         let policy = Arc::new(policy);
         let audit = Audit {
             path: audit_path,
             sink,
             session_id,
+            redactor,
         };
         let credentials: Credentials = Arc::new(Mutex::new(HashMap::new()));
         let broker = Self {
@@ -366,18 +471,37 @@ impl Broker {
             policy,
             audit,
             credentials,
+            connections: connections.clone(),
+            handlers: handlers.clone(),
         };
         let stop = broker.shutdown.clone();
         let policy = broker.policy.clone();
         let audit = broker.audit.clone();
         let credentials = broker.credentials.clone();
+        let accept_connections = connections;
+        let accept_handlers = handlers;
         let handle = std::thread::Builder::new()
             .name("servo-egress-broker".to_owned())
-            .spawn(move || accept_loop(listener, stop, policy, audit, credentials))
+            .spawn(move || {
+                accept_loop(
+                    listener,
+                    stop,
+                    AcceptState {
+                        policy,
+                        audit,
+                        credentials,
+                        connections: accept_connections,
+                        handlers: accept_handlers,
+                    },
+                );
+            })
             .map_err(|error| {
                 Error::Process(format!("could not start the broker thread: {error}"))
             })?;
-        *broker.thread.lock().expect("broker thread lock") = Some(handle);
+        *broker
+            .thread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
         Ok(broker)
     }
 
@@ -400,9 +524,18 @@ impl Broker {
     fn stop(&self) {
         self.shutdown.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect(("127.0.0.1", self.port));
-        if let Some(handle) = self.thread.lock().expect("broker thread lock").take() {
+        if let Some(handle) = self
+            .thread
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             let _ = handle.join();
         }
+        self.connections.shutdown_all();
+        self.handlers.wait_idle(Duration::from_secs(2));
+        self.connections.shutdown_all();
+        self.connections.clear();
         self.credentials
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -410,24 +543,213 @@ impl Broker {
     }
 }
 
-fn accept_loop(
-    listener: TcpListener,
-    shutdown: Arc<AtomicBool>,
+#[derive(Clone)]
+struct Connections {
+    inner: Arc<ConnectionsInner>,
+}
+
+struct ConnectionsInner {
+    streams: Mutex<HashMap<u64, TcpStream>>,
+    next_id: AtomicU64,
+    stopping: Arc<AtomicBool>,
+}
+
+impl Connections {
+    fn new(stopping: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: Arc::new(ConnectionsInner {
+                streams: Mutex::new(HashMap::new()),
+                next_id: AtomicU64::new(0),
+                stopping,
+            }),
+        }
+    }
+
+    fn register(&self, stream: &TcpStream) -> Option<u64> {
+        let clone = stream.try_clone().ok()?;
+        let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
+        let mut streams = self
+            .inner
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.inner.stopping.load(Ordering::SeqCst) {
+            drop(streams);
+            let _ = clone.shutdown(Shutdown::Both);
+            return None;
+        }
+        streams.insert(id, clone);
+        Some(id)
+    }
+
+    fn remove(&self, id: u64) {
+        self.inner
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&id);
+    }
+
+    fn shutdown_all(&self) {
+        let streams = self
+            .inner
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for stream in streams.values() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn clear(&self) {
+        self.inner
+            .streams
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+}
+
+struct Tracker<'a> {
+    connections: &'a Connections,
+    ids: Vec<u64>,
+}
+
+impl<'a> Tracker<'a> {
+    fn new(connections: &'a Connections) -> Self {
+        Self {
+            connections,
+            ids: Vec::new(),
+        }
+    }
+
+    fn track(&mut self, stream: &TcpStream) {
+        if let Some(id) = self.connections.register(stream) {
+            self.ids.push(id);
+        }
+    }
+}
+
+impl Drop for Tracker<'_> {
+    fn drop(&mut self) {
+        for id in self.ids.drain(..) {
+            self.connections.remove(id);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Handlers {
+    inner: Arc<HandlersInner>,
+}
+
+struct HandlersInner {
+    active: Mutex<usize>,
+    idle: Condvar,
+}
+
+impl Handlers {
+    fn new() -> Self {
+        Self {
+            inner: Arc::new(HandlersInner {
+                active: Mutex::new(0),
+                idle: Condvar::new(),
+            }),
+        }
+    }
+
+    fn enter(&self) {
+        let mut active = self
+            .inner
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *active += 1;
+    }
+
+    fn leave(&self) {
+        let mut active = self
+            .inner
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *active = active.saturating_sub(1);
+        if *active == 0 {
+            self.inner.idle.notify_all();
+        }
+    }
+
+    fn wait_idle(&self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        let mut active = self
+            .inner
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        while *active > 0 {
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if remaining.is_zero() {
+                break;
+            }
+            let (guard, _) = self
+                .inner
+                .idle
+                .wait_timeout(active, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            active = guard;
+        }
+    }
+}
+
+struct HandlerGuard {
+    handlers: Handlers,
+}
+
+impl Drop for HandlerGuard {
+    fn drop(&mut self) {
+        self.handlers.leave();
+    }
+}
+
+struct AcceptState {
     policy: Arc<NetworkPolicy>,
     audit: Audit,
     credentials: Credentials,
-) {
+    connections: Connections,
+    handlers: Handlers,
+}
+
+fn accept_loop(listener: TcpListener, shutdown: Arc<AtomicBool>, state: AcceptState) {
+    let AcceptState {
+        policy,
+        audit,
+        credentials,
+        connections,
+        handlers,
+    } = state;
     while !shutdown.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
                 let policy = Arc::clone(&policy);
                 let audit = audit.clone();
                 let credentials = Arc::clone(&credentials);
-                let _ = std::thread::Builder::new()
+                let connections = connections.clone();
+                let guard_handlers = handlers.clone();
+                handlers.enter();
+                let spawned = std::thread::Builder::new()
                     .name("servo-egress-connection".to_owned())
                     .spawn(move || {
-                        let _ = handle_connection(stream, &policy, &audit, &credentials);
+                        let _guard = HandlerGuard {
+                            handlers: guard_handlers,
+                        };
+                        let _ =
+                            handle_connection(stream, &policy, &audit, &credentials, &connections);
                     });
+                if spawned.is_err() {
+                    handlers.leave();
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(20));
@@ -442,10 +764,15 @@ struct Audit {
     path: Option<PathBuf>,
     sink: Option<Arc<dyn AuditSink>>,
     session_id: Option<SessionId>,
+    redactor: Option<Arc<dyn TextRedactor>>,
 }
 
 impl Audit {
     fn record(&self, host: &str, port: u16, reason: &str, command_id: Option<&str>) {
+        let redacted_host = match &self.redactor {
+            Some(redactor) => redactor.redact(host),
+            None => host.to_owned(),
+        };
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_millis())
@@ -462,34 +789,68 @@ impl Audit {
         }
         line.push_str(&format!(
             ",\"host\":{},\"port\":{port},\"reason\":{}}}\n",
-            json_string(host),
+            json_string(&redacted_host),
             json_string(reason)
         ));
         if let Some(path) = &self.path {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-            if let Ok(mut file) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .mode(0o600)
-                .open(path)
-            {
-                let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-                let _ = file.write_all(line.as_bytes());
-            }
+            let _ = append_audit_line(path, line.as_bytes());
         }
         if let Some(sink) = &self.sink {
             sink.record(&NetworkDenial {
                 session_id: self.session_id.clone(),
                 command_id: command_id.map(str::to_owned),
-                host: host.to_owned(),
+                host: redacted_host,
                 port,
                 reason: reason.to_owned(),
                 timestamp_ms: u64::try_from(millis).unwrap_or(u64::MAX),
             });
         }
+    }
+}
+
+fn append_audit_line(path: &Path, line: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(parent)?;
+            let metadata = std::fs::symlink_metadata(parent)?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "audit log parent must be a real directory",
+                ));
+            }
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .custom_flags(O_NOFOLLOW)
+            .mode(0o600)
+            .open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        file.write_all(line)
+    }
+    #[cfg(not(unix))]
+    {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        file.write_all(line)
     }
 }
 
@@ -513,7 +874,10 @@ fn handle_connection(
     policy: &NetworkPolicy,
     audit: &Audit,
     credentials: &Credentials,
+    connections: &Connections,
 ) -> std::io::Result<()> {
+    let mut tracked = Tracker::new(connections);
+    tracked.track(&client);
     // A socket accepted from the nonblocking listener inherits that flag on
     // macOS, and the blocking reads and copies below need it cleared.
     client.set_nonblocking(false)?;
@@ -536,22 +900,18 @@ fn handle_connection(
         .position(|window| window == b"\r\n\r\n")
         .map(|position| position + 4)
         .unwrap_or(head.len());
-    let head_text = String::from_utf8_lossy(&head[..split]).to_string();
+    let head_text = String::from_utf8_lossy(&head[..split.saturating_sub(4)]).to_string();
     let mut lines = head_text.split("\r\n");
     let Some(request_line) = lines.next() else {
         return reject(&mut client, 400, "Bad Request");
     };
     let mut parts = request_line.split_whitespace();
-    let (Some(method), Some(target), Some(_version)) = (parts.next(), parts.next(), parts.next())
+    let (Some(method), Some(target), Some(version)) = (parts.next(), parts.next(), parts.next())
     else {
         return reject(&mut client, 400, "Bad Request");
     };
     let headers: Vec<&str> = lines.collect();
-    let proxy_auth = headers.iter().find_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.eq_ignore_ascii_case("proxy-authorization")
-            .then(|| value.trim().to_owned())
-    });
+    let proxy_auth = header_value(&headers, "proxy-authorization").map(str::to_owned);
     let authenticated = {
         let guard = credentials
             .lock()
@@ -564,43 +924,64 @@ fn handle_connection(
         return reject_unauthorized(&mut client);
     };
 
-    let (host, port) = if method.eq_ignore_ascii_case("CONNECT") {
+    let is_connect = method.eq_ignore_ascii_case("CONNECT");
+    let (host, port, forward_target, forwarded_host) = if is_connect {
         match HostPort::parse(target) {
-            Some(rule) => (rule.host, rule.port.unwrap_or(443)),
+            Some(rule) => (rule.host, rule.port.unwrap_or(443), String::new(), None),
             None => return reject(&mut client, 400, "Bad Request"),
         }
     } else {
-        let header_host = headers.iter().find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("host")
-                .then(|| value.trim().to_owned())
-        });
-        let authority = if target.starts_with("http://") {
-            target
-                .trim_start_matches("http://")
-                .split('/')
-                .next()
-                .unwrap_or("")
-                .to_owned()
-        } else {
-            header_host.unwrap_or_default()
+        let (authority, forward_target) = match strip_http_scheme(target) {
+            Some(rest) => {
+                let end = rest.find(['/', '?']).unwrap_or(rest.len());
+                let authority = rest[..end].to_owned();
+                let path = if end == rest.len() {
+                    "/".to_owned()
+                } else if rest[end..].starts_with('/') {
+                    rest[end..].to_owned()
+                } else {
+                    format!("/{}", &rest[end..])
+                };
+                (authority, path)
+            }
+            None => {
+                let Some(host_header) = header_value(&headers, "host") else {
+                    return reject(&mut client, 400, "Bad Request");
+                };
+                if host_header.is_empty() {
+                    return reject(&mut client, 400, "Bad Request");
+                }
+                (host_header.to_owned(), target.to_owned())
+            }
         };
-        match HostPort::parse(&authority) {
-            Some(rule) if !rule.host.is_empty() => (rule.host, rule.port.unwrap_or(80)),
-            _ => return reject(&mut client, 400, "Bad Request"),
-        }
+        let Some(rule) = HostPort::parse(&authority) else {
+            return reject(&mut client, 400, "Bad Request");
+        };
+        let port = rule.port.unwrap_or(80);
+        let host_header = format_host_header(&rule.host, port, 80);
+        (rule.host, port, forward_target, Some(host_header))
     };
 
     if let Some(reason) = policy.denial_reason(&host, port) {
         audit.record(&host, port, reason, command_id.as_deref());
         return reject(&mut client, 403, "Forbidden");
     }
+    if is_connect && !policy.deny.is_empty() {
+        audit.record(
+            &host,
+            port,
+            "CONNECT cannot enforce hostname deny rules",
+            command_id.as_deref(),
+        );
+        return reject(&mut client, 403, "Forbidden");
+    }
 
-    let upstream = match TcpStream::connect((host.as_str(), port)) {
+    let mut upstream = match TcpStream::connect((host.as_str(), port)) {
         Ok(stream) => stream,
         Err(_) => return reject(&mut client, 502, "Bad Gateway"),
     };
-    if method.eq_ignore_ascii_case("CONNECT") {
+    tracked.track(&upstream);
+    if is_connect {
         client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
         let mut upstream_reader = upstream.try_clone()?;
         let mut client_reader = client.try_clone()?;
@@ -617,19 +998,17 @@ fn handle_connection(
     }
 
     let mut out = Vec::new();
-    if target.starts_with("http://") {
-        let path = target
-            .trim_start_matches("http://")
-            .split_once('/')
-            .map(|(_, rest)| format!("/{rest}"))
-            .unwrap_or_else(|| "/".to_owned());
-        out.extend_from_slice(format!("{method} {path} HTTP/1.1\r\n").as_bytes());
-    } else {
-        out.extend_from_slice(format!("{method} {target} HTTP/1.1\r\n").as_bytes());
+    out.extend_from_slice(format!("{method} {forward_target} {version}\r\n").as_bytes());
+    if let Some(host_header) = forwarded_host {
+        out.extend_from_slice(format!("Host: {host_header}\r\n").as_bytes());
     }
-    for line in headers {
+    for line in &headers {
+        if line.is_empty() {
+            continue;
+        }
         if let Some((name, _)) = line.split_once(':')
-            && (name.eq_ignore_ascii_case("proxy-authorization")
+            && (name.eq_ignore_ascii_case("host")
+                || name.eq_ignore_ascii_case("proxy-authorization")
                 || name.eq_ignore_ascii_case("proxy-connection"))
         {
             continue;
@@ -638,13 +1017,51 @@ fn handle_connection(
         out.extend_from_slice(b"\r\n");
     }
     out.extend_from_slice(b"\r\n");
-    let mut upstream = upstream;
     upstream.write_all(&out)?;
     if head.len() > split {
         upstream.write_all(&head[split..])?;
     }
-    let _ = std::io::copy(&mut upstream, &mut client);
+    let mut client_reader = client.try_clone()?;
+    let mut upstream_writer = upstream.try_clone()?;
+    let body_relay = std::thread::spawn(move || {
+        let _ = std::io::copy(&mut client_reader, &mut upstream_writer);
+        let _ = upstream_writer.shutdown(Shutdown::Write);
+    });
+    let mut upstream_reader = upstream;
+    let mut client_writer = client;
+    let _ = std::io::copy(&mut upstream_reader, &mut client_writer);
+    let _ = client_writer.shutdown(Shutdown::Write);
+    let _ = client_writer.shutdown(Shutdown::Read);
+    let _ = body_relay.join();
     Ok(())
+}
+
+fn header_value<'a>(headers: &[&'a str], name: &str) -> Option<&'a str> {
+    headers.iter().find_map(|line| {
+        let line = *line;
+        let (header_name, value) = line.split_once(':')?;
+        header_name.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
+}
+
+fn strip_http_scheme(target: &str) -> Option<&str> {
+    let prefix = "http://";
+    let head = target.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &target[prefix.len()..])
+}
+
+fn format_host_header(host: &str, port: u16, default_port: u16) -> String {
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    if port == default_port {
+        host
+    } else {
+        format!("{host}:{port}")
+    }
 }
 
 fn reject_unauthorized(client: &mut TcpStream) -> std::io::Result<()> {
@@ -687,6 +1104,7 @@ mod tests {
             writable: vec![PathBuf::from("/work")],
             protected: vec![PathBuf::from("/home/me/.ssh")],
             own_session: Some(PathBuf::from("/home/me/.servo/sessions/s")),
+            write_denied: Vec::new(),
             policy,
             broker_port,
         }
@@ -694,7 +1112,7 @@ mod tests {
     }
 
     fn start(policy: NetworkPolicy, audit_path: Option<PathBuf>) -> Broker {
-        Broker::start(policy, audit_path, None, None).expect("broker starts")
+        Broker::start(policy, audit_path, None, None, None).expect("broker starts")
     }
 
     fn auth(broker: &Broker) -> String {
@@ -740,6 +1158,7 @@ mod tests {
             writable: vec![PathBuf::from("/tmp/a \"b\" \\ c")],
             protected: Vec::new(),
             own_session: None,
+            write_denied: Vec::new(),
             policy: NetworkPolicy::default(),
             broker_port: None,
         }
@@ -769,6 +1188,7 @@ mod tests {
             path: Some(path.clone()),
             sink: Some(captured.clone()),
             session_id: Some(SessionId::new("01SESSION")),
+            redactor: None,
         };
         audit.record("evil\"host\n", 443, "not on allowlist", Some("call-9"));
         let text = std::fs::read_to_string(&path).expect("audit line");
@@ -885,8 +1305,10 @@ mod tests {
 
     #[test]
     fn broker_denial_reason_prefers_deny_rules() {
-        let policy = policy(NetworkMode::Open, &[], &["*.blocked.test"]);
-        let broker = start(policy, None);
+        let policy = policy(NetworkMode::Allowlist, &[], &["*.blocked.test"]);
+        let captured = Arc::new(Captured::default());
+        let broker =
+            Broker::start(policy, None, Some(captured.clone()), None, None).expect("broker starts");
         let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
         let header = auth(&broker);
         client
@@ -898,6 +1320,12 @@ mod tests {
         let mut response = String::new();
         client.read_to_string(&mut response).expect("read");
         assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+        let events = captured.0.lock().expect("captured");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].host, "api.blocked.test");
+        assert_eq!(events[0].port, 443);
+        assert_eq!(events[0].reason, "deny rule");
+        drop(events);
         broker.stop();
     }
 
@@ -932,8 +1360,9 @@ mod tests {
 
     fn executor_with_broker() -> MacosExecutor {
         let network = policy(NetworkMode::Allowlist, &["example.com"], &[]);
-        let broker =
-            Arc::new(Broker::start(network.clone(), None, None, None).expect("broker starts"));
+        let broker = Arc::new(
+            Broker::start(network.clone(), None, None, None, None).expect("broker starts"),
+        );
         let port = broker.port;
         MacosExecutor {
             inner: ProcessExecutor::new(
@@ -947,6 +1376,7 @@ mod tests {
                 writable: vec![PathBuf::from("/work")],
                 protected: Vec::new(),
                 own_session: None,
+                write_denied: Vec::new(),
                 policy: network,
                 broker_port: Some(port),
             },
@@ -1246,10 +1676,12 @@ mod tests {
                 session_dir: Some(session.clone()),
                 session_id: None,
                 home: Some(home.clone()),
+                servo_home: Some(home.join(".servo")),
                 temp_dir: std::env::temp_dir(),
                 policy: NetworkPolicy::default(),
                 audit_path: None,
                 audit: None,
+                redactor: None,
             })
             .expect("executor");
         let posture = executor.posture();
@@ -1408,10 +1840,12 @@ mod tests {
                 session_dir: None,
                 session_id: None,
                 home: None,
+                servo_home: None,
                 temp_dir: std::env::temp_dir(),
                 policy,
                 audit_path: Some(audit_path.clone()),
                 audit: None,
+                redactor: None,
             })
             .expect("executor");
         let posture = executor.posture();
@@ -1522,5 +1956,695 @@ mod tests {
         server.join().expect("upstream thread");
         drop(executor);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_separates_user_home_from_servo_home() {
+        let root = scratch("layout");
+        let home = root.join("home");
+        let servo_home = root.join("state");
+        let workspace = root.join("workspace");
+        let temp = root.join("temp");
+        let session = servo_home.join("sessions/mine");
+        for dir in [
+            &home,
+            &servo_home,
+            &workspace,
+            &temp,
+            &session,
+            &home.join(".ssh"),
+            &home.join(".gnupg"),
+            &home.join("Library/Keychains"),
+            &servo_home.join("sessions"),
+        ] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        for file in ["config.json", "secrets.json", "credentials.json"] {
+            std::fs::write(servo_home.join(file), "{}").expect("file");
+        }
+        let context = ExecutorContext {
+            workspace: workspace.clone(),
+            session_dir: Some(session.clone()),
+            session_id: None,
+            home: Some(home.clone()),
+            servo_home: Some(servo_home.clone()),
+            temp_dir: temp.clone(),
+            policy: NetworkPolicy::default(),
+            audit_path: None,
+            audit: None,
+            redactor: None,
+        };
+        let layout = Layout::from_context(&context);
+        let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+        for relative in [".ssh", ".gnupg", "Library/Keychains"] {
+            assert!(
+                layout.protected.contains(&canonical(&home.join(relative))),
+                "missing user-home protection for {relative}: {:?}",
+                layout.protected
+            );
+        }
+        for relative in [
+            "config.json",
+            "secrets.json",
+            "credentials.json",
+            "sessions",
+        ] {
+            assert!(
+                layout
+                    .protected
+                    .contains(&canonical(&servo_home.join(relative))),
+                "missing servo-home protection for {relative}: {:?}",
+                layout.protected
+            );
+        }
+        assert!(!layout.protected.contains(&home.join(".servo/config.json")));
+        for path in [&workspace, &temp, &session] {
+            assert!(layout.writable.contains(&canonical(path)));
+        }
+        assert_eq!(
+            layout.write_denied,
+            vec![
+                canonical(&session).join("run"),
+                canonical(&servo_home).join("logs")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn layout_falls_back_to_servo_state_under_user_home() {
+        let root = scratch("layout-fallback");
+        let home = root.join("home");
+        let workspace = root.join("workspace");
+        let temp = root.join("temp");
+        let session = home.join(".servo/sessions/mine");
+        for dir in [&home.join(".servo/sessions"), &session, &workspace, &temp] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        std::fs::write(home.join(".servo/config.json"), "{}").expect("file");
+        let context = ExecutorContext {
+            workspace: workspace.clone(),
+            session_dir: Some(session.clone()),
+            session_id: None,
+            home: Some(home.clone()),
+            servo_home: None,
+            temp_dir: temp.clone(),
+            policy: NetworkPolicy::default(),
+            audit_path: None,
+            audit: None,
+            redactor: None,
+        };
+        let layout = Layout::from_context(&context);
+        let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+        assert!(
+            layout
+                .protected
+                .contains(&canonical(&home.join(".servo/config.json")))
+        );
+        assert!(
+            layout
+                .protected
+                .contains(&canonical(&home.join(".servo/sessions")))
+        );
+        assert!(
+            layout
+                .write_denied
+                .contains(&canonical(&home.join(".servo")).join("logs"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn profile_orders_writable_allow_before_protected_denies_and_guard_deny_last() {
+        let home = PathBuf::from("/Users/me");
+        let own_session = home.join(".servo/sessions/mine");
+        let rendered = Profile {
+            writable: vec![home.clone(), PathBuf::from("/work"), own_session.clone()],
+            protected: vec![home.join(".ssh"), home.join(".servo/sessions")],
+            own_session: Some(own_session.clone()),
+            write_denied: vec![own_session.join("run"), home.join(".servo/logs")],
+            policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
+            broker_port: Some(1234),
+        }
+        .render(None);
+        let lines: Vec<&str> = rendered.lines().collect();
+        let index = |line: &str| {
+            lines
+                .iter()
+                .position(|candidate| *candidate == line)
+                .unwrap_or_else(|| panic!("missing rule {line}\n{rendered}"))
+        };
+        let mandatory = |path: &Path, verb: &str| {
+            format!("({verb} (subpath {}))", quote(path.to_str().expect("path")))
+        };
+        let home_write = index(&format!(
+            "(allow file-write* (subpath {}))",
+            quote(home.to_str().expect("home"))
+        ));
+        let ssh_read_deny = index(&mandatory(&home.join(".ssh"), "deny file-read*"));
+        let ssh_write_deny = index(&mandatory(&home.join(".ssh"), "deny file-write*"));
+        let sessions_read_deny =
+            index(&mandatory(&home.join(".servo/sessions"), "deny file-read*"));
+        let sessions_write_deny = index(&mandatory(
+            &home.join(".servo/sessions"),
+            "deny file-write*",
+        ));
+        let own_read_allow = index(&mandatory(&own_session, "allow file-read*"));
+        let own_write_allow = index(&mandatory(&own_session, "allow file-write*"));
+        let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
+        let logs_deny = index(&mandatory(&home.join(".servo/logs"), "deny file-write*"));
+        assert!(home_write < ssh_read_deny, "{rendered}");
+        assert!(home_write < ssh_write_deny, "{rendered}");
+        assert!(home_write < sessions_read_deny, "{rendered}");
+        assert!(home_write < sessions_write_deny, "{rendered}");
+        assert!(ssh_read_deny < own_read_allow, "{rendered}");
+        assert!(sessions_read_deny < own_read_allow, "{rendered}");
+        assert!(sessions_write_deny < own_write_allow, "{rendered}");
+        assert!(own_read_allow < own_write_allow, "{rendered}");
+        assert!(ssh_write_deny < own_write_allow, "{rendered}");
+        assert!(own_write_allow < guard_deny, "{rendered}");
+        assert!(own_write_allow < logs_deny, "{rendered}");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| **line == mandatory(&own_session, "allow file-write*"))
+                .count(),
+            1,
+            "own session writable rule should not be duplicated\n{rendered}"
+        );
+        assert!(!rendered.contains("outputs"), "{rendered}");
+    }
+
+    #[test]
+    fn open_network_mode_with_deny_rules_is_refused_before_starting() {
+        let workspace = scratch("open-deny");
+        let mut context = ExecutorContext::new(&workspace);
+        context.home = None;
+        context.servo_home = None;
+        context.policy = policy(NetworkMode::Open, &[], &["blocked.test"]);
+        let created = match MacosExecutorFactory.create(&context) {
+            Err(error) => error,
+            Ok(_) => panic!("open mode with deny rules should not create an executor"),
+        };
+        assert!(
+            matches!(
+                &created,
+                Error::Invalid(message)
+                    if message.contains("open") && message.contains("allowlist")
+            ),
+            "{created:?}"
+        );
+        let posture = match MacosExecutorFactory.posture(&context) {
+            Err(error) => error,
+            Ok(_) => panic!("open mode with deny rules should not report a posture"),
+        };
+        assert!(matches!(posture, Error::Invalid(_)), "{posture:?}");
+        let broker = match Broker::start(context.policy.clone(), None, None, None, None) {
+            Err(error) => error,
+            Ok(_) => panic!("open mode with deny rules should not start a broker"),
+        };
+        assert!(matches!(broker, Error::Invalid(_)), "{broker:?}");
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn factory_posture_reports_paths_and_network_without_starting_the_broker() {
+        let root = scratch("posture");
+        let workspace = root.join("workspace");
+        let home = root.join("home");
+        let servo_home = root.join("state");
+        let session = servo_home.join("sessions/mine");
+        for dir in [&workspace, &home.join(".ssh"), &servo_home, &session] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        std::fs::write(servo_home.join("config.json"), "{}").expect("file");
+        let audit_path = servo_home.join("logs/network-denials.jsonl");
+        let mut context = ExecutorContext {
+            workspace: workspace.clone(),
+            session_dir: Some(session.clone()),
+            session_id: None,
+            home: Some(home.clone()),
+            servo_home: Some(servo_home.clone()),
+            temp_dir: std::env::temp_dir(),
+            policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
+            audit_path: Some(audit_path.clone()),
+            audit: None,
+            redactor: None,
+        };
+        let posture = MacosExecutorFactory.posture(&context).expect("posture");
+        assert_eq!(posture.executor, "macos");
+        assert!(posture.available);
+        assert!(posture.sandboxed);
+        assert_eq!(posture.summary, SUMMARY);
+        assert!(posture.workspace.is_none());
+        assert_eq!(
+            posture.egress_broker.as_deref(),
+            Some("per-session loopback")
+        );
+        assert_eq!(posture.network.mode, NetworkMode::Allowlist);
+        assert!(posture.hosted_boundary_outside_containment);
+        assert_eq!(posture.escalation_grants, 0);
+        let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+        assert!(posture.writable_paths.contains(&canonical(&workspace)));
+        assert!(posture.writable_paths.contains(&canonical(&session)));
+        assert!(
+            posture
+                .protected_paths
+                .contains(&canonical(&home.join(".ssh")))
+        );
+        assert!(
+            posture
+                .protected_paths
+                .contains(&canonical(&servo_home.join("config.json")))
+        );
+        assert!(!canonical(&servo_home).join("logs").exists());
+        assert!(!audit_path.exists());
+
+        context.policy = policy(NetworkMode::Off, &[], &[]);
+        let off = MacosExecutorFactory.posture(&context).expect("off posture");
+        assert_eq!(off.network.mode, NetworkMode::Off);
+        assert!(off.egress_broker.is_none());
+
+        context.policy = policy(NetworkMode::Open, &[], &[]);
+        let open = MacosExecutorFactory
+            .posture(&context)
+            .expect("open posture");
+        assert_eq!(open.network.mode, NetworkMode::Open);
+        assert!(open.egress_broker.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn audit_refuses_symlinks_and_uses_private_permissions() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let root = std::env::temp_dir().join(format!("servo-audit-secure-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let logs = root.join("private/logs");
+        std::fs::create_dir_all(&logs).expect("logs");
+        let victim = root.join("victim.txt");
+        std::fs::write(&victim, "original").expect("victim");
+        let link = logs.join("network-denials.jsonl");
+        symlink(&victim, &link).expect("symlink");
+        let audit = Audit {
+            path: Some(link.clone()),
+            sink: None,
+            session_id: None,
+            redactor: None,
+        };
+        audit.record("blocked.test", 443, "not on allowlist", None);
+        assert_eq!(
+            std::fs::read_to_string(&victim).expect("victim"),
+            "original"
+        );
+        assert!(
+            std::fs::symlink_metadata(&link)
+                .expect("metadata")
+                .file_type()
+                .is_symlink()
+        );
+
+        let nested = root.join("fresh/logs/network-denials.jsonl");
+        let audit = Audit {
+            path: Some(nested.clone()),
+            sink: None,
+            session_id: None,
+            redactor: None,
+        };
+        audit.record("blocked.test", 443, "not on allowlist", Some("call-1"));
+        let dir = nested.parent().expect("parent");
+        let dir_mode = std::fs::metadata(dir)
+            .expect("dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(dir_mode, 0o700, "audit directory must be private");
+        let file_mode = std::fs::metadata(&nested)
+            .expect("file metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(file_mode, 0o600, "audit file must be private");
+        let text = std::fs::read_to_string(&nested).expect("audit");
+        assert!(text.contains("\"host\":\"blocked.test\""), "{text}");
+        assert!(text.contains("\"command_id\":\"call-1\""), "{text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    struct FakeRedactor;
+
+    impl TextRedactor for FakeRedactor {
+        fn redact(&self, text: &str) -> String {
+            text.replace("secret.test", "redacted.test")
+        }
+    }
+
+    #[test]
+    fn audit_redacts_denied_hosts_in_file_and_sink() {
+        let root = std::env::temp_dir().join(format!("servo-audit-redact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("network-denials.jsonl");
+        let captured = Arc::new(Captured::default());
+        let audit = Audit {
+            path: Some(path.clone()),
+            sink: Some(captured.clone()),
+            session_id: Some(SessionId::new("01SESSION")),
+            redactor: Some(Arc::new(FakeRedactor)),
+        };
+        audit.record("api.secret.test", 443, "not on allowlist", Some("call-1"));
+        let text = std::fs::read_to_string(&path).expect("audit line");
+        assert!(text.contains("\"host\":\"api.redacted.test\""), "{text}");
+        assert!(!text.contains("secret.test"), "{text}");
+        let events = captured.0.lock().expect("captured");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].host, "api.redacted.test");
+        assert_eq!(events[0].port, 443);
+        assert_eq!(events[0].reason, "not on allowlist");
+        drop(events);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn broker_refuses_connect_when_deny_rules_cannot_be_enforced_on_a_tunnel() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        upstream.set_nonblocking(true).expect("nonblocking");
+        let port = upstream.local_addr().expect("addr").port();
+        let rule = format!("localhost:{port}");
+        let captured = Arc::new(Captured::default());
+        let broker = Broker::start(
+            policy(NetworkMode::Allowlist, &[&rule], &["blocked.test"]),
+            None,
+            Some(captured.clone()),
+            None,
+            None,
+        )
+        .expect("broker starts");
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        let header = auth(&broker);
+        client
+            .write_all(
+                format!(
+                    "CONNECT localhost:{port} HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with("HTTP/1.1 403 Forbidden"), "{response}");
+        let events = captured.0.lock().expect("captured");
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].host, "localhost");
+        assert_eq!(events[0].port, port);
+        assert_eq!(
+            events[0].reason,
+            "CONNECT cannot enforce hostname deny rules"
+        );
+        drop(events);
+        match upstream.accept() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Ok(_) => panic!("broker connected upstream despite unenforceable deny rules"),
+            Err(error) => panic!("upstream accept: {error}"),
+        }
+        broker.stop();
+    }
+
+    #[test]
+    fn broker_rewrites_host_header_and_rejects_denied_origin_form_host() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        let port = upstream.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            let (mut connection, _) = upstream.accept().expect("accept");
+            connection
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .expect("timeout");
+            let mut raw = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                let n = connection.read(&mut buffer).expect("read request");
+                assert!(n > 0);
+                raw.extend_from_slice(&buffer[..n]);
+            }
+            let request = String::from_utf8_lossy(&raw).to_string();
+            assert!(
+                request.starts_with("GET /hello?x=1 HTTP/1.1\r\n"),
+                "{request}"
+            );
+            assert_eq!(
+                request
+                    .lines()
+                    .filter(|line| line.to_ascii_lowercase().starts_with("host:"))
+                    .count(),
+                1,
+                "{request}"
+            );
+            assert!(
+                request.contains(&format!("Host: localhost:{port}\r\n")),
+                "{request}"
+            );
+            assert!(!request.contains("denied.test"), "{request}");
+            assert!(
+                !request.to_ascii_lowercase().contains("proxy-authorization"),
+                "{request}"
+            );
+            assert!(
+                !request.to_ascii_lowercase().contains("proxy-connection"),
+                "{request}"
+            );
+            assert!(request.contains("X-Keep: yes\r\n"), "{request}");
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .expect("write response");
+        });
+        let rule = format!("localhost:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let header = auth(&broker);
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .expect("timeout");
+        client
+            .write_all(
+                format!(
+                    "GET http://localhost:{port}/hello?x=1 HTTP/1.1\r\nHost: denied.test\r\n{header}\r\nProxy-Connection: keep-alive\r\nX-Keep: yes\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("ok"), "{response}");
+
+        let mut denied = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        denied
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        denied
+            .write_all(
+                format!(
+                    "GET /secret HTTP/1.1\r\nHost: denied.test\r\n{header}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut denied_response = String::new();
+        denied
+            .read_to_string(&mut denied_response)
+            .expect("read denied");
+        assert!(
+            denied_response.starts_with("HTTP/1.1 403 Forbidden"),
+            "{denied_response}"
+        );
+
+        for request in [
+            format!("GET / HTTP/1.1\r\n{header}\r\nConnection: close\r\n\r\n"),
+            format!("GET / HTTP/1.1\r\nHost: bad host\r\n{header}\r\nConnection: close\r\n\r\n"),
+        ] {
+            let mut bad = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+            bad.set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("timeout");
+            bad.write_all(request.as_bytes()).expect("write");
+            let mut bad_response = String::new();
+            bad.read_to_string(&mut bad_response).expect("read bad");
+            assert!(
+                bad_response.starts_with("HTTP/1.1 400 Bad Request"),
+                "{bad_response}"
+            );
+        }
+        broker.stop();
+        server.join().expect("upstream thread");
+    }
+
+    #[test]
+    fn broker_forwards_plain_http_body_across_reads_without_extra_delimiters() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        let port = upstream.local_addr().expect("addr").port();
+        let body = vec![b'x'; 64 * 1024];
+        let expected = body.clone();
+        let server = std::thread::spawn(move || {
+            let (mut connection, _) = upstream.accept().expect("accept");
+            connection
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("timeout");
+            let mut raw = Vec::new();
+            let mut buffer = [0_u8; 4096];
+            let split = loop {
+                let n = connection.read(&mut buffer).expect("read request");
+                assert!(n > 0);
+                raw.extend_from_slice(&buffer[..n]);
+                if let Some(position) = raw.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&raw[..split]).to_string();
+            assert!(head.starts_with("POST /upload HTTP/1.1\r\n"), "{head}");
+            assert_eq!(head.matches("\r\n\r\n").count(), 1, "{head}");
+            assert!(!head.contains("\r\n\r\n\r\n"), "{head}");
+            assert!(
+                head.contains(&format!("Host: localhost:{port}\r\n")),
+                "{head}"
+            );
+            while raw.len() < split + expected.len() {
+                let n = connection.read(&mut buffer).expect("read body");
+                assert!(n > 0);
+                raw.extend_from_slice(&buffer[..n]);
+            }
+            assert_eq!(&raw[split..split + expected.len()], expected.as_slice());
+            assert_eq!(
+                raw.len(),
+                split + expected.len(),
+                "unexpected bytes after request body"
+            );
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .expect("write response");
+        });
+        let rule = format!("localhost:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let header = auth(&broker);
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        client
+            .write_all(
+                format!(
+                    "POST http://localhost:{port}/upload HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .expect("write headers");
+        client
+            .write_all(&body[..body.len() / 2])
+            .expect("write body half");
+        std::thread::sleep(Duration::from_millis(20));
+        client
+            .write_all(&body[body.len() / 2..])
+            .expect("write body rest");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read response");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("ok"), "{response}");
+        broker.stop();
+        server.join().expect("upstream thread");
+    }
+
+    #[test]
+    fn broker_stop_closes_an_established_tunnel_promptly() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        let port = upstream.local_addr().expect("addr").port();
+        let (accepted_tx, accepted_rx) = std::sync::mpsc::channel();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let (mut connection, _) = upstream.accept().expect("accept");
+            let _ = accepted_tx.send(());
+            connection
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .expect("timeout");
+            let mut buffer = [0_u8; 16];
+            loop {
+                match connection.read(&mut buffer) {
+                    Ok(0) => {
+                        let _ = closed_tx.send(());
+                        break;
+                    }
+                    Ok(_) => connection.write_all(b"pong").expect("pong"),
+                    Err(_) => {
+                        let _ = closed_tx.send(());
+                        break;
+                    }
+                }
+            }
+        });
+        let rule = format!("localhost:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        let header = auth(&broker);
+        client
+            .write_all(
+                format!(
+                    "CONNECT localhost:{port} HTTP/1.1\r\nHost: localhost:{port}\r\n{header}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = Vec::new();
+        while !response.windows(4).any(|window| window == b"\r\n\r\n") {
+            let mut byte = [0_u8; 1];
+            let n = client.read(&mut byte).expect("read response");
+            assert!(n > 0);
+            response.push(byte[0]);
+        }
+        let response = String::from_utf8(response).expect("response text");
+        assert!(
+            response.starts_with("HTTP/1.1 200 Connection Established"),
+            "{response}"
+        );
+        accepted_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("tunnel connected");
+        client.write_all(b"ping").expect("tunnel write");
+        let mut pong = [0_u8; 4];
+        client.read_exact(&mut pong).expect("tunnel read");
+        assert_eq!(&pong, b"pong");
+
+        let started = Instant::now();
+        broker.stop();
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "stop took {:?}",
+            started.elapsed()
+        );
+        closed_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("upstream observed close");
+        let mut tail = [0_u8; 1];
+        match client.read(&mut tail) {
+            Ok(0) | Err(_) => {}
+            Ok(n) => panic!("tunnel still open: read {n} more bytes"),
+        }
+        server.join().expect("upstream thread");
+    }
+
+    #[test]
+    fn host_header_formats_default_ports_and_brackets_ipv6() {
+        assert_eq!(format_host_header("example.com", 80, 80), "example.com");
+        assert_eq!(format_host_header("example.com", 443, 443), "example.com");
+        assert_eq!(
+            format_host_header("example.com", 8080, 80),
+            "example.com:8080"
+        );
+        assert_eq!(format_host_header("::1", 443, 443), "[::1]");
+        assert_eq!(format_host_header("::1", 8443, 80), "[::1]:8443");
     }
 }

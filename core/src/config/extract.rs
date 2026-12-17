@@ -218,6 +218,14 @@ pub(super) fn extract_sandbox(
             }
         }
     }
+    if network.mode == NetworkMode::Open && !network.deny.is_empty() {
+        return Err(located(
+            origins,
+            &key("sandbox.network.deny"),
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`",
+            "use `allowlist` mode to enforce deny rules, or remove sandbox.network.deny",
+        ));
+    }
     Ok(SandboxConfig { mode, network })
 }
 

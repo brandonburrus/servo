@@ -73,7 +73,7 @@ milestones continue at `M13`.
   - [ ] Demonstrate secret redaction.
   - [ ] Demonstrate plugin enable/disable and prompt reload.
   - [ ] Demonstrate reasoning-effort switching.
-  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, and `servo-agent`, in that order, at `0.1.0`.
+  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order, at `0.1.0`.
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
   `F99` is pulled forward because project bootstrap depends on repo instructions.
   **Exit gate:**
@@ -760,9 +760,9 @@ milestones continue at `M13`.
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
   - [ ] **F81 — Rust SDK distribution** (M3) (P1)
     - [x] **S440** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0`; `S452` flips the published set to `publish = true`. See [ADR-0010](adr/0010-publishable-crates.md).
-    - [x] **S452** — Prepare the five published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md).
-    - [x] **S453** — Release through the repository `release` skill: prepare one `chore: release v<version>` PR from clean synced `main` with the changelog, archived docs, and workspace/lockfile version bump, then after merge publish the five crates locally with cargo credentials, push the release tag, and create the GitHub Release that deploys the docs. See [ADR-0014](adr/0014-local-releases-with-the-release-skill.md).
-    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, and `servo-agent`, in that order using the release skill's post-merge step.
+    - [x] **S452** — Prepare the six published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md) and [ADR-0016](adr/0016-publish-the-sandbox-plugin.md).
+    - [x] **S453** — Release through the repository `release` skill: prepare one `chore: release v<version>` PR from clean synced `main` with the changelog, archived docs, and workspace/lockfile version bump, then after merge publish the six crates locally with cargo credentials, push the release tag, and create the GitHub Release that deploys the docs. See [ADR-0014](adr/0014-local-releases-with-the-release-skill.md).
+    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order using the release skill's post-merge step.
   - [ ] **F80 — Version compatibility** (M16) (P5)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.

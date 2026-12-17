@@ -93,7 +93,7 @@ impl HostPort {
         if port == Some(0) {
             return None;
         }
-        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+        let host = normalize_host(host);
         if !valid_host(&host) {
             return None;
         }
@@ -108,13 +108,31 @@ impl HostPort {
         {
             return false;
         }
-        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
-        if let Some(suffix) = self.host.strip_prefix("*.") {
+        let host = normalize_host(host);
+        let rule_host = normalize_host(&self.host);
+        if let Some(suffix) = rule_host.strip_prefix("*.") {
             host.ends_with(&format!(".{suffix}"))
         } else {
-            host == self.host
+            host == rule_host
         }
     }
+}
+
+/// Lower-case a host, strip one trailing dot and brackets, and canonicalize IP
+/// literals so equivalent spellings compare equal.
+fn normalize_host(host: &str) -> String {
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if let Ok(address) = host.parse::<Ipv4Addr>() {
+        return address.to_string();
+    }
+    if let Ok(address) = host.parse::<Ipv6Addr>() {
+        return address.to_string();
+    }
+    host
 }
 
 fn valid_host(host: &str) -> bool {
@@ -295,6 +313,16 @@ pub trait AuditSink: Send + Sync {
     fn record(&self, denial: &NetworkDenial);
 }
 
+/// Redacts text the host is about to persist or display.
+///
+/// An executor has no session redactor of its own; the host passes one in
+/// [`ExecutorContext`] so audit records and session events are redacted before
+/// either is written.
+pub trait TextRedactor: Send + Sync {
+    /// Return `text` with host-known secrets removed.
+    fn redact(&self, text: &str) -> String;
+}
+
 /// Per-session context an executor factory builds an executor for.
 #[derive(Clone)]
 pub struct ExecutorContext {
@@ -304,8 +332,10 @@ pub struct ExecutorContext {
     pub session_dir: Option<PathBuf>,
     /// The session that owns this executor, when one is open.
     pub session_id: Option<SessionId>,
-    /// The user's servo home, when it exists.
+    /// The user's home directory, when it can be resolved.
     pub home: Option<PathBuf>,
+    /// The servo state and configuration home, when it exists.
+    pub servo_home: Option<PathBuf>,
     /// The temporary directory commands may write to.
     pub temp_dir: PathBuf,
     /// The effective network policy.
@@ -314,6 +344,9 @@ pub struct ExecutorContext {
     pub audit_path: Option<PathBuf>,
     /// Where denied connections are reported as session events, when wired.
     pub audit: Option<Arc<dyn AuditSink>>,
+    /// The host's redaction boundary for audit records and events, when one is
+    /// installed.
+    pub redactor: Option<Arc<dyn TextRedactor>>,
 }
 
 impl fmt::Debug for ExecutorContext {
@@ -323,10 +356,12 @@ impl fmt::Debug for ExecutorContext {
             .field("session_dir", &self.session_dir)
             .field("session_id", &self.session_id)
             .field("home", &self.home)
+            .field("servo_home", &self.servo_home)
             .field("temp_dir", &self.temp_dir)
             .field("policy", &self.policy)
             .field("audit_path", &self.audit_path)
             .field("audit", &self.audit.as_ref().map(|_| "<sink>"))
+            .field("redactor", &self.redactor.as_ref().map(|_| "<redactor>"))
             .finish()
     }
 }
@@ -335,15 +370,21 @@ impl ExecutorContext {
     /// A context rooted at `workspace` with no session and the default policy.
     #[must_use]
     pub fn new(workspace: impl Into<PathBuf>) -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let servo_home = std::env::var_os("SERVO_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|home| home.join(".servo")));
         Self {
             workspace: workspace.into(),
             session_dir: None,
             session_id: None,
-            home: std::env::var_os("HOME").map(PathBuf::from),
+            home,
+            servo_home,
             temp_dir: std::env::temp_dir(),
             policy: NetworkPolicy::default(),
             audit_path: None,
             audit: None,
+            redactor: None,
         }
     }
 }
@@ -361,6 +402,15 @@ pub trait ExecutorFactory: Send + Sync {
 
     /// Build the executor for one session.
     fn create(&self, context: &ExecutorContext) -> crate::Result<std::sync::Arc<dyn Executor>>;
+
+    /// The posture this factory would report for `context`.
+    ///
+    /// Status surfaces call this instead of [`ExecutorFactory::create`] when they
+    /// only need the report. Factories that own resources such as a broker should
+    /// override it to answer without starting them.
+    fn posture(&self, context: &ExecutorContext) -> crate::Result<SandboxPosture> {
+        self.create(context).map(|executor| executor.posture())
+    }
 }
 
 fn covers(deny: &HostPort, allow: &HostPort) -> bool {
@@ -372,14 +422,16 @@ fn covers(deny: &HostPort, allow: &HostPort) -> bool {
     if !port {
         return false;
     }
-    if let Some(suffix) = deny.host.strip_prefix("*.") {
-        if let Some(allow_suffix) = allow.host.strip_prefix("*.") {
+    let deny_host = normalize_host(&deny.host);
+    let allow_host = normalize_host(&allow.host);
+    if let Some(suffix) = deny_host.strip_prefix("*.") {
+        if let Some(allow_suffix) = allow_host.strip_prefix("*.") {
             allow_suffix == suffix || allow_suffix.ends_with(&format!(".{suffix}"))
         } else {
-            allow.host.ends_with(&format!(".{suffix}"))
+            allow_host.ends_with(&format!(".{suffix}"))
         }
     } else {
-        allow.host == deny.host
+        allow_host == deny_host
     }
 }
 
@@ -416,6 +468,41 @@ mod tests {
         assert_eq!(rule("[::1]:443").port, Some(443));
         assert_eq!(rule("127.0.0.1:80").port, Some(80));
         assert_eq!(rule("localhost").host, "localhost");
+    }
+
+    #[test]
+    fn ip_literals_are_canonicalized_and_match_across_spellings() {
+        let loopback = rule("[0:0:0:0:0:0:0:1]:443");
+        assert_eq!(loopback.host, "::1");
+        assert_eq!(loopback.to_string(), "[::1]:443");
+        assert!(loopback.matches("::1", 443));
+        assert!(loopback.matches("0:0:0:0:0:0:0:1", 443));
+        assert!(loopback.matches("[0:0:0:0:0:0:0:1]", 443));
+        assert!(!loopback.matches("::1", 80));
+
+        let long = rule("[2001:0DB8:0000:0000:0000:0000:0000:0001]");
+        assert_eq!(long.host, "2001:db8::1");
+        assert_eq!(long.to_string(), "2001:db8::1");
+        assert!(long.matches("2001:0db8:0:0:0:0:0:1", 8443));
+        assert!(long.matches("2001:DB8::1", 80));
+
+        let unbracketed = rule("2001:0DB8:0:0:0:0:0:1");
+        assert_eq!(unbracketed.host, "2001:db8::1");
+
+        let ipv4 = rule("[127.0.0.1]:80");
+        assert_eq!(ipv4.host, "127.0.0.1");
+        assert!(ipv4.matches("127.0.0.1", 80));
+
+        let policy = NetworkPolicy {
+            mode: NetworkMode::Allowlist,
+            allow: vec![rule("[2001:0DB8::1]:443")],
+            deny: vec![rule("[0:0:0:0:0:0:0:1]:443")],
+        };
+        assert!(policy.allows("2001:db8:0:0:0:0:0:1", 443));
+        assert_eq!(
+            policy.denial_reason("0:0:0:0:0:0:0:1", 443),
+            Some("deny rule")
+        );
     }
 
     #[test]

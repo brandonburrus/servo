@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use servo_agent_sdk::{
-    Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, ProcessExecutor, Reaped, Result,
-    SandboxPosture, SpawnSpec,
+    Executor, ExecutorContext, ExecutorFactory, ExecutorInfo, NetworkMode, NetworkPolicy,
+    ProcessExecutor, Reaped, Result, SandboxPosture, SpawnSpec,
 };
 
 use crate::config::DEFAULT_SANDBOX_MODE;
@@ -69,7 +69,12 @@ impl Executor for LocalExecutor {
             workspace: Some(self.context.workspace.clone()),
             writable_paths: Vec::new(),
             protected_paths: Vec::new(),
-            network: self.context.policy.clone(),
+            // This executor enforces no network rules, whatever was configured.
+            network: NetworkPolicy {
+                mode: NetworkMode::Open,
+                allow: Vec::new(),
+                deny: Vec::new(),
+            },
             egress_broker: None,
             hosted_boundary_outside_containment: false,
             escalation_grants: 0,
@@ -82,20 +87,6 @@ impl Executor for LocalExecutor {
 
     fn reap(&self, guard: &Path) -> Result<Reaped> {
         self.inner.reap(guard)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_executor_says_it_confines_nothing() {
-        let executor = LocalExecutor::new();
-        assert_eq!(executor.id(), DEFAULT_SANDBOX_MODE);
-        let info = executor.info();
-        assert!(!info.sandboxed, "commands run with the user's own files");
-        assert!(info.summary.contains("no sandbox"), "{info:?}");
     }
 }
 
@@ -116,5 +107,47 @@ impl ExecutorFactory for LocalExecutorFactory {
         Ok(std::sync::Arc::new(LocalExecutor::with_context(
             context.clone(),
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use servo_agent_sdk::HostPort;
+
+    use super::*;
+
+    #[test]
+    fn the_executor_says_it_confines_nothing() {
+        let executor = LocalExecutor::new();
+        assert_eq!(executor.id(), DEFAULT_SANDBOX_MODE);
+        let info = executor.info();
+        assert!(!info.sandboxed, "commands run with the user's own files");
+        assert!(info.summary.contains("no sandbox"), "{info:?}");
+    }
+
+    #[test]
+    fn the_posture_reports_the_network_the_executor_actually_enforces() {
+        let mut context = ExecutorContext::new(std::env::temp_dir());
+        let enforced = NetworkPolicy {
+            mode: NetworkMode::Open,
+            allow: Vec::new(),
+            deny: Vec::new(),
+        };
+        for policy in [
+            NetworkPolicy::default(),
+            NetworkPolicy {
+                mode: NetworkMode::Allowlist,
+                allow: vec![HostPort::parse("api.example.com:443").expect("a valid allow rule")],
+                deny: vec![HostPort::parse("blocked.example.com").expect("a valid deny rule")],
+            },
+        ] {
+            context.policy = policy;
+            let posture = LocalExecutor::with_context(context.clone()).posture();
+            assert!(!posture.sandboxed);
+            assert_eq!(
+                posture.network, enforced,
+                "the none executor enforces no configured network rules"
+            );
+        }
     }
 }

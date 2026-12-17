@@ -20,7 +20,7 @@ use servo_agent_core::{
 use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 use servo_agent_sdk::{
     AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
-    SessionId,
+    SessionId, TextRedactor,
 };
 
 /// Everything a surface needs before it makes a session.
@@ -89,6 +89,17 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
         sources.cwd = cwd.to_path_buf();
     }
     sources
+}
+
+/// The OS user's home from a captured environment, separate from Servo's home.
+///
+/// `Sources::servo_home` resolves `$SERVO_HOME` or `$HOME/.servo` for servo's
+/// state. Sandbox executors also need the user's own home for protected paths
+/// such as `~/.ssh`, which `SERVO_HOME` does not move.
+pub(crate) fn user_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let home = env.get("HOME").filter(|home| !home.is_empty())?;
+    let path = PathBuf::from(home);
+    Some(crate::sessions::absolute_home(&path).unwrap_or(path))
 }
 
 fn prepare_from(
@@ -465,29 +476,44 @@ impl Prepared {
     ) -> servo_agent_sdk::ExecutorContext {
         let session_dir = session.map(|open| open.dir().to_path_buf());
         let session_id: Option<SessionId> = session.map(|open| open.meta().id.clone());
-        let audit_path = session_dir
+        // Every session writes denials to the one host-wide audit log; the
+        // session's own `network.denied` event carries the per-session record.
+        let audit_path = self
+            .home
             .as_ref()
-            .map(|dir| dir.join("network-denials.jsonl"))
-            .or_else(|| {
-                self.home
-                    .as_ref()
-                    .map(|home| home.join("logs/network-denials.jsonl"))
-            });
+            .map(|home| home.join("logs/network-denials.jsonl"));
+        let redactor: std::sync::Arc<dyn TextRedactor> = std::sync::Arc::new(BoundaryRedactor {
+            boundary: self.redaction(),
+        });
         let audit: Option<std::sync::Arc<dyn AuditSink>> = emitter.map(|emitter| {
             std::sync::Arc::new(SessionAudit {
                 emitter: emitter.clone(),
+                redactor: std::sync::Arc::clone(&redactor),
             }) as std::sync::Arc<dyn AuditSink>
         });
         servo_agent_sdk::ExecutorContext {
             workspace: workspace.to_path_buf(),
             session_dir,
             session_id,
-            home: self.home.clone(),
+            home: user_home(&self.env),
+            servo_home: self.home.clone(),
             temp_dir: std::env::temp_dir(),
             policy: self.config.sandbox.network.clone(),
             audit_path,
             audit,
+            redactor: Some(redactor),
         }
+    }
+}
+
+/// The host's redaction boundary as the executor-facing trait.
+struct BoundaryRedactor {
+    boundary: servo_agent_core::RedactionBoundary,
+}
+
+impl TextRedactor for BoundaryRedactor {
+    fn redact(&self, text: &str) -> String {
+        self.boundary.redact_text(text)
     }
 }
 
@@ -495,6 +521,7 @@ impl Prepared {
 /// log, so the transcript remembers what the sandbox refused.
 struct SessionAudit {
     emitter: Emitter,
+    redactor: std::sync::Arc<dyn TextRedactor>,
 }
 
 impl AuditSink for SessionAudit {
@@ -513,17 +540,17 @@ impl AuditSink for SessionAudit {
         if let Some(command_id) = &denial.command_id {
             data.insert(
                 "command_id".to_owned(),
-                serde_json::Value::String(command_id.clone()),
+                serde_json::Value::String(self.redactor.redact(command_id)),
             );
         }
         data.insert(
             "host".to_owned(),
-            serde_json::Value::String(denial.host.clone()),
+            serde_json::Value::String(self.redactor.redact(&denial.host)),
         );
         data.insert("port".to_owned(), serde_json::Value::from(denial.port));
         data.insert(
             "reason".to_owned(),
-            serde_json::Value::String(denial.reason.clone()),
+            serde_json::Value::String(self.redactor.redact(&denial.reason)),
         );
         self.emitter.commit(EventPayload::PluginEvent {
             plugin: "sandbox".to_owned(),
@@ -1317,5 +1344,142 @@ mod tests {
         let global = fail_from(ConfigError::global("model is not set", "pass -m"));
         assert_eq!(global.to_string(), "model is not set");
         assert_eq!(global.message(), "model is not set (pass -m)");
+    }
+
+    /// A `Prepared` whose OS user home and Servo home are distinct directories.
+    fn prepared_with_homes(
+        project: &[(&str, &str)],
+    ) -> (tempfile::TempDir, Prepared, PathBuf, PathBuf) {
+        let mut files = vec![("home/config.json", USER_CONFIG)];
+        files.extend_from_slice(project);
+        let dir = tree(&files);
+        let user_home = dir.path().join("user");
+        let servo_home = dir.path().join("servo");
+        for path in [
+            user_home.join(".ssh"),
+            user_home.join(".gnupg"),
+            user_home.join("Library/Keychains"),
+        ] {
+            fs::create_dir_all(path).expect("mkdir");
+        }
+        fs::create_dir_all(&servo_home).expect("mkdir");
+        let sources = Sources::new(dir.path().join("."))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-prompt-secret")
+            .with_env("HOME", &user_home.to_string_lossy())
+            .with_env("SERVO_HOME", &servo_home.to_string_lossy());
+        let prepared = prepare_from(sources, Some("openai/gpt-5"), None).expect("loads");
+        (dir, prepared, user_home, servo_home)
+    }
+
+    #[test]
+    fn the_executor_context_separates_the_user_home_from_the_servo_home() {
+        let (dir, prepared, user_home, servo_home) = prepared_with_homes(&[]);
+        let store = servo_agent_core::SessionStore::new(dir.path().join("state"));
+        let session = store
+            .create(servo_agent_core::NewSession {
+                cwd: dir.path().to_string_lossy().into_owned(),
+                model: "openai/gpt-5".to_owned(),
+                provider: "openai".to_owned(),
+                api: servo_agent_core::DEFAULT_API.to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a session");
+        let emitter = Emitter::new(Arc::new(servo_agent_core::DiscardEvents));
+        let workspace = dir.path().join("work");
+
+        let context = prepared.executor_context(&workspace, Some(&session), Some(&emitter));
+
+        assert_eq!(context.workspace, workspace);
+        assert_eq!(context.home, Some(user_home));
+        assert_eq!(context.servo_home, Some(servo_home.clone()));
+        let meta = session.meta();
+        assert_eq!(context.session_id.as_ref(), Some(&meta.id));
+        assert_eq!(context.session_dir.as_deref(), Some(session.dir()));
+        assert_eq!(
+            context.audit_path,
+            Some(servo_home.join("logs/network-denials.jsonl")),
+            "a session shares the host-wide denial audit log"
+        );
+        assert!(context.audit.is_some());
+        let redactor = context.redactor.as_ref().expect("a redactor is installed");
+        let redacted = redactor.redact("host sk-prompt-secret.example.com");
+        assert!(!redacted.contains("sk-prompt-secret"), "{redacted}");
+        assert!(redacted.contains("[redacted]"), "{redacted}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_posture_protects_paths_under_the_user_home() {
+        let (dir, prepared, user_home, servo_home) = prepared_with_homes(&[]);
+        let workspace = dir.path().join("work");
+        fs::create_dir_all(&workspace).expect("mkdir");
+        let context = prepared.executor_context(&workspace, None, None);
+        let registered = prepared
+            .plugins
+            .executor("macos")
+            .expect("the macOS executor is built in");
+        let posture = registered
+            .executor
+            .posture(&context)
+            .expect("the macOS posture is reported");
+        assert_eq!(posture.executor, "macos");
+        assert!(posture.sandboxed);
+        let ssh = fs::canonicalize(user_home.join(".ssh")).expect("canonical .ssh");
+        assert!(
+            posture.protected_paths.contains(&ssh),
+            "protected paths should include the user's ~/.ssh, not the servo home: {:?}",
+            posture.protected_paths
+        );
+        assert!(
+            !posture.protected_paths.contains(&servo_home.join(".ssh")),
+            "the servo home is not the user home"
+        );
+    }
+
+    struct CaptureEvents(std::sync::Mutex<Vec<servo_agent_sdk::Event>>);
+
+    impl servo_agent_core::EventSink for CaptureEvents {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+            self.0.lock().expect("capture lock").push(event);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn audit_records_redact_the_broker_host_before_committing() {
+        let (dir, prepared, _user_home, _servo_home) = prepared_with_homes(&[]);
+        let events = Arc::new(CaptureEvents(std::sync::Mutex::new(Vec::new())));
+        let emitter = Emitter::new(events.clone());
+        let context = prepared.executor_context(&dir.path().join("work"), None, Some(&emitter));
+        let audit = context.audit.as_ref().expect("a session audit sink");
+        audit.record(&NetworkDenial {
+            session_id: None,
+            command_id: Some("sk-prompt-secret-command".to_owned()),
+            host: "sk-prompt-secret.example.com".to_owned(),
+            port: 443,
+            reason: "blocked sk-prompt-secret host".to_owned(),
+            timestamp_ms: 42,
+        });
+
+        let captured = events.0.lock().expect("capture lock");
+        let event = captured.first().expect("a committed event");
+        let servo_agent_sdk::EventPayload::PluginEvent { plugin, kind, data } = &event.payload
+        else {
+            panic!("expected a plugin event, got {:?}", event.payload);
+        };
+        assert_eq!(plugin, "sandbox");
+        assert_eq!(kind, "network.denied");
+        for (field, value) in [
+            ("host", data["host"].as_str().expect("host")),
+            (
+                "command_id",
+                data["command_id"].as_str().expect("command_id"),
+            ),
+            ("reason", data["reason"].as_str().expect("reason")),
+        ] {
+            assert!(!value.contains("sk-prompt-secret"), "{field}: {value}");
+            assert!(value.contains("[redacted]"), "{field}: {value}");
+        }
     }
 }

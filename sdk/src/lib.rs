@@ -67,7 +67,7 @@ pub use protocol::*;
 pub use provider::Provider;
 pub use sandbox::{
     AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
-    NetworkPolicy, SandboxPosture,
+    NetworkPolicy, SandboxPosture, TextRedactor,
 };
 pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{

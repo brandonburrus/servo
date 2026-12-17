@@ -102,7 +102,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `plugin.event` | yes | `plugin`, `kind`, `data` (opaque; namespaced by plugin) |
 | `warning` | yes | `code`, `message` |
 
-`plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; the same metadata is appended as JSONL to `<servo_home>/logs/network-denials.jsonl` (mode `0600`, `event: "sandbox.network.denied"`). No request or response content is recorded. The event is metadata only: reading it does not grant escalation (`F36`).
+`plugin.event` is the session-visible notification a plugin emits about its own domain. The `sandbox` plugin's `macos` executor emits `{ plugin: "sandbox", kind: "network.denied", data: { ts_ms, session_id?, command_id?, host, port, reason } }` when the egress broker refuses a destination; the destination host is redacted before the session commits the event, and the same redacted metadata is appended as JSONL to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700` directory opened without following symlinks, `event: "sandbox.network.denied"`). No request or response content is recorded. The event is metadata only: reading it does not grant escalation (`F36`).
 
 `ContentPart` is `{"type":"text","text":…}`. The image form
 `{"type":"image","media_type":…,"blob":…}` is reserved for planned image input.

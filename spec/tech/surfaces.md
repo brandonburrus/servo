@@ -37,7 +37,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo secret rm <name>` | Delete the secret (`remove`/`delete` aliases) and report whether it existed |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and the commands, hook points, and prompt blocks it contributes; `ls` is the default sub-command |
-| `servo sandbox [status] [--json]` | Show the configured executor, availability, network policy and allowlist, writable and protected paths, egress broker, hosted-boundary note, and escalation grants; `status` is the default sub-command and `--json` prints one versioned object (`schema_version: 1`). Read-only, and needs no session |
+| `servo sandbox [status] [--json]` | Show the configured executor, availability, enforced network policy and allowlist, writable and protected paths, egress broker (`per-session loopback` without starting one), hosted-boundary note, and escalation grants; `status` is the default sub-command and `--json` prints one versioned object (`schema_version: 1`). Read-only, and needs no session |
 | `servo run [-r\|--resume[=ID]] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
 
 Commands group by subject rather than by kind: everything about stored sessions is under

@@ -34,7 +34,7 @@ folded into a later committed event. Schema version for this build is `1`.
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
-| `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with `ts_ms`, `host`, `port`, `reason`, and optional `session_id`, `command_id`) |
+| `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `port`, `reason`, `ts_ms`, and optional `session_id`, `command_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
 | `warning` | Yes | `code`, `message` |
 
@@ -49,9 +49,10 @@ field. Credentials are redacted before any event is written.
 Readers ignore unknown fields and unknown event types; this build emits only
 the events listed above.
 
-A `network.denied` plugin event is metadata only: the destination host, port,
-and reason, with no paths, query strings, headers, or bodies. The same record is
-appended to `<servo_home>/logs/network-denials.jsonl`.
+A `network.denied` plugin event is metadata only: the redacted destination host,
+port, and reason, with no paths, query strings, headers, or bodies. The same
+redacted record is appended to host-wide `<servo_home>/logs/network-denials.jsonl`
+as a `0600` file in a real `0700` directory.
 
 ### Content parts
 

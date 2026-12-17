@@ -54,8 +54,9 @@ command's session:
 | `NO_PROXY` | `localhost,127.0.0.1,::1` |
 
 `no_proxy` is removed. Other modes set no proxy variables. Network denials the
-broker records are appended to `<servo_home>/logs/network-denials.jsonl` (mode
-`0600`).
+broker records are appended with redacted hosts to host-wide
+`<servo_home>/logs/network-denials.jsonl` (a `0600` file in a real `0700`
+directory, opened without following symlinks).
 
 SERVO_TARGET is a build-time Cargo variable, not runtime config; `SERVO_BIN`
 selects the binary in the benchmark harness.

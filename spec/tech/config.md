@@ -142,14 +142,17 @@ The setting arrives with background jobs (`F33`).
   `allowlist`, or `open`, defaulting to `off`; `allow` and `deny` are host rules
   (`host`, `host:port`, `[ipv6]:port`, with a leading `*.` matching strict
   subdomains and an omitted port matching every port), and `deny` always beats
-  `allow`. A project `.servo.json` may narrow this block but never widen it: it may
-  replace `sandbox.mode = "none"` with a confined executor, cannot remove or switch
-  a confined executor, may lower `sandbox.network.mode` (`off < allowlist < open`),
-  may only keep allow rules that a user allow rule covers, and may append deny
-  rules. Choosing a confined executor where the user allowed `none` is narrower;
-  widening the network is user-only. The executor contract and denial audit are in
-  [executors](executors.md#macos-containment). An absent `telemetry.otlp` disables
-  tracing and exports nothing.
+  `allow`. `open` with a non-empty `deny` is rejected as a configuration error
+  because open mode cannot enforce deny rules, including when a project appends
+  deny rules under a user `open` mode. A project `.servo.json` may narrow this
+  block but never widen it: it may replace `sandbox.mode = "none"` with a
+  confined executor, cannot remove or switch a confined executor, may lower
+  `sandbox.network.mode` (`off < allowlist < open`), may only keep allow rules
+  that a user allow rule covers, and may append deny rules subject to that
+  rejection. Choosing a confined executor where the user allowed `none` is
+  narrower; widening the network is user-only. The executor contract and denial
+  audit are in [executors](executors.md#macos-containment). An absent
+  `telemetry.otlp` disables tracing and exports nothing.
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
