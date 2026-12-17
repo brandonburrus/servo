@@ -41,6 +41,19 @@ refactor, and needs an ADR in `spec/adr/`.
   CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The five
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
+- **Releasing a new crate or a new API.** crates.io versions are immutable, and
+  `cargo publish` verifies packaged dependencies against the registry version,
+  not workspace paths. Never reuse a published version for changed crates or
+  APIs; cut a fresh version. Trusted Publishing only works after a crate exists,
+  so bootstrap its first version manually: merge the change, run
+  `python3 scripts/set-release-version.py v<version>`, publish with a
+  temporary crates.io token via `scripts/publish-crates.sh --allow-dirty` (the
+  SDK and other dependents must appear in the index first), configure the new
+  crate's Trusted Publisher for owner `brandonburrus`, repository `servo`,
+  workflow `release.yml`, and environment `release`, revoke the token, restore
+  the manifests, and only then publish the GitHub Release. See
+  `spec/adr/0012-publish-releases-with-oidc.md` and
+  `spec/adr/0013-publish-the-secrets-plugin.md`.
 
 ## Layout
 

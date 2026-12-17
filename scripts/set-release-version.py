@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Set the workspace version from a release tag before publishing.
 
-Usage: set-release-version.py <tag> <prerelease>
+Usage: set-release-version.py <tag> [prerelease]
 
 The release tag is the source of truth: `v1.2.3` sets every workspace crate to
 `1.2.3`, and `v1.2.3-rc.1` sets them to `1.2.3-rc.1` when the GitHub Release is
-marked as a prerelease. The workspace dependency constraints and the lockfile
-are rewritten in the same pass so `cargo publish --locked` sees a consistent
-tree.
+marked as a prerelease. `prerelease` defaults to `false`. The workspace
+dependency constraints and the lockfile are rewritten in the same pass so
+`cargo publish --locked` sees a consistent tree.
 """
 
 from __future__ import annotations
@@ -118,9 +118,10 @@ def rewrite_lock(text: str, members: set[str], version: str) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        fail("usage: set-release-version.py <tag> <prerelease>")
-    tag, prerelease = argv[1], argv[2]
+    if len(argv) not in (2, 3):
+        fail("usage: set-release-version.py <tag> [prerelease]")
+    tag = argv[1]
+    prerelease = argv[2] if len(argv) == 3 else "false"
     if prerelease not in ("true", "false"):
         fail(f"prerelease must be true or false, got {prerelease!r}")
     match = TAG.fullmatch(tag)
