@@ -52,7 +52,9 @@ removed, the stored path may no longer exist.
 A resumed session keeps its stored reasoning-effort override when the resolved
 model still declares that level. `servo run --resume --effort LEVEL` (or
 `--thinking`) replaces the stored override, and an override the current model no
-longer supports is cleared so the model's configured default applies.
+longer supports is cleared so the model's configured default applies. Resuming
+on another model with `-m` restores the effort remembered for that provider and
+model when it declares the level, and otherwise uses its configured default.
 
 <Callout type="tip" label="Use Servo to find old sessions">
 If you ever move or rename a project directory, you can use Servo to help you find and update
@@ -67,9 +69,10 @@ My project has moved from <old folder> to <new folder>. Help me update my servo 
 
 Use `/model` to switch the model between turns. The conversation carries over.
 A running turn has to finish or be interrupted before a switch takes effect. If the new model name cannot
-be resolved, the session stays on its current model and reports why. A stored
-reasoning-effort override is cleared when the new model does not declare that
-level, and the new model's configured default applies instead.
+be resolved, the session stays on its current model and reports why. Explicit
+reasoning effort levels are remembered per provider and model: a switch restores
+the level previously set for the target model, and falls back to its configured
+default when none is remembered or the target does not declare the level.
 
 <Callout type="warning" label="Switching models causes a cache loss">
 When switching between models, you will incur the cost of a cache loss due to the entire session needing to be
@@ -80,9 +83,10 @@ sent to the model being switched to.
 
 `/effort` without an argument reports the effective reasoning effort for the
 next turns and the levels the model declares. `/effort LEVEL` sets the override
-between turns; an undeclared level is refused and the session stays unchanged.
-`/thinking` is an alias. `servo run` accepts the same override with `--effort
-LEVEL` or `--thinking LEVEL`.
+between turns and remembers it for the current provider and model; an undeclared
+level is refused and the session stays unchanged. `/thinking` is an alias.
+`servo run` accepts the same override with `--effort LEVEL` or `--thinking
+LEVEL`.
 
 An explicit override outranks the model's configured `default_reasoning_effort`.
 When neither is present, requests carry no reasoning effort. Levels must be

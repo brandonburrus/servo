@@ -66,6 +66,9 @@ pub struct ModelChoice {
     pub api: String,
 }
 
+/// The provider and model a remembered reasoning effort belongs to.
+type ModelKey = (String, String);
+
 /// A provider resolved for a model spec, with the model choice and its reasoning
 /// capability.
 pub(crate) type ResolvedProvider = (Arc<dyn Provider>, ModelChoice, ReasoningProfile);
@@ -383,6 +386,9 @@ pub struct Session {
     /// The reasoning selector a surface installed, so a change is visible through
     /// the handle that surface drives.
     reasoning_selector: Option<ReasoningSelector>,
+    /// The explicit reasoning effort remembered for each provider/model, set
+    /// through `/effort` and restored when the session switches back to it.
+    reasoning_by_model: BTreeMap<ModelKey, ReasoningEffort>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
@@ -432,6 +438,13 @@ impl Session {
     ) -> Self {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
         let identity = Identity::of(identity_of(&settings, &prompt_sha256), false);
+        let mut reasoning_by_model = BTreeMap::new();
+        if let Some(effort) = &settings.reasoning_effort {
+            reasoning_by_model.insert(
+                (settings.provider.clone(), settings.model.clone()),
+                effort.clone(),
+            );
+        }
         Self {
             hooks: chain_for(&settings, emitter.clone()),
             redaction: RedactionBoundary::default(),
@@ -448,6 +461,7 @@ impl Session {
             ended: false,
             selector: None,
             reasoning_selector: None,
+            reasoning_by_model,
             ids: Ids::new(),
             open: None,
             announcing: None,
@@ -512,21 +526,41 @@ impl Session {
         let recorded_effort = recorded
             .as_ref()
             .and_then(|info| info.reasoning_effort.clone());
+        let recorded_key = recorded
+            .as_ref()
+            .map(|info| (info.provider.clone(), info.model.clone()));
+        let current_key = (settings.provider.clone(), settings.model.clone());
+        let mut reasoning_by_model = reasoning_memory(&log.events);
         let flag_effort = settings
             .reasoning_effort
             .clone()
             .filter(|effort| settings.reasoning.supports(effort));
+        let retained = if let Some(flag) = &flag_effort {
+            Some(flag.clone())
+        } else if recorded_key.as_ref() == Some(&current_key) {
+            recorded_effort
+                .clone()
+                .filter(|effort| settings.reasoning.supports(effort))
+        } else {
+            reasoning_by_model
+                .get(&current_key)
+                .cloned()
+                .filter(|effort| settings.reasoning.supports(effort))
+        };
         let resumed_effort = match &flag_effort {
             Some(flag) if recorded_effort.as_ref() != Some(flag) => Some(flag.clone()),
             _ => None,
         };
-        let retained = flag_effort.or_else(|| {
-            recorded_effort
-                .clone()
-                .filter(|effort| settings.reasoning.supports(effort))
-        });
-        let dropped_recorded = recorded_effort.is_some() && retained.is_none();
-        settings.reasoning_effort = retained;
+        let after_resume = resumed_effort.clone().or_else(|| recorded_effort.clone());
+        settings.reasoning_effort = retained.clone();
+        match &retained {
+            Some(effort) => {
+                reasoning_by_model.insert(current_key, effort.clone());
+            }
+            None => {
+                reasoning_by_model.remove(&current_key);
+            }
+        }
         emitter.commit(EventPayload::SessionResumed {
             recovered_events: recovery.last_seq + recovery.repair.len() as u64,
             dropped_bytes,
@@ -537,9 +571,9 @@ impl Session {
             provider: provider_name,
             reasoning_effort: resumed_effort,
         });
-        if dropped_recorded {
+        if retained != after_resume {
             emitter.commit(EventPayload::ReasoningChanged {
-                reasoning_effort: None,
+                reasoning_effort: retained,
             });
         }
 
@@ -581,6 +615,7 @@ impl Session {
             ended: false,
             selector: None,
             reasoning_selector: None,
+            reasoning_by_model,
             ids: Ids::starting(recovery.last_counter + 1),
             open: None,
             announcing: None,
@@ -681,11 +716,12 @@ impl Session {
             return Ok(choice);
         }
         self.redaction.add_seeds(redaction);
-        let dropped_effort = self
-            .settings
-            .reasoning_effort
-            .as_ref()
-            .is_some_and(|effort| !reasoning.supports(effort));
+        let target = (choice.provider.clone(), choice.model.clone());
+        let remembered = self.reasoning_by_model.get(&target).cloned();
+        let retained = remembered
+            .clone()
+            .filter(|effort| reasoning.supports(effort));
+        let effort_changed = self.settings.reasoning_effort != retained;
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
         // nothing would say the session switched, so this waits for it and then
@@ -698,21 +734,24 @@ impl Session {
                 model: choice.model.clone(),
                 api: choice.api.clone(),
             });
-            if dropped_effort {
+            if effort_changed {
                 self.emitter.commit(EventPayload::ReasoningChanged {
-                    reasoning_effort: None,
+                    reasoning_effort: retained.clone(),
                 });
             }
             if let Some(error) = self.emitter.failure() {
                 return Err(store_error(error));
             }
         }
+        if remembered.is_some() && retained.is_none() {
+            self.reasoning_by_model.remove(&target);
+        }
         self.settings.model = choice.model.clone();
         self.settings.provider = choice.provider.clone();
         self.settings.api = choice.api.clone();
         self.settings.reasoning = reasoning;
-        if dropped_effort {
-            self.settings.reasoning_effort = None;
+        if effort_changed {
+            self.settings.reasoning_effort = retained;
         }
         self.provider = provider;
         // A switch before the first turn is part of what this session is, so the
@@ -791,6 +830,7 @@ impl Session {
             None => None,
         };
         if requested == self.settings.reasoning_effort {
+            self.remember_reasoning(&requested);
             return Ok(self.reasoning_info());
         }
         if let Some(effort) = &requested {
@@ -806,11 +846,25 @@ impl Session {
                 return Err(store_error(error));
             }
         }
+        self.remember_reasoning(&requested);
         self.settings.reasoning_effort = requested;
         self.identity
             .seal(identity_of(&self.settings, &self.prompt_sha256));
         self.sync_reasoning();
         Ok(self.reasoning_info())
+    }
+
+    /// Remember or clear the explicit effort for the model this session asks.
+    fn remember_reasoning(&mut self, effort: &Option<ReasoningEffort>) {
+        let key = (self.settings.provider.clone(), self.settings.model.clone());
+        match effort {
+            Some(effort) => {
+                self.reasoning_by_model.insert(key, effort.clone());
+            }
+            None => {
+                self.reasoning_by_model.remove(&key);
+            }
+        }
     }
 
     /// Refuse an effort the current model does not declare.
@@ -2124,6 +2178,66 @@ pub(crate) fn blob_ref(hash: &Sha256Hex) -> BlobRef {
 ///
 /// Built from the settings rather than from the session, so the handle a command
 /// spawns through can write it before the session's first turn.
+/// The explicit efforts a session log remembers for each provider/model.
+fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, ReasoningEffort> {
+    let mut memory = BTreeMap::new();
+    let mut current: Option<ModelKey> = None;
+    for event in events {
+        match &event.payload {
+            EventPayload::SessionCreated {
+                provider,
+                model,
+                reasoning_effort,
+                ..
+            } => {
+                let key = (provider.clone(), model.clone());
+                if let Some(effort) = reasoning_effort {
+                    memory.insert(key.clone(), effort.clone());
+                }
+                current = Some(key);
+            }
+            EventPayload::SessionResumed {
+                provider,
+                model,
+                reasoning_effort,
+                ..
+            } => {
+                let (mut current_provider, mut current_model) = current.clone().unwrap_or_default();
+                if let Some(provider) = provider {
+                    current_provider.clone_from(provider);
+                }
+                if let Some(model) = model {
+                    current_model.clone_from(model);
+                }
+                let key = (current_provider, current_model);
+                if let Some(effort) = reasoning_effort {
+                    memory.insert(key.clone(), effort.clone());
+                }
+                current = Some(key);
+            }
+            EventPayload::ModelChanged {
+                provider, model, ..
+            } => {
+                current = Some((provider.clone(), model.clone()));
+            }
+            EventPayload::ReasoningChanged { reasoning_effort } => {
+                if let Some(key) = current.clone() {
+                    match reasoning_effort {
+                        Some(effort) => {
+                            memory.insert(key, effort.clone());
+                        }
+                        None => {
+                            memory.remove(&key);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    memory
+}
+
 pub(crate) fn identity_of(settings: &SessionSettings, prompt_sha256: &Sha256Hex) -> EventPayload {
     EventPayload::SessionCreated {
         schema_version: SCHEMA_VERSION,
@@ -3168,6 +3282,7 @@ mod tests {
             let reasoning = match spec {
                 "alpha/keep" => reasoning_profile(None, &["low", "high"]),
                 "beta/b" => reasoning_profile(Some("medium"), &["medium"]),
+                "gamma/multi" => reasoning_profile(Some("medium"), &["low", "medium", "high"]),
                 "beta/none" => reasoning_profile(None, &[]),
                 other => {
                     return Err(servo_agent_sdk::Error::Invalid(format!(
@@ -3358,10 +3473,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switching_models_retains_a_supported_effort_and_drops_an_unsupported_one() {
+    async fn switching_models_remembers_the_effort_for_each_provider_model() {
         let cwd = std::env::temp_dir();
         let keeps = Keeps::default();
         let mut set = settings(&cwd);
+        set.provider = "alpha".to_owned();
+        set.model = "keep".to_owned();
         set.reasoning = reasoning_profile(None, &["low", "high"]);
         set.providers = Some(Arc::new(EffortModels));
         let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
@@ -3369,41 +3486,81 @@ mod tests {
         session
             .set_reasoning(Some("high"))
             .expect("high is supported");
-        let before_keep = committed(&keeps).len();
+        let before_gamma = committed(&keeps).len();
 
         session
-            .set_model("alpha/keep")
+            .set_model("gamma/multi")
             .expect("the switch resolves");
-        assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
-        let after_keep = committed(&keeps);
-        assert_eq!(after_keep.len(), before_keep + 1, "only the model switch");
+        let after_gamma = committed(&keeps);
+        assert_eq!(
+            after_gamma.len(),
+            before_gamma + 2,
+            "the switch and the fallback to the new model's default"
+        );
         assert!(matches!(
-            after_keep.last().map(|event| &event.payload),
-            Some(servo_agent_sdk::EventPayload::ModelChanged { model, .. }) if model == "keep"
-        ));
-
-        let before_drop = after_keep.len();
-        session.set_model("beta/b").expect("the switch resolves");
-        let after_drop = committed(&keeps);
-        assert_eq!(after_drop.len(), before_drop + 2);
-        assert!(matches!(
-            &after_drop[before_drop].payload,
+            &after_gamma[before_gamma].payload,
             servo_agent_sdk::EventPayload::ModelChanged { provider, model, .. }
-                if provider == "beta" && model == "b"
+                if provider == "gamma" && model == "multi"
         ));
         assert!(matches!(
-            &after_drop[before_drop + 1].payload,
+            &after_gamma[before_gamma + 1].payload,
             servo_agent_sdk::EventPayload::ReasoningChanged {
                 reasoning_effort: None
             }
         ));
-        let info = session.reasoning_info();
         assert_eq!(
-            info.effort.as_deref(),
+            session.reasoning_info().effort.as_deref(),
             Some("medium"),
-            "falls back to the new default"
+            "a model with no remembered level uses its own default"
         );
-        assert_eq!(info.supported, ["medium"]);
+        session
+            .set_reasoning(Some("low"))
+            .expect("low is supported");
+        let before_return = committed(&keeps).len();
+
+        session
+            .set_model("alpha/keep")
+            .expect("the switch back resolves");
+        let after_return = committed(&keeps);
+        assert_eq!(
+            after_return.len(),
+            before_return + 2,
+            "the switch and the remembered level"
+        );
+        assert!(matches!(
+            &after_return[before_return].payload,
+            servo_agent_sdk::EventPayload::ModelChanged { provider, model, .. }
+                if provider == "alpha" && model == "keep"
+        ));
+        assert!(matches!(
+            &after_return[before_return + 1].payload,
+            servo_agent_sdk::EventPayload::ReasoningChanged {
+                reasoning_effort: Some(effort)
+            } if effort.as_str() == "high"
+        ));
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
+
+        session
+            .set_model("gamma/multi")
+            .expect("the second switch resolves");
+        assert_eq!(
+            session.reasoning_info().effort.as_deref(),
+            Some("low"),
+            "the other model keeps its own remembered level"
+        );
+
+        session.set_reasoning(None).expect("clearing is allowed");
+        session
+            .set_model("alpha/keep")
+            .expect("the switch back resolves");
+        session
+            .set_model("gamma/multi")
+            .expect("the switch away resolves");
+        assert_eq!(
+            session.reasoning_info().effort.as_deref(),
+            Some("medium"),
+            "clearing forgets the level and returns to the model default"
+        );
     }
 
     #[tokio::test]
@@ -3508,6 +3665,105 @@ mod tests {
             })
             .expect("the unsupported override was cleared");
         assert!(cleared_at > resumed_at, "clearing follows session.resumed");
+    }
+
+    #[tokio::test]
+    async fn resume_restores_each_provider_models_remembered_effort() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let mut set = settings(&cwd);
+        set.provider = "alpha".to_owned();
+        set.model = "keep".to_owned();
+        set.reasoning = reasoning_profile(None, &["low", "high"]);
+        set.providers = Some(Arc::new(EffortModels));
+        let mut first = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+        let _ = first.send("hello", &CancellationToken::new()).await;
+        first
+            .set_reasoning(Some("high"))
+            .expect("high is supported");
+        first.set_model("gamma/multi").expect("the switch resolves");
+        first.set_reasoning(Some("low")).expect("low is supported");
+        first
+            .set_model("alpha/keep")
+            .expect("the switch back resolves");
+        let events = committed(&keeps);
+        drop(first);
+
+        let render = || {
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            )
+        };
+        let mut resumed_set = settings(&cwd);
+        resumed_set.provider = "alpha".to_owned();
+        resumed_set.model = "keep".to_owned();
+        resumed_set.reasoning = reasoning_profile(None, &["low", "high"]);
+        resumed_set.providers = Some(Arc::new(EffortModels));
+        let mut resumed = Session::resume(
+            resumed_set,
+            render(),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(Keeps::default())),
+            &crate::recover::StoredLog::new(events.clone()),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(
+            resumed.reasoning_info().effort.as_deref(),
+            Some("high"),
+            "the resumed model keeps its remembered level"
+        );
+        resumed
+            .set_model("gamma/multi")
+            .expect("the switch resolves");
+        assert_eq!(
+            resumed.reasoning_info().effort.as_deref(),
+            Some("low"),
+            "the other model still remembers its own level"
+        );
+
+        let keeps_switch = Keeps::default();
+        let mut switch_set = settings(&cwd);
+        switch_set.provider = "gamma".to_owned();
+        switch_set.model = "multi".to_owned();
+        switch_set.reasoning = reasoning_profile(Some("medium"), &["low", "medium", "high"]);
+        switch_set.providers = Some(Arc::new(EffortModels));
+        let switched = Session::resume(
+            switch_set,
+            render(),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps_switch.clone())),
+            &crate::recover::StoredLog::new(events),
+            Vec::new(),
+            false,
+        );
+        assert_eq!(
+            switched.reasoning_info().effort.as_deref(),
+            Some("low"),
+            "resuming on another model restores that model's remembered level"
+        );
+        let opened = committed(&keeps_switch)
+            .into_iter()
+            .map(|e| e.payload)
+            .collect::<Vec<_>>();
+        let resumed_at = opened
+            .iter()
+            .position(|p| matches!(p, servo_agent_sdk::EventPayload::SessionResumed { .. }))
+            .expect("session.resumed");
+        assert!(
+            opened[resumed_at..].iter().any(|p| matches!(
+                p,
+                servo_agent_sdk::EventPayload::ReasoningChanged {
+                    reasoning_effort: Some(effort)
+                } if effort.as_str() == "low"
+            )),
+            "the remembered level is recorded after session.resumed: {opened:?}"
+        );
     }
 
     /// A `model.request` hook can change the effort the request asks for, but not
