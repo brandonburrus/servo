@@ -100,7 +100,7 @@ pub enum TurnReason {
 pub enum ChildKind {
     /// A plugin started it with a task of its own.
     Child,
-    /// It was seeded from this transcript. Reserved: no fork can be started yet.
+    /// It was seeded from this transcript.
     Fork,
 }
 
