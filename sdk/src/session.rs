@@ -269,6 +269,10 @@ pub struct ReloadReport {
     pub plugins: Vec<crate::PluginRef>,
     /// The rebuilt slash-command list for the active surface.
     pub slash_commands: Vec<std::sync::Arc<dyn crate::SlashCommand>>,
+    /// What a person should be told about the reloaded session, one line each:
+    /// what startup would have warned about, and what the reload changed under
+    /// them. A warning never stops a reload.
+    pub warnings: Vec<String>,
 }
 
 impl std::fmt::Debug for ReloadReport {
@@ -278,6 +282,7 @@ impl std::fmt::Debug for ReloadReport {
             .field("system_prompt_blob", &self.system_prompt_blob)
             .field("plugins", &self.plugins)
             .field("slash_commands", &self.slash_commands.len())
+            .field("warnings", &self.warnings)
             .finish()
     }
 }

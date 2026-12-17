@@ -458,6 +458,19 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for("the fixture slash command ran: back");
     surface.wait_for(SETTLED);
 
+    // A reload says what a start would have warned about, and what it changed
+    // about how commands are confined, without refusing either.
+    std::fs::write(
+        &config,
+        r#"{"sandbox": {"mode": "fixture_mode"},
+            "providers": {"mock": {"extra_body": {"reasoning_effort": "high"}}}}"#,
+    )
+    .expect("a changed user config");
+    surface.type_at("/reload\r");
+    surface.wait_for("extra_body.reasoning_effort is ignored");
+    surface.wait_for("sandbox executor changed from");
+    surface.wait_for(SETTLED);
+
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");

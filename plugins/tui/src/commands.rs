@@ -725,6 +725,12 @@ fn reloaded_markdown(report: &ReloadReport) -> String {
         .collect::<Vec<String>>()
         .join(", ");
     let _ = write!(text, "\nSlash commands: {commands}.");
+    if !report.warnings.is_empty() {
+        text.push_str("\n\n**Warnings**\n");
+        for warning in &report.warnings {
+            let _ = write!(text, "\n- {warning}");
+        }
+    }
     text
 }
 
@@ -1218,6 +1224,7 @@ mod tests {
                     version: "1.0.0".into(),
                 }],
                 slash_commands: builtins(),
+                warnings: vec!["the sandbox executor changed from `macos` to `none`".into()],
             })
         }
     }
@@ -2393,6 +2400,12 @@ mod tests {
         assert!(said[0].contains("sha256:aaaaaaaaaaaa"), "{}", said[0]);
         assert!(said[0].contains("`core` 1.0.0"), "{}", said[0]);
         assert!(said[0].contains("`/reload`"), "{}", said[0]);
+        assert!(
+            said[0]
+                .ends_with("**Warnings**\n\n- the sandbox executor changed from `macos` to `none`"),
+            "{}",
+            said[0]
+        );
         assert!(
             surface
                 .replaced()

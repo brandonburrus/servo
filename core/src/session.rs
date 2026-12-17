@@ -6,7 +6,7 @@
 //! the provider, or the frontend, and nothing runs a loop of its own.
 
 use std::collections::BTreeMap;
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -20,7 +20,8 @@ use servo_agent_sdk::{
 };
 use servo_agent_sdk::{
     BashCall, BashOutput, ContextPolicy, EndReason, Error, HookEvent, IdentityContextPolicy,
-    Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result, SlashCommand,
+    NetworkPolicy, Provider, Reaped, RegisteredCommand, RegisteredHook, ReloadReport, Result,
+    SandboxPosture, SlashCommand,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -138,6 +139,9 @@ pub struct SessionRefresh {
     pub dispatcher: Option<Arc<Dispatcher>>,
     /// Rebuilt slash commands for the active surface.
     pub slash_commands: Vec<Arc<dyn SlashCommand>>,
+    /// What the host would have warned about had it started a session on what it
+    /// rebuilt.
+    pub warnings: Vec<String>,
     /// Runs after `session.reloaded` is committed, before the caller is answered.
     pub on_commit: Option<Box<dyn FnOnce() + Send>>,
 }
@@ -151,6 +155,39 @@ impl fmt::Debug for SessionRefresh {
             .field("hooks", &self.hooks)
             .finish_non_exhaustive()
     }
+}
+
+/// What a reload changed about how commands are confined, which a config edit
+/// can do without the person at the session having asked for it.
+fn confinement_changes(before: &SandboxPosture, after: &SandboxPosture) -> Vec<String> {
+    let mut changes = Vec::new();
+    if before.executor != after.executor {
+        changes.push(format!(
+            "the sandbox executor changed from `{}` to `{}`",
+            before.executor, after.executor
+        ));
+    }
+    if before.network != after.network {
+        changes.push(format!(
+            "the sandbox network policy changed from `{}` to `{}`",
+            policy_line(&before.network),
+            policy_line(&after.network)
+        ));
+    }
+    changes
+}
+
+fn policy_line(network: &NetworkPolicy) -> String {
+    let mut text = network.mode.to_string();
+    for (label, hosts) in [("allow", &network.allow), ("deny", &network.deny)] {
+        if !hosts.is_empty() {
+            let _ = write!(text, ", {label}");
+            for host in hosts {
+                let _ = write!(text, " {host}");
+            }
+        }
+    }
+    text
 }
 
 /// Rebuilds the host-owned parts of a session for an explicit reload.
@@ -1157,11 +1194,12 @@ impl Session {
             }
         }
 
-        let report = ReloadReport {
+        let mut report = ReloadReport {
             system_prompt_sha256: prompt_sha256.clone(),
             system_prompt_blob: prompt_blob.clone(),
             plugins: refresh.plugins.clone(),
             slash_commands: refresh.slash_commands.clone(),
+            warnings: std::mem::take(&mut refresh.warnings),
         };
         if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
             dispatcher.apply_commands(prepared);
@@ -1172,6 +1210,19 @@ impl Session {
             dispatcher.activate();
             self.settings.dispatcher = Some(dispatcher);
         }
+        if let Some(dispatcher) = &self.settings.dispatcher {
+            report.warnings.extend(dispatcher.warnings());
+        }
+        if let Some(effort) = chosen.filter(|_| withdrawn) {
+            report.warnings.push(format!(
+                "the reasoning effort `{effort}` was cleared: the reloaded model does not \
+                 declare it, so the model's configured default applies"
+            ));
+        }
+        report.warnings.extend(confinement_changes(
+            &self.shell.posture(),
+            &refresh.shell.posture(),
+        ));
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
@@ -8028,6 +8079,7 @@ mod tests {
             commands: Vec::new(),
             dispatcher: None,
             slash_commands: Vec::new(),
+            warnings: Vec::new(),
             on_commit: None,
         }
     }
@@ -8167,6 +8219,148 @@ mod tests {
             .collect()
     }
 
+    /// An executor that only reports the confinement it was given.
+    struct Posed(&'static str, servo_agent_sdk::NetworkPolicy);
+
+    impl servo_agent_sdk::Executor for Posed {
+        fn id(&self) -> &str {
+            self.0
+        }
+
+        fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+            servo_agent_sdk::ExecutorInfo::new(true, "posed")
+        }
+
+        fn posture(&self) -> servo_agent_sdk::SandboxPosture {
+            let mut posture = LocalExecutor::new().posture();
+            posture.executor = self.0.to_owned();
+            posture.network = self.1.clone();
+            posture
+        }
+
+        fn spawn(
+            &self,
+            _: servo_agent_sdk::SpawnSpec,
+        ) -> super::Result<Box<dyn servo_agent_sdk::ExecChild>> {
+            unreachable!("no command runs")
+        }
+    }
+
+    fn policy(
+        mode: servo_agent_sdk::NetworkMode,
+        allow: &[&str],
+        deny: &[&str],
+    ) -> servo_agent_sdk::NetworkPolicy {
+        let hosts = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| servo_agent_sdk::HostPort::parse(name).expect("a host"))
+                .collect()
+        };
+        servo_agent_sdk::NetworkPolicy {
+            mode,
+            allow: hosts(allow),
+            deny: hosts(deny),
+        }
+    }
+
+    /// The warnings of a reload that moves a session confined as `before` to
+    /// `after`, with the host warning about `host`.
+    fn reload_warnings(before: Posed, after: Posed, host: &[&str]) -> Vec<String> {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let shell =
+            |executor: Posed, cwd: &Path| Shell::new(Arc::new(executor), ShellSettings::new(cwd));
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            shell(before, cwd.path()),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let path = cwd.path().to_path_buf();
+        let host: Vec<String> = host.iter().map(|line| (*line).to_owned()).collect();
+        let (name, network) = (after.0, after.1);
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt("after"));
+            fresh.shell = shell(Posed(name, network.clone()), &path);
+            fresh.warnings.clone_from(&host);
+            Ok(fresh)
+        })));
+        session.reload().expect("a warning never stops it").warnings
+    }
+
+    #[test]
+    fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
+        use servo_agent_sdk::NetworkMode::{Allowlist, Off};
+        let warnings = reload_warnings(
+            Posed("tight", policy(Off, &[], &[])),
+            Posed(
+                "loose",
+                policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
+            ),
+            &["a plugin warned"],
+        );
+        assert_eq!(
+            warnings,
+            [
+                "a plugin warned",
+                "the sandbox executor changed from `tight` to `loose`",
+                "the sandbox network policy changed from `off` to \
+                 `allowlist, allow a.test:443 b.test, deny c.test`",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
+        let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
+        assert_eq!(reload_warnings(same(), same(), &[]), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_reload_reports_a_command_its_shims_shadow() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let mut session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(DiscardEvents)),
+        );
+        let dispatcher = crate::dispatch::Dispatcher::start(
+            None,
+            Some(cwd.path().join("bin")),
+            &[],
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        session.settings.dispatcher = Some(Arc::new(dispatcher));
+        let path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&path, reload_prompt("after"));
+            fresh.commands = vec![servo_agent_sdk::RegisteredCommand::from_command(
+                "test",
+                0,
+                servo_agent_sdk::CommandSpec::new("env", "shadows env", "help"),
+                Arc::new(ReloadNew),
+            )];
+            Ok(fresh)
+        })));
+
+        let warnings = session.reload().expect("the reload succeeds").warnings;
+
+        assert!(
+            warnings
+                .iter()
+                .any(|line| line.starts_with("The `env` command shadows `")),
+            "{warnings:?}"
+        );
+    }
+
     #[test]
     fn a_reload_keeps_the_chosen_effort_and_takes_the_new_levels() {
         let cwd = tempfile::tempdir().expect("temp dir");
@@ -8200,7 +8394,14 @@ mod tests {
             .set_reasoning(Some("low"))
             .expect("a declared level");
 
-        session.reload().expect("the reload succeeds");
+        let report = session.reload().expect("the reload succeeds");
+        assert_eq!(
+            report.warnings,
+            [
+                "the reasoning effort `low` was cleared: the reloaded model does not declare it, \
+                 so the model's configured default applies"
+            ]
+        );
 
         assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
         assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned()), None]);

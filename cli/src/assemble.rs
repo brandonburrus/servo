@@ -640,6 +640,11 @@ impl SessionRefresher for CliRefresher {
         };
         let redaction = prepared.redaction();
         let prompt = redaction.redact_prompt(&prompt);
+        // Everything a start on this config would have said; the session adds
+        // what only it can see.
+        let mut warnings = prepared.plugins.warnings().to_vec();
+        warnings.extend(app::budget_warning(&prompt));
+        warnings.extend(ignored_effort_warnings(&prepared.config.providers));
         let provider = prepared
             .provider()
             .map_err(|fail| Error::Other(fail.message()))?;
@@ -710,6 +715,7 @@ impl SessionRefresher for CliRefresher {
             commands,
             dispatcher,
             slash_commands: crate::plugins::commands(&prepared.plugins),
+            warnings,
             on_commit: Some(on_commit),
         })
     }

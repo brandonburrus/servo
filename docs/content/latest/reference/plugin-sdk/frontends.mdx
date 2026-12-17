@@ -122,8 +122,8 @@ replays committed events after that sequence number first. `EventStream` yields
 explicit refresh behind `/reload`: it is refused while a turn is running, rebuilds
 config, plugins, prompt, dispatcher, provider, executor, hooks, commands, and
 context policy as one transaction, commits `session.reloaded` on success, and
-returns `ReloadReport` with the new prompt hash/blob, enabled plugins, and rebuilt
-slash commands. Its default implementation returns an unsupported error so test
+returns `ReloadReport` with the new prompt hash/blob, enabled plugins, rebuilt
+slash commands, and `warnings` for the person at the surface. Its default implementation returns an unsupported error so test
 and custom handles need not implement it. A failed reload leaves previous state
 untouched.
 
