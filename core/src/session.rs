@@ -1133,7 +1133,7 @@ impl Session {
     /// The level chosen with `/effort` is kept while the reloaded model still
     /// declares it, and withdrawn otherwise, as a switch and a resume do. A
     /// level the reloaded provider cannot carry refuses the reload.
-    pub fn reload(&mut self) -> Result<ReloadReport> {
+    pub async fn reload(&mut self) -> Result<ReloadReport> {
         let refresher = self.refresher.clone().ok_or_else(|| {
             Error::Other("this session has no reload wiring installed".to_owned())
         })?;
@@ -1174,7 +1174,7 @@ impl Session {
         };
 
         let identity = self.identity.clone();
-        let _settling = identity.settling();
+        let settling = identity.settling();
         if self.identity.written() {
             self.emitter.commit(EventPayload::SessionReloaded {
                 system_prompt_sha256: prompt_sha256.clone(),
@@ -1223,17 +1223,12 @@ impl Session {
             &self.shell.posture(),
             &refresh.shell.posture(),
         ));
+        let before = self.info();
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
         self.provider = refresh.provider;
         self.shell = refresh.shell;
-        self.hooks = HookChain::new(
-            &refresh.hooks,
-            &refresh.hook_timeouts,
-            self.settings.session_id.clone(),
-            PathBuf::from(&self.settings.cwd),
-            self.emitter.clone(),
-        );
+        let (removed, added) = self.hooks.replace(&refresh.hooks, &refresh.hook_timeouts);
         self.redaction = refresh.redaction;
         if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
             dispatcher.set_redaction(self.redaction.clone());
@@ -1254,6 +1249,24 @@ impl Session {
         self.sync_reasoning();
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
+        }
+        drop(settling);
+        // Last, with the new wiring all in place. A session that has not started
+        // owes nobody an end, and announces whatever it holds when it does.
+        if self.announced && !self.ended {
+            removed
+                .run(
+                    HookEvent::SessionEnd {
+                        session: &before,
+                        reason: EndReason::Completed,
+                    },
+                    None,
+                )
+                .await;
+            let info = self.info();
+            added
+                .run(HookEvent::SessionStart { session: &info }, None)
+                .await;
         }
         Ok(report)
     }
@@ -6244,6 +6257,138 @@ mod tests {
         servo_agent_sdk::RegisteredHook::new(plugin, Arc::new(Hooked { point, act }))
     }
 
+    /// A hook that writes down who was asked what, and how many times the
+    /// session has asked that plugin, which it can only count if its state is kept.
+    struct Lifecycle {
+        point: servo_agent_sdk::HookPoint,
+        raises: bool,
+        heard: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl servo_agent_sdk::Hook for Lifecycle {
+        fn point(&self) -> servo_agent_sdk::HookPoint {
+            self.point
+        }
+
+        async fn call(
+            &self,
+            _: &mut servo_agent_sdk::HookEvent<'_>,
+            ctx: &servo_agent_sdk::SessionCtx,
+        ) -> servo_agent_sdk::Result<servo_agent_sdk::HookOutcome> {
+            let asked = ctx.with_state(|asked: &mut u32| {
+                *asked += 1;
+                *asked
+            });
+            self.heard
+                .lock()
+                .unwrap()
+                .push(format!("{} {} {asked}", ctx.plugin(), self.point));
+            if self.raises {
+                return Err(servo_agent_sdk::Error::Other("on purpose".to_owned()));
+            }
+            Ok(servo_agent_sdk::HookOutcome::Continue)
+        }
+    }
+
+    /// Both ends of the session for each of `plugins`; one named `bad` raises.
+    fn lifecycle(
+        plugins: &[&str],
+        heard: &Arc<Mutex<Vec<String>>>,
+    ) -> Vec<servo_agent_sdk::RegisteredHook> {
+        use servo_agent_sdk::HookPoint::{SessionEnd, SessionStart};
+        plugins
+            .iter()
+            .flat_map(|plugin| {
+                [SessionStart, SessionEnd].map(|point| {
+                    servo_agent_sdk::RegisteredHook::new(
+                        *plugin,
+                        Arc::new(Lifecycle {
+                            point,
+                            raises: *plugin == "bad",
+                            heard: Arc::clone(heard),
+                        }),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// A session hooked by `plugins`, whose reloads enable each of `reloads` in
+    /// turn, with what its hooks heard.
+    fn hooked_session(
+        cwd: &Path,
+        plugins: &[&str],
+        reloads: &[&[&str]],
+    ) -> (Session, Arc<Mutex<Vec<String>>>) {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut set = settings(cwd);
+        set.hooks = lifecycle(plugins, &heard);
+        let mut session =
+            session_with_settings(cwd, &Keeps::default(), set, Arc::new(UnusedProvider));
+        let next = Mutex::new(
+            reloads
+                .iter()
+                .map(|plugins| lifecycle(plugins, &heard))
+                .collect::<std::collections::VecDeque<_>>(),
+        );
+        let cwd = cwd.to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd, reload_prompt("after"));
+            fresh.hooks = next.lock().unwrap().pop_front().expect("another reload");
+            Ok(fresh)
+        })));
+        (session, heard)
+    }
+
+    fn said(heard: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        std::mem::take(&mut *heard.lock().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_reload_keeps_hook_state_and_pairs_each_plugins_start_with_an_end() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, heard) =
+            hooked_session(cwd.path(), &["kept", "gone"], &[&["kept", "new"]]);
+        session.announce_start().await;
+        assert_eq!(
+            said(&heard),
+            ["gone session_start 1", "kept session_start 1"]
+        );
+
+        session.reload().await.expect("the reload succeeds");
+        assert_eq!(said(&heard), ["gone session_end 2", "new session_start 1"]);
+
+        session.end(EndReason::Completed).await.expect("ends");
+        assert_eq!(said(&heard), ["kept session_end 2", "new session_end 2"]);
+    }
+
+    #[tokio::test]
+    async fn a_reload_before_the_session_starts_announces_nothing() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, heard) = hooked_session(cwd.path(), &["gone"], &[&["new"]]);
+
+        session.reload().await.expect("the reload succeeds");
+        assert!(said(&heard).is_empty());
+
+        session.announce_start().await;
+        assert_eq!(said(&heard), ["new session_start 1"]);
+    }
+
+    #[tokio::test]
+    async fn a_faulted_plugin_stays_off_across_reloads() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, heard) = hooked_session(cwd.path(), &["bad"], &[&["bad"], &[], &["bad"]]);
+        session.announce_start().await;
+        assert_eq!(said(&heard), ["bad session_start 1"]);
+
+        for _ in 0..3 {
+            session.reload().await.expect("the reload succeeds");
+        }
+        session.end(EndReason::Completed).await.expect("ends");
+        assert!(said(&heard).is_empty());
+    }
+
     fn session_watched(
         cwd: &Path,
         keeps: &Keeps,
@@ -8154,7 +8299,7 @@ mod tests {
         );
         session.settings.dispatcher = Some(Arc::clone(&dispatcher));
 
-        session.reload().expect("the reload succeeds");
+        session.reload().await.expect("the reload succeeds");
 
         assert_eq!(
             session.redaction.redact_text("resolved-key configured-key"),
@@ -8172,12 +8317,12 @@ mod tests {
         assert!(!recorded.contains("resolved-key"), "{recorded}");
     }
 
-    #[test]
-    fn a_reloaded_prompt_is_redacted_with_the_values_already_known() {
+    #[tokio::test]
+    async fn a_reloaded_prompt_is_redacted_with_the_values_already_known() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let (mut session, _) = knowing_a_key(cwd.path(), "use resolved-key");
 
-        let report = session.reload().expect("the reload succeeds");
+        let report = session.reload().await.expect("the reload succeeds");
 
         assert_eq!(session.prompt().text(), "use [redacted]");
         assert_eq!(
@@ -8266,7 +8411,7 @@ mod tests {
 
     /// The warnings of a reload that moves a session confined as `before` to
     /// `after`, with the host warning about `host`.
-    fn reload_warnings(before: Posed, after: Posed, host: &[&str]) -> Vec<String> {
+    async fn reload_warnings(before: Posed, after: Posed, host: &[&str]) -> Vec<String> {
         let cwd = tempfile::tempdir().expect("temp dir");
         let shell =
             |executor: Posed, cwd: &Path| Shell::new(Arc::new(executor), ShellSettings::new(cwd));
@@ -8286,11 +8431,15 @@ mod tests {
             fresh.warnings.clone_from(&host);
             Ok(fresh)
         })));
-        session.reload().expect("a warning never stops it").warnings
+        session
+            .reload()
+            .await
+            .expect("a warning never stops it")
+            .warnings
     }
 
-    #[test]
-    fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
+    #[tokio::test]
+    async fn a_reload_reports_the_hosts_warnings_and_a_changed_confinement() {
         use servo_agent_sdk::NetworkMode::{Allowlist, Off};
         let warnings = reload_warnings(
             Posed("tight", policy(Off, &[], &[])),
@@ -8299,7 +8448,8 @@ mod tests {
                 policy(Allowlist, &["a.test:443", "b.test"], &["c.test"]),
             ),
             &["a plugin warned"],
-        );
+        )
+        .await;
         assert_eq!(
             warnings,
             [
@@ -8311,10 +8461,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
+    #[tokio::test]
+    async fn a_reload_that_keeps_the_confinement_warns_about_nothing() {
         let same = || Posed("tight", policy(servo_agent_sdk::NetworkMode::Off, &[], &[]));
-        assert_eq!(reload_warnings(same(), same(), &[]), Vec::<String>::new());
+        assert_eq!(
+            reload_warnings(same(), same(), &[]).await,
+            Vec::<String>::new()
+        );
     }
 
     #[tokio::test]
@@ -8351,7 +8504,11 @@ mod tests {
             Ok(fresh)
         })));
 
-        let warnings = session.reload().expect("the reload succeeds").warnings;
+        let warnings = session
+            .reload()
+            .await
+            .expect("the reload succeeds")
+            .warnings;
 
         assert!(
             warnings
@@ -8361,8 +8518,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_reload_keeps_the_chosen_effort_and_takes_the_new_levels() {
+    #[tokio::test]
+    async fn a_reload_keeps_the_chosen_effort_and_takes_the_new_levels() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let keeps = Keeps::default();
         let reloaded = reasoning_profile(Some("medium"), &["low", "medium"]);
@@ -8374,7 +8531,7 @@ mod tests {
             .set_reasoning(Some("low"))
             .expect("a declared level");
 
-        session.reload().expect("the reload succeeds");
+        session.reload().await.expect("the reload succeeds");
 
         let info = session.reasoning_info();
         assert_eq!(info.effort.as_deref(), Some("low"));
@@ -8383,8 +8540,8 @@ mod tests {
         assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned())]);
     }
 
-    #[test]
-    fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
+    #[tokio::test]
+    async fn a_reload_withdraws_an_effort_the_model_no_longer_declares() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let keeps = Keeps::default();
         let reloaded = reasoning_profile(Some("high"), &["high"]);
@@ -8394,7 +8551,7 @@ mod tests {
             .set_reasoning(Some("low"))
             .expect("a declared level");
 
-        let report = session.reload().expect("the reload succeeds");
+        let report = session.reload().await.expect("the reload succeeds");
         assert_eq!(
             report.warnings,
             [
@@ -8408,8 +8565,8 @@ mod tests {
         assert!(session.reasoning_by_model.is_empty());
     }
 
-    #[test]
-    fn a_reload_to_a_provider_that_cannot_carry_the_effort_is_refused() {
+    #[tokio::test]
+    async fn a_reload_to_a_provider_that_cannot_carry_the_effort_is_refused() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let keeps = Keeps::default();
         let reloaded = reasoning_profile(Some("high"), &["low", "high"]);
@@ -8424,7 +8581,10 @@ mod tests {
             .set_reasoning(Some("low"))
             .expect("a declared level");
 
-        let error = session.reload().expect_err("the encoder refuses the level");
+        let error = session
+            .reload()
+            .await
+            .expect_err("the encoder refuses the level");
 
         assert!(error.to_string().contains("cannot carry"), "{error}");
         assert_ne!(session.prompt().text(), "after");
@@ -8438,8 +8598,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_effort_chosen_before_the_first_message_survives_a_reload_into_the_record() {
+    #[tokio::test]
+    async fn an_effort_chosen_before_the_first_message_survives_a_reload_into_the_record() {
         let cwd = tempfile::tempdir().expect("temp dir");
         let keeps = Keeps::default();
         let reloaded = reasoning_profile(None, &["low"]);
@@ -8448,7 +8608,7 @@ mod tests {
             .set_reasoning(Some("low"))
             .expect("a declared level");
 
-        session.reload().expect("the reload succeeds");
+        session.reload().await.expect("the reload succeeds");
         assert!(session.identity().ensure_created(session.emitter()));
 
         let created = committed(&keeps);
@@ -8483,11 +8643,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn reload_without_a_refresher_is_refused() {
+    #[tokio::test]
+    async fn reload_without_a_refresher_is_refused() {
         let cwd = std::env::temp_dir();
         let mut session = session(&cwd);
-        let error = session.reload().expect_err("there is no refresher");
+        let error = session.reload().await.expect_err("there is no refresher");
         assert!(error.to_string().contains("no reload wiring"), "{error}");
     }
 
@@ -8517,7 +8677,7 @@ mod tests {
             }));
             Ok(fresh)
         })));
-        let report = session.reload().expect("the reload succeeds");
+        let report = session.reload().await.expect("the reload succeeds");
         assert_eq!(session.prompt().text(), "after");
         assert_eq!(session.settings.api, "chat_completions");
         assert_eq!(session.settings.executor, "none");
@@ -8572,7 +8732,7 @@ mod tests {
         session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
             Ok(refresh(&cwd_path, reload_prompt("after")))
         })));
-        session.reload().expect("the reload succeeds");
+        session.reload().await.expect("the reload succeeds");
         assert_eq!(session.prompt().text(), "after");
         assert!(committed(&keeps).is_empty(), "no session was started");
     }
@@ -8595,7 +8755,7 @@ mod tests {
         session.set_refresher(Arc::new(ClosureRefresher(|_: &SessionSettings| {
             Err(super::Error::Other("the config is broken".to_owned()))
         })));
-        let error = session.reload().expect_err("the refresh fails");
+        let error = session.reload().await.expect_err("the refresh fails");
         assert!(
             error.to_string().contains("the config is broken"),
             "{error}"
@@ -8661,7 +8821,7 @@ mod tests {
             fresh.commands = new_commands.clone();
             Ok(fresh)
         })));
-        let error = session.reload().expect_err("the commit fails");
+        let error = session.reload().await.expect_err("the commit fails");
         assert!(
             error.to_string().contains("could not be recorded"),
             "{error}"
@@ -8716,7 +8876,7 @@ mod tests {
                 Ok(fresh)
             },
         )));
-        session.reload().expect("the reload succeeds");
+        session.reload().await.expect("the reload succeeds");
         assert!(session.settings.dispatcher.is_some());
         let socket = socket.lock().unwrap().clone().expect("socket recorded");
         assert!(socket.exists(), "the fresh socket is bound");
@@ -8767,7 +8927,7 @@ mod tests {
                 Ok(fresh)
             },
         )));
-        let error = session.reload().expect_err("the commit fails");
+        let error = session.reload().await.expect_err("the commit fails");
         assert!(
             error.to_string().contains("could not be recorded"),
             "{error}"

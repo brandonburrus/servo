@@ -859,7 +859,7 @@ async fn serve(
             Served::Continue
         }
         Call::Reload { reply } => {
-            let _ = reply.send(session.reload());
+            let _ = reply.send(session.reload().await);
             Served::Continue
         }
         Call::SetReasoning { effort, reply } => {

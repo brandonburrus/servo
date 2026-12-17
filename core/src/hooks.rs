@@ -65,10 +65,12 @@ pub struct HookChain {
     cwd: PathBuf,
     emitter: Emitter,
     /// The plugins whose hooks are off, because one of them faulted. Locked only
-    /// for the lookup and the insert, never across an await.
-    off: Mutex<BTreeSet<String>>,
+    /// for the lookup and the insert, never across an await. Shared by the chains
+    /// a reload makes, so a fault stays one for the whole session.
+    off: Arc<Mutex<BTreeSet<String>>>,
 }
 
+#[derive(Clone)]
 struct Entry {
     plugin: String,
     hook: Arc<dyn Hook>,
@@ -87,35 +89,70 @@ impl HookChain {
         cwd: PathBuf,
         emitter: Emitter,
     ) -> Self {
-        let mut points: BTreeMap<HookPoint, Vec<Entry>> = BTreeMap::new();
-        for registered in registered {
-            points
-                .entry(registered.hook().point())
-                .or_default()
-                .push(Entry {
-                    plugin: registered.plugin().to_owned(),
-                    hook: registered.hook(),
-                });
-        }
-        for entries in points.values_mut() {
-            // The sort is stable, so registration order breaks a full tie: a
-            // plugin that registers two hooks at one priority runs them in the
-            // order it wrote them.
-            entries.sort_by(|left, right| {
-                left.hook
-                    .priority()
-                    .cmp(&right.hook.priority())
-                    .then_with(|| left.plugin.cmp(&right.plugin))
-            });
-        }
         Self {
-            points,
+            points: ordered(registered),
             timeouts: timeouts.clone(),
             state: SessionState::new(),
             session,
             cwd,
             emitter,
-            off: Mutex::new(BTreeSet::new()),
+            off: Arc::default(),
+        }
+    }
+
+    /// Swap in a reload's hooks, keeping what the session has built up with its
+    /// plugins: each one's state, and which are off for having faulted.
+    ///
+    /// Hands back the hooks of the plugins the reload removed, which are still
+    /// owed their `session.end`, and of the ones it added, which are owed their
+    /// `session.start`.
+    pub fn replace(
+        &mut self,
+        registered: &[RegisteredHook],
+        timeouts: &BTreeMap<String, Duration>,
+    ) -> (Self, Self) {
+        let next = self.sharing(ordered(registered), timeouts.clone());
+        let previous = std::mem::replace(self, next);
+        (previous.without(self), self.without(&previous))
+    }
+
+    /// The hooks of the plugins that have none in `other`.
+    fn without(&self, other: &Self) -> Self {
+        let theirs: BTreeSet<&str> = other
+            .points
+            .values()
+            .flatten()
+            .map(|entry| entry.plugin.as_str())
+            .collect();
+        let points = self
+            .points
+            .iter()
+            .map(|(point, entries)| {
+                let ours = entries
+                    .iter()
+                    .filter(|entry| !theirs.contains(entry.plugin.as_str()))
+                    .cloned()
+                    .collect();
+                (*point, ours)
+            })
+            .collect();
+        self.sharing(points, self.timeouts.clone())
+    }
+
+    /// A chain of `points` over this session's state.
+    fn sharing(
+        &self,
+        points: BTreeMap<HookPoint, Vec<Entry>>,
+        timeouts: BTreeMap<String, Duration>,
+    ) -> Self {
+        Self {
+            points,
+            timeouts,
+            state: self.state.clone(),
+            session: self.session.clone(),
+            cwd: self.cwd.clone(),
+            emitter: self.emitter.clone(),
+            off: Arc::clone(&self.off),
         }
     }
 
@@ -275,6 +312,32 @@ impl std::fmt::Debug for HookChain {
             .field("off", &self.off.lock().map_or(0, |off| off.len()))
             .finish_non_exhaustive()
     }
+}
+
+/// Each point's hooks in the order they run.
+fn ordered(registered: &[RegisteredHook]) -> BTreeMap<HookPoint, Vec<Entry>> {
+    let mut points: BTreeMap<HookPoint, Vec<Entry>> = BTreeMap::new();
+    for registered in registered {
+        points
+            .entry(registered.hook().point())
+            .or_default()
+            .push(Entry {
+                plugin: registered.plugin().to_owned(),
+                hook: registered.hook(),
+            });
+    }
+    for entries in points.values_mut() {
+        // The sort is stable, so registration order breaks a full tie: a
+        // plugin that registers two hooks at one priority runs them in the
+        // order it wrote them.
+        entries.sort_by(|left, right| {
+            left.hook
+                .priority()
+                .cmp(&right.hook.priority())
+                .then_with(|| left.plugin.cmp(&right.plugin))
+        });
+    }
+    points
 }
 
 /// Whether a point in the loop can end its turn.

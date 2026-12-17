@@ -34,6 +34,7 @@ sequenceDiagram
   S->>P: hooks.session_start(...)
   Note over S,P: hooks, commands, policies invoked during turns
   S->>S: /reload: rebuild fresh PluginSet and call register again
+  S->>P: hooks.session_end(removed), hooks.session_start(added)
   S->>P: hooks.session_end(...)
 ```
 
@@ -179,6 +180,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **`ToolAfter` may rewrite the output the model reads** through `BashOutput::set_text`, which keeps `output_bytes`/`output_lines`/`binary` honest. A truncated output's counts describe the file, not the tail, and a binary output's describe bytes the text never showed, so both are left alone. `truncated` is the shell's verdict on the output, not whether the full text reached a file: a run with no output directory, or one whose spill failed, still hands the hooks a shortened view. The rewritten text is what the record and the transcript both carry, so a resume replays the same conversation the live model saw.
 - **An unhonourable answer is a fault, not a refusal.** Only `TurnStart`, `UserMessage`, and `ModelRequest` may `Stop`; only `ToolBefore` may `Deny`. Answering anything else is treated exactly like an `Err`.
 - **`SessionStart` fires lazily** on the first `send` (the constructors are sync and hooks are async), and `SessionEnd` fires once, only if the session started: a session that never ran a turn never began, so it never ends.
+- **A reload keeps what a session built up with its plugins.** Plugin state and the set of faulted-off plugins belong to the session, so a reload that rebuilds the hook chain keeps both, including for a plugin removed and added back: off means off for the rest of the session. Once a session has announced its start, a plugin the reload adds is asked `SessionStart` and one it removes is asked `SessionEnd` (reason `completed`), after the new wiring is in place, so each plugin sees a matching pair; before that, a reload asks nothing and the first `send` announces the reloaded set. "Added" and "removed" mean a plugin gaining its first hook or losing its last.
 - **A `Stop` at `TurnStart` or `UserMessage` commits no user message.** An input with no reply is not a conversation, so the log does not claim a message the model never saw. The turn still gets `turn.started` and a `turn.finished { reason: "stopped", stopped_by }`.
 - **A `Deny` at `ToolBefore` commits no `tool.started`**: the call never ran. It gets a `tool.vetoed { call_id, plugin, reason }` instead, whose transcript content is `denied by <plugin>: <reason>`, which is exactly what the live model was told. Recovery counts a veto as an answer, so a resume does not answer the call twice.
 - **An interrupt that lands while a hook holds a call means the call never runs.** The token is checked again once `ToolBefore` returns, before `tool.started` is committed, so a cancelled turn does not run the command a hook just approved or rewrote. The call is answered as interrupted like any other one the turn announced and did not run.
