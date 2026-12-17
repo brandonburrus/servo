@@ -18,6 +18,8 @@ use servo_agent_sdk::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::shell::DRAIN;
+
 const CHUNK: usize = 8 * 1024;
 
 /// A plugin-contributed executable hosted on the session command path.
@@ -96,6 +98,13 @@ impl ExternalCommand {
             })
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect()
+    }
+
+    fn output_error(&self, verb: &str, error: &std::io::Error) -> Error {
+        Error::Process(format!(
+            "command `{}` output could not be {verb}: {error}",
+            self.spec.name
+        ))
     }
 
     /// Reserve the record path for this invocation, exclusively.
@@ -227,44 +236,60 @@ impl Command for ExternalCommand {
             }));
         }
 
-        let mut buf = [0u8; CHUNK];
         let stdout = io.stdout();
-        loop {
-            let read = output.read(&mut buf).await.map_err(|error| {
-                Error::Process(format!(
-                    "command `{}` output could not be read: {error}",
-                    self.spec.name
-                ))
-            })?;
-            if read == 0 {
-                break;
+        let running = child
+            .child
+            .as_mut()
+            .expect("the child is held until the call ends");
+        let mut buf = [0u8; CHUNK];
+        // The call is over when the program exits, not when the pipe closes: a
+        // process it left in the background holds the pipe for as long as it runs.
+        let mut open = true;
+        let status = loop {
+            tokio::select! {
+                biased;
+                status = running.wait() => break status,
+                read = output.read(&mut buf), if open => {
+                    let read = read.map_err(|error| self.output_error("read", &error))?;
+                    open = read > 0;
+                    stdout
+                        .write_all(&buf[..read])
+                        .await
+                        .map_err(|error| self.output_error("written", &error))?;
+                }
             }
-            stdout.write_all(&buf[..read]).await.map_err(|error| {
-                Error::Process(format!(
-                    "command `{}` output could not be written: {error}",
-                    self.spec.name
-                ))
-            })?;
         }
-        stdout.flush().await.map_err(|error| {
+        .map_err(|error| {
             Error::Process(format!(
-                "command `{}` output could not be flushed: {error}",
+                "command `{}` could not be waited for: {error}",
                 self.spec.name
             ))
         })?;
-
-        let status = child
-            .child
-            .as_mut()
-            .expect("the child is held until the call ends")
-            .wait()
+        // What the program wrote before exiting may still be in the pipe. It is
+        // collected before it is written, so a slow reader cannot use up the
+        // window and lose the tail.
+        let mut rest = Vec::new();
+        let window = tokio::time::sleep(DRAIN);
+        tokio::pin!(window);
+        while open {
+            tokio::select! {
+                biased;
+                _ = &mut window => break,
+                read = output.read(&mut buf) => {
+                    let read = read.map_err(|error| self.output_error("read", &error))?;
+                    open = read > 0;
+                    rest.extend_from_slice(&buf[..read]);
+                }
+            }
+        }
+        stdout
+            .write_all(&rest)
             .await
-            .map_err(|error| {
-                Error::Process(format!(
-                    "command `{}` could not be waited for: {error}",
-                    self.spec.name
-                ))
-            })?;
+            .map_err(|error| self.output_error("written", &error))?;
+        stdout
+            .flush()
+            .await
+            .map_err(|error| self.output_error("flushed", &error))?;
         if let Some(task) = stdin_task {
             task.abort();
         }
@@ -459,6 +484,178 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// Run `body`, whose first line of output is the pid of a process it left
+    /// holding the output pipe, and stop that process afterwards.
+    async fn run_leaving_a_holder(body: &str) -> (i32, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let program = script(dir.path(), body);
+        let command =
+            ExternalCommand::new(spec(&[]), program, Arc::new(LocalExecutor::new()), None);
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let code = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            command.invoke(invocation(&[], &[], None), io),
+        )
+        .await;
+        let text = out.text();
+        let (holder, rest) = text.split_once('\n').unwrap_or((&text, ""));
+        let _ = std::process::Command::new("kill").arg(holder).status();
+        let code = code
+            .expect("the call ends when the program exits, not when the pipe closes")
+            .unwrap();
+        (code, rest.to_owned())
+    }
+
+    #[tokio::test]
+    async fn external_command_ends_when_the_program_exits_leaving_a_background_process() {
+        let (code, out) = run_leaving_a_holder("sleep 30 & echo $!; echo done").await;
+        assert_eq!(code, 0);
+        assert_eq!(out, "done\n");
+    }
+
+    #[tokio::test]
+    async fn external_command_reports_a_failure_past_a_background_process() {
+        let (code, out) = run_leaving_a_holder("sleep 30 & echo $!; echo broke; exit 7").await;
+        assert_eq!(code, 7);
+        assert_eq!(out, "broke\n");
+    }
+
+    #[tokio::test]
+    async fn external_command_keeps_all_output_written_before_it_exited() {
+        let (code, out) = run_leaving_a_holder(
+            "sleep 30 & echo $!; i=0; while [ $i -lt 250 ]; do printf '%0400d' 0; i=$((i+1)); done",
+        )
+        .await;
+        assert_eq!(code, 0);
+        assert_eq!(out.len(), 100_000);
+    }
+
+    #[tokio::test]
+    async fn external_command_stops_listening_to_a_background_process_that_keeps_writing() {
+        let (code, out) =
+            run_leaving_a_holder("(while :; do echo tick; sleep 0.02; done) & echo $!; exit 0")
+                .await;
+        assert_eq!(code, 0);
+        assert!(out.lines().all(|line| line == "tick"), "{out}");
+    }
+
+    #[tokio::test]
+    async fn external_command_waits_for_a_program_that_closed_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = script(dir.path(), "echo bye; exec >&- 2>&-; sleep 0.2; exit 3");
+        let command =
+            ExternalCommand::new(spec(&[]), program, Arc::new(LocalExecutor::new()), None);
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let code = command
+            .invoke(invocation(&[], &[], None), io)
+            .await
+            .unwrap();
+        assert_eq!(code, 3);
+        assert_eq!(out.text(), "bye\n");
+    }
+
+    /// An executor whose program has already exited, with `tail` still in a pipe
+    /// that then either fails or stays open for good.
+    struct Exited {
+        fails: bool,
+    }
+
+    struct ExitedChild {
+        fails: bool,
+    }
+
+    struct Held {
+        fails: bool,
+    }
+
+    impl tokio::io::AsyncRead for Held {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            if self.fails {
+                Poll::Ready(Err(io::Error::other("pipe broke")))
+            } else {
+                Poll::Pending
+            }
+        }
+    }
+
+    impl Executor for Exited {
+        fn id(&self) -> &str {
+            "exited"
+        }
+
+        fn info(&self) -> servo_agent_sdk::ExecutorInfo {
+            servo_agent_sdk::ExecutorInfo::new(false, "already exited")
+        }
+
+        fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+            Ok(Box::new(ExitedChild { fails: self.fails }))
+        }
+    }
+
+    #[async_trait]
+    impl ExecChild for ExitedChild {
+        fn stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
+            None
+        }
+
+        fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
+            Box::new(AsyncReadExt::chain(
+                io::Cursor::new(b"tail".to_vec()),
+                Held { fails: self.fails },
+            ))
+        }
+
+        fn signal_group(&self, _: Signal) -> Result<()> {
+            Ok(())
+        }
+
+        async fn wait(&mut self) -> Result<servo_agent_sdk::ExitStatus> {
+            Ok(servo_agent_sdk::ExitStatus {
+                code: Some(0),
+                signal: None,
+            })
+        }
+    }
+
+    async fn run_exited(fails: bool) -> (Result<i32>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let command = ExternalCommand::new(
+            spec(&[]),
+            executable_program(dir.path()),
+            Arc::new(Exited { fails }),
+            None,
+        );
+        let out = Capture::default();
+        let io = CommandIo::new(out.clone(), Capture::default());
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            command.invoke(invocation(&[], &[], None), io),
+        )
+        .await
+        .expect("the drain is bounded");
+        (result, out.text())
+    }
+
+    #[tokio::test]
+    async fn external_command_drains_what_is_left_after_the_program_exited() {
+        let (result, out) = run_exited(false).await;
+        assert_eq!(result.unwrap(), 0);
+        assert_eq!(out, "tail");
+    }
+
+    #[tokio::test]
+    async fn external_command_reports_a_read_failure_while_draining() {
+        let (result, _) = run_exited(true).await;
+        let error = result.expect_err("the pipe failed");
+        assert!(error.to_string().contains("could not be read"), "{error}");
     }
 
     #[tokio::test]
