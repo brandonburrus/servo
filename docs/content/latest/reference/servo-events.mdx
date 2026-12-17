@@ -34,9 +34,9 @@ folded into a later committed event. Schema version for this build is `1`.
 | `command.reaped` | Yes | `pid`, `outcome` (`stopped` \| `unverified`), `reason?` |
 | `child.spawned` | Yes | `child_id`, `kind` (`child` \| `fork`), `spec` |
 | `plugin.error` | Yes | `plugin`, `point`, `message` |
-| `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `port`, `reason`, `ts_ms`, and optional `session_id`, `command_id`) |
+| `plugin.event` | Yes | `plugin`, `kind`, `data` (plugin-defined object; the `sandbox` plugin's `macos` executor emits `kind: "network.denied"` with a redacted destination `host`, `reason`, `command_id`, `port`, `ts_ms`, and optional `session_id`) |
 | `turn.finished` | Yes | `turn_id`, `reason` (`completed` \| `interrupted` \| `error` \| `stopped`), `stopped_by?` {`plugin`, `reason`} |
-| `warning` | Yes | `code`, `message` |
+| `warning` | Yes | `code`, `message` (`sandbox.audit` when a sandbox network denial audit append fails) |
 
 `raw_blob` on `model.response` names Servo's parsed-reply blob: text, reasoning
 when present, tool calls, effective finish reason, and usage. It does not hold
@@ -50,9 +50,11 @@ Readers ignore unknown fields and unknown event types; this build emits only
 the events listed above.
 
 A `network.denied` plugin event is metadata only: the redacted destination host,
-port, and reason, with no paths, query strings, headers, or bodies. The same
-redacted record is appended to host-wide `<servo_home>/logs/network-denials.jsonl`
-as a `0600` file in a real `0700` directory.
+reason, and command id, plus port and timestamps, with no paths, query strings,
+headers, or bodies. The same redacted record is appended to host-wide
+`<servo_home>/logs/network-denials.jsonl` as a `0600` file in a real `0700`
+directory. If that append fails, the sandbox emits a `warning` event with code
+`sandbox.audit` carrying a redacted message.
 
 ### Content parts
 

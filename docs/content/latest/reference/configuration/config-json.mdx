@@ -157,23 +157,32 @@ is a different `Executor`, and plugins register executor factories by id.
 
 ### Network policy
 
-- `off` denies all outbound network. In the macOS profile the dispatcher's Unix
-  socket is still allowed so command shims can call back.
+- `off` denies all IP network. In every mode, including `open`, the macOS
+  profile still allows the dispatcher's Unix socket when `SERVO_SOCKET` is set,
+  so command shims can call back.
 - `allowlist` denies direct egress and starts a loopback HTTP/CONNECT broker for
   the session. Each command receives an ephemeral credential and proxy
-  variables; the broker rejects missing or wrong credentials with `407`, denies
-  destinations outside `allow` or inside `deny`, and records only metadata
-  (`host`, `port`, `reason`) to the session event log and
-  `<servo_home>/logs/network-denials.jsonl`. The host is redacted before
-  recording; the audit file is written to a real `0700` directory and `0600`
-  file opened without following symlinks. `CONNECT` is refused with `403` whenever the
-  policy has hostname deny rules, because a tunnel cannot inspect the hostname
-  inside TLS. Plain HTTP requests validate and rewrite `Host` to the checked
-  destination and drop client proxy headers. Raw non-HTTP egress and DNS from a
-  command are not proxied and fail closed.
-- `open` allows outbound network with no host filter. It is user-level only and
-  cannot carry deny rules; `network.mode = "open"` with a non-empty `network.deny`
-  is a configuration error.
+  variables, replacing inherited values and removing every `no_proxy`/`NO_PROXY`
+  variant; the broker never sets `NO_PROXY`. The broker rejects missing or wrong
+  credentials with `407`, denies destinations outside `allow` or inside `deny`,
+  caps active handlers at 128 (`503` beyond), limits headers to 32 KiB, applies a
+  30-second handler I/O timeout, and records only metadata (`host`, `port`,
+  `reason`, `command_id`) to the session event log and
+  `<servo_home>/logs/network-denials.jsonl`. Host, reason, and command id are
+  redacted before recording; the audit file is written to a real `0700`
+  directory and `0600` file opened without following symlinks. A failed append
+  emits a `warning` event with code `sandbox.audit` carrying a redacted message.
+  `CONNECT` is refused with `403` whenever the policy has any non-IP-literal deny
+  rule, because a tunnel cannot inspect the hostname inside TLS; IP-literal deny
+  rules are checked against every resolved address before connecting. Plain HTTP
+  requests validate and rewrite `Host` to the checked destination, strip
+  hop-by-hop and client proxy headers, forward `Content-Length` or chunked
+  bodies, reject conflicting or unsupported framing, and handle one request per
+  connection with `Connection: close`. Raw non-HTTP egress and DNS from a command
+  are not proxied and fail closed.
+- `open` allows direct inbound and outbound IP network with no host filter. It is
+  user-level only and cannot carry deny rules; `network.mode = "open"` with a
+  non-empty `network.deny` is a configuration error.
 
 ### Project narrowing
 
@@ -187,8 +196,11 @@ configuration error because open mode cannot enforce deny rules. A widening
 attempt is a configuration error naming the file and key.
 
 Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
-session to see the resolved policy, writable and protected paths, and whether
-hosted commands fall outside containment.
+session to see the resolved policy, writable and protected paths (including the
+configured user config file and history, with absent paths still protected), and
+whether hosted commands fall outside containment. An executor that does not
+override `posture()` reports `open` with empty rules, and `none` reports `open`
+with the workspace and no hosted boundary outside containment.
 
 ## `bash`
 

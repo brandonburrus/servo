@@ -56,10 +56,10 @@ Prints one JSON object with `schema_version: 1`:
 | `unavailable_reason` | Why not, or `null`. |
 | `sandboxed` | Whether commands are confined, or `null` when unavailable. |
 | `summary` | One-line description of the confinement. |
-| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. The profile also write-denies the session `run` guard directory and `<servo_home>/logs`. |
-| `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The policy the executor enforces and the allow rules left after deny rules are applied. `none` reports `open` with empty rules; when the executor is unavailable, this is the configured policy. |
+| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies read/write access to. Protected paths include the user home's credential dirs, the Servo home's config, secrets, credentials, sessions, and history, and the resolved user config file (`SERVO_CONFIG` or `<servo_home>/config.json`); paths are canonicalized through their longest existing prefix so absent protected paths are still denied. The profile also write-denies the session `run` guard directory, `<servo_home>/logs`, and the workspace's Git metadata (`config`, `config.worktree`, and `hooks` under `.git` or a worktree's resolved git dirs). |
+| `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The policy the executor enforces and the allow rules left after deny rules are applied. `none` reports `open` with empty rules, and an executor that does not override `posture()` reports `open` with empty rules too; when the executor is unavailable, this is the configured policy. |
 | `egress_broker` | `per-session loopback` in allowlist mode, otherwise `null`. Status starts no broker; a live session posture reports `127.0.0.1:<port>`. |
-| `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox. |
+| `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox: for `macos` always, for an executor that leaves the default `posture()` equal to its sandboxed flag, and for `none` false. |
 | `escalation_grants` | Reserved; always `0` in this build. |
 | `available_executors` | Executor ids this build can create on this machine. |
 

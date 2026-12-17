@@ -45,20 +45,28 @@ unavailable executor, is a startup error. Executors are registry contributions:
 the core registers `LocalExecutorFactory` for `none`, and a plugin may register
 another. Duplicate executor ids are rejected at plugin load.
 
-The Seatbelt profile denies by default, allows process operations, self-signals,
-`sysctl-read`, `mach-lookup`, and file reads, and denies reads and writes under
-protected paths split by root: the OS user home (`HOME`) contributes existing
+The Seatbelt profile denies by default, allows process operations, signals
+targeted at the same sandbox, `sysctl-read`, `mach-lookup`, and file reads, and
+denies reads and writes under protected paths split by root: the OS user home
+(`HOME`, falling back to the account home when unset or empty) contributes
 `.ssh`, `.gnupg`, and `Library/Keychains`; the Servo home (`SERVO_HOME`,
 defaulting to `~/.servo`) contributes `config.json`, `secrets.json`,
-`credentials.json`, and `sessions`. Writable allows cover the workspace, the
-session's own directory, the session temp directory, `/private/tmp`, and
-`/dev/null`/`/dev/tty` (`/dev/random` and `/dev/urandom` are readable). Protected
-read/write denies are emitted after broad writable allows, followed by an
-own-session read/write allow, then write-only denies for `<session>/run` and
-`<servo_home>/logs` so guard records and audit logs cannot be replaced through a
-writable path. Network is allowed only as the selected network policy permits,
-plus outbound connections to the session's dispatcher Unix socket
-(`SERVO_SOCKET`) when it is set, which are not external network access.
+`credentials.json`, `sessions`, and `history`; the resolved user config file
+(`SERVO_CONFIG`, otherwise `<servo_home>/config.json`) is protected wherever it
+points. Protected and write-denied paths are canonicalized through their longest
+existing prefix and then appended lexically, so a path that does not exist yet
+is still denied. Writable allows cover the workspace, the session's own
+directory, the session temp directory, `/private/tmp`, and `/dev/null`/`/dev/tty`
+(`/dev/random` and `/dev/urandom` are readable). Protected read/write denies are
+emitted after broad writable allows, followed by an own-session read/write
+allow, then write-only denies for `<session>/run`, `<servo_home>/logs`, and the
+workspace's git metadata (`config`, `config.worktree`, and `hooks` under `.git`,
+or under a worktree's resolved `gitdir` and `commondir` targets) so guard
+records, audit logs, and git configuration cannot be replaced through a writable
+path. Network is allowed only as the selected network policy permits, plus
+outbound connections to the session's dispatcher Unix socket (`SERVO_SOCKET`)
+when it is set in every mode, including `open`; those connections are not
+external network access.
 
 ### Network policy
 
@@ -67,27 +75,35 @@ is an alias for `off`), `allow`, and `deny`, each rule a host with an optional
 port (`host`, `host:port`, `[ipv6]:port`; a leading `*.` matches strict
 subdomains; an omitted port matches every port). Deny rules always beat allow rules,
 and IPv4/IPv6 literals are canonicalized before comparison. The default is
-`mode = "off"` with empty lists. `open` grants the child the executor's native
-network access with no broker; combining `open` with non-empty `deny` rules is
+`mode = "off"` with empty lists. `open` grants the child direct IP network access
+in both directions with no broker; combining `open` with non-empty `deny` rules is
 rejected by config extraction and by executor/broker validation because open mode
 cannot enforce the denials.
 
 In `allowlist` mode the executor starts a loopback HTTP/CONNECT proxy on
 `127.0.0.1` with an ephemeral port and sets `HTTP_PROXY`, `HTTPS_PROXY`,
 `ALL_PROXY`, and their lower-case forms to
-`http://servo:<per-command-token>@127.0.0.1:<port>`, with `NO_PROXY` set to
-loopback addresses. The broker mints a random credential per command, attributes
-the credential to the command's `command_id`, and requires it with a `407`
-otherwise. It enforces deny-before-allow on each destination. `CONNECT` is
-refused with `403` and audited whenever the policy has hostname deny rules,
-because a tunnel cannot inspect the hostname inside TLS. Plain HTTP validates the
-authority, rewrites `Host` to the checked destination, drops client proxy
-headers, and relays request and response bodies concurrently. Broker shutdown
-stops accepting, tracks and shuts down active client/upstream streams, waits
-boundedly for handlers, and clears its credential table and listener state. The
-Seatbelt profile permits outbound connections only to the broker's loopback port
-(and the session's dispatcher Unix socket when present). The allowlist therefore
-covers proxy-aware HTTP/HTTPS clients only; other network traffic fails closed.
+`http://servo:<per-command-token>@127.0.0.1:<port>`, replacing inherited values
+and removing every case variant of `no_proxy`/`NO_PROXY`; it never sets
+`NO_PROXY`, because a proxy bypass would escape the allowlist. The broker mints a
+random credential per command, attributes the credential to the command's
+`command_id`, and requires it with a `407` otherwise. It enforces deny-before-allow
+on each destination, caps active handlers at 128 (returning `503` and closing
+beyond the cap), caps headers at 32 KiB, and applies a 30-second handler I/O
+timeout. `CONNECT` is refused with `403` and audited whenever the policy has any
+non-IP-literal deny rule, because a tunnel cannot inspect the hostname inside
+TLS; IP-literal deny rules are enforced against every resolved address before
+connecting. Plain HTTP validates the authority, rewrites `Host` to the checked
+destination, strips hop-by-hop headers (including `Connection`-listed tokens) and
+proxy headers, forwards `Content-Length` or chunked bodies, rejects conflicting
+or unsupported framing, and handles one request per client connection with
+`Connection: close` before relaying the response body. Broker shutdown stops
+accepting, tracks and shuts down active client/upstream streams, waits boundedly
+for handlers, and clears its credential table and listener state; handler I/O
+timeouts are cleared around the bidirectional stream copy. The Seatbelt profile
+permits outbound connections only to the broker's loopback port (plus the
+session's dispatcher Unix socket when present). The allowlist therefore covers
+proxy-aware HTTP/HTTPS clients only; other network traffic fails closed.
 
 ### Project narrowing and trust
 
@@ -105,22 +121,28 @@ The sandbox block is shape-checked in project files like any other block.
 ### Denial audit and status
 
 Network denials are recorded as metadata only: timestamp, optional session id,
-optional `command_id`, destination host and port, and a reason. The destination
-host is redacted through the session's `TextRedactor` before either the session
-event or audit line is written (the CLI also redacts event `command_id` and
-reason before commit). The broker appends one JSON object per denial to the
-host-wide `<servo_home>/logs/network-denials.jsonl` in a real `0700` directory,
-opening the `0600` file with `O_NOFOLLOW`, and a session's broker also emits a
-`plugin.event` with plugin `sandbox`, kind `network.denied`, and the same
-redacted data. No request or response payload is written.
+optional `command_id`, destination host and port, and a reason. The plugin
+redacts destination host, reason, and `command_id` through the session's
+`TextRedactor` before either the session event or audit line is written. The
+broker appends one JSON object per denial to the host-wide
+`<servo_home>/logs/network-denials.jsonl` in a real `0700` directory, opening the
+`0600` file with `O_NOFOLLOW`, and a session's broker also emits a `plugin.event`
+with plugin `sandbox`, kind `network.denied`, and the same redacted data. A
+failed audit append emits a redacted warning through `AuditSink::warning` (the CLI
+commits a `warning` event with code `sandbox.audit`) or prints it to stderr when
+there is no sink. No request or response payload is written.
 
 Posture is reported by `Executor::posture()` and exposed as `servo sandbox status
-[--json]` (versioned JSON, `schema_version: 1`) and `/sandbox` in the TUI. `servo
-sandbox status` asks `ExecutorFactory::posture` for a status-only posture so the
-macOS factory reports availability and `egress_broker: "per-session loopback"`
-without binding a listener or minting credentials; a running executor reports
-the actual `127.0.0.1:<port>` address. The `none` executor reports its enforced
-`open` policy with empty rules. The report includes the selected executor,
+[--json]` (versioned JSON, `schema_version: 1`) and `/sandbox` in the TUI. The
+default `Executor::posture` reports the executor's id, summary, and sandboxed
+flag, an `open` policy with empty rules, no broker, and a hosted boundary outside
+containment exactly when the executor is sandboxed; `none` overrides it with the
+workspace and `hosted_boundary_outside_containment: false`. `servo sandbox
+status` asks `ExecutorFactory::posture` for a status-only posture so the macOS
+factory reports availability and `egress_broker: "per-session loopback"` without
+binding a listener or minting credentials; a running executor reports the actual
+`127.0.0.1:<port>` address. The `none` executor reports its enforced `open` policy
+with empty rules. The report includes the selected executor,
 availability, sandboxed flag and summary, effective network policy (including
 `effective_allow`), writable and protected paths, egress broker,
 `hosted_boundary_outside_containment`, and `escalation_grants` (zero until

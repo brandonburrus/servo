@@ -24,10 +24,10 @@ By default on macOS, a command can:
 - read and write its own session directory;
 - write inside the project workspace, temporary directories such as
   `/private/tmp`, and standard device nodes such as `/dev/null`;
-- create processes and signal only its own process group.
+- create processes and signal only processes in the same sandbox.
 
-Protected paths are resolved from two roots when they exist and are denied for
-both reading and writing. Your user home (`HOME`) contributes:
+Protected paths are denied for both reading and writing. Your user home
+(`HOME`, falling back to the account home when unset or empty) contributes:
 
 - `~/.ssh`
 - `~/.gnupg`
@@ -38,9 +38,18 @@ Your Servo home (`SERVO_HOME`, defaulting to `~/.servo`) contributes:
 - `config.json`, `secrets.json`, and `credentials.json`
 - `sessions`, except the current command's own session directory, which is
   explicitly allowed
+- `history`
 
-The profile also denies writes to the session's `run` guard directory and
-`<servo_home>/logs` even though they sit inside otherwise writable paths.
+The resolved user config file (`SERVO_CONFIG`, otherwise
+`<servo_home>/config.json`) is protected wherever it points. Paths are
+canonicalized through their longest existing prefix, so a protected path that
+does not exist yet is still denied.
+
+The profile also denies writes to the session's `run` guard directory,
+`<servo_home>/logs`, and the workspace's Git metadata (`config`,
+`config.worktree`, and `hooks` under `.git`, or under a worktree's resolved
+`gitdir` and `commondir` targets) even though they sit inside otherwise writable
+paths.
 
 Everything else is denied unless the profile allows it. In particular, a
 command cannot write outside the workspace, session directory, and temporary
@@ -83,7 +92,7 @@ Inside an interactive session, run `/sandbox`:
     | Containment | macOS seatbelt: workspace, session, and temp writes only |
     | Network | `off` |
     | Writable | `/Users/you/projects/todo-api`, `/private/tmp` |
-    | Protected | `/Users/you/.ssh`, `/Users/you/.servo/config.json`, `/Users/you/.servo/sessions` |
+    | Protected | `/Users/you/.ssh`, `/Users/you/.servo/config.json`, `/Users/you/.servo/sessions`, `/Users/you/.servo/history` |
     | Hosted commands outside containment | yes |
 
   </TuiOutput>
@@ -132,8 +141,8 @@ should have:
 | `network.mode` | Behavior |
 |---|---|
 | `off` (default; alias `deny`) | Deny outbound network. |
-| `allowlist` | Deny direct egress and route HTTP and `CONNECT` traffic through a per-session loopback broker. `CONNECT` is refused when any hostname deny rule is configured. |
-| `open` | Allow outbound network without a host filter. User configuration only; cannot be combined with deny rules. |
+| `allowlist` | Deny direct egress and route HTTP and `CONNECT` traffic through a per-session loopback broker. `CONNECT` is refused when any non-IP-literal deny rule is configured. |
+| `open` | Allow direct inbound and outbound IP network without a host filter. User configuration only; cannot be combined with deny rules. |
 
 Allow and deny rules take a `host`, `host:port`, or `[ipv6]:port`; a leading
 `*.` matches strict subdomains, and port `0` is rejected. Deny rules always win
@@ -144,12 +153,19 @@ enforce the denials.
 
 In `allowlist` mode the broker listens on `127.0.0.1` and each command gets a
 fresh proxy credential through `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and
-their lowercase forms. Requests without a valid credential receive `407`.
+their lowercase forms, replacing inherited values and removing every
+`no_proxy`/`NO_PROXY` variant; the broker never sets `NO_PROXY`, since a bypass
+would escape the allowlist. Requests without a valid credential receive `407`.
 Plain HTTP requests have their `Host` header validated and rewritten to the
-checked destination and client proxy headers dropped before forwarding.
-`CONNECT` is refused with `403` and audited when hostname deny rules exist,
-because a tunnel cannot inspect the hostname inside TLS. Direct egress, DNS,
-and non-HTTP protocols from the command are not proxied and fail closed.
+checked destination, hop-by-hop and client proxy headers stripped, and a single
+request forwarded per connection with `Connection: close`; conflicting or
+unsupported transfer framing is rejected. `CONNECT` is refused with `403` and
+audited when any non-IP-literal deny rule exists, because a tunnel cannot
+inspect the hostname inside TLS. IP-literal deny rules are checked against every
+resolved address before connecting. The broker caps active handlers at 128
+(returning `503` beyond the cap), limits headers to 32 KiB, and applies a
+30-second I/O timeout to handlers. Direct egress, DNS, and non-HTTP protocols
+from the command are not proxied and fail closed.
 
 ## Project configuration can narrow the policy
 
@@ -184,12 +200,14 @@ the full rules.
 
 In `allowlist` mode, denied destinations are recorded as metadata only:
 timestamp, host, port, reason, and the session and command ids when known. The
-host is redacted with the session's redactor before the event or audit line is
-written. Paths, query strings, headers, and request bodies are never recorded.
-Each denial is written to the session event log as a `network.denied` plugin
-event and appended to `<servo_home>/logs/network-denials.jsonl` (mode `0600` in
-a real `0700` directory, opened without following symlinks). `SERVO_HOME`
-defaults to `~/.servo`.
+host, reason, and command id are redacted with the session's redactor before the
+event or audit line is written. Paths, query strings, headers, and request
+bodies are never recorded. Each denial is written to the session event log as a
+`network.denied` plugin event and appended to
+`<servo_home>/logs/network-denials.jsonl` (mode `0600` in a real `0700`
+directory, opened without following symlinks). If the append fails, the broker
+emits a `warning` event with code `sandbox.audit` carrying a redacted message
+instead of dropping the failure. `SERVO_HOME` defaults to `~/.servo`.
 
 The [Servo events reference](/reference/servo-events/) describes the event, and
 the [environment variable reference](/reference/configuration/environment-variables/)
