@@ -610,9 +610,9 @@ inferred from the words, and the two never trade places.
   it answers to. A name nothing answers to is reported as a name this build does
   not have, and the table is one keystroke away.
 - **The order is the order a session is used:** `/new`, `/resume`, `/model`,
-  `/help`, `/quit`. A command a plugin registered is none of these five, so it
-  keeps its registered place after them rather than being sorted among names this
-  file does not own.
+  `/effort`, `/help`, `/quit`. A command a plugin registered is none of these six,
+  so it keeps its registered place after them rather than being sorted among names
+  this file does not own.
 - **The columns are the reply table's grid and fall back with it.** The `╭ ┬ ╮` /
   `│` / `╰ ┴ ╯` frame and its `─` rules are `FAINT`. Each column starts as wide
   as the widest cell in it, measured once the whole table has been read, then
@@ -793,17 +793,19 @@ inferred from the words, and the two never trade places.
   sits above the completion list and field with no blank row between them: the
   readout is already a row of air, and a second one pushed the surface's own
   answer away from the place it is typed.
-- **Status row:** the name of the model on the left at `PROSE`, the keys on the
+- **Status row:** the name of the model on the left at `PROSE`, followed by
+  `effort <level>` at `DIM` when a reasoning effort is in force, the keys on the
   right. The model leads because it is the one thing on the surface the reader
   cannot infer, and it is never spent on a hint: the row gives up its keys from
   the front first, so the last one left is the way out of a turn that will not
   stop. The row carries no clock: the turn's duration belongs on the readout,
   where the eye already is while it waits, and a second one here was the same
-  number said twice in two corners. The name is clipped only when the row cannot
-  hold it either.
+  number said twice in two corners. The effort segment is omitted when no
+  effort is in force so the row does not spend cells saying none, and the name
+  is clipped only when the row cannot hold it either.
 - **The right side is `control_hints`, and it is chosen by focus.** Up to three
   key-and-verb pairs, each a bright key cap and a dim verb, separated from the
-  model by the group gap. They are read from what the surface is currently
+  left group by the group gap. They are read from what the surface is currently
   answering: a picker or a menu open teaches the keys that move and close it
   (`↑/↓ move`, `Tab complete`, `Esc close`); a bare field teaches the ones that
   are not obvious (`Shift+Enter newline`, `Ctrl+O expand`) and adds `Ctrl+Enter
@@ -812,16 +814,19 @@ inferred from the words, and the two never trade places.
   would not find, and a stop key is one you reach for in a hurry, not read. The
   set is a function of focus, not of a keystroke, so a hint can never describe a
   surface that is no longer on screen.
-- **The model leads.** The left side names the model in `PROSE`, and nothing
-  else does — a status word like `ready` would be the row's loudest claim while saying
-  the   least, and the surface's state is said on the sticky readout row above the
-  field where the work is. It is the session's own answer rather than its log's: a session is
-  created by its first message, so a session nobody has written to yet has no
+- **The model leads.** The left side starts with the model in `PROSE`, and no
+  state word joins it — a status word like `ready` would be the row's loudest
+  claim while saying the least, and the surface's state is said on the sticky
+  readout row above the field where the work is. An `effort <level>` segment at
+  `DIM` follows the model when a reasoning effort is in force — from a session
+  override or the configured model default — and is omitted when none is. The
+  model is the session's own answer rather than its log's: a session is created
+  by its first message, so a session nobody has written to yet has no
   `session.created` to read a model out of, and the model it is about to run with
   is exactly what a person opening it needs to see.
 - **The preview is an excerpt, not a sentence.** While a reply is being written,
-  the last non-empty line of it rides after the model at `DIM`, flattened to one
-  row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
+  the last non-empty line of it rides after the model and any effort segment at
+  `DIM`, flattened to one row, clamped at forty cells, prefixed with `…` so it is never mistaken for a
   whole line. A round that has written a call and no words yet previews the
   command that call is composing instead, because a call being written is the
   most recent thing the model said and there is otherwise nothing to show. It is
@@ -830,9 +835,11 @@ inferred from the words, and the two never trade places.
   first piece of the left side to go.
 - **Degradation:** a row that does not fit drops a whole group — position from
   the outside in, whole hints, whole names — rather than clipping mid-word. Both
-  chrome rows keep their left and shed their right from the front, so a narrowed
-  status row teaches one key fewer rather than losing the model, and a narrowed
-  title row loses the branch before the checkout.
+  chrome rows shed their right from the front first — a narrowed status row
+  teaches one key fewer — then shed trailing left detail from the outside in:
+  the status row gives up the preview before the effort segment and clips the
+  model only when the row cannot hold it either, and the title row loses the
+  branch before the checkout.
 - **Not on a row yet:** the session id is printed on exit, and usage has no
   progress bar because the protocol carries no context window. The six
   `tui.components.*` keys that will make these rows configurable are not

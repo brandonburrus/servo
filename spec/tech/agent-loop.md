@@ -74,8 +74,11 @@ on user input:
   emit turn.started
   turn:
     messages = context_policy.view(conversation)
-    req = ModelRequest{ system_prompt, messages, tools:[bash], params }
+    req = ModelRequest{ system_prompt, messages, tools:[bash], params,
+                        reasoning_effort: Option<ReasoningEffort> }
     hooks.model_request(&mut req)  -> Continue | Stop(reason)
+    validate req.reasoning_effort against the model profile and encoder
+      (a refusal fails the turn without sending a request)
     wire = provider.encode(req); emit model.request{hash, recipe}
     resp = retry(provider.send(wire)) streaming deltas to broadcast (not persisted;
       a delta is text, a reasoning step, or a tool call being written — a surface
