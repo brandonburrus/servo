@@ -1,0 +1,39 @@
+---
+title: Slash Commands
+description: "Reference the slash commands available in the Servo terminal interface."
+order: 20
+---
+
+Lines that start with `/` are handled by the terminal interface and are not sent to the model. Run `/help` to list every command available in your build, including commands added by plugins.
+
+## Built-in commands
+
+| Command | Action |
+|---|---|
+| `/help [command]` | List commands, or explain one by name or alias |
+| `/new` | Start a new session in the current directory and switch to it |
+| `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
+| `/model [provider/model]` | Show the current model, or switch it between turns |
+| `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
+
+## `/help` and `/quit`
+
+With no argument, `/help` lists every command registered in the current build, along with the arguments each one takes and any aliases. Pass a command name or alias to read only that command's help, for example `/help q` explains `/quit`.
+
+`/quit` exits the terminal interface and closes the session the same way a finished turn does, so you can resume it later. `/exit` and `/q` are aliases.
+
+## Command pages
+
+- [`/new`](/reference/slash-commands/new/)
+- [`/resume`](/reference/slash-commands/resume/)
+- [`/model`](/reference/slash-commands/model/)
+
+## Plugin commands
+
+Plugins can register slash commands of their own. They appear in `/help`, complete from the prompt, and work the same way as built-in commands. Available commands depend on the plugins loaded in your build.
+
+## Related
+
+- [Keybinds](/reference/keybinds/)
+- [Interactive Sessions](/docs/interactive-sessions/)
+- [servo session](/reference/commands/session/)

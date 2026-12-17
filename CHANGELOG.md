@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
+
+### Fixed
+
+- Keychain secrets are loaded lazily on demand instead of all at startup and at
+  host redaction boundaries. Only the selected provider's key source is
+  resolved at startup; other stored secrets are read only when an operation
+  needs them, such as `servo secret get`, a write or removal, or resolving a
+  provider that uses the key.
+
+### Changed
+
+- `servo secret ls` reads only the local names index and no longer contacts the
+  keychain. An entry deleted outside Servo stays listed until a `get` confirms
+  it is absent and prunes it, or `rm` removes it.
+- Exact-match redaction uses configured credentials and secrets the current
+  process has already resolved; unused indexed secrets are never fetched for
+  redaction. Child sessions inherit the values their parent has already
+  resolved, so a child's stored prompt is scrubbed without another keychain
+  read.
+- Plugin SDK: `SecretStore::list` returns index entries without keychain reads,
+  `known_values` returns only values already resolved in the process and never
+  reads the backend, `refresh_known_values` and `RedactionBoundary::refresh` are
+  compatibility no-ops, and `RedactionBoundary::add_known_values_from` inherits
+  values another boundary has resolved.
+
 ## [0.2.0] - 2026-12-17
 
 ### Added
@@ -84,6 +110,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contributions.
 - `servo-agent-sdk` (MIT) for embedding the loop and building plugins.
 
-[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/brandonburrus/servo/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/brandonburrus/servo/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/brandonburrus/servo/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/brandonburrus/servo/releases/tag/v0.1.0

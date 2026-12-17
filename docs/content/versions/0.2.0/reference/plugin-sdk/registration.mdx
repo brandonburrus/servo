@@ -1,0 +1,120 @@
+---
+title: Registration
+description: "The plugin manifest, Plugin contract, plugin config block, and Registry."
+order: 10
+---
+
+Every plugin describes itself with a manifest and registers its contributions into a registry during startup.
+
+## Manifest
+
+```rust
+pub const API_VERSION: u32 = 1;
+
+pub struct Manifest { /* private */ }
+
+impl Manifest {
+    pub fn new(id: &str, version: &str, description: &str) -> Self;
+}
+```
+
+| Field | Rule |
+|---|---|
+| `id` | `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, 2 to 32 characters. |
+| `version` | The plugin's own version string; use `env!("CARGO_PKG_VERSION")`. |
+| `description` | One sentence naming what the plugin adds. |
+| `api_version` | `API_VERSION` (`1`). |
+
+A plugin id that collides with an installed plugin or a built-in fails at
+startup rather than replacing it. Plugin manifest ids are also config block
+names.
+
+## Plugin contract
+
+```rust
+pub trait Plugin: Send + Sync + 'static {
+    fn manifest(&self) -> Manifest;
+    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()>;
+}
+```
+
+`PluginConfig` carries the plugin's own settings block, with host-owned keys
+(`disabled`, `hook_timeout_s`) already removed.
+
+| Method | Use |
+|---|---|
+| `settings()` | The raw settings object. |
+| `parse::<T>()` | Deserialize the block into a `serde::Deserialize + Default` type. |
+| `expect_no_settings()` | Reject any leftover key. Use it when the plugin has no settings. |
+
+## Registry
+
+```rust
+impl Registry {
+    pub fn new(plugin: impl Into<String>) -> Self;
+    pub fn with_priority(self, priority: i32) -> Self;
+    pub fn plugin_id(&self) -> &str;
+    pub fn command(&mut self, command: Arc<dyn Command>);
+    pub fn hook(&mut self, hook: Arc<dyn Hook>);
+    pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>);
+    pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
+    pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
+    pub fn into_contributions(self) -> Contributions;
+}
+```
+
+`with_priority` is set by the host from the manifest's load priority and tags
+every contribution this plugin adds. Duplicate command names and duplicate
+frontend ids across plugins are refused at startup.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Commands](/reference/plugin-sdk/commands/)
+- [Configuration](/reference/configuration/)
+
+## Example
+
+A plugin with no settings that adds one system prompt block:
+
+```rust
+use std::sync::Arc;
+
+use servo_agent_sdk::{
+    Manifest, Plugin, PluginConfig, PromptContribution, PromptEnv, Registry, Result,
+};
+
+struct GreetingPlugin;
+
+impl Plugin for GreetingPlugin {
+    fn manifest(&self) -> Manifest {
+        Manifest::new(
+            "greeting",
+            env!("CARGO_PKG_VERSION"),
+            "Adds a brief greeting instruction to the system prompt",
+        )
+    }
+
+    fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
+        config.expect_no_settings()?;
+        registry.prompt(Arc::new(Greeting));
+        Ok(())
+    }
+}
+
+struct Greeting;
+
+impl PromptContribution for Greeting {
+    fn id(&self) -> &'static str {
+        "greeting"
+    }
+
+    fn order(&self) -> i32 {
+        50
+    }
+
+    fn render(&self, _env: &PromptEnv) -> Option<String> {
+        Some("Keep the opening reply brief.".to_owned())
+    }
+}
+```
