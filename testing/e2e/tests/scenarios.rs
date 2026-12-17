@@ -114,6 +114,16 @@ fn a_plugin_external_command_runs_with_only_the_allowed_environment() {
 }
 
 #[test]
+fn a_configured_api_selects_a_provider_a_plugin_registers() {
+    common::run("plugin-provider");
+}
+
+#[test]
+fn a_configured_sandbox_mode_runs_commands_through_a_plugin_executor() {
+    common::run("plugin-executor");
+}
+
+#[test]
 fn a_headless_run_works_with_the_tui_plugin_disabled() {
     common::run("tui-disabled");
 }
