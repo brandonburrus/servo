@@ -420,7 +420,8 @@ Future domains, owned by existing roadmap slices, are:
   user config: disable writes `"disabled": true`, enable removes that key, and every
   other key, comment, trailing comma, and formatting decision is left intact. The
   edit is a JSONC-aware targeted scan (not a parse-and-reserialize), writes through
-  a temp file in the same directory and atomic rename, creates missing directories
+  a temp file in the same directory and atomic rename (a symlinked config is written
+  at its link's target, so the link survives), creates missing directories
   and files as `0700`/`0600`, preserves an existing file's mode, and leaves an
   absent file absent when enabling. Empty `SERVO_CONFIG` remains unset, matching
   config path rules. Refusals (unknown/required plugin, active frontend, or a

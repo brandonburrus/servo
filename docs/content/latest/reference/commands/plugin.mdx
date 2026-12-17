@@ -55,7 +55,8 @@ A disabled plugin still appears, with empty contribution lists.
 
 `enable` removes `<name>.disabled` from your user config; `disable` sets it to
 `true`. The write is a surgical JSONC edit: comments, formatting, trailing commas,
-and unrelated settings are preserved. It writes atomically through a temporary
+and unrelated settings are preserved. A symlinked config stays a link: its target
+is what gets written. It writes atomically through a temporary
 file and rename, creates missing directories and files with private modes, and
 preserves an existing file's mode. Enabling a plugin that is not mentioned in the
 file leaves the file absent rather than creating one.

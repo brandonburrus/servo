@@ -298,11 +298,40 @@ pub(super) fn set_plugin_disabled(
             changed: false,
         });
     }
-    write_atomic(path, &updated)?;
+    let target = link_target(path).map_err(|error| {
+        ConfigError::file(
+            path,
+            format!("could not be written: its link could not be followed: {error}"),
+            "check where the link points",
+        )
+    })?;
+    write_atomic(&target, &updated)?;
     Ok(ConfigEdit {
         path: path.to_path_buf(),
         changed: true,
     })
+}
+
+/// The file a write to `path` has to replace.
+///
+/// A rename over a symlink swaps the link itself for a regular file, which
+/// detaches a config kept elsewhere, so links are followed first. The end of the
+/// chain need not exist yet. `canonicalize` cannot answer for that case.
+fn link_target(path: &Path) -> std::io::Result<PathBuf> {
+    // The kernel's own bound on a chain of links.
+    const MAX_LINKS: usize = 40;
+    let mut target = path.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        match std::fs::read_link(&target) {
+            Ok(next) => target = target.parent().unwrap_or(Path::new("")).join(next),
+            // Not a link, or nothing there: this is the file to write.
+            Err(error) if matches!(error.kind(), ErrorKind::InvalidInput | ErrorKind::NotFound) => {
+                return Ok(target);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::other("too many levels of symbolic links"))
 }
 
 fn edit_plugin_disabled(text: &str, id: &str, disabled: bool) -> Result<String, (String, String)> {
@@ -1194,6 +1223,73 @@ mod tests {
             !absent.exists(),
             "enabling an absent file must not create it"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_plugin_disabled_writes_through_a_symlinked_config() {
+        use std::os::unix::fs::symlink;
+        let dir = tree(&[("dotfiles/config.json", "{}")]);
+        let target = dir.path().join("dotfiles/config.json");
+        let path = dir.path().join("config.json");
+        symlink(&target, &path).expect("link");
+
+        super::set_plugin_disabled(&path, "jobs", true).expect("writes");
+
+        assert_eq!(fs::read_link(&path).expect("still a link"), target);
+        assert_eq!(
+            parse_text(&fs::read_to_string(&target).unwrap()),
+            json!({"jobs": {"disabled": true}})
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_plugin_disabled_keeps_a_chain_of_relative_links_and_a_missing_target() {
+        use std::os::unix::fs::symlink;
+        let dir = tree(&[("home/.keep", "")]);
+        let path = dir.path().join("home/config.json");
+        symlink("second.json", &path).expect("link");
+        symlink(
+            "../dotfiles/config.json",
+            dir.path().join("home/second.json"),
+        )
+        .expect("link");
+
+        super::set_plugin_disabled(&path, "jobs", true).expect("writes");
+
+        assert_eq!(fs::read_link(&path).unwrap(), Path::new("second.json"));
+        assert_eq!(
+            fs::read_link(dir.path().join("home/second.json")).unwrap(),
+            Path::new("../dotfiles/config.json")
+        );
+        assert_eq!(
+            parse_text(&fs::read_to_string(dir.path().join("dotfiles/config.json")).unwrap()),
+            json!({"jobs": {"disabled": true}})
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_plugin_disabled_leaves_a_link_alone_when_its_target_cannot_be_written() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let dir = tree(&[("locked/config.json", "{}")]);
+        let locked = dir.path().join("locked");
+        let path = dir.path().join("config.json");
+        symlink("locked/config.json", &path).expect("link");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let result = super::set_plugin_disabled(&path, "jobs", true);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let error = result.expect_err("the target's directory is read-only");
+        assert!(
+            error.problem().contains("could not be written"),
+            "{}",
+            error.problem()
+        );
+        assert!(fs::read_link(&path).is_ok(), "the link survives");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
     }
 
     #[test]
