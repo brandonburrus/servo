@@ -1,10 +1,13 @@
-//! The color of the lines a run says on its way out.
+//! The color of what the command line says on its way in and out.
 //!
 //! `Error:` is red and `Hint:` is dim, so a failure reads as one block and the
-//! fix steps back behind the problem. A command a reader is meant to type takes
-//! the accent tone, the same cyan the surface gives a `$`. Color is decided once,
-//! from the stream every one of these lines goes to: a pipe, `NO_COLOR`, or a
-//! `dumb` terminal gets the plain text it can parse.
+//! fix steps back behind the problem. Values a reader may need to identify or
+//! type — commands, flags, keys, secret names — take the accent tone, the same
+//! cyan the surface gives a `$` and inline code. Source prose marks one with
+//! backticks; rendering turns each into a cyan span inside any outer tone and
+//! strips the ticks when color is off, so a pipe, `NO_COLOR`, or a `dumb`
+//! terminal gets plain text and never the markup. The decision is per stream:
+//! stderr for failures and hints, stdout for values a command prints.
 
 use std::ffi::OsStr;
 use std::fmt::Display;
@@ -16,14 +19,26 @@ const DIM: &str = "\x1b[2m";
 const CYAN: &str = "\x1b[36m";
 const RESET: &str = "\x1b[0m";
 
-/// The problem line: `Error:` and the text, red on a terminal that takes color.
+/// The problem line: `Error:` and the text in red, with inline values in the
+/// accent, on a terminal that takes color.
 pub(crate) fn error(text: impl Display) -> String {
     line("Error: ", RED, &text)
 }
 
-/// The fix line: `Hint:` and the text, dim on a terminal that takes color.
+/// The fix line: `Hint:` and the text dim, with inline values in the accent, on
+/// a terminal that takes color.
 pub(crate) fn hint(text: impl Display) -> String {
     line("Hint: ", DIM, &text)
+}
+
+/// Text written to stdout, with inline values colored for stdout's terminal.
+pub(crate) fn stdout(text: impl Display) -> String {
+    inline(&text.to_string(), None, stdout_color_on())
+}
+
+/// Text written to stderr, with inline values colored for stderr's terminal.
+pub(crate) fn stderr(text: impl Display) -> String {
+    inline(&text.to_string(), None, color_on())
 }
 
 /// The line that names where the session went: `Resume with:` and the command to
@@ -51,34 +66,83 @@ fn line(label: &str, color: &str, text: &dyn Display) -> String {
 }
 
 fn render(label: &str, color: &str, text: &dyn Display, color_on: bool) -> String {
-    match color_on {
-        true => format!("{color}{label}{text}{RESET}"),
-        false => format!("{label}{text}"),
+    inline(&format!("{label}{text}"), Some(color), color_on)
+}
+
+/// Render inline value markup: every backticked span becomes cyan, and when
+/// color is off the ticks disappear rather than reaching the reader. An outer
+/// tone is restored after each value so a value inside an error stays inside
+/// the red block and the reset does not drop the block's color early.
+fn inline(text: &str, base: Option<&str>, color_on: bool) -> String {
+    if !color_on {
+        return text.replace('`', "");
     }
+    let mut rendered = String::with_capacity(text.len());
+    let mut base_pending = false;
+    if let Some(base) = base {
+        rendered.push_str(base);
+    }
+    let mut value = false;
+    for (index, part) in text.split('`').enumerate() {
+        if index > 0 {
+            value = !value;
+        }
+        if !value {
+            if let Some(base) = base
+                && base_pending
+                && !part.is_empty()
+            {
+                rendered.push_str(base);
+                base_pending = false;
+            }
+            rendered.push_str(part);
+            continue;
+        }
+        if base.is_some() {
+            rendered.push_str(RESET);
+            base_pending = true;
+        }
+        rendered.push_str(CYAN);
+        rendered.push_str(part);
+        rendered.push_str(RESET);
+    }
+    if base.is_some() && !base_pending {
+        rendered.push_str(RESET);
+    }
+    rendered
 }
 
 /// Whether color belongs on stderr, read once: a process's terminal does not
 /// change under it.
 fn color_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        // A test binary's stderr is the harness's, and an escape in a rendered
-        // line an assertion reads would make the test depend on where it ran.
-        if cfg!(test) {
-            return false;
-        }
-        // `NO_COLOR` is the cross-tool convention: set to anything, and the
-        // escapes are off — the person's terminal may be the terminal, but their
-        // terminal does not want them.
-        if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
-            return false;
-        }
-        // `dumb` is a terminal only in name: it prints the escapes as text.
-        if std::env::var_os("TERM").is_some_and(|term| term.as_os_str() == OsStr::new("dumb")) {
-            return false;
-        }
-        std::io::stderr().is_terminal()
-    })
+    *ON.get_or_init(|| stream_color_on(std::io::stderr()))
+}
+
+/// Whether color belongs on stdout, read once and separately from stderr: a
+/// caller may redirect one without the other.
+fn stdout_color_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| stream_color_on(std::io::stdout()))
+}
+
+fn stream_color_on(stream: impl IsTerminal) -> bool {
+    // A test binary's streams are the harness's, and an escape in a rendered
+    // line an assertion reads would make the test depend on where it ran.
+    if cfg!(test) {
+        return false;
+    }
+    // `NO_COLOR` is the cross-tool convention: set to anything, and the
+    // escapes are off — the person's terminal may be the terminal, but their
+    // terminal does not want them.
+    if std::env::var_os("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        return false;
+    }
+    // `dumb` is a terminal only in name: it prints the escapes as text.
+    if std::env::var_os("TERM").is_some_and(|term| term.as_os_str() == OsStr::new("dumb")) {
+        return false;
+    }
+    stream.is_terminal()
 }
 
 #[cfg(test)]
@@ -135,6 +199,42 @@ mod tests {
         assert_eq!(
             render("Hint: ", DIM, &"pass -m", true),
             "\x1b[2mHint: pass -m\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn inline_values_are_cyan_without_backticks() {
+        assert_eq!(
+            inline("Stored secret `provider/openai`.", None, true),
+            "Stored secret \x1b[36mprovider/openai\x1b[0m."
+        );
+        assert_eq!(
+            inline("Stored secret `provider/openai`.", None, false),
+            "Stored secret provider/openai."
+        );
+        assert_eq!(
+            inline("`a` and `b` are set", None, true),
+            "\x1b[36ma\x1b[0m and \x1b[36mb\x1b[0m are set"
+        );
+    }
+
+    #[test]
+    fn an_inline_value_inside_an_outer_tone_restores_the_tone() {
+        assert_eq!(
+            render("Error: ", RED, &"no `secrets` plugin", true),
+            "\x1b[31mError: no \x1b[0m\x1b[36msecrets\x1b[0m\x1b[31m plugin\x1b[0m"
+        );
+        assert_eq!(
+            render("Hint: ", DIM, &"run `servo --help`", true),
+            "\x1b[2mHint: run \x1b[0m\x1b[36mservo --help\x1b[0m"
+        );
+        assert_eq!(
+            render("Error: ", RED, &"`a` then `b`", true),
+            "\x1b[31mError: \x1b[0m\x1b[36ma\x1b[0m\x1b[31m then \x1b[0m\x1b[36mb\x1b[0m"
+        );
+        assert_eq!(
+            render("Error: ", RED, &"no `secrets` plugin", false),
+            "Error: no secrets plugin"
         );
     }
 }

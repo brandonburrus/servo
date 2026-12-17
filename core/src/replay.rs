@@ -546,7 +546,7 @@ mod tests {
         let endpoint = crate::Endpoint {
             api: crate::DEFAULT_API.to_owned(),
             base_url: "http://127.0.0.1:1/v1".to_owned(),
-            api_key_env: "SERVO_TEST_KEY".to_owned(),
+            key: crate::KeySource::Env("SERVO_TEST_KEY".to_owned()),
             extra_body: Map::new(),
             headers: BTreeMap::new(),
         };

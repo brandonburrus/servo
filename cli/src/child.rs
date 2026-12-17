@@ -11,6 +11,7 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
+use crate::style;
 use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
@@ -81,12 +82,13 @@ impl ChildHost for ChildSessions {
         // session, so there is nothing per-child to carry but the child itself.
         let host = self.clone();
         self.build_inner(request, host)
+            .await
             .map_err(|fail| Error::Other(fail.message()))
     }
 }
 
 impl ChildSessions {
-    fn build_inner(
+    async fn build_inner(
         &self,
         request: ChildRequest<'_>,
         host: Arc<dyn ChildHost>,
@@ -125,7 +127,7 @@ impl ChildSessions {
             Some(&dir),
         )?;
         for warning in prepared.plugins.warnings() {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
 
         let open = Arc::new(
@@ -144,12 +146,12 @@ impl ChildSessions {
                 .map_err(sessions::fail)?,
         );
         let id = open.meta().id;
-        let sensitive = prepared.config.sensitive_values_from_env(&prepared.env);
+        let sensitive = prepared.sensitive_values();
         let (telemetry, telemetry_warning) = self
             .telemetry
             .resolve(&prepared.config.telemetry, &sensitive);
         if let Some(warning) = telemetry_warning {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
         let (local_log, logging_warning) = self.logging.resolve(
             prepared.home.as_deref(),
@@ -168,6 +170,11 @@ impl ChildSessions {
             .map(|registered| registered.spec().name.clone())
             .collect();
         let prompt = prepared.child_prompt(&cwd, &hosted, spec.system_prompt.as_deref());
+        // Redact before storing and hashing, the same way the top-level session
+        // does, so a secret in the spawned prompt never reaches the child log.
+        let redaction = prepared.redaction();
+        redaction.refresh().await;
+        let prompt = redaction.redact_prompt(&prompt);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
@@ -200,7 +207,8 @@ impl ChildSessions {
                 Hosting::new(id.clone(), request.depth, &dir)
                     .with_commands(hosted)
                     .with_model(selector.clone())
-                    .with_identity(identity.clone()),
+                    .with_identity(identity.clone())
+                    .with_redaction(redaction.clone()),
                 host,
                 emitter.clone(),
                 self.children.clone(),
@@ -243,6 +251,7 @@ impl ChildSessions {
             hook_timeouts: hook_timeouts(&prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
+        session.set_redaction(redaction);
         session.share_model(&selector);
         session.share_identity(&identity);
         Ok(session)

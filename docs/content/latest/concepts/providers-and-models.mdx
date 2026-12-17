@@ -19,7 +19,7 @@ config:
     "openai": {
       "api": "chat_completions",
       "base_url": "https://api.openai.com/v1",
-      "api_key_env": "OPENAI_API_KEY"
+      "api_key_secret": "provider/openai"
     },
     "gateway": {
       "base_url": "https://gateway.example.com/v1",
@@ -36,15 +36,29 @@ The provider name is yours to choose. Names such as `openai`, `github`, and
 fields control the request:
 
 - `base_url` is the endpoint root, including its API prefix. Servo appends the Chat Completions path to it.
-- `api_key_env` names the environment variable that holds the key. Never put the key itself in config.
+- `api_key_env` names the environment variable that holds the key; `api_key_secret` names a logical secret stored through `servo secret`, defaulting to `provider/<name>` when neither key source is set. Setting both is an error, and never put the key itself in config.
 - `api` is optional and defaults to `chat_completions`, the only value this version accepts.
 - `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error.
 
+You can use [secrets](/docs/concepts/secrets/) to store provider API keys in the
+OS keychain instead of putting them in config or an environment variable. Store
+the key, then reference its name from `api_key_secret`:
+
+```sh
+servo secret set provider/openai
+```
+
+When neither `api_key_env` nor `api_key_secret` is set, Servo uses the secret
+`provider/<name>`, so `provider/openai` is the default for a provider named
+`openai`. The [`servo secret`](/reference/commands/secret/) command manages
+stored entries.
+
 Every explicit model role is validated at startup, including its provider,
-endpoint, and credential variable. The `api` value of every configured provider
+endpoint, and credential source. The `api` value of every configured provider
 is checked eagerly, even one you do not select. `SERVO_BASE_URL` and
-`SERVO_API_KEY_ENV` override the resolved provider's `base_url` and `api_key_env`
-for a run. The [config.json reference](/reference/configuration/config-json/) lists every
+`SERVO_API_KEY_ENV` override the resolved provider's `base_url` and key source
+for a run; `SERVO_API_KEY_ENV` always names an environment variable. The
+[config.json reference](/reference/configuration/config-json/) lists every
 provider field.
 
 ## Failures and retries

@@ -142,6 +142,8 @@ pub struct Dispatcher {
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// The invocations a shutdown still has to stop.
     running: Arc<Running>,
+    /// The session's redaction boundary, shared with its serving state.
+    redaction: Arc<Mutex<Option<crate::plugins::RedactionBoundary>>>,
 }
 
 impl fmt::Debug for Dispatcher {
@@ -197,6 +199,14 @@ impl Dispatcher {
             emitter,
             session,
         )
+    }
+
+    /// Redact the session's command invocations before they are recorded.
+    pub fn set_redaction(&self, redaction: crate::plugins::RedactionBoundary) {
+        *self
+            .redaction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(redaction);
     }
 
     /// [`Dispatcher::start`], with the socket's path chosen by the caller.
@@ -300,6 +310,7 @@ impl Dispatcher {
         };
 
         let running = Running::new();
+        let redaction = Arc::new(Mutex::new(None));
         let state = Arc::new(Server {
             table,
             token: token.clone(),
@@ -308,6 +319,7 @@ impl Dispatcher {
             emitter,
             session,
             running: Arc::clone(&running),
+            redaction: Arc::clone(&redaction),
         });
         let listener = match spawn.as_ref() {
             Some(handle) => handle.spawn(accept(listener, state.clone())),
@@ -325,6 +337,7 @@ impl Dispatcher {
             warnings,
             listener: Mutex::new(Some(listener)),
             running,
+            redaction,
         })
     }
 
@@ -650,6 +663,7 @@ struct Server {
     session: Option<Arc<dyn SessionHandle>>,
     /// What a shutdown waits for before the writer goes.
     running: Arc<Running>,
+    redaction: Arc<Mutex<Option<crate::plugins::RedactionBoundary>>>,
 }
 
 /// One frame the connection writes, in the order it was queued.
@@ -964,11 +978,24 @@ impl Server {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let boundary = self
+            .redaction
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut name = params.name.clone();
+        let mut argv = params.argv.clone();
+        if let Some(pass) = boundary.as_ref().and_then(|boundary| boundary.pass()) {
+            pass.text(&mut name);
+            for argument in &mut argv {
+                pass.text(argument);
+            }
+        }
         self.emitter.commit(EventPayload::CommandInvoked {
             call_id,
             invocation_id: invocation_id.clone(),
-            name: params.name.clone(),
-            argv: params.argv.clone(),
+            name,
+            argv,
         });
         // The record is the invocation's only account of itself, so a command
         // whose start could not be written does not run: the same rule `run_call`
@@ -1813,6 +1840,65 @@ mod tests {
             vec![("stdout".to_owned(), hosted.to_string())],
             "{frames:?}"
         );
+    }
+
+    struct PatternRedactor;
+
+    impl servo_agent_sdk::Redactor for PatternRedactor {
+        fn id(&self) -> &'static str {
+            "test-redactor"
+        }
+
+        fn redact(&self, text: &str, _known: &[String]) -> servo_agent_sdk::Redaction {
+            servo_agent_sdk::Redaction {
+                text: text.replace("pattern-secret", "[redacted]"),
+                count: usize::from(text.contains("pattern-secret")),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_invocation_is_recorded_redacted_while_the_command_runs_its_real_arguments() {
+        let fanout = Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Dispatcher::start(
+            Some(SessionId::from("01J0000000000000000000000A")),
+            None,
+            &registered(vec![Arc::new(Echo)]),
+            Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
+            None,
+        )
+        .expect("a dispatcher starts");
+        dispatcher.set_redaction(crate::plugins::RedactionBoundary::new(
+            Some(Arc::new(PatternRedactor)),
+            None,
+        ));
+        let frames = call(
+            &dispatcher,
+            "echo",
+            &["prefix-pattern-secret-suffix"],
+            dispatcher.token(),
+        )
+        .await;
+        assert_eq!(exit_of(&frames), 0);
+        assert_eq!(
+            outputs(&frames)[0].1,
+            "prefix-pattern-secret-suffix",
+            "the command sees the unredacted argument"
+        );
+        let invoked = fanout
+            .committed()
+            .into_iter()
+            .find_map(|event| match event.payload {
+                EventPayload::CommandInvoked { argv, .. } => Some(argv),
+                _ => None,
+            })
+            .expect("the invocation is recorded");
+        assert_eq!(invoked, vec!["prefix-[redacted]-suffix".to_owned()]);
     }
 
     /// A shim outlives the `bash` call that started it, so a command can still

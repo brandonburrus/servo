@@ -44,10 +44,10 @@ pub use child::{
 pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, BudgetsConfig,
-    Config, ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, LogLevel, LoggingConfig,
-    ModelRoles, OtlpConfig, OtlpProtocol, PromptSetup, ProviderConfig, ResolvedModel,
-    SandboxConfig, Sources, TelemetryConfig, TuiConfig, load, load_prompt_config, load_tui_config,
-    load_with,
+    Config, ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
+    LoggingConfig, ModelRoles, OtlpConfig, OtlpProtocol, PromptSetup, ProviderConfig,
+    ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load, load_prompt_config,
+    load_tui_config, load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -60,13 +60,14 @@ pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
 pub use plugins::{
-    CorePlugin, Installed, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS,
+    CorePlugin, Installed, PluginError, PluginSet, PluginSettings, RedactionBoundary,
+    SUMMARY_MAX_WORDS,
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
     SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
 };
-pub use provider::{ChatCompletions, ConfiguredProviders};
+pub use provider::{ChatCompletions, ConfiguredProviders, resolve_key};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};
@@ -77,7 +78,7 @@ pub use session::{
     Turn,
 };
 pub use shell::{
-    DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
+    BASH_ENV, DEFAULT_GRACE, DRAIN, Outcome, OutputTap, Reconciled, SESSION_ENV, Shell, ShellCall,
     ShellError, ShellSettings, Stop, Truncation, command_env, result_header,
 };
 pub use store::{

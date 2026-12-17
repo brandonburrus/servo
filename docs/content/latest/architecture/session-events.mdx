@@ -31,10 +31,13 @@ because Servo does not issue a full filesystem barrier on every append.
 
 Transient events are broadcast to live subscribers and never written to disk.
 `model.delta` streams model tokens as they arrive, and `tool.output` streams
-command output while it runs. A later committed event captures their result:
-the parsed reply in `model.response` and the bounded output in `tool.finished`.
-Reconnecting to `events.jsonl` never replays token deltas or partial command
-output.
+command output while it runs. While redaction is active, `model.delta` events are
+buffered until the attempt ends, then emitted as redacted whole-field deltas so
+a secret split across chunks cannot be shown; the committed `model.response` is
+also redacted. A later committed event captures
+the result: the parsed reply in `model.response` and the bounded output in
+`tool.finished`. Reconnecting to `events.jsonl` never replays token deltas or
+partial command output.
 
 Records name schema version `1` and carry the fields listed in the reference.
 Credentials are redacted before an event is written. Readers ignore unknown
@@ -82,8 +85,10 @@ A normal turn follows a fixed event sequence:
    and API names, encoder version, wire model ID, `message_ids` the transcript
    held, tool list reference, params, prompt hash, and the encoded body's
    SHA-256 and length.
-3. The model streams `model.delta` events. Retries append `model.retry`
-   between attempts. A final failure appends `model.error`.
+3. The model streams `model.delta` events (buffered and emitted redacted after
+   the attempt while redaction is active).
+   Retries append `model.retry` between attempts. A final failure appends
+   `model.error`.
 4. `model.response` records the parsed reply, its tool calls, finish reason,
    usage, latency, and the content-addressed blob that holds the parsed reply.
 5. Each requested tool call records `tool.started`, transient `tool.output`,

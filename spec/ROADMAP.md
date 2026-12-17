@@ -73,7 +73,7 @@ milestones continue at `M13`.
   - [ ] Demonstrate secret redaction.
   - [ ] Demonstrate plugin enable/disable and prompt reload.
   - [ ] Demonstrate reasoning-effort switching.
-  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order, at `0.1.0`.
+  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, and `servo-agent`, in that order, at `0.1.0`.
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
   `F99` is pulled forward because project bootstrap depends on repo instructions.
   **Exit gate:**
@@ -183,11 +183,12 @@ milestones continue at `M13`.
     - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
     - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
     - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
-  - [ ] **F13 — Secrets plugin** (M3) (P1)
-    - [ ] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics.
-    - [ ] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics.
-    - [ ] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value.
-    - [ ] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled.
+  - [x] **F13 — Secrets plugin** (M3) (P1) ([plugin](../plugins/secrets/src/lib.rs), [store](../plugins/secrets/src/store.rs), [redaction](../plugins/secrets/src/redact.rs), [CLI](../cli/src/secrets.rs))
+    - [x] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics. ([key resolution](../core/src/provider/mod.rs), [E2E](../testing/e2e/scenarios/secrets-provider.yaml))
+    - [x] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics. ([CLI](../cli/src/secrets.rs), [store](../plugins/secrets/src/store.rs))
+    - [x] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value. ([redaction](../plugins/secrets/src/redact.rs), [E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
+    - [x] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled. ([plugin](../plugins/secrets/src/lib.rs), [disabled E2E](../testing/e2e/scenarios/secrets-disabled.yaml), [README](../README.md), [quality](tech/quality.md))
+    - [x] **S454** — Mark commands the bash tool spawns with `SERVO_BASH=1`; when set, the CLI hides and refuses interactive commands such as bare `servo` and `servo session resume` before reading config or starting a surface. ([shell](../core/src/shell.rs), [CLI access](../cli/src/args.rs))
   - [ ] **F87 — Reasoning effort control** (M3) (P1) (after `F2`, `S12`)
     - [ ] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` or a thinking budget), omitting it when the model has no such control. Selecting a level never changes the transcript.
     - [ ] **S278** — Use `servo run --effort <level>` and `servo run --thinking <level>` for a new or resumed run; both spellings set the same stored level, overriding `providers.<name>.models.<id>.default_reasoning_effort`, and a level the resolved model does not support is refused with the supported set.
@@ -759,9 +760,9 @@ milestones continue at `M13`.
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
   - [ ] **F81 — Rust SDK distribution** (M3) (P1)
     - [x] **S440** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0`; `S452` flips the published set to `publish = true`. See [ADR-0010](adr/0010-publishable-crates.md).
-    - [x] **S452** — Prepare the four published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0010](adr/0010-publishable-crates.md).
-    - [x] **S453** — Automate crates.io publishing when a GitHub Release is published: take the crate version from the tag (`vX.Y.Z`, or `vX.Y.Z-rc.N` for a prerelease, rewriting the workspace manifests and lockfile), use a protected `release` environment and GitHub OIDC exchanged for a short-lived crates.io token with no stored secret, and publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent` in order with an idempotent script that skips versions already in the sparse index and waits for each to appear before dependents. See [ADR-0012](adr/0012-publish-releases-with-oidc.md).
-    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, and `servo-agent`, in that order. The first `0.1.0` release is bootstrapped manually with a temporary token because Trusted Publishing requires each crate to exist; later releases use `S453`.
+    - [x] **S452** — Prepare the five published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md).
+    - [x] **S453** — Release through the repository `release` skill: prepare one `chore: release v<version>` PR from clean synced `main` with the changelog, archived docs, and workspace/lockfile version bump, then after merge publish the five crates locally with cargo credentials, push the release tag, and create the GitHub Release that deploys the docs. See [ADR-0014](adr/0014-local-releases-with-the-release-skill.md).
+    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, and `servo-agent`, in that order using the release skill's post-merge step.
   - [ ] **F80 — Version compatibility** (M16) (P5)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.

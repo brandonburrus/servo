@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Publish the four ADR-0010 crates in dependency order.
+# Publish the five ADR-0013 crates in dependency order.
 #
-# The release workflow supplies a short-lived crates.io token through
-# CARGO_REGISTRY_TOKEN. Reruns are safe: a version already in the sparse index
-# is skipped, and each new version is waited on before the next dependent crate
-# is published.
+# The release skill runs this from a clean, synced main checkout using local
+# cargo credentials (the cargo credential store or CARGO_REGISTRY_TOKEN). Reruns
+# are safe: a version already in the sparse index is skipped, and each new
+# version is waited on before the next dependent crate is published.
 
 set -euo pipefail
 
@@ -19,6 +19,7 @@ CRATES=(
   servo-agent-sdk
   servo-agent-core
   servo-agent-tui
+  servo-agent-plugin-secrets
   servo-agent
 )
 

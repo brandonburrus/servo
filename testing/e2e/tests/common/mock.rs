@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use serde_json::{Value, json};
@@ -130,7 +130,11 @@ struct Script {
 }
 
 /// One request: record it, check it, then answer it.
-async fn handle(State(script): State<Arc<Mutex<Script>>>, body: String) -> Response {
+async fn handle(
+    State(script): State<Arc<Mutex<Script>>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
     let (reply, request) = {
         let mut state = script.lock().expect("the mock's lock");
         let number = state.requests.len() + 1;
@@ -147,7 +151,7 @@ async fn handle(State(script): State<Arc<Mutex<Script>>>, body: String) -> Respo
                 .push(format!("request {number} arrived with no reply left"));
             return failure(StatusCode::INTERNAL_SERVER_ERROR, "no reply left");
         };
-        for problem in reply.assert.check(&request) {
+        for problem in reply.assert.check(&request, &headers) {
             state.failures.push(format!("request {number}: {problem}"));
         }
         (reply, request)
@@ -274,7 +278,7 @@ fn failure(status: StatusCode, message: &str) -> Response {
 
 impl Assert {
     /// Every assertion this request breaks, in the order they are checked.
-    fn check(&self, request: &Value) -> Vec<String> {
+    fn check(&self, request: &Value, headers: &HeaderMap) -> Vec<String> {
         let mut problems = Vec::new();
         if let Some(expected) = self.messages {
             let actual = request["messages"].as_array().map_or(0, Vec::len);
@@ -333,6 +337,21 @@ impl Assert {
                 Err(error) => problems.push(invalid(pattern, &error)),
             }
         }
+        if let Some(expected) = &self.authorization {
+            let actual = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok());
+            if actual != Some(expected.as_str()) {
+                problems.push(match actual {
+                    Some(actual) => {
+                        format!("expected Authorization header {expected:?}, got {actual:?}")
+                    }
+                    None => format!(
+                        "expected Authorization header {expected:?}, but it was absent or not text"
+                    ),
+                });
+            }
+        }
         problems
     }
 }
@@ -352,6 +371,8 @@ fn invalid(pattern: &str, error: &regex::Error) -> String {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderMap;
+
     use super::Assert;
 
     #[test]
@@ -359,11 +380,12 @@ mod tests {
         // `body_not` is satisfied by "no match", so a pattern that cannot compile
         // would verify nothing at all: it has to be reported like any other
         // assertion the request breaks.
+        let headers = HeaderMap::new();
         let absent = Assert {
             body_not: Some("[".to_owned()),
             ..Assert::default()
         };
-        let problems = absent.check(&serde_json::json!({"messages": []}));
+        let problems = absent.check(&serde_json::json!({"messages": []}), &headers);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("not a valid regex"), "{problems:?}");
 
@@ -371,27 +393,60 @@ mod tests {
             body: Some("[".to_owned()),
             ..Assert::default()
         };
-        let problems = present.check(&serde_json::json!({"messages": []}));
+        let problems = present.check(&serde_json::json!({"messages": []}), &headers);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("not a valid regex"), "{problems:?}");
     }
 
     #[test]
     fn a_body_not_pattern_that_compiles_still_asserts_absence() {
+        let headers = HeaderMap::new();
         let absent = Assert {
             body_not: Some("delegate".to_owned()),
             ..Assert::default()
         };
         assert!(
             absent
-                .check(&serde_json::json!({"messages": []}))
+                .check(&serde_json::json!({"messages": []}), &headers)
                 .is_empty()
         );
         assert_eq!(
             absent
-                .check(&serde_json::json!({"messages": [{"content": "delegate"}]}))
+                .check(
+                    &serde_json::json!({"messages": [{"content": "delegate"}]}),
+                    &headers
+                )
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn authorization_must_match_exactly_and_report_when_absent_or_wrong() {
+        let expected = Assert {
+            authorization: Some("Bearer expected".to_owned()),
+            ..Assert::default()
+        };
+        let empty = HeaderMap::new();
+        assert_eq!(
+            expected
+                .check(&serde_json::json!({"messages": []}), &empty)
+                .len(),
+            1
+        );
+
+        let mut wrong = HeaderMap::new();
+        wrong.insert("authorization", "Bearer other".parse().expect("header"));
+        let problems = expected.check(&serde_json::json!({"messages": []}), &wrong);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("Bearer other"), "{problems:?}");
+
+        let mut right = HeaderMap::new();
+        right.insert("authorization", "Bearer expected".parse().expect("header"));
+        assert!(
+            expected
+                .check(&serde_json::json!({"messages": []}), &right)
+                .is_empty()
         );
     }
 }

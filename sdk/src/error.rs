@@ -51,6 +51,16 @@ pub enum Error {
     /// interleave turns that never answered each other. The message names the
     /// session and how to get back to the process that holds it.
     Locked(String),
+    /// A secret could not be read, written, or removed.
+    ///
+    /// Kept in the two-line shape a person acts on: what failed, and what to do
+    /// about it. A diagnostic never carries a secret value.
+    Secret {
+        /// What failed.
+        problem: String,
+        /// What to do about it.
+        hint: String,
+    },
     /// Anything that does not fit the variants above.
     Other(String),
 }
@@ -93,6 +103,7 @@ impl Error {
             | Self::Invalid(_)
             | Self::Reentrant(_)
             | Self::Locked(_)
+            | Self::Secret { .. }
             | Self::Other(_) => false,
         }
     }
@@ -112,6 +123,7 @@ impl fmt::Display for Error {
             Self::Invalid(what) => write!(f, "Invalid: {what}"),
             Self::Reentrant(what) => write!(f, "Reentrant: {what}"),
             Self::Locked(what) => write!(f, "Locked: {what}"),
+            Self::Secret { problem, hint } => write!(f, "{problem} ({hint})"),
             Self::Other(what) => write!(f, "{what}"),
         }
     }

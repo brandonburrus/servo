@@ -31,6 +31,10 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo session inspect --system-prompt [--json]` | Render the system prompt, tool schema, and per-contribution sizes for the current config |
 | `servo session inspect request <session> <seq>` | Re-encode the `model.request` at that `seq` from the recorded inputs, print the wire body and the recorded and recomputed `sha256`/byte counts once they agree, and exit 2 naming the failed check when they do not. Reads the session without its writer lock, so a session another process is running can be inspected. |
 | `servo session inspect response <session> <seq> [--json]` | Read the `model.response` at that `seq` and verify its stored parsed-reply blob against the event, then print its content and accounting (or the JSON report) explicitly stating parsed-reply fidelity and that provider wire bytes are not stored. Refuses unverified responses with no output and exits 2. Reads the session without its writer lock. |
+| `servo secret [ls] [--json]` | List stored secrets as a `LAST UPDATED` / `NAME` table without their values or the keychain prefix: the UTC date and time of the last write plus whole days ago (or `unknown` when the store records no time). `--json` keeps one object per secret with `name` and, when known, `updated_at` as RFC 3339 UTC. `ls` is the default sub-command |
+| `servo secret set <name>` | Read a value from stdin only (never argv), trim one trailing newline, reject empty/control characters, and store it under `servo-agent/<name>`; overwriting names only. On a terminal without echo, if available |
+| `servo secret get <name>` | Print the raw value to stdout with no diagnostics; a missing secret is a clean nonzero exit. Refused under `SERVO_BASH` |
+| `servo secret rm <name>` | Delete the secret (`remove`/`delete` aliases) and report whether it existed |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and the commands, hook points, and prompt blocks it contributes; `ls` is the default sub-command |
 | `servo run [-r\|--resume[=ID]] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
@@ -56,6 +60,16 @@ lines start at the margin in the same column, and on a terminal that takes color
 line is red and the `hint:` line is dim; a pipe, `NO_COLOR`, or `TERM=dumb` gets the plain
 text, so a script reads the same bytes it always did.
 
+Inline values in CLI prose — a secret name, command, flag, config key, or example — are written
+with backticks as markup and rendered cyan in the accent role without the ticks; when the stream
+takes no color the ticks are dropped and the words stay plain, so no backtick markup reaches the
+reader. The same rule covers help, errors, hints, warnings, prompts, and a command's success
+lines. The outer tone of an error or hint is restored after each value. JSON and event output are
+never rewritten.
+
+An output table that has a time or date column puts it first, ahead of names, identifiers, and
+the other columns.
+
 A model failure is the one error that is not a usage error: it exits 1, and the `error:` line is the `model.error` message. When the failure points at a key the person can change, one `hint:` line follows it naming that key — the auth variable for a 401 or 403, `base_url` for a 404 or 405 and for a connect failure, the model for a rejected body. A failure that says nothing about the configuration gets no hint rather than a wrong one. `--json` still writes the log to stdout, and the `error:` and `hint:` lines still go to stderr.
 
 Help discloses progressively, because it is context a model reads and pays for. `servo --help`
@@ -73,6 +87,19 @@ answers. `servo run` and every command that makes a session still require a mode
 A command whose surface was disabled or is not implemented exits 2. For example,
 with the TUI disabled, `servo session resume` directs the user to headless
 resume. A missing feature and a typo must not look alike.
+
+When `SERVO_BASH` is set, the process was started by a command the agent's bash tool
+spawned. Commands that would cause the agent trouble or expose sensitive information
+are hidden from help and refused immediately, before configuration or a surface is
+read: bare `servo`, `servo session resume`, and every `servo secret` command
+(including `servo secret --help` and `servo help secret`) exit 2 with an
+`error:`/`hint:` pair, the root help omits the `secret` row, and secret help is
+refused. The
+marker is an implicit guardrail, not a security boundary: a command can unset the
+variable, and keeping an agent out of something it must not reach is the executor's
+job. Sensitive command output is redacted before the model sees it (see Quality).
+`outputs/bash-*.txt` spill files and live `tool.output` transient streams are not
+rewritten, and pattern matching cannot catch encoded or transformed secrets.
 
 ### Command structure
 
@@ -119,7 +146,7 @@ and eval exit codes.
     A reply that already streamed is not drawn again when the turn's answer lands, and `--json`
     records the same deltas and the same final reply whichever mode is asked for.
   - A tool call is one block on stderr, set off by a blank line: `$ <description>`, then `> <command>` per command line. `--bash-verbosity LEVEL` decides how much of it is drawn — `description` keeps the sentence alone, `command` adds the command and is the default, `output` adds the output indented under the command. A failed call always shows its output and then one `!` line saying how it failed (exit code, signal, timeout, interruption), whatever the level; a call that succeeded says nothing beyond what the level asks for. Nothing else stands in front of the block. `-q/--quiet` keeps the block and drops the output and the progress lines, so a quiet run still says what ran.
-  - The block is drawn in the surface's roles — `$` in the accent, the command with its `>` and the output at the metadata tone, `!` and `error:` in the alert tone, `warning:` in the warn tone — resolved per stream: a stream that is not a terminal, or one under `NO_COLOR`, gets no escape at all, so a redirected log stays plain text and `servo run | tee` reads as it looks. The `error:` and `hint:` pair that ends a failed run is one block in the same tones: the problem loud, the fix dim, the hint at the margin rather than indented under it.
+  - The block is drawn in the surface's roles — `$` in the accent, the command with its `>` and the output at the metadata tone, `!` and `error:` in the alert tone, `warning:` in the warn tone — resolved per stream: a stream that is not a terminal, or one under `NO_COLOR`, gets no escape at all, so a redirected log stays plain text and `servo run | tee` reads as it looks. Inline values in a warning, error, or hint take the accent without their source backticks, restoring the line's tone after each value; plain output drops the ticks. The `error:` and `hint:` pair that ends a failed run is one block in the same tones: the problem loud, the fix dim, the hint at the margin rather than indented under it.
   - `--json` writes every event as JSON lines to stdout instead, for Harbor. A line in words — a failure, a warning, a command a killed process left behind — still goes to stderr, so every line on stdout parses.
   - At exit the writer is asked to finish within a second, and waits for room when the queue is full: a last event behind a reader that stopped must not be what the process dies holding.
   - Exit codes: `0` completed, `1` error, `2` usage/config error, `3` interrupted. `4` is reserved for the budgeting plugin (`F12`).

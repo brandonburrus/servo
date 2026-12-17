@@ -8,6 +8,7 @@ use std::ffi::OsString;
 use std::fmt;
 
 use lexopt::prelude::*;
+use servo_agent_core::BASH_ENV;
 use servo_agent_sdk::CommandLevel;
 
 use crate::style;
@@ -19,11 +20,73 @@ pub(crate) enum Command {
     Tui,
     Run(RunArgs),
     Session(SessionArgs),
+    Secret(SecretArgs),
     Plugin(PluginArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
     Version,
+}
+
+/// Who is invoking this process, as far as the command line can tell.
+///
+/// The bash tool sets `SERVO_BASH` on every command it spawns, and the CLI reads
+/// it to hide and refuse interfaces meant for a person. It is an implicit
+/// guardrail, not a security boundary: a command can unset the variable before
+/// running `servo` again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Access {
+    /// A person at a terminal or a script they started.
+    #[default]
+    Human,
+    /// A command spawned by servo's bash tool.
+    AgentBash,
+}
+
+impl Access {
+    /// Read the marker the bash tool set, if any.
+    pub(crate) fn from_env() -> Self {
+        Self::from_marker(std::env::var_os(BASH_ENV).as_deref())
+    }
+
+    /// The environment answer, kept separate so tests do not mutate the process.
+    fn from_marker(marker: Option<&std::ffi::OsStr>) -> Self {
+        match marker {
+            Some(_) => Self::AgentBash,
+            None => Self::Human,
+        }
+    }
+
+    /// The refusal for a command that is not available under this access.
+    ///
+    /// Checked before configuration, credentials, or a runtime are read, so an
+    /// agent reaching for an interactive surface gets an immediate error rather
+    /// than a failed startup.
+    pub(crate) fn denied(self, command: &Command) -> Option<Fail> {
+        if self != Self::AgentBash {
+            return None;
+        }
+        match command {
+            Command::Tui => Some(Fail::new(
+                "`servo` opens an interactive session, which is not available from a bash tool call",
+                "use `servo run <task>` for a headless task",
+            )),
+            Command::Session(SessionArgs::Resume { .. }) => Some(Fail::new(
+                "`servo session resume` opens the terminal frontend, which is not available from a \
+                 bash tool call",
+                "use `servo run --resume` to continue a session headlessly",
+            )),
+            Command::Secret(_) => Some(Fail::new(
+                "`servo secret` is not available from a bash tool call",
+                "ask a person to manage secrets, or use `servo run <task>`",
+            )),
+            Command::Help(topic) if topic.is_secret() => Some(Fail::new(
+                "`servo secret` is not available from a bash tool call",
+                "ask a person to manage secrets, or use `servo run <task>`",
+            )),
+            _ => None,
+        }
+    }
 }
 
 /// `servo session`: what to do with stored sessions.
@@ -32,6 +95,15 @@ pub(crate) enum SessionArgs {
     Ls { all: bool, json: bool },
     Resume { id: Option<String> },
     Inspect(InspectArgs),
+}
+
+/// `servo secret`: manage keychain-backed secrets.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SecretArgs {
+    Ls { json: bool },
+    Set { name: String },
+    Get { name: String },
+    Rm { name: String },
 }
 
 /// `servo plugin`: what to ask about the plugins this build installs.
@@ -56,8 +128,24 @@ pub(crate) enum HelpTopic {
     SessionInspect,
     SessionInspectRequest,
     SessionInspectResponse,
+    Secret,
+    SecretLs,
+    SecretSet,
+    SecretGet,
+    SecretRm,
     Plugin,
     PluginLs,
+}
+
+impl HelpTopic {
+    /// Whether this page documents a command an agent must not invoke or read
+    /// about.
+    fn is_secret(self) -> bool {
+        matches!(
+            self,
+            Self::Secret | Self::SecretLs | Self::SecretSet | Self::SecretGet | Self::SecretRm
+        )
+    }
 }
 
 /// `servo run`: one task, headless.
@@ -190,6 +278,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
     match name.as_str() {
         "run" => run_args(&mut parser),
         "session" => session_args(&mut parser),
+        "secret" => secret_args(&mut parser),
         "plugin" => plugin_args(&mut parser),
         "help" => help_args(&mut parser),
         other => Err(Fail::new(
@@ -343,7 +432,109 @@ fn resume_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     Ok(Command::Session(SessionArgs::Resume { id }))
 }
 
-/// `servo plugin [sub-command]`: listing is the only one, and the default.
+/// `servo secret <cmd>`: listing is the default.
+fn secret_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Secret(SecretArgs::Ls { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Secret)),
+        Long("json") => secret_ls_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo secret --help`")
+            })?;
+            match sub.as_str() {
+                "ls" | "list" => secret_ls_args(parser, false),
+                "set" => secret_name_args(parser, SecretSub::Set, HelpTopic::SecretSet),
+                "get" => secret_name_args(parser, SecretSub::Get, HelpTopic::SecretGet),
+                "rm" | "remove" | "delete" => {
+                    secret_name_args(parser, SecretSub::Rm, HelpTopic::SecretRm)
+                }
+                other => Err(Fail::new(
+                    format!("`secret {other}` is not a sub-command"),
+                    "the sub-commands are `ls`, `set`, `get`, and `rm`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo secret --help`",
+        )),
+    }
+}
+
+fn secret_ls_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SecretLs)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Secret(SecretArgs::Ls { json }))
+}
+
+#[derive(Clone, Copy)]
+enum SecretSub {
+    Set,
+    Get,
+    Rm,
+}
+
+fn secret_name_args(
+    parser: &mut lexopt::Parser,
+    sub: SecretSub,
+    topic: HelpTopic,
+) -> Result<Command, Fail> {
+    let mut name = None;
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(topic)),
+            Value(value) => {
+                if name.is_some() {
+                    return Err(match sub {
+                        SecretSub::Set => Fail::new(
+                            "`secret set` takes one name",
+                            "pass the value on stdin, not as an argument",
+                        ),
+                        SecretSub::Get | SecretSub::Rm => Fail::new(
+                            "`secret` takes one name",
+                            "names look like `provider/openai`; see `servo secret --help`",
+                        ),
+                    });
+                }
+                name = Some(value.into_string().map_err(|_| {
+                    Fail::new("a secret name has to be text", "see `servo secret --help`")
+                })?);
+            }
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    let Some(name) = name else {
+        return Err(match sub {
+            SecretSub::Set => Fail::new(
+                "`secret set` needs a name",
+                "give it the logical name, such as `provider/openai`",
+            ),
+            SecretSub::Get => Fail::new(
+                "`secret get` needs a name",
+                "give it the logical name, such as `provider/openai`",
+            ),
+            SecretSub::Rm => Fail::new(
+                "`secret rm` needs a name",
+                "give it the logical name, such as `provider/openai`",
+            ),
+        });
+    };
+    Ok(Command::Secret(match sub {
+        SecretSub::Set => SecretArgs::Set { name },
+        SecretSub::Get => SecretArgs::Get { name },
+        SecretSub::Rm => SecretArgs::Rm { name },
+    }))
+}
+
+/// `servo plugin <cmd>`: listing is the only one, and the default.
 fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Plugin(PluginArgs::Ls { json: false }));
@@ -473,8 +664,8 @@ fn inspect_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
 /// afford to read at any time, so it carries the command list and nothing else,
 /// and a command's options are paid for only when its own `--help` is asked for.
 /// Both are product surface, so every line is written out here and reviewed.
-pub(crate) fn help(topic: HelpTopic) -> &'static str {
-    match topic {
+pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
+    let text = match topic {
         HelpTopic::Root => ROOT_HELP,
         HelpTopic::Run => RUN_HELP,
         HelpTopic::Session => SESSION_HELP,
@@ -483,9 +674,40 @@ pub(crate) fn help(topic: HelpTopic) -> &'static str {
         HelpTopic::SessionInspect => SESSION_INSPECT_HELP,
         HelpTopic::SessionInspectRequest => SESSION_INSPECT_REQUEST_HELP,
         HelpTopic::SessionInspectResponse => SESSION_INSPECT_RESPONSE_HELP,
+        HelpTopic::Secret => SECRET_HELP,
+        HelpTopic::SecretLs => SECRET_LS_HELP,
+        HelpTopic::SecretSet => SECRET_SET_HELP,
+        HelpTopic::SecretGet => SECRET_GET_HELP,
+        HelpTopic::SecretRm => SECRET_RM_HELP,
         HelpTopic::Plugin => PLUGIN_HELP,
         HelpTopic::PluginLs => PLUGIN_LS_HELP,
+    };
+    match access {
+        Access::Human => text.to_owned(),
+        Access::AgentBash => match topic {
+            // The index stays a list of what this caller can actually invoke.
+            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>"]),
+            HelpTopic::Session => without_lines(text, &["resume [id]"]),
+            _ => text.to_owned(),
+        },
     }
+}
+
+/// A help page with the lines that begin with one of `prefixes` removed.
+///
+/// The text stays written out in one place; hiding is a filter over the reviewed
+/// page rather than a second copy that could drift.
+fn without_lines(text: &str, prefixes: &[&str]) -> String {
+    let mut kept = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if prefixes.iter().any(|prefix| trimmed.starts_with(prefix)) {
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
 }
 
 const ROOT_HELP: &str = "\
@@ -494,8 +716,9 @@ Usage: servo [command]
 Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
-  session <sub-command>  List, resume, or inspect a session
-  plugin <sub-command>   Show the plugins this build installs
+  session <cmd>          List, resume, or inspect a session
+  secret <cmd>           Store, list, and remove secrets from the OS keychain
+  plugin <cmd>           Show the plugins this installed
   help [command]         Show this text, or one command's
 
 Options:
@@ -532,9 +755,9 @@ when interrupted.
 ";
 
 const SESSION_HELP: &str = "\
-Usage: servo session [sub-command]
+Usage: servo session <cmd>
 
-Work with stored sessions. Without a sub-command, list them.
+Work with stored sessions. Without a command, list them.
 
 Sub-commands:
   ls [options]       List sessions, newest first
@@ -597,10 +820,64 @@ Options:
   --json    Print one JSON report
 ";
 
-const PLUGIN_HELP: &str = "\
-Usage: servo plugin [sub-command]
+const SECRET_HELP: &str = "\
+Usage: servo secret <cmd>
 
-What this build installs. Without a sub-command, list the plugins.
+Manage secrets in the system keychain. Without a command, list them.
+
+Sub-commands:
+  ls [options]       List stored secrets and when each was last updated (alias: list)
+  set <name>         Store a value read from stdin, replacing any existing value
+  get <name>         Print a secret's value to stdout
+  rm <name>          Remove a secret (aliases: remove, delete)
+";
+
+const SECRET_LS_HELP: &str = "\
+Usage: servo secret ls [options]
+
+List stored secrets, without the keychain prefix and never their values, with
+when each was last updated as a UTC date and time and how many whole days ago.
+Aliases: `list`.
+
+Options:
+  --json    Print one JSON object per secret, with its name and update time
+";
+
+const SECRET_SET_HELP: &str = "\
+Usage: servo secret set <name>
+
+Store a secret in the system keychain, replacing any existing value. The value
+is read from stdin, so it stays out of shell history and the process list; one
+trailing newline is removed and an empty value is rejected.
+
+Arguments:
+  <name>    The logical name, such as `provider/openai`
+";
+
+const SECRET_GET_HELP: &str = "\
+Usage: servo secret get <name>
+
+Print a secret's value to stdout, with nothing else on stdout. Exits nonzero
+when no secret has that name.
+
+Arguments:
+  <name>    The logical name, such as `provider/openai`
+";
+
+const SECRET_RM_HELP: &str = "\
+Usage: servo secret rm <name>
+
+Remove a secret from the system keychain and report whether it existed.
+Aliases: `remove`, `delete`.
+
+Arguments:
+  <name>    The logical name, such as `provider/openai`
+";
+
+const PLUGIN_HELP: &str = "\
+Usage: servo plugin <cmd>
+
+What this build installs. Without a command, list the plugins.
 
 Sub-commands:
   ls [options]       List every plugin, whether it is on, and what it adds
@@ -639,6 +916,10 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Session, "inspect") => HelpTopic::SessionInspect,
             (HelpTopic::SessionInspect, "request") => HelpTopic::SessionInspectRequest,
             (HelpTopic::SessionInspect, "response") => HelpTopic::SessionInspectResponse,
+            (HelpTopic::Secret, "ls" | "list") => HelpTopic::SecretLs,
+            (HelpTopic::Secret, "set") => HelpTopic::SecretSet,
+            (HelpTopic::Secret, "get") => HelpTopic::SecretGet,
+            (HelpTopic::Secret, "rm" | "remove" | "delete") => HelpTopic::SecretRm,
             (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
             (_, other) => {
                 return Err(Fail::new(
@@ -655,6 +936,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
     Some(match name {
         "run" => HelpTopic::Run,
         "session" => HelpTopic::Session,
+        "secret" => HelpTopic::Secret,
         "plugin" => HelpTopic::Plugin,
         "help" => HelpTopic::Root,
         _ => return None,
@@ -672,6 +954,219 @@ mod tests {
     #[test]
     fn no_arguments_is_the_interactive_session() {
         assert_eq!(parse_args(&[]).unwrap(), Command::Tui);
+    }
+
+    #[test]
+    fn the_bash_marker_is_read_from_its_presence() {
+        assert_eq!(Access::from_marker(None), Access::Human);
+        assert_eq!(
+            Access::from_marker(Some(std::ffi::OsStr::new("1"))),
+            Access::AgentBash
+        );
+        assert_eq!(
+            Access::from_marker(Some(std::ffi::OsStr::new(""))),
+            Access::AgentBash
+        );
+    }
+
+    #[test]
+    fn an_agent_bash_call_is_refused_the_interactive_surfaces() {
+        let access = Access::AgentBash;
+        for argv in [
+            &[][..],
+            &["session", "resume"][..],
+            &["session", "resume", "01ABC"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = access
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+        }
+        for argv in [
+            &["run", "task"][..],
+            &["session"][..],
+            &["session", "ls"][..],
+            &["session", "inspect", "--system-prompt"][..],
+            &["plugin"][..],
+            &["--version"][..],
+            &["--help"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            assert!(
+                access.denied(&command).is_none(),
+                "{argv:?} is still available"
+            );
+        }
+        assert!(
+            Access::Human.denied(&parse_args(&[]).unwrap()).is_none(),
+            "a person still opens the terminal"
+        );
+    }
+
+    #[test]
+    fn an_agent_bash_call_does_not_see_interactive_surfaces_in_help() {
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(!root.contains("(none)"), "{root}");
+        assert!(root.contains("run <task|->"), "{root}");
+        assert!(root.ends_with('\n'), "{root:?}");
+
+        let session = help(HelpTopic::Session, Access::AgentBash);
+        assert!(!session.contains("resume [id]"), "{session}");
+        assert!(session.contains("inspect <subject>"), "{session}");
+        assert!(session.ends_with('\n'), "{session:?}");
+
+        let human = help(HelpTopic::Session, Access::Human);
+        assert!(human.contains("resume [id]"), "{human}");
+    }
+
+    #[test]
+    fn every_secret_form_parses_and_alias_resolves() {
+        assert_eq!(
+            parse_args(&["secret"]).unwrap(),
+            Command::Secret(SecretArgs::Ls { json: false })
+        );
+        assert_eq!(
+            parse_args(&["secret", "list"]).unwrap(),
+            Command::Secret(SecretArgs::Ls { json: false })
+        );
+        assert_eq!(
+            parse_args(&["secret", "ls", "--json"]).unwrap(),
+            Command::Secret(SecretArgs::Ls { json: true })
+        );
+        assert_eq!(
+            parse_args(&["secret", "--json"]).unwrap(),
+            Command::Secret(SecretArgs::Ls { json: true })
+        );
+        for sub in ["set", "get", "rm"] {
+            assert_eq!(
+                parse_args(&["secret", sub, "provider/openai"]).unwrap(),
+                Command::Secret(match sub {
+                    "set" => SecretArgs::Set {
+                        name: "provider/openai".to_owned()
+                    },
+                    "get" => SecretArgs::Get {
+                        name: "provider/openai".to_owned()
+                    },
+                    _ => SecretArgs::Rm {
+                        name: "provider/openai".to_owned()
+                    },
+                }),
+                "secret {sub}"
+            );
+        }
+        for sub in ["remove", "delete"] {
+            assert_eq!(
+                parse_args(&["secret", sub, "provider/openai"]).unwrap(),
+                Command::Secret(SecretArgs::Rm {
+                    name: "provider/openai".to_owned()
+                }),
+                "secret {sub}"
+            );
+        }
+        let error = parse_args(&["secret", "set", "a", "b"]).unwrap_err();
+        assert!(error.problem.contains("one name"), "{}", error.problem);
+        assert!(error.hint.contains("stdin"), "{}", error.hint);
+        let error = parse_args(&["secret", "set"]).unwrap_err();
+        assert!(error.problem.contains("needs a name"), "{}", error.problem);
+        let error = parse_args(&["secret", "get"]).unwrap_err();
+        assert!(error.problem.contains("needs a name"), "{}", error.problem);
+        let error = parse_args(&["secret", "rm"]).unwrap_err();
+        assert!(error.problem.contains("needs a name"), "{}", error.problem);
+        let error = parse_args(&["secret", "bogus"]).unwrap_err();
+        assert!(
+            error.problem.contains("not a sub-command"),
+            "{}",
+            error.problem
+        );
+        assert!(parse_args(&["secret", "ls", "--bogus"]).is_err());
+    }
+
+    #[test]
+    fn every_secret_help_topic_is_reachable() {
+        assert_eq!(
+            parse_args(&["secret", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Secret)
+        );
+        assert_eq!(
+            parse_args(&["secret", "ls", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SecretLs)
+        );
+        assert_eq!(
+            parse_args(&["secret", "list", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SecretLs)
+        );
+        assert_eq!(
+            parse_args(&["secret", "set", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SecretSet)
+        );
+        assert_eq!(
+            parse_args(&["secret", "get", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SecretGet)
+        );
+        assert_eq!(
+            parse_args(&["secret", "rm", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SecretRm)
+        );
+        assert_eq!(
+            parse_args(&["help", "secret"]).unwrap(),
+            Command::Help(HelpTopic::Secret)
+        );
+        for (argv, topic) in [
+            (&["help", "secret", "ls"][..], HelpTopic::SecretLs),
+            (&["help", "secret", "list"][..], HelpTopic::SecretLs),
+            (&["help", "secret", "set"][..], HelpTopic::SecretSet),
+            (&["help", "secret", "get"][..], HelpTopic::SecretGet),
+            (&["help", "secret", "rm"][..], HelpTopic::SecretRm),
+            (&["help", "secret", "remove"][..], HelpTopic::SecretRm),
+            (&["help", "secret", "delete"][..], HelpTopic::SecretRm),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        let help_text = help(HelpTopic::Secret, Access::Human);
+        assert!(help_text.contains("ls"), "{help_text}");
+        assert!(help_text.contains("list"), "alias visible: {help_text}");
+        assert!(help_text.contains("set <name>"), "{help_text}");
+        assert!(help_text.contains("get <name>"), "{help_text}");
+        assert!(help_text.contains("rm <name>"), "{help_text}");
+        assert!(help_text.contains("remove"), "alias visible: {help_text}");
+        assert!(help_text.contains("delete"), "alias visible: {help_text}");
+        assert!(help(HelpTopic::SecretLs, Access::Human).contains("--json"));
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_manage_or_read_about_secrets() {
+        let access = Access::AgentBash;
+        for argv in [
+            &["secret"][..],
+            &["secret", "ls"][..],
+            &["secret", "list", "--json"][..],
+            &["secret", "set", "provider/openai"][..],
+            &["secret", "get", "provider/openai"][..],
+            &["secret", "rm", "provider/openai"][..],
+            &["secret", "--help"][..],
+            &["secret", "get", "--help"][..],
+            &["help", "secret"][..],
+            &["help", "secret", "set"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = access
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+        }
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(!root.contains("secret"), "{root}");
+        let human = help(HelpTopic::Root, Access::Human);
+        assert!(human.contains("secret <cmd>"), "{human}");
     }
 
     #[test]
@@ -773,7 +1268,7 @@ mod tests {
 
     #[test]
     fn the_index_names_the_version_flag() {
-        let index = help(HelpTopic::Root);
+        let index = help(HelpTopic::Root, Access::Human);
         assert!(index.contains("-V, --version"), "{index}");
         assert!(!index.contains("servo version"), "{index}");
     }
@@ -878,8 +1373,8 @@ mod tests {
             parse_args(&["help", "plugin", "ls"]).unwrap(),
             Command::Help(HelpTopic::PluginLs)
         );
-        assert!(help(HelpTopic::Root).contains("plugin <sub-command>"));
-        assert!(help(HelpTopic::PluginLs).contains("--json"));
+        assert!(help(HelpTopic::Root, Access::Human).contains("plugin <cmd>"));
+        assert!(help(HelpTopic::PluginLs, Access::Human).contains("--json"));
     }
 
     #[test]
@@ -1000,7 +1495,7 @@ mod tests {
 
     #[test]
     fn the_index_carries_no_command_options() {
-        let index = help(HelpTopic::Root);
+        let index = help(HelpTopic::Root, Access::Human);
         assert!(index.contains("Commands:"));
         for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
             assert!(!index.contains(flag), "root help mentions {flag}");
@@ -1010,7 +1505,7 @@ mod tests {
 
     #[test]
     fn a_command_help_lists_its_own_options_and_nothing_else() {
-        let run = help(HelpTopic::Run);
+        let run = help(HelpTopic::Run, Access::Human);
         assert!(run.starts_with("Usage: servo run"));
         for flag in ["--json", "--no-stream", "--quiet", "--model", "--resume"] {
             assert!(run.contains(flag), "run help is missing {flag}");
@@ -1018,7 +1513,7 @@ mod tests {
         assert!(!run.contains("--all"), "run help borrowed a sessions flag");
         assert!(!run.contains("--cmd"), "run help still offers --cmd");
 
-        let session = help(HelpTopic::Session);
+        let session = help(HelpTopic::Session, Access::Human);
         assert!(session.starts_with("Usage: servo session"));
         for sub in ["ls", "resume", "inspect"] {
             assert!(session.contains(sub), "session help is missing {sub}");
@@ -1028,7 +1523,7 @@ mod tests {
             "the session index borrowed a ls flag"
         );
 
-        let ls = help(HelpTopic::SessionLs);
+        let ls = help(HelpTopic::SessionLs, Access::Human);
         assert!(ls.starts_with("Usage: servo session ls"));
         assert!(ls.contains("--all"));
         assert!(!ls.contains("--no-stream"));
@@ -1042,7 +1537,7 @@ mod tests {
             HelpTopic::SessionInspect,
             HelpTopic::SessionInspectRequest,
         ] {
-            let text = help(topic);
+            let text = help(topic, Access::Human);
             assert!(text.starts_with("Usage: servo"), "{topic:?} has no usage");
             assert!(text.ends_with('\n'), "{topic:?} does not end in a newline");
         }

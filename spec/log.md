@@ -1,5 +1,24 @@
 # Log
 
+## 2026-12-16
+
+- Implemented secrets (`F13`): the removable `servo-agent-plugin-secrets` plugin
+  contributes an OS keychain store, redactor, and redaction hooks, `servo secret [ls|set|get|rm]`
+  manages stored names, `api_key_secret` and the default `provider/<name>` name
+  resolve provider keys, and `secrets.disabled` turns the plugin off. Provider
+  references and commands spawned by the bash tool are guarded by `SERVO_BASH`
+  (`S454`). The [config](tech/config.md), [surfaces](tech/surfaces.md),
+  [quality](tech/quality.md), and [plugin](tech/plugin-system.md) specs record
+  the contract. Review fixes moved the index to user-scoped
+  `~/.servo/secrets-index.json`, made host boundaries enforce redaction
+  independently of hooks (including child spawn specs and cancellation), and
+  added rollback, concurrency, terminal-restore, and fixture-isolation guards.
+- Merged `origin/main` (`3d6c1a7`) into the secrets branch. Adopted top-level
+  plugin config entries (`tui.disabled`, `secrets.disabled`), the fixture
+  binary in `servo-agent-e2e`, the versioned documentation site, and the
+  OIDC crates.io release workflow. Added
+  [ADR-0013](adr/0013-publish-the-secrets-plugin.md) to publish
+  `servo-agent-plugin-secrets` as the fifth crate.
 ## 2026-12-14
 
 - Reconciled the milestone gates with feature commitment status: kept the

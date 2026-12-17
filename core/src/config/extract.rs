@@ -13,8 +13,8 @@ use super::files::{KeyPath, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, BudgetsConfig,
-    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, LogLevel, LoggingConfig, OtlpConfig, OtlpProtocol,
-    ProviderConfig, RESERVED_HEADERS, SandboxConfig, TelemetryConfig, TuiConfig,
+    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig, OtlpConfig,
+    OtlpProtocol, ProviderConfig, RESERVED_HEADERS, SandboxConfig, TelemetryConfig, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -85,6 +85,8 @@ fn extract_providers(
         }
         let base_url = string_field(value, "base_url", origins, &field("base_url"))?;
         let api_key_env = string_field(value, "api_key_env", origins, &field("api_key_env"))?;
+        let api_key_secret =
+            string_field(value, "api_key_secret", origins, &field("api_key_secret"))?;
         let extra_body = match value.get("extra_body") {
             None => Map::new(),
             Some(Value::Object(map)) => map.clone(),
@@ -139,6 +141,7 @@ fn extract_providers(
                 api,
                 base_url,
                 api_key_env,
+                api_key_secret,
                 extra_body,
                 headers,
             },
@@ -606,15 +609,16 @@ pub(super) fn endpoint_for(
 ) -> Result<Endpoint, ConfigError> {
     let defined = providers.contains_key(name);
     let provider = providers.entry(name.to_owned()).or_default();
-    if apply_env_overrides {
-        fn set(target: &mut Option<String>, env: &BTreeMap<String, String>, name: &str) {
-            if let Some(value) = env.get(name).filter(|value| !value.is_empty()) {
-                *target = Some(value.clone());
-            }
+    let env_override = if apply_env_overrides {
+        if let Some(value) = env.get("SERVO_BASE_URL").filter(|value| !value.is_empty()) {
+            provider.base_url = Some(value.clone());
         }
-        set(&mut provider.base_url, env, "SERVO_BASE_URL");
-        set(&mut provider.api_key_env, env, "SERVO_API_KEY_ENV");
-    }
+        env.get("SERVO_API_KEY_ENV")
+            .filter(|value| !value.is_empty())
+            .cloned()
+    } else {
+        None
+    };
     if !AVAILABLE_APIS.contains(&provider.api.as_str()) {
         return Err(ConfigError::global(
             format!(
@@ -643,6 +647,14 @@ pub(super) fn endpoint_for(
             format!("add {hint_path} to ~/.servo/config.json"),
         ),
     };
+    if provider.api_key_env.is_some() && provider.api_key_secret.is_some() {
+        return Err(ConfigError::global(
+            format!(
+                "provider `{name}` sets both api_key_env and api_key_secret, which is ambiguous"
+            ),
+            format!("keep one of providers.{name}.api_key_env or providers.{name}.api_key_secret"),
+        ));
+    }
     let base_url = provider.base_url.clone().ok_or_else(|| {
         missing(
             "base_url",
@@ -650,41 +662,51 @@ pub(super) fn endpoint_for(
             &format!("providers.{name}.base_url"),
         )
     })?;
-    let api_key_env = provider.api_key_env.clone().ok_or_else(|| {
-        missing(
-            "api_key_env",
-            "SERVO_API_KEY_ENV",
-            &format!("providers.{name}.api_key_env"),
-        )
-    })?;
-    match env.get(&api_key_env) {
-        Some(value) if !value.is_empty() => {}
-        Some(_) => {
-            return Err(ConfigError::env(
-                &api_key_env,
-                format!("is empty, but providers.{name}.api_key_env names it"),
-                format!(
-                    "export {api_key_env} with your key, or point \
-                     providers.{name}.api_key_env at a variable that is set"
-                ),
-            ));
+    let key = if let Some(env_name) = env_override {
+        require_env(name, &env_name, env)?;
+        KeySource::Env(env_name)
+    } else {
+        match (&provider.api_key_env, &provider.api_key_secret) {
+            (Some(env_name), None) => {
+                require_env(name, env_name, env)?;
+                KeySource::Env(env_name.clone())
+            }
+            (None, Some(secret)) => KeySource::Secret(secret.clone()),
+            (None, None) => KeySource::Secret(format!("provider/{name}")),
+            (Some(_), Some(_)) => unreachable!("ambiguous key sources are rejected above"),
         }
-        None => {
-            return Err(ConfigError::env(
-                &api_key_env,
-                format!("is not set, but providers.{name}.api_key_env names it"),
-                format!(
-                    "export {api_key_env} with your key, or point \
-                     providers.{name}.api_key_env at a variable that is set"
-                ),
-            ));
-        }
-    }
+    };
     Ok(Endpoint {
         api: provider.api.clone(),
         base_url,
-        api_key_env,
+        key,
         extra_body: provider.extra_body.clone(),
         headers: provider.headers.clone(),
     })
+}
+
+fn require_env(
+    name: &str,
+    env_name: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<(), ConfigError> {
+    match env.get(env_name) {
+        Some(value) if !value.is_empty() => Ok(()),
+        Some(_) => Err(ConfigError::env(
+            env_name,
+            format!("is empty, but providers.{name}.api_key_env names it"),
+            format!(
+                "export {env_name} with your key, or point \
+                 providers.{name}.api_key_env at a variable that is set"
+            ),
+        )),
+        None => Err(ConfigError::env(
+            env_name,
+            format!("is not set, but providers.{name}.api_key_env names it"),
+            format!(
+                "export {env_name} with your key, or point \
+                 providers.{name}.api_key_env at a variable that is set"
+            ),
+        )),
+    }
 }

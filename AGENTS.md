@@ -38,9 +38,25 @@ refactor, and needs an ADR in `spec/adr/`.
   `scripts/okf/LICENSE`), which stay unmodified. Plugins may depend only on the
   SDK (`task deps:rule` enforces this).
 - **Names are prefixed `servo-agent`.** `servo` is Mozilla's on crates.io, so the
-  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. Only the four
-  crates named in `spec/adr/0010-publishable-crates.md` set `publish = true`;
+  CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The five
+  crates named in `spec/adr/0013-publish-the-secrets-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
+- **Releases use the `release` skill.** Cut every release with `/release`
+  (`.agents/skills/release/SKILL.md`); never publish crates, push a release tag,
+  or create a release GitHub Release by hand. The skill requires a clean
+  checkout synced from `main`, writes the changelog and docs archive, runs
+  `scripts/set-release-version.py`, and opens one `chore: release v<version>`
+  PR. Only after that PR merges does it publish with local cargo credentials
+  through `scripts/publish-crates.sh`, push the tag, and create the GitHub
+  Release that deploys the docs. crates.io versions are immutable, and
+  `cargo publish` verifies packaged dependencies against the registry version,
+  not workspace paths; never reuse a published version for changed crates or
+  APIs. For a new publishable crate, add it to `scripts/publish-crates.sh` and
+  the release skill, and record the published-set change in a new ADR that
+  amends ADR-0013 before cutting the release; do not bootstrap a first version
+  by hand outside the skill. See
+  `spec/adr/0014-local-releases-with-the-release-skill.md` and
+  `spec/adr/0013-publish-the-secrets-plugin.md`.
 
 ## Layout
 
@@ -51,6 +67,7 @@ refactor, and needs an ADR in `spec/adr/`.
 | `cli/` | `servo-agent` | The `servo` binary; `tui` is a default-on feature |
 | `plugins/tui/` | `servo-agent-tui` | Terminal frontend |
 | `plugins/jobs/` | `servo-agent-plugin-jobs` | Background job commands |
+| `plugins/secrets/` | `servo-agent-plugin-secrets` | Keychain secret store and secret-redaction hooks |
 | `testing/fixture-plugin/` | `servo-agent-fixture-plugin` | Test-only plugin installed only by the E2E fixture binary |
 | `testing/testkit/` | `servo-agent-testkit` | In-process fakes |
 | `testing/e2e/` | `servo-agent-e2e` | Real-binary end-to-end tests and the `servo-fixture` test binary |
@@ -104,6 +121,11 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
 
 ## Conventions
 
+- **Agent access rule.** Commands that would cause the agent trouble (for
+  example, interactive surfaces) or that would expose sensitive information must
+  be hidden from agent help and refused for agent bash-tool calls (`SERVO_BASH`).
+  Sensitive command output must be redacted before the model sees it.
+  `SERVO_BASH` is an implicit guardrail, not the security boundary.
 - Rust 2024 edition, pinned in `rust-toolchain.toml`. `unsafe_code` is forbidden
   workspace-wide; if a crate ever needs it, that is an ADR.
 - `todo!()` and `unimplemented!()` are denied by clippy. Land a compiling stub or

@@ -8,7 +8,8 @@
 //! Two decisions are load-bearing and worth stating here:
 //!
 //! - **A project file cannot choose where the key goes.** `providers.*.base_url`,
-//!   `providers.*.api_key_env`, `providers.*.api`, `providers.*.headers`, `sandbox.*`,
+//!   `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`,
+//!   `providers.*.headers`, `sandbox.*`,
 //!   `plugin.*.disabled`, `bash.env_strip`, and `telemetry.*` come only from user
 //!   config, environment, or flags. A cloned repository could otherwise redirect the
 //!   API key, send a header of its choosing, or weaken the sandbox.
@@ -65,8 +66,9 @@ pub(crate) const RESERVED_HEADERS: &[&str] = &[
 
 /// One configured endpoint, as written.
 ///
-/// `base_url` and `api_key_env` are optional because the environment can supply
-/// them and only the endpoint actually used has to be complete.
+/// `base_url`, `api_key_env`, and `api_key_secret` are optional because the
+/// environment can supply a base url and key source, and an unset key source
+/// defaults to the keychain name `provider/<name>`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProviderConfig {
     /// The encoder that speaks this endpoint's dialect.
@@ -77,6 +79,9 @@ pub struct ProviderConfig {
     /// is read when a request is sent, so it cannot end up in a log or a `Debug`
     /// dump of the config.
     pub api_key_env: Option<String>,
+    /// The logical secret name holding the key, overriding the default
+    /// `provider/<name>`. Mutually exclusive with `api_key_env`.
+    pub api_key_secret: Option<String>,
     /// Merged into every request body, for endpoint-specific parameters.
     pub extra_body: Map<String, Value>,
     /// Extra headers on every request to this endpoint, for gateways that route
@@ -92,6 +97,7 @@ impl fmt::Debug for ProviderConfig {
             .field("api", &self.api)
             .field("base_url", &self.base_url)
             .field("api_key_env", &self.api_key_env)
+            .field("api_key_secret", &self.api_key_secret)
             .field("extra_body", &self.extra_body)
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .finish()
@@ -104,8 +110,47 @@ impl Default for ProviderConfig {
             api: DEFAULT_API.to_owned(),
             base_url: None,
             api_key_env: None,
+            api_key_secret: None,
             extra_body: Map::new(),
             headers: BTreeMap::new(),
+        }
+    }
+}
+
+/// Where a provider's key comes from.
+#[derive(Clone, PartialEq, Eq)]
+pub enum KeySource {
+    /// An environment variable, read when a request is sent.
+    Env(String),
+    /// A logical secret name in the configured secret store, e.g. `provider/openai`.
+    Secret(String),
+}
+
+impl KeySource {
+    /// The environment variable, when this source is one.
+    #[must_use]
+    pub fn env_var(&self) -> Option<&str> {
+        match self {
+            Self::Env(name) => Some(name),
+            Self::Secret(_) => None,
+        }
+    }
+
+    /// The logical secret name, when this source is one.
+    #[must_use]
+    pub fn secret_name(&self) -> Option<&str> {
+        match self {
+            Self::Secret(name) => Some(name),
+            Self::Env(_) => None,
+        }
+    }
+}
+
+impl fmt::Debug for KeySource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Env(name) => f.debug_tuple("Env").field(name).finish(),
+            Self::Secret(name) => f.debug_tuple("Secret").field(name).finish(),
         }
     }
 }
@@ -117,8 +162,8 @@ pub struct Endpoint {
     pub api: String,
     /// Where requests go.
     pub base_url: String,
-    /// The variable the key is read from.
-    pub api_key_env: String,
+    /// Where the key is read from.
+    pub key: KeySource,
     /// Merged into every request body.
     pub extra_body: Map<String, Value>,
     /// Sent with every request, in addition to the ones the encoder sets.
@@ -130,7 +175,7 @@ impl fmt::Debug for Endpoint {
         f.debug_struct("Endpoint")
             .field("api", &self.api)
             .field("base_url", &self.base_url)
-            .field("api_key_env", &self.api_key_env)
+            .field("key", &self.key)
             .field("extra_body", &self.extra_body)
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .finish()
@@ -413,10 +458,24 @@ impl Config {
         Ok((model, endpoint))
     }
 
-    /// Every environment variable a provider named as its key, sorted and deduped.
+    /// Resolve another role's provider endpoint without applying the
+    /// default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides.
+    pub fn endpoint_for_role(
+        &self,
+        role: &ResolvedModel,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(&role.provider, &mut providers, env, false)
+    }
+
+    /// Every environment variable a provider named as its key, plus the resolved
+    /// endpoint's key variable, sorted and deduped.
     ///
     /// The shell manager withholds these from every command: a key servo was given
-    /// is not the model's to read.
+    /// is not the model's to read. The resolved endpoint's variable is included so
+    /// an environment-only provider or a `SERVO_API_KEY_ENV` override is withheld
+    /// even when no provider config names it.
     #[must_use]
     pub fn secret_env_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
@@ -424,6 +483,9 @@ impl Config {
             .values()
             .filter_map(|provider| provider.api_key_env.clone())
             .collect();
+        if let Some(name) = self.endpoint.key.env_var() {
+            names.push(name.to_owned());
+        }
         names.sort();
         names.dedup();
         names
@@ -459,11 +521,7 @@ impl Config {
                 push(&mut values, value);
             }
         }
-        let mut names = self.secret_env_names();
-        names.push(self.endpoint.api_key_env.clone());
-        names.sort();
-        names.dedup();
-        for name in names {
+        for name in self.secret_env_names() {
             if let Some(value) = env.get(&name) {
                 push(&mut values, value);
             }
@@ -471,6 +529,65 @@ impl Config {
         if let Some(otlp) = &self.telemetry.otlp {
             push(&mut values, &otlp.endpoint);
         }
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    /// [`sensitive_values_from_env`](Self::sensitive_values_from_env), plus
+    /// resolved keychain values the caller read for this session.
+    #[must_use]
+    pub fn sensitive_values_with_secrets(
+        &self,
+        env: &BTreeMap<String, String>,
+        secrets: &[String],
+    ) -> Vec<String> {
+        let mut values = self.sensitive_values_from_env(env);
+        values.extend(secrets.iter().filter(|value| !value.is_empty()).cloned());
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    /// Header values and environment credentials that must not cross the
+    /// model-facing redaction boundary. Plain endpoint URLs are diagnostic
+    /// context, not credentials, and stay readable in provider errors.
+    #[must_use]
+    pub fn credential_values_from_env(&self, env: &BTreeMap<String, String>) -> Vec<String> {
+        let mut values = Vec::new();
+        let push = |values: &mut Vec<String>, value: &str| {
+            if !value.is_empty() {
+                values.push(value.to_owned());
+            }
+        };
+        for value in self.endpoint.headers.values() {
+            push(&mut values, value);
+        }
+        for provider in self.providers.values() {
+            for value in provider.headers.values() {
+                push(&mut values, value);
+            }
+        }
+        for name in self.secret_env_names() {
+            if let Some(value) = env.get(&name) {
+                push(&mut values, value);
+            }
+        }
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    /// [`credential_values_from_env`](Self::credential_values_from_env), plus
+    /// resolved keychain values the caller read for this session.
+    #[must_use]
+    pub fn credential_values_with_secrets(
+        &self,
+        env: &BTreeMap<String, String>,
+        secrets: &[String],
+    ) -> Vec<String> {
+        let mut values = self.credential_values_from_env(env);
+        values.extend(secrets.iter().filter(|value| !value.is_empty()).cloned());
         values.sort();
         values.dedup();
         values
@@ -755,6 +872,9 @@ pub struct PromptSetup {
     /// The top-level plugin/built-in settings, unvalidated: only the plugins know
     /// their keys.
     pub plugins: BTreeMap<String, Map<String, Value>>,
+    /// Configured header values and environment credentials that must not reach
+    /// an inspected prompt.
+    pub sensitive_values: Vec<String>,
 }
 
 /// Read and validate every non-model setting without resolving a model.
@@ -766,9 +886,33 @@ pub struct PromptSetup {
 pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError> {
     let (merged, origins) = read_layers(sources)?;
     let settings = extract::extract(&merged, &origins, &sources.env)?;
+    let mut sensitive_values = Vec::new();
+    let push = |values: &mut Vec<String>, value: &str| {
+        if !value.is_empty() {
+            values.push(value.to_owned());
+        }
+    };
+    for provider in settings.providers.values() {
+        for value in provider.headers.values() {
+            push(&mut sensitive_values, value);
+        }
+        if let Some(name) = &provider.api_key_env
+            && let Some(value) = sources.env.get(name)
+        {
+            push(&mut sensitive_values, value);
+        }
+    }
+    if let Some(name) = sources.env.get("SERVO_API_KEY_ENV")
+        && let Some(value) = sources.env.get(name)
+    {
+        push(&mut sensitive_values, value);
+    }
+    sensitive_values.sort();
+    sensitive_values.dedup();
     Ok(PromptSetup {
         budgets: settings.budgets,
         plugins: settings.plugins,
+        sensitive_values,
     })
 }
 
@@ -893,6 +1037,23 @@ mod tests {
                 "missing {expected} in {values:?}"
             );
         }
+        let credentials =
+            config.credential_values_with_secrets(&sources.env, &["sk-keychain-secret".to_owned()]);
+        for expected in ["ses_secret", "sk-test-secret", "sk-keychain-secret"] {
+            assert!(
+                credentials.iter().any(|value| value == expected),
+                "missing {expected} in {credentials:?}"
+            );
+        }
+        for endpoint in [
+            "https://api.openai.com/v1",
+            "http://localhost:4318/v1/traces",
+        ] {
+            assert!(
+                !credentials.iter().any(|value| value == endpoint),
+                "endpoint {endpoint} is diagnostic context, not a credential: {credentials:?}"
+            );
+        }
     }
 
     #[test]
@@ -903,7 +1064,7 @@ mod tests {
         assert_eq!(config.model.id, "gpt-5");
         assert_eq!(config.endpoint.api, DEFAULT_API);
         assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
-        assert_eq!(config.endpoint.api_key_env, "OPENAI_API_KEY");
+        assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
         assert_eq!(config.sandbox.mode, DEFAULT_SANDBOX_MODE);
         assert_eq!(config.bash, BashConfig::default());
         assert_eq!(config.budgets, BudgetsConfig::default());
@@ -1138,7 +1299,8 @@ mod tests {
             .with_env("MY_KEY", "secret");
         let config = load(&sources, None).expect("loads");
         assert_eq!(config.endpoint.base_url, "https://x.test/v1");
-        assert_eq!(config.endpoint.api_key_env, "MY_KEY");
+        assert_eq!(config.endpoint.key.env_var(), Some("MY_KEY"));
+        assert_eq!(config.secret_env_names(), ["MY_KEY"]);
         assert_eq!(config.model.id, "gpt-5");
     }
 
@@ -1169,7 +1331,7 @@ mod tests {
     }
 
     #[test]
-    fn a_defined_provider_missing_its_key_variable_names_what_to_add() {
+    fn a_provider_without_a_key_source_defaults_to_its_keychain_secret() {
         let dir = tree(&[
             (".servo.json", r#"{"model": {"default": "openai/gpt-5"}}"#),
             (
@@ -1179,9 +1341,93 @@ mod tests {
         ]);
         let sources =
             Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let config =
+            load(&sources, None).expect("the default is a keychain lookup, not an env one");
+        assert_eq!(
+            config.endpoint.key,
+            KeySource::Secret("provider/openai".to_owned())
+        );
+        assert!(format!("{config:?}").contains("provider/openai"));
+    }
+
+    #[test]
+    fn api_key_secret_overrides_the_default_secret_name() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_secret": "team/openai"}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let config = load(&sources, None).expect("loads without consulting the keychain");
+        assert_eq!(
+            config.endpoint.key,
+            KeySource::Secret("team/openai".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_provider_naming_both_key_sources_is_ambiguous() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_env": "K", "api_key_secret": "provider/openai"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
         let error = error(&sources, None);
-        assert_eq!(error.problem(), "provider `openai` has no api_key_env");
-        assert!(error.hint().contains("SERVO_API_KEY_ENV"));
+        assert!(
+            error
+                .problem()
+                .contains("sets both api_key_env and api_key_secret"),
+            "{error}"
+        );
+        assert!(error.hint().contains("keep one of"));
+    }
+
+    #[test]
+    fn servo_api_key_env_overrides_a_provider_secret() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_secret": "provider/openai"}, "other": {"base_url": "https://other.test", "api_key_env": "OTHER_KEY"}}}"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("SERVO_API_KEY_ENV", "OVERRIDE_KEY")
+            .with_env("OVERRIDE_KEY", "v");
+        let config = load(&sources, None).expect("the environment override wins");
+        assert_eq!(
+            config.endpoint.key,
+            KeySource::Env("OVERRIDE_KEY".to_owned())
+        );
+        assert_eq!(config.secret_env_names(), ["OTHER_KEY", "OVERRIDE_KEY"]);
+    }
+
+    #[test]
+    fn env_overrides_do_not_reach_an_explicit_role_provider() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_env": "K"}, "other": {"base_url": "https://other.test", "api_key_secret": "provider/other"}}}"#,
+            ),
+            (".servo.json", r#"{"model": {"decision": "other/gpt-5"}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env("SERVO_BASE_URL", "https://proxy.test/v1")
+            .with_env("SERVO_API_KEY_ENV", "OVERRIDE_KEY")
+            .with_env("OVERRIDE_KEY", "v");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.endpoint.base_url, "https://proxy.test/v1");
+        assert_eq!(
+            config.endpoint.key,
+            KeySource::Env("OVERRIDE_KEY".to_owned())
+        );
+        let endpoint = config
+            .endpoint_for_role(&config.model_roles.decision, &sources.env)
+            .expect("the role endpoint resolves");
+        assert_eq!(endpoint.base_url, "https://other.test");
+        assert_eq!(endpoint.key, KeySource::Secret("provider/other".to_owned()));
     }
 
     #[test]
@@ -1781,7 +2027,7 @@ mod tests {
             .expect("the key is exported");
         assert_eq!(model.provider, "other");
         assert_eq!(endpoint.base_url, "https://other.example/v1");
-        assert_eq!(endpoint.api_key_env, "OTHER_API_KEY");
+        assert_eq!(endpoint.key.env_var(), Some("OTHER_API_KEY"));
 
         let error = config
             .resolve_again(
@@ -1959,18 +2205,11 @@ mod tests {
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("K", "v");
-        let missing = error(&sources, None);
-        assert!(
-            missing.problem().contains("model.decision"),
-            "{}",
-            missing.problem()
-        );
-        assert!(missing.hint().contains("providers.other.api_key_env"));
-        assert!(
-            !missing.hint().contains("SERVO_API_KEY_ENV"),
-            "{}",
-            missing.hint()
-        );
+        let config = load(&sources, None).expect("a missing key source uses the keychain");
+        let (_, endpoint) = config
+            .resolve_again("other/gpt-5", &sources.env, "the model you asked for")
+            .expect("a provider without a key source resolves to its secret");
+        assert_eq!(endpoint.key, KeySource::Secret("provider/other".to_owned()));
     }
 
     #[test]
@@ -2081,13 +2320,7 @@ mod tests {
         )]);
         let sources =
             Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
-        let missing = error(&sources, None);
-        assert_eq!(missing.problem(), "provider `openai` has no api_key_env");
-        assert!(
-            missing.hint().contains("SERVO_API_KEY_ENV"),
-            "{}",
-            missing.hint()
-        );
+        load(&sources, None).expect("a key source is optional; the keychain default applies");
     }
 
     /// The real sources are the environment and the directory servo was started

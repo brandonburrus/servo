@@ -45,7 +45,7 @@ The current content has two content sections plus the changelog area:
 
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
-version and date. The current inventory is 12 documentation pages, 28 reference
+version and date. The current inventory is 13 documentation pages, 28 reference
 pages, and the 0.1.0 changelog entry.
 
 The reference pages (`commands`, `configuration`, `help`, `keybinds`,
@@ -97,8 +97,11 @@ the current root-relative path.
 - Each release records whether its Rust crates are published; only a release
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
-The archive is immutable once written. New releases follow the two-step flow
-documented in `docs/README.md`: `task docs:archive -- <outgoing>` copies the
+The archive is immutable once written. The `release` skill at
+`.agents/skills/release/SKILL.md` runs this flow as part of its release PR, then
+publishes the crates and creates the GitHub Release after the PR merges. New
+releases follow the two-step flow documented in `docs/README.md`:
+`task docs:archive -- <outgoing>` copies the
 current `content/latest/` tree into `content/versions/<outgoing>/` and marks the
 release archived; `task docs:release -- <new> [--date ...] [--crates-published]`
 advances `current` after verifying the previous release is archived and a
@@ -137,7 +140,10 @@ throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
 cards take a fixed cyan accent outline and a cyan title on hover.
 The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
 so it reads deeper on dark glass. The header nav is flat across Documentation,
-Reference, and Changelog, each with its icon. The landing page is a clean
+Reference, and Changelog, each with its icon. Compact viewports hide the
+sidebar and the header row, leaving one hamburger menu in the navbar that
+contains the area links and the current section's page index. Secrets pages use
+the Lucide `key-round` icon. The landing page is a clean
 full-height cover without a header or footer, with a quiet flat `--dim`
 topographic contour backdrop drawn from a fresh random height map on each page
 load, three area cards with cyan accent icon tiles, and a quiet `v<version>`

@@ -93,7 +93,10 @@ tasks:
     desc: Run all tests
     cmds:
       - task: test:unit
-      - cargo build -p servo-agent -p servo-agent-e2e --bins
+      # Build the production and fixture binaries separately so the E2E
+      # package's `fixtures` feature does not unify into the production binary.
+      - cargo build -p servo-agent --bin servo
+      - cargo build -p servo-agent-e2e --bin servo-fixture
       - cargo nextest run -p servo-agent-e2e --no-fail-fast --no-tests=pass
       - task: test:doctests
 
@@ -126,7 +129,8 @@ tasks:
       # another package's binary. `servo-fixture` is the test-only binary the
       # hosted-command scenarios and TUI fixture tests invoke; no published
       # crate links the fixture plugin.
-      - cargo build -p servo-agent -p servo-agent-e2e --bins
+      - cargo build -p servo-agent --bin servo
+      - cargo build -p servo-agent-e2e --bin servo-fixture
       - cargo nextest run -p servo-agent-e2e --no-tests=pass
 
   coverage:run:

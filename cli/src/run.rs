@@ -16,7 +16,6 @@ use crate::app;
 use crate::args::{Fail, RunArgs, Task};
 use crate::assemble::{self, Opening};
 
-use crate::hint;
 use crate::logging::LoggingCell;
 use crate::sessions;
 use crate::sink::{Mode, StreamSink};
@@ -81,7 +80,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // writing to this workspace. It is said here rather than inside the pass so a
     // frontend that draws its own screen can put it where it belongs.
     for line in &recovery {
-        eprintln!("warning: {line}");
+        eprintln!("{}", style::stderr(format_args!("warning: {line}")));
     }
     let resuming = locked.is_some();
     let task = read_task(task)?;
@@ -105,7 +104,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     // A torn final record is dropped rather than guessed at, but the run says so:
     // a session that quietly lost its last command is worse than a noisy one.
     if let Some(warning) = torn {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
 
     let spec = assemble::spec(model.as_deref(), stored.as_ref());
@@ -113,7 +112,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
     let prepared = assemble::prepare(spec.as_deref(), stored_cwd.as_deref())?;
     let workspace = assemble::workspace(stored_cwd, &prepared, &cwd);
     for warning in prepared.plugins.warnings() {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
 
     let open = match stored {
@@ -141,12 +140,7 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
             Mode::Human { quiet, commands }
         },
         !no_stream,
-        hint::Context {
-            provider: prepared.config.model.provider.clone(),
-            api: prepared.config.endpoint.api.clone(),
-            base_url: prepared.config.endpoint.base_url.clone(),
-            api_key_env: prepared.config.endpoint.api_key_env.clone(),
-        },
+        prepared.hint_context(),
     ));
     let built = assemble::build(assemble::Request {
         store,
@@ -161,12 +155,13 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         forward: sink.clone(),
         telemetry: TelemetryCell::new(),
         logging: LoggingCell::new(),
-    })?;
+    })
+    .await?;
     for warning in &built.warnings {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
     for warning in &built.shadowed {
-        eprintln!("servo: {warning}");
+        eprintln!("{}", style::stderr(format_args!("servo: {warning}")));
     }
     let mut session = built.session;
     let started_children = built.children;

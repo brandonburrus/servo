@@ -533,6 +533,14 @@ inferred from the words, and the two never trade places.
   site spells the line itself. Both take the same colour decision the failure
   lines take — a pipe, `NO_COLOR`, `dumb`, or a test binary gets no escape — and
   the accent is the cyan the surface's `ACCENT` already degrades to.
+- **Inline values are cyan, not backticked.** Prose marks a value the reader
+  identifies or copies — a secret name, a command, a flag, a config key, an
+  example — with backticks, and the command line renders each span in `ACCENT`
+  without the ticks; a stream that takes no color gets the words with the ticks
+  dropped, never the markup. The rule covers every form the CLI writes in prose:
+  help, `error:` and `hint:` lines, warnings, prompts, and a command's success or
+  not-found lines. An error or hint keeps its outer tone around each cyan span,
+  and JSON or event output is never rewritten.
 
 ### Picker
 
@@ -854,7 +862,9 @@ exactly.
   the progress lines.
 - **Colour:** the same roles, per stream. `$` is `ACCENT`, the command, the output
   and a `hint:` are `DIM`, `error:` and `✗` are `ALERT`, `warning:` is `WARN`,
-  and a retry is `DIM`. The transcript's failure block is these two lines with a
+  and a retry is `DIM`. An inline value in a warning, error, or hint takes
+  `ACCENT` without its source backticks, the hint's or error's outer tone
+  resuming after it. The transcript's failure block is these two lines with a
   `!` in the mark column, so the shape is the same in both surfaces. The parting
   `resume with: servo session resume <id>` keeps its words plain and puts the
   command — id included — in `ACCENT`.
@@ -895,6 +905,7 @@ exactly.
 - **Don't** colour a word. Hue on this surface belongs to marks — the turn's
   `◆`, the settled `●`, a command's `$`, the title row's `⤷` — and to
   states; never to the branch name, a state word, or a command's own text.
-- **Don't** emit an escape sequence on a stream that is not a terminal, and do not
-  write a hue straight to stdout in `cli/`.
+- **Don't** emit an escape sequence on a stream that is not a terminal, or write
+  one from a call site instead of the stream's renderer — `cli/src/style.rs` for
+  command-line prose and the run stream's `Ink` for event blocks.
 - **Don't** hand-edit a `.snap` file; snapshots land through `cargo insta`.

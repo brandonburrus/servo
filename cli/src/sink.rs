@@ -494,7 +494,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                 let _ = writeln!(
                     out,
                     "{}",
-                    ink.paint(Role::Warn, &format!("warning: {message}"))
+                    ink.paint_inline(Role::Warn, &format!("warning: {message}"))
                 );
             }
             EventPayload::CommandReaped {
@@ -506,7 +506,7 @@ impl<O: Write, E: Write, A: Write> Writer<O, E, A> {
                     let _ = writeln!(
                         out,
                         "{}",
-                        ink.paint(Role::Warn, &format!("warning: {line}"))
+                        ink.paint_inline(Role::Warn, &format!("warning: {line}"))
                     );
                 }
             }
@@ -594,6 +594,46 @@ impl Ink {
         }
     }
 
+    /// Paint prose whose inline values are marked with backticks. Each value
+    /// takes the accent, restoring the outer tone before the prose continues;
+    /// plain output drops the ticks instead of leaving the markup behind.
+    fn paint_inline(&self, role: Role, text: &str) -> String {
+        let open = self.open(role);
+        if self.accent.is_empty() {
+            return text.replace('`', "");
+        }
+        let mut painted = String::with_capacity(text.len());
+        let mut base_pending = false;
+        if !open.is_empty() {
+            painted.push_str(open);
+        }
+        let mut value = false;
+        for (index, part) in text.split('`').enumerate() {
+            if index > 0 {
+                value = !value;
+            }
+            if !value {
+                if base_pending && !part.is_empty() {
+                    painted.push_str(open);
+                    base_pending = false;
+                }
+                painted.push_str(part);
+                continue;
+            }
+            if !open.is_empty() {
+                painted.push_str(&self.reset);
+                base_pending = true;
+            }
+            painted.push_str(&self.accent);
+            painted.push_str(part);
+            painted.push_str(&self.reset);
+        }
+        if !open.is_empty() && !base_pending {
+            painted.push_str(&self.reset);
+        }
+        painted
+    }
+
     /// One prefixed line of a block, painted in one piece so the tone survives
     /// the indent. An empty line keeps a bare prefix, so a blank line of output
     /// still reads as part of the block.
@@ -652,7 +692,7 @@ mod tests {
             provider: "test".to_owned(),
             api: "chat".to_owned(),
             base_url: String::new(),
-            api_key_env: "TEST_KEY".to_owned(),
+            key: crate::hint::KeyHint::Env("TEST_KEY".to_owned()),
         }
     }
 

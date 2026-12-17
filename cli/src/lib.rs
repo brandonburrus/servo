@@ -14,6 +14,7 @@ mod logging;
 mod manager;
 mod plugins;
 mod run;
+mod secrets;
 mod sessions;
 mod shim;
 mod sink;
@@ -33,7 +34,8 @@ use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
 /// `program` is the binary's own name, which distinguishes an ordinary start from
-/// a plugin command shim. `plugins` are appended after the shipped plugins. This is
+/// a plugin command shim. A plugin in `plugins` whose id matches a shipped plugin
+/// replaces it in place; the rest are appended after the shipped plugins. This is
 /// a process entry point and installs its plugin list once per process.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     plugins::install(program, plugins);
@@ -48,13 +50,19 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
         let argv: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         return as_command(&name, &argv);
     }
+    let access = args::Access::from_env();
     let command = match args::parse(std::env::args_os().skip(1)) {
         Ok(command) => command,
         Err(fail) => return usage(fail),
     };
+    // Refused before config, credentials, or a runtime can be read: an agent
+    // reaching for an interactive surface gets an immediate error.
+    if let Some(fail) = access.denied(&command) {
+        return usage(fail);
+    }
     match command {
         Command::Help(topic) => {
-            print!("{}", args::help(topic));
+            print!("{}", style::stdout(args::help(topic, access)));
             ExitCode::SUCCESS
         }
         Command::Version => {
@@ -95,6 +103,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             "`session resume` needs the terminal frontend",
             "use `servo run --resume` to continue a session headlessly",
         ),
+        Command::Secret(secret_args) => match secrets::run(secret_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
         Command::Plugin(PluginArgs::Ls { json }) => match plugins::ls(json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
@@ -140,7 +152,11 @@ fn as_command(name: &str, argv: &[String]) -> ExitCode {
 }
 
 fn inspect_prompt(json: bool) -> ExitCode {
-    let rendered = match app::render_prompt() {
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(fail) => return usage(fail),
+    };
+    let rendered = match runtime.block_on(app::render_prompt()) {
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };
@@ -148,7 +164,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     let commands = plugins.index();
     let tools = vec![servo_agent_sdk::bash_tool_schema()];
     for warning in plugins.warnings() {
-        eprintln!("warning: {warning}");
+        eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }
     if json {
         match serde_json::to_string_pretty(&inspect::report(&prompt, &tools, &commands)) {
@@ -164,7 +180,7 @@ fn inspect_prompt(json: bool) -> ExitCode {
     } else {
         print!("{}", inspect::human(&prompt, &tools));
         if let Some(warning) = app::budget_warning(&prompt) {
-            eprintln!("warning: {warning}");
+            eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
         }
         ExitCode::SUCCESS
     }

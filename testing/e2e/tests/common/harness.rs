@@ -183,11 +183,19 @@ pub fn command(cwd: &Path, base_url: &str) -> Command {
 
 /// A command for the named binary, for a test that needs the fixture build.
 pub fn command_for(name: &str, cwd: &Path, base_url: &str) -> Command {
-    let mut command = Command::new(binary(name));
+    let bin = binary(name);
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    let mut entries = Vec::new();
+    if let Some(parent) = bin.parent() {
+        entries.push(parent.to_path_buf());
+    }
+    entries.extend(std::env::split_paths(&existing));
+    let path = std::env::join_paths(entries).unwrap_or(existing);
+    let mut command = Command::new(bin);
     command
         .current_dir(cwd)
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PATH", path)
         .env("HOME", cwd)
         .env("SERVO_MODEL", "mock/scenario")
         .env("SERVO_BASE_URL", base_url)
@@ -312,6 +320,7 @@ fn check(
     if let Some(name) = &expect.quiet {
         problems.extend(check_quiet(cwd, name));
     }
+    problems.extend(check_session_logs(cwd, &expect.session_log_absent));
 
     if let Some(expected) = expect.requests
         && expected != requests
@@ -355,6 +364,46 @@ fn check(
     }
 
     problems
+}
+
+/// No file under `.servo/sessions` contains any of the forbidden strings.
+fn check_session_logs(cwd: &Path, needles: &[String]) -> Vec<String> {
+    if needles.is_empty() || needles.iter().any(String::is_empty) {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    collect_files(&cwd.join(SESSIONS), &mut files);
+    let mut problems = Vec::new();
+    for needle in needles {
+        let bytes = needle.as_bytes();
+        for path in &files {
+            let Ok(content) = std::fs::read(path) else {
+                continue;
+            };
+            if content.windows(bytes.len()).any(|window| window == bytes) {
+                let shown = path.strip_prefix(cwd).unwrap_or(path);
+                problems.push(format!(
+                    "session log {} contains {needle:?}, which it must not",
+                    shown.display()
+                ));
+            }
+        }
+    }
+    problems
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, out);
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
 }
 
 /// Nothing is writing to `name` any more.
@@ -410,6 +459,14 @@ fn check_process(index: usize, process: &Finished, expected: &ProcessExpect) -> 
             problems.push(format!(
                 "process {which} stdout contains {text:?}; it was {:?}",
                 process.stdout
+            ));
+        }
+    }
+    for text in &expected.stderr_absent {
+        if process.stderr.contains(text) {
+            problems.push(format!(
+                "process {which} stderr contains {text:?}; it was {:?}",
+                process.stderr
             ));
         }
     }

@@ -11,6 +11,7 @@ use crate::frontend::{Frontend, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
+use crate::secrets::{Redactor, SecretStore};
 use crate::{Error, Result};
 
 /// One compiled-in plugin.
@@ -209,6 +210,32 @@ impl Registry {
             });
     }
 
+    /// Install a secret store.
+    ///
+    /// At most one enabled plugin may contribute one; a second is a startup
+    /// error naming both plugins, like two frontends claiming an id.
+    pub fn secret_store(&mut self, store: Arc<dyn SecretStore>) {
+        self.contributions
+            .secret_stores
+            .push(RegisteredSecretStore {
+                plugin: self.plugin.clone(),
+                priority: self.priority,
+                store,
+            });
+    }
+
+    /// Install a redactor.
+    ///
+    /// At most one enabled plugin may contribute one; a second is a startup
+    /// error naming both plugins.
+    pub fn redactor(&mut self, redactor: Arc<dyn Redactor>) {
+        self.contributions.redactors.push(RegisteredRedactor {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            redactor,
+        });
+    }
+
     /// What was registered, for the host to freeze.
     #[must_use]
     pub fn into_contributions(self) -> Contributions {
@@ -228,6 +255,8 @@ pub struct Contributions {
     hooks: Vec<RegisteredHook>,
     frontends: Vec<RegisteredFrontend>,
     slash_commands: Vec<RegisteredSlashCommand>,
+    secret_stores: Vec<RegisteredSecretStore>,
+    redactors: Vec<RegisteredRedactor>,
 }
 
 impl Contributions {
@@ -239,12 +268,16 @@ impl Contributions {
             hooks,
             frontends,
             slash_commands,
+            secret_stores,
+            redactors,
         } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
         self.hooks.extend(hooks);
         self.frontends.extend(frontends);
         self.slash_commands.extend(slash_commands);
+        self.secret_stores.extend(secret_stores);
+        self.redactors.extend(redactors);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -277,6 +310,18 @@ impl Contributions {
     #[must_use]
     pub fn slash_commands(&self) -> &[RegisteredSlashCommand] {
         &self.slash_commands
+    }
+
+    /// Every secret store, in the order the plugins registered them.
+    #[must_use]
+    pub fn secret_stores(&self) -> &[RegisteredSecretStore] {
+        &self.secret_stores
+    }
+
+    /// Every redactor, in the order the plugins registered them.
+    #[must_use]
+    pub fn redactors(&self) -> &[RegisteredRedactor] {
+        &self.redactors
     }
 }
 
@@ -455,6 +500,106 @@ impl fmt::Debug for RegisteredPrompt {
             .field("priority", &self.priority)
             .field("order", &self.contribution.order())
             .finish_non_exhaustive()
+    }
+}
+
+/// A [`SecretStore`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredSecretStore {
+    plugin: String,
+    priority: i32,
+    store: Arc<dyn SecretStore>,
+}
+
+impl RegisteredSecretStore {
+    /// The id of the plugin that added this store.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The store itself.
+    #[must_use]
+    pub fn store(&self) -> &dyn SecretStore {
+        self.store.as_ref()
+    }
+
+    /// The store itself, shared.
+    #[must_use]
+    pub fn store_arc(&self) -> Arc<dyn SecretStore> {
+        Arc::clone(&self.store)
+    }
+
+    /// The store itself, owned.
+    #[must_use]
+    pub fn into_store(self) -> Arc<dyn SecretStore> {
+        self.store
+    }
+}
+
+impl fmt::Debug for RegisteredSecretStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredSecretStore")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.store.id())
+            .finish()
+    }
+}
+
+/// A [`Redactor`] and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredRedactor {
+    plugin: String,
+    priority: i32,
+    redactor: Arc<dyn Redactor>,
+}
+
+impl RegisteredRedactor {
+    /// The id of the plugin that added this redactor.
+    #[must_use]
+    pub fn plugin(&self) -> &str {
+        &self.plugin
+    }
+
+    /// The priority of the plugin that added it, from its manifest.
+    #[must_use]
+    pub fn priority(&self) -> i32 {
+        self.priority
+    }
+
+    /// The redactor itself.
+    #[must_use]
+    pub fn redactor(&self) -> &dyn Redactor {
+        self.redactor.as_ref()
+    }
+
+    /// The redactor itself, shared.
+    #[must_use]
+    pub fn redactor_arc(&self) -> Arc<dyn Redactor> {
+        Arc::clone(&self.redactor)
+    }
+
+    /// The redactor itself, owned.
+    #[must_use]
+    pub fn into_redactor(self) -> Arc<dyn Redactor> {
+        self.redactor
+    }
+}
+
+impl fmt::Debug for RegisteredRedactor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredRedactor")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.redactor.id())
+            .finish()
     }
 }
 

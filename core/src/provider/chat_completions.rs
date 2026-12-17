@@ -26,7 +26,8 @@ use servo_agent_sdk::{
 use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
 
-use crate::config::{DEFAULT_API, Endpoint};
+use crate::config::{DEFAULT_API, Endpoint, KeySource};
+use crate::redact::Redactions;
 
 /// Bumped whenever the bytes `encode` produces would change.
 pub(crate) const ENCODER_VERSION: u32 = 3;
@@ -56,7 +57,7 @@ const LEGACY_CALL_ID: &str = "call_legacy_0";
 pub struct ChatCompletions {
     base_url: String,
     model: String,
-    api_key_env: String,
+    key_source: KeySource,
     api_key: String,
     extra_body: Map<String, Value>,
     headers: HeaderMap,
@@ -68,7 +69,7 @@ impl fmt::Debug for ChatCompletions {
         f.debug_struct("ChatCompletions")
             .field("base_url", &self.base_url)
             .field("model", &self.model)
-            .field("api_key_env", &self.api_key_env)
+            .field("key_source", &self.key_source)
             .field("extra_body", &self.extra_body)
             // Values can be credentials, so only the names are printed.
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
@@ -97,18 +98,6 @@ fn build_headers(configured: &BTreeMap<String, String>) -> Result<HeaderMap> {
 }
 
 impl ChatCompletions {
-    /// Build the encoder for `endpoint`, reading the key the environment variable
-    /// named by `endpoint.api_key_env` holds.
-    pub fn from_endpoint(endpoint: &Endpoint, model: impl Into<String>) -> Result<Self> {
-        let api_key = std::env::var(&endpoint.api_key_env).map_err(|_| {
-            Error::Invalid(format!(
-                "{} is set to the key's variable but not to a value",
-                endpoint.api_key_env
-            ))
-        })?;
-        Self::with_key(endpoint, model, api_key)
-    }
-
     /// Build the encoder with the key already in hand.
     pub fn with_key(
         endpoint: &Endpoint,
@@ -123,7 +112,7 @@ impl ChatCompletions {
         Ok(Self {
             base_url: endpoint.base_url.trim_end_matches('/').to_owned(),
             model: model.into(),
-            api_key_env: endpoint.api_key_env.clone(),
+            key_source: endpoint.key.clone(),
             api_key: api_key.into(),
             extra_body: endpoint.extra_body.clone(),
             headers,
@@ -240,9 +229,14 @@ impl Provider for ChatCompletions {
             let body = read_body(response, &cancel).await?;
             // A status alone does not say which URL earned it, and a 404 is
             // almost always the URL. Name it here, where it is known.
+            let url = redact_secret_value(&self.api_key, &url);
+            let raw = String::from_utf8_lossy(&body);
+            let sanitized = redact_error_text(&self.api_key, &raw);
+            let detail = excerpt(sanitized.as_bytes());
+            let detail = detail.trim();
             return Err(Error::Status {
                 status: status.as_u16(),
-                message: match excerpt(&body).trim() {
+                message: match detail {
                     "" => url,
                     detail => format!("{url}: {detail}"),
                 },
@@ -251,12 +245,12 @@ impl Provider for ChatCompletions {
         }
         if !stream {
             let body = read_body(response, &cancel).await?;
-            let deltas = decode_body(&body)?;
+            let deltas = decode_body(&body).map_err(|error| redact_decode(error, &self.api_key))?;
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
                 as BoxStream<'static, Result<ModelDelta>>);
         }
         Ok(Box::pin(futures::stream::unfold(
-            Events::new(response, cancel),
+            Events::new(response, cancel, self.api_key.clone()),
             |mut events| async move {
                 let item = events.next().await;
                 item.map(|item| (item, events))
@@ -306,6 +300,7 @@ enum CallShape {
 struct Events {
     body: reqwest::Response,
     cancel: CancellationToken,
+    api_key: String,
     buffer: Vec<u8>,
     ready: std::collections::VecDeque<Result<ModelDelta>>,
     ending: Ending,
@@ -342,10 +337,11 @@ struct Ending {
 }
 
 impl Events {
-    fn new(response: reqwest::Response, cancel: CancellationToken) -> Self {
+    fn new(response: reqwest::Response, cancel: CancellationToken, api_key: String) -> Self {
         Self {
             body: response,
             cancel,
+            api_key,
             buffer: Vec::new(),
             ready: std::collections::VecDeque::new(),
             ending: Ending::default(),
@@ -602,7 +598,7 @@ impl Events {
     /// Hand the reader one failure, and remember that it has been told.
     fn fail(&mut self, error: Error) {
         self.failed = true;
-        let error = self.failure(error);
+        let error = self.failure(redact_decode(error, &self.api_key));
         self.ready.push_back(Err(error));
     }
 
@@ -716,6 +712,29 @@ fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
         .parse::<u64>()
         .ok()
         .map(|seconds| seconds.saturating_mul(1_000))
+}
+
+/// Remove the resolved key and credential patterns from text an endpoint sent
+/// back, before it reaches the transcript or a terminal.
+fn redact_error_text(api_key: &str, text: &str) -> String {
+    Redactions::from_values(vec![api_key.to_owned()]).sanitize(text)
+}
+
+/// Remove only the resolved key from text whose shape must be kept, such as the
+/// endpoint URL a status error names.
+fn redact_secret_value(api_key: &str, text: &str) -> String {
+    if api_key.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(api_key, crate::redact::REDACTED)
+}
+
+/// Redact a decode failure's message, which may quote an endpoint's error body.
+fn redact_decode(error: Error, api_key: &str) -> Error {
+    match error {
+        Error::Decode(message) => Error::Decode(redact_error_text(api_key, &message)),
+        other => other,
+    }
 }
 
 fn excerpt(body: &[u8]) -> String {
@@ -1040,7 +1059,7 @@ mod tests {
         Endpoint {
             api: DEFAULT_API.to_owned(),
             base_url: "http://127.0.0.1:1/v1".to_owned(),
-            api_key_env: "SERVO_TEST_KEY".to_owned(),
+            key: KeySource::Env("SERVO_TEST_KEY".to_owned()),
             extra_body,
             headers: BTreeMap::new(),
         }
@@ -1466,7 +1485,7 @@ mod tests {
             &Endpoint {
                 api: DEFAULT_API.to_owned(),
                 base_url: response.to_owned(),
-                api_key_env: "SERVO_TEST_KEY".to_owned(),
+                key: KeySource::Env("SERVO_TEST_KEY".to_owned()),
                 extra_body: Map::new(),
                 headers: BTreeMap::new(),
             },
@@ -2291,6 +2310,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_status_failure_does_not_echo_the_key_back() {
+        let body = r#"{"error":{"message":"invalid api key sk-test"}}"#;
+        let (base_url, server) = serve_once(format!(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let shown = format!("{error}");
+        assert_eq!(error.status(), Some(401));
+        assert!(!shown.contains("sk-test"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
+        assert!(
+            shown.contains(&format!("{base_url}/chat/completions")),
+            "{shown}"
+        );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_streamed_endpoint_error_does_not_echo_the_key_back() {
+        let (base_url, server) =
+            serve_once(sse(&[r#"{"error":{"message":"invalid api key sk-test"}}"#])).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the endpoint reported an error");
+        let shown = format!("{error}");
+        assert!(!shown.contains("sk-test"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_whole_reply_error_body_does_not_echo_the_key_back() {
+        let (base_url, server) =
+            serve_once(post(r#"{"error":{"message":"invalid api key sk-test"}}"#)).await;
+        let provider = served(&base_url);
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let wire = provider.encode(&request).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let shown = format!("{error}");
+        assert!(matches!(error, Error::Decode(_)), "{shown}");
+        assert!(!shown.contains("sk-test"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
     async fn an_unreachable_endpoint_is_a_connect_error() {
         // Bind and drop, so the port is a real one that nothing answers.
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
@@ -2341,22 +2418,24 @@ mod tests {
         assert_eq!(subject(Map::new()).id(), "chat_completions");
     }
 
-    /// The key is read from the variable the endpoint names, so an endpoint whose
-    /// variable is unset says which one rather than sending an empty key.
+    /// An endpoint whose key variable is unset says which one rather than
+    /// sending an empty key.
     #[test]
     fn a_key_that_is_not_in_the_environment_names_the_variable_it_came_from() {
         let mut endpoint = endpoint(Map::new());
-        endpoint.api_key_env = "SERVO_TEST_KEY_THAT_IS_NOT_SET".to_owned();
-        let error = ChatCompletions::from_endpoint(&endpoint, "test-model")
+        endpoint.key = KeySource::Env("SERVO_TEST_KEY_THAT_IS_NOT_SET".to_owned());
+        let error = crate::provider::resolve_key(&endpoint, &BTreeMap::new(), None)
             .expect_err("an unset variable has no key");
-        assert_eq!(
-            error.to_string(),
-            "Invalid: SERVO_TEST_KEY_THAT_IS_NOT_SET is set to the key's variable but not to a value"
+        assert!(
+            error
+                .to_string()
+                .contains("the environment variable `SERVO_TEST_KEY_THAT_IS_NOT_SET` is not set"),
+            "{error}"
         );
 
-        endpoint.api_key_env = "PATH".to_owned();
-        endpoint.base_url = "http://127.0.0.1:1/v1".to_owned();
-        ChatCompletions::from_endpoint(&endpoint, "test-model")
+        endpoint.key = KeySource::Env("PATH".to_owned());
+        let env = BTreeMap::from([("PATH".to_owned(), "/bin".to_owned())]);
+        crate::provider::resolve_key(&endpoint, &env, None)
             .expect("a variable that is set provides the key");
     }
 
@@ -2490,6 +2569,24 @@ mod tests {
             .expect("an error")
             .expect_err("the event is too long");
         assert!(format!("{error}").contains("grew past"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_key_straddling_the_failure_body_limit_does_not_leak_its_prefix() {
+        let mut body = "a".repeat(ERROR_BODY_BYTES - 5);
+        body.push_str("sk-test");
+        body.push_str("tail");
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let quoted = format!("{error}");
+        assert!(!quoted.contains("sk-"), "{quoted}");
+        assert!(quoted.contains("[red"), "{quoted}");
     }
 
     /// A failure body quoted back to the caller is cut at the limit on a character

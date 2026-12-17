@@ -1,12 +1,16 @@
 ---
 import Icon from './Icon.astro';
+import SidebarGroups from './SidebarGroups.astro';
 import { docsAreaLinks } from '../lib/nav';
+import type { NavGroup } from '../lib/versioning';
 
 interface Props {
   activeArea?: string;
+  navGroups?: NavGroup[];
+  activeSlug?: string;
 }
 
-const { activeArea } = Astro.props;
+const { activeArea, navGroups = [], activeSlug = '' } = Astro.props;
 const areas = await docsAreaLinks();
 ---
 
@@ -62,5 +66,13 @@ const areas = await docsAreaLinks();
         </a>
       ))}
     </nav>
+    {navGroups.length > 0 && (
+      <>
+        <div class="mobile-nav-divider" aria-hidden="true"></div>
+        <nav class="mobile-nav-index" aria-label="Section index">
+          <SidebarGroups groups={navGroups} activeSlug={activeSlug} idPrefix="mobile-sidebar" />
+        </nav>
+      </>
+    )}
   </div>
 </header>

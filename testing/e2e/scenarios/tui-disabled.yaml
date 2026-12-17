@@ -20,5 +20,5 @@ expect:
         - "headless with the tui off"
     - exit: 2
       stderr_contains:
-        - "the `tui` frontend is off"
-        - "remove `tui.disabled`"
+        - "the tui frontend is off"
+        - "remove tui.disabled"

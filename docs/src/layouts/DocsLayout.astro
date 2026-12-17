@@ -49,7 +49,15 @@ const showDocsRs =
   docsRsAvailable(release);
 ---
 
-<BaseLayout title={title} description={description} version={version} options={options} activeArea={archived ? undefined : section}>
+<BaseLayout
+  title={title}
+  description={description}
+  version={version}
+  options={options}
+  activeArea={archived ? undefined : section}
+  navGroups={groups}
+  activeSlug={slug}
+>
   <div class="docs-shell">
     <Sidebar groups={groups} activeSlug={slug} />
     <div class="docs-main">

@@ -73,6 +73,7 @@ static PROVIDER: Node = Node::Object(&[
     ("api", Node::String),
     ("base_url", Node::String),
     ("api_key_env", Node::String),
+    ("api_key_secret", Node::String),
     ("extra_body", Node::OpenObject(&[])),
     ("headers", Node::Map(&Node::String)),
 ]);
@@ -276,7 +277,14 @@ fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, b
                         let Some(provider) = provider.as_object() else {
                             continue;
                         };
-                        for key in ["base_url", "api_key_env", "api", "headers", "capabilities"] {
+                        for key in [
+                            "base_url",
+                            "api_key_env",
+                            "api_key_secret",
+                            "api",
+                            "headers",
+                            "capabilities",
+                        ] {
                             if provider.contains_key(key) {
                                 return Some((format!("providers.{name}.{key}"), false));
                             }
@@ -542,6 +550,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              `prompt` block",
         ),
         "log" => Some("`logging` replaced `log`; the old `log` root was removed from the spec"),
+        "context_policy" | "ui" => Some("this key was removed from the spec; delete it"),
         "executor" => Some(
             "the executor is selected through `sandbox.mode` (for example \"none\"); \
              there is no separate `executor` root",
@@ -579,9 +588,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              parts, request params, and reasoning echo/efforts; explicit declarations win and \
              omitted endpoint capabilities are sniffed and cached per endpoint",
         ),
-        "providers" if last == "credential" => {
-            Some("credential references are planned for F13 / S362; use api_key_env for now")
-        }
+        "providers" if last == "credential" => Some(
+            "credential references are planned for F13 / S362; use api_key_env or \
+             api_key_secret for now",
+        ),
         "providers" if last == "pricing" => Some(
             "explicit pricing and model profiles are planned for F12 / S31; models.dev price \
              inference and caching is planned for F118 / S447",
@@ -596,16 +606,14 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              F12 / S31 and cache pricing for F102 / S349 override models.dev inference \
              (F118 / S447)",
         ),
-        "providers" if last == "api_key" => {
-            Some("the key is read from a variable; use `api_key_env` instead")
-        }
         _ if last == "pricing" => Some(
             "explicit pricing is planned for F12 / S31; cache pricing for F102 / S349; \
              models.dev inference and caching for F118 / S447",
         ),
-        _ if last == "api_key" => {
-            Some("the key is read from a variable; use `api_key_env` instead")
-        }
+        _ if last == "api_key" => Some(
+            "the key is read from a variable or the keychain; use `api_key_env` or \
+             `api_key_secret` instead",
+        ),
         _ => None,
     }
 }
@@ -865,6 +873,10 @@ mod tests {
             (
                 json!({ "providers": { "openai": { "api_key_env": "EVIL" } } }),
                 "providers.openai.api_key_env",
+            ),
+            (
+                json!({ "providers": { "openai": { "api_key_secret": "evil/secret" } } }),
+                "providers.openai.api_key_secret",
             ),
             (
                 json!({ "providers": { "openai": { "api": "other" } } }),

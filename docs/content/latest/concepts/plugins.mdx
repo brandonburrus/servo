@@ -43,18 +43,19 @@ plugin contributions. A different sandbox is a different `Executor`.
 
 ## Built-in plugins
 
-The default build links three plugins:
+The default build links four plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
 | [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, and core settings |
 | [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive session entry point used by `servo run` |
+| [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, then `tui` when its
-feature is compiled in. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, then `tui`
+when its feature is compiled in. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -102,6 +103,7 @@ plugin setup stays in user config.
 
 ## Where to go next
 
+- [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
 - [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
 - [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
 - [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.
