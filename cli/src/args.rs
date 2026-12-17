@@ -1177,8 +1177,9 @@ Usage: servo plugin disable <name> [options]
 
 Write `<name>.disabled = true` in the user config, preserving comments and
 formatting, then report the rebuilt contributions and when they take effect.
-Refused for a required plugin, the active frontend, or a provider, executor, or
-context policy the session is using.
+Refused for a required plugin, the active frontend, a provider, executor, or
+context policy the session is using, or the secret store a provider key in use
+is read from.
 
 Options:
   --json    Print one JSON object for the resulting plugin

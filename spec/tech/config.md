@@ -424,8 +424,9 @@ Future domains, owned by existing roadmap slices, are:
   at its link's target, so the link survives), creates missing directories
   and files as `0700`/`0600`, preserves an existing file's mode, and leaves an
   absent file absent when enabling. Empty `SERVO_CONFIG` remains unset, matching
-  config path rules. Refusals (unknown/required plugin, active frontend, or a
-  provider/executor/context policy in use) happen before the file is touched, and
+  config path rules. Refusals (unknown/required plugin, active frontend, a
+  provider/executor/context policy in use, or the secret store a provider key in
+  use is read from) happen before the file is touched, and
   the candidate plugin set is validated before writing.
 - **Trust is not a config boolean.** Project trust (`F37`) records canonical project
   roots in `$SERVO_HOME/trust.json` via `servo trust status [--json] | grant | revoke`,
