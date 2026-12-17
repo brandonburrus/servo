@@ -78,7 +78,9 @@ factory and never logged. Its `Debug` output shows header and `extra_body` names
 and redacts their values, the key, and the userinfo, query, and fragment of the
 base URL. `ProviderFactory::create` may be called again for a
 different selected model or after `/reload`, so it must not assume once-per-process
-setup.
+setup. An error `create` returns is shown to the person with the key, header and
+`extra_body` values, and base URL credentials it was handed replaced by
+`[redacted]`; very short values are left as written.
 
 Context policies are plugin contributions too: `core` registers
 `IdentityContextPolicy` under `identity`. The host prefers `identity`, otherwise

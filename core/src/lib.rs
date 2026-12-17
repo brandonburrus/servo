@@ -75,7 +75,9 @@ pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,
     SYSTEM_PROMPT_WARN_LIMIT, Size, estimate_tokens, render, render_with,
 };
-pub use provider::{ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, resolve_key};
+pub use provider::{
+    ChatCompletions, ChatCompletionsFactory, ConfiguredProviders, create_provider, resolve_key,
+};
 pub use recover::{Leftover, Recovery, StoredLog, recovery, recovery_with};
 pub use replay::{Replay, ReplayError, replay};
 pub use response::{ResponseError, StoredReply, response};

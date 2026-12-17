@@ -45,6 +45,82 @@ impl ProviderFactory for ChatCompletionsFactory {
 }
 pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
 
+/// The shortest header, body, or URL value scrubbed from a factory's error. A
+/// shorter one is a setting such as a version number, and replacing it would
+/// garble the message. The key itself is scrubbed at any length.
+const MIN_SCRUBBED_HEADER: usize = 4;
+const MIN_SCRUBBED_VALUE: usize = 8;
+
+/// Build the provider `factory` makes for `endpoint`.
+///
+/// A factory is plugin code holding the resolved credentials, and what it says
+/// when it cannot start reaches diagnostics before any redaction boundary has
+/// learned them, whether or not a redactor is installed. The error is scrubbed
+/// of them here.
+///
+/// # Errors
+///
+/// The factory's own refusal, as [`Error::Invalid`] with the credentials
+/// replaced.
+pub fn create_provider(
+    factory: &dyn ProviderFactory,
+    endpoint: &ProviderEndpoint,
+    model: &str,
+) -> Result<Arc<dyn Provider>> {
+    factory
+        .create(endpoint, model)
+        .map_err(|error| Error::Invalid(scrub(error.to_string(), endpoint)))
+}
+
+/// `message` with every credential `endpoint` carries replaced.
+fn scrub(mut message: String, endpoint: &ProviderEndpoint) -> String {
+    let mut secrets: Vec<(String, String)> = Vec::new();
+    let mut add = |value: &str, floor: usize| {
+        if value.len() >= floor {
+            secrets.push((value.to_owned(), "[redacted]".to_owned()));
+        }
+    };
+    if let Some(key) = &endpoint.api_key {
+        add(key, 1);
+    }
+    for value in endpoint.headers.values() {
+        add(value, MIN_SCRUBBED_HEADER);
+    }
+    let mut body: Vec<&serde_json::Value> = endpoint.extra_body.values().collect();
+    while let Some(value) = body.pop() {
+        match value {
+            serde_json::Value::String(text) => add(text, MIN_SCRUBBED_VALUE),
+            serde_json::Value::Array(items) => body.extend(items),
+            serde_json::Value::Object(entries) => body.extend(entries.values()),
+            _ => {}
+        }
+    }
+    if let Some(url) = &endpoint.base_url {
+        let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        if let Some((userinfo, _)) = authority.rsplit_once('@') {
+            add(userinfo, 1);
+            if let Some((_, password)) = userinfo.split_once(':') {
+                add(password, MIN_SCRUBBED_HEADER);
+            }
+        }
+        if let Some((_, query)) = rest.split_once(['?', '#']) {
+            add(query, MIN_SCRUBBED_VALUE);
+        }
+        // The whole URL keeps its host and path, which the person needs.
+        let shown = servo_agent_sdk::redacted_url(url);
+        if shown != *url {
+            secrets.push((url.clone(), shown));
+        }
+    }
+    // Longest first, so a value holding another is replaced whole.
+    secrets.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
+    for (secret, shown) in secrets {
+        message = message.replace(&secret, &shown);
+    }
+    message
+}
+
 /// The endpoints a [`Config`] names, built on demand for a model named after the
 /// session started.
 ///
@@ -170,18 +246,17 @@ impl ConfiguredProviders {
                 known.join(", ")
             )));
         };
-        let provider = factory
-            .create(
-                &ProviderEndpoint {
-                    api: endpoint.api.clone(),
-                    base_url: Some(endpoint.base_url.clone()),
-                    api_key: Some(key.expose_secret().to_owned()),
-                    extra_body: endpoint.extra_body.clone(),
-                    headers: endpoint.headers.clone(),
-                },
-                &model.id,
-            )
-            .map_err(|error| Error::Invalid(error.to_string()))?;
+        let provider = create_provider(
+            factory.as_ref(),
+            &ProviderEndpoint {
+                api: endpoint.api.clone(),
+                base_url: Some(endpoint.base_url.clone()),
+                api_key: Some(key.expose_secret().to_owned()),
+                extra_body: endpoint.extra_body.clone(),
+                headers: endpoint.headers.clone(),
+            },
+            &model.id,
+        )?;
         let reasoning = self.config.reasoning_profile(&model);
         Ok((
             provider,
@@ -523,5 +598,117 @@ mod tests {
 
         assert!(!printed.contains("sk-a-secret"), "{printed}");
         assert!(printed.contains("variables"), "{printed}");
+    }
+
+    /// A factory that says everything it was handed when it cannot start, the
+    /// way an SDK that formats its whole client options would.
+    struct Leaking;
+
+    impl ProviderFactory for Leaking {
+        fn api(&self) -> &str {
+            "leaking"
+        }
+
+        fn create(&self, endpoint: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+            Err(Error::Invalid(format!(
+                "cannot start {model} with key={:?} headers={:?} extra={:?} url={:?}",
+                endpoint.api_key, endpoint.headers, endpoint.extra_body, endpoint.base_url
+            )))
+        }
+    }
+
+    fn leaked(endpoint: &ProviderEndpoint) -> String {
+        super::create_provider(&Leaking, endpoint, "qwen3")
+            .err()
+            .expect("the factory refuses")
+            .to_string()
+    }
+
+    #[test]
+    fn a_factory_that_starts_hands_back_its_provider() {
+        let mut endpoint = ProviderEndpoint::new("chat_completions");
+        endpoint.api_key = Some("sk-live".to_owned());
+        super::create_provider(&ChatCompletionsFactory, &endpoint, "qwen3").expect("starts");
+    }
+
+    #[test]
+    fn a_factory_error_does_not_carry_the_credentials_it_was_handed() {
+        let mut endpoint = ProviderEndpoint::new("leaking");
+        endpoint.api_key = Some("sk-key-12345".to_owned());
+        endpoint.headers = BTreeMap::from([
+            ("authorization".to_owned(), "Bearer sk-key-12345".to_owned()),
+            ("x-token".to_owned(), "header-secret".to_owned()),
+        ]);
+        endpoint.extra_body = serde_json::json!({"auth": {"tokens": ["body-secret-token"]}})
+            .as_object()
+            .expect("an object")
+            .clone();
+        endpoint.base_url = Some("https://user:url-password@gateway.example/v1".to_owned());
+
+        let said = leaked(&endpoint);
+
+        for secret in [
+            "sk-key-12345",
+            "header-secret",
+            "body-secret-token",
+            "url-password",
+        ] {
+            assert!(!said.contains(secret), "{secret} leaked: {said}");
+        }
+        // What identifies the failure is still there to act on.
+        assert!(said.contains("cannot start qwen3"), "{said}");
+        assert!(said.contains("gateway.example"), "{said}");
+        assert!(!said.contains("Bearer [redacted]"), "{said}");
+    }
+
+    #[test]
+    fn short_header_and_body_values_are_left_readable() {
+        let mut endpoint = ProviderEndpoint::new("leaking");
+        // A key is always scrubbed, however short it is.
+        endpoint.api_key = Some("k-9".to_owned());
+        endpoint.headers = BTreeMap::from([("x-api-version".to_owned(), "1".to_owned())]);
+        endpoint.extra_body = serde_json::json!({"effort": "low"})
+            .as_object()
+            .expect("an object")
+            .clone();
+
+        let said = leaked(&endpoint);
+
+        assert!(!said.contains("k-9"), "{said}");
+        assert!(said.contains("\"1\""), "{said}");
+        assert!(said.contains("low"), "{said}");
+    }
+
+    #[test]
+    fn a_failed_model_switch_does_not_print_the_key_the_factory_echoed() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let user = dir.path().join("config.json");
+        std::fs::write(
+            &user,
+            r#"{"providers": {"local": {
+                "api": "leaking",
+                "base_url": "http://127.0.0.1:1/v1",
+                "api_key_env": "LOCAL_KEY"
+            }}}"#,
+        )
+        .expect("write");
+        let config = load(
+            &Sources::new(dir.path())
+                .with_user_config(user)
+                .with_env("LOCAL_KEY", "sk-switch-secret"),
+            Some("local/qwen3"),
+        )
+        .expect("loads");
+        let env = BTreeMap::from([("LOCAL_KEY".to_owned(), "sk-switch-secret".to_owned())]);
+        let providers = ConfiguredProviders::new(config, env, None)
+            .with_factories([Arc::new(Leaking) as Arc<dyn ProviderFactory>]);
+
+        let error = providers
+            .resolve("local/qwen3")
+            .err()
+            .expect("the factory refuses");
+
+        assert!(!error.to_string().contains("sk-switch-secret"), "{error}");
+        assert!(error.to_string().contains("cannot start qwen3"), "{error}");
     }
 }

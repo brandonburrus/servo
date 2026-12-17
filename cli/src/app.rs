@@ -438,15 +438,17 @@ impl Prepared {
             extra_body: self.config.endpoint.extra_body.clone(),
             headers: self.config.endpoint.headers.clone(),
         };
-        registered
-            .factory
-            .create(&endpoint, &self.config.model.id)
-            .map_err(|error| {
-                Fail::new(
-                    format!("the provider could not be set up: {error}"),
-                    "check the provider's endpoint configuration",
-                )
-            })
+        servo_agent_core::create_provider(
+            registered.factory.as_ref(),
+            &endpoint,
+            &self.config.model.id,
+        )
+        .map_err(|error| {
+            Fail::new(
+                format!("the provider could not be set up: {error}"),
+                "check the provider's endpoint configuration",
+            )
+        })
     }
 
     /// Values that must not reach a trace or a diagnostic: configured
@@ -1147,6 +1149,67 @@ mod tests {
         )
         .expect("the test plugin registers");
         prepared
+    }
+
+    /// A provider plugin whose factory echoes its whole endpoint when it fails.
+    struct LeakingProvider;
+
+    impl servo_agent_sdk::Plugin for LeakingProvider {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("leaking", "0.0.0", "a factory that says too much")
+        }
+
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> PluginResult<()> {
+            registry.provider(Arc::new(LeakingFactory));
+            Ok(())
+        }
+    }
+
+    struct LeakingFactory;
+
+    impl servo_agent_sdk::ProviderFactory for LeakingFactory {
+        fn api(&self) -> &str {
+            "leaking"
+        }
+
+        fn create(
+            &self,
+            endpoint: &servo_agent_sdk::ProviderEndpoint,
+            _: &str,
+        ) -> PluginResult<Arc<dyn servo_agent_sdk::Provider>> {
+            Err(SdkError::Invalid(format!(
+                "bad client options: {:?} {:?}",
+                endpoint.api_key, endpoint.headers
+            )))
+        }
+    }
+
+    #[test]
+    fn a_provider_that_cannot_start_does_not_print_the_key_or_a_header() {
+        let (_dir, mut prepared) = configured(&[]);
+        let mut builtins = plugins::builtins();
+        builtins.push(Arc::new(LeakingProvider));
+        prepared.plugins = PluginSet::load(
+            &builtins,
+            &prepared.config.plugins,
+            plugins::REQUIRED,
+            "servo",
+        )
+        .expect("the test plugin registers");
+        prepared.config.endpoint.api = "leaking".to_owned();
+        prepared
+            .config
+            .endpoint
+            .headers
+            .insert("x-token".to_owned(), "header-secret".to_owned());
+
+        let fail = prepared.provider().err().expect("the factory refuses");
+
+        let said = fail.to_string();
+        assert!(said.contains("the provider could not be set up"), "{said}");
+        assert!(said.contains("bad client options"), "{said}");
+        assert!(!said.contains("sk-test"), "{said}");
+        assert!(!said.contains("header-secret"), "{said}");
     }
 
     #[derive(Debug)]
