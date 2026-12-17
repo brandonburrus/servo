@@ -2,6 +2,10 @@
 
 ## 2026-12-17
 
+- Tightened the roadmap's wording without changing any ID, status, or
+  dependency: the preamble became a short reading guide, and the long delivered
+  slices keep their contract and drop rationale that `DESIGN.md` and the
+  surfaces spec already carry.
 - Split two slices that held delivered or near-term features open behind later
   work: `S100` now covers only the command path and is checked, closing `F35`,
   with the job path verified by new `S455` under `F33` and persistent shells by
