@@ -1,9 +1,9 @@
+# Servo 
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/banner-dark.png" />
   <img src=".github/banner-light.png" alt="Servo — Agentic AI harness designed for simplicity, transparency, and extensibility" width="100%" />
 </picture>
-
-Design inspired by the [Microsoft FreeHand](https://github.com/microsoft/FreeHand) project, exposes only a single `bash` tool to the model, and uses a plugin-based extensible architecture.
 
 ## Install
 
