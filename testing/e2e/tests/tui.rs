@@ -432,21 +432,30 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.wait_for("fixture-ext");
     surface.wait_for(SETTLED);
 
+    let config = scratch.path().join(".servo/config.json");
+    let written = || std::fs::read_to_string(&config).expect("the user config");
+
+    // Each step waits for text no earlier step printed, so a step cannot pass on
+    // what is already on the screen. Slash commands run one at a time, so the one
+    // typed after `/reload` sees the reloaded table.
     surface.type_at("/plugin disable hello\r");
-    surface.wait_for("Config: wrote");
-    surface.wait_for("Applies: after /reload");
+    surface.wait_for("— disabled");
     surface.wait_for(SETTLED);
+    assert!(written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
-    surface.wait_for("Reloaded");
+    surface.type_at("/fixture-thing gone\r");
+    surface.wait_for("there is no `/fixture-thing`");
     surface.wait_for(SETTLED);
 
     surface.type_at("/plugin enable hello\r");
-    surface.wait_for("Applies: after /reload");
+    surface.wait_for("— enabled");
     surface.wait_for(SETTLED);
+    assert!(!written().contains("\"disabled\""), "{}", written());
 
     surface.type_at("/reload\r");
-    surface.wait_for("Reloaded");
+    surface.type_at("/fixture-thing back\r");
+    surface.wait_for("the fixture slash command ran: back");
     surface.wait_for(SETTLED);
 
     surface.type_at("/quit\r");
