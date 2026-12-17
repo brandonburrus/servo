@@ -1,0 +1,29 @@
+# A build that replaces `core` selects its own context policy, and a spawned
+# child runs under it just as its parent does: every request carries the marker
+# the policy appends.
+reply:
+  - assert:
+      body: "context-policy-marker"
+    tool_calls:
+      - name: bash
+        arguments:
+          command: "delegate read the tests"
+          description: "Ask a child session"
+  # The child's first turn.
+  - assert:
+      body: "context-policy-marker"
+    text: "the child looked"
+  - assert:
+      body: "context-policy-marker"
+      last_tool_result: "(?s)the child looked"
+    text: "the child answered"
+actions:
+  - bin: servo-fixture
+    run: ["run", "--no-stream", "delegate the work"]
+    env:
+      FIXTURE_CUSTOM_CORE: "1"
+expect:
+  requests: 3
+  processes:
+    - exit: 0
+      stdout_contains: ["the child answered"]

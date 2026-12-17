@@ -139,6 +139,11 @@ fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
 }
 
 #[test]
+fn a_child_session_runs_under_the_plugin_sets_context_policy() {
+    common::run("child-context-policy");
+}
+
+#[test]
 fn a_child_session_runs_a_plugin_external_command() {
     common::run("child-external");
 }

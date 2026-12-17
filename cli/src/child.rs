@@ -296,6 +296,7 @@ impl ChildSessions {
         session.share_model(&selector);
         session.share_reasoning(&reasoning_selector);
         session.share_identity(&identity);
+        session.set_context_policy(prepared.plugins.context_policy());
         Ok(session)
     }
 }
