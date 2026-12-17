@@ -117,9 +117,13 @@ When a hook denies a tool call, `tool.vetoed` records the plugin and reason and
 the model sees that denial as a tool result on the next request. When a model
 call retries, each attempt remains visible in the log. When a model changes in
 a resumed session, `model.changed` or the optional model fields on
-`session.resumed` record the switch without changing the session ID. Switching models drops a stored reasoning-effort override the new model does not
-declare and records that with `reasoning.changed`; a resume does the same when
-the stored override is unsupported by the resolved model.
+`session.resumed` record the switch without changing the session ID. Explicit
+reasoning-effort levels are remembered per provider and model: a model switch
+records `reasoning.changed` after `model.changed` when it restores the target
+model's remembered level or falls back to its configured default, and a resume
+records `reasoning.changed` when the resolved model changes the effective
+override or does not declare the stored one. Replaying the log reconstructs each
+provider and model's remembered level.
 
 ## Verifiable records
 
@@ -186,7 +190,9 @@ also carries the new model and provider. When the run's `--effort` or
 `--thinking` flag replaces the stored reasoning effort with a supported level,
 `session.resumed` carries that override. A stored override the resolved model
 does not declare is cleared with a following `reasoning.changed` that has no
-`reasoning_effort` field. `command.reaped` records each process
+`reasoning_effort` field, and a model change with `-m` records the target model's
+remembered level with `reasoning.changed` when it differs from the stored
+override. `command.reaped` records each process
 group a resume stopped or could not confirm stopped. Together these records
 make a resumed session a continuous log rather than a new file.
 

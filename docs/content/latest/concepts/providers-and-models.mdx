@@ -84,9 +84,10 @@ the request body. Before the session or request is built, the level is checked
 against the model's declared levels and the selected encoder; an undeclared
 level is refused, names the supported levels, and changes nothing.
 
-The TUI status row follows this model+effort ordering. Switching models with
-`/model` clears a stored override the new model does not declare, so its
-configured default applies instead.
+The TUI status row follows this model+effort ordering. Levels set with the TUI
+`/effort` command are remembered per provider and model, so switching with
+`/model` restores the level that model remembers and otherwise applies its
+configured default.
 
 ## Failures and retries
 
@@ -104,9 +105,9 @@ history.
 `/model` shows the model and switches it between turns while keeping the
 conversation. A running turn has to finish or be interrupted first. Servo
 records the change, and later requests use the new model while the earlier
-conversation stays in the session. A stored reasoning-effort override is cleared
-when the new model does not declare that level, and the new model's configured
-default applies.
+conversation stays in the session. Each provider and model remembers the
+reasoning-effort level set for it: the switch restores that model's remembered
+level when it declares the level, and otherwise uses its configured default.
 
 <Callout type="warning" label="Switching models causes a cache loss">
 When switching between models, you will incur the cost of a cache loss due to the entire session needing to be

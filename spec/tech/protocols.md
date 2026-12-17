@@ -77,7 +77,7 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 | `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`. `reasoning_effort` is the stored override this run started with (from a flag or a change before the first turn), absent when the model's configured default or no control applies. |
 | `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. `reasoning_effort` is present only when this run passes `--effort`/`--thinking` with a level that differs from the stored override; absent leaves the recorded override in place (or leaves it cleared when the current model does not support it). |
 | `model.changed` | yes | `provider`, `model`, `api`. A switch mid-session: the last one in the log is the model the session is on, and a resume starts there. |
-| `reasoning.changed` | yes | `reasoning_effort?`. The session's stored reasoning effort override changed between turns: a level sets it, and an absent field clears it to the model's default (or no control). Committed when a frontend changes or clears the override, or when a model switch or resume drops an override the current model does not support. Selecting a level never changes the transcript. |
+| `reasoning.changed` | yes | `reasoning_effort?`. The session's stored reasoning effort override changed between turns: a level sets it, and an absent field clears it to the model's default (or no control). Committed when a frontend changes or clears the override, when a model switch restores the target model's remembered level or falls back to its default when the target has no remembered level or does not declare it, or when a resume clears an unsupported override. Selecting a level never changes the transcript. The event applies to the model in force at that point in the log, so replaying `session.created`, `session.resumed`, `model.changed`, and `reasoning.changed` reconstructs each provider/model's remembered level. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |
 | `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `reasoning_effort?`, `system_prompt_sha256`, `body_sha256`, `body_len`. `reasoning_effort` is the post-hook canonical effort the round asked for, present when one is in force. |
@@ -125,9 +125,10 @@ remains the committed record.
 `capabilities.reasoning.efforts`, absent when none is in force. The fold's stored
 override starts from `session.created`'s level, if any; a `reasoning.changed`
 sets it to its level and an absent field clears it; a `session.resumed` that
-names a level replaces it and one without leaves it alone. `model.request`
-records the effort the round actually asked for, which may come from the
-configured default when no override is stored. Selecting a level never changes
+names a level replaces it and one without leaves it alone. Replaying the log's
+model changes and reasoning changes also reconstructs the remembered level per
+provider/model. `model.request` records the effort the round actually asked for,
+which may come from the configured default when no override is stored. Selecting a level never changes
 the conversation or adds a message.
 
 ### Fold to messages

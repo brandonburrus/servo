@@ -573,10 +573,12 @@ impl SlashCommand for Effort {
 
     fn details(&self) -> &str {
         "With no argument it reports the reasoning effort the next turns ask for and \
-         the levels this model supports. With a level it switches the effort; a level \
-         this model does not support is refused and leaves the session unchanged, and \
-         a model that declares no levels refuses every level. A change is applied \
-         between turns, so a turn already running has to be interrupted first."
+         the levels this model supports. With a level it switches the effort and \
+         remembers it for the current provider and model, so switching models and \
+         back restores it; a level this model does not support is refused and leaves \
+         the session unchanged, and a model that declares no levels refuses every \
+         level. A change is applied between turns, so a turn already running has to \
+         be interrupted first."
     }
 
     async fn run(
