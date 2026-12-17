@@ -21,8 +21,8 @@ The core ships one provider, `chat_completions`: the OpenAI-compatible `/v1/chat
 `ProviderEndpoint`'s `Debug` output redacts the key and every header and
 `extra_body` value, showing only their names, and the userinfo, query, and
 fragment of the base URL, so a plugin that logs one leaks no credential. The
-host's own `Endpoint` and `ProviderConfig` follow the same rule through
-`redacted_url`.
+host's own `Endpoint` and `ProviderConfig`, and the built-in provider, follow
+the same rule through `redacted_url`.
 
 ```rust
 pub struct ProviderEndpoint {
