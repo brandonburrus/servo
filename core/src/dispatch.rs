@@ -122,7 +122,7 @@ impl fmt::Debug for CallScope {
     }
 }
 
-/// The session's hosted commands, reachable one invocation at a time.
+/// Each hosted command's spec and implementation, by name.
 type CommandTable = BTreeMap<String, (CommandSpec, Arc<dyn Command>)>;
 
 /// Where a dispatcher listens, and which runtime reads the socket.
@@ -142,6 +142,7 @@ struct Launch<'a> {
     defer: bool,
 }
 
+/// The session's hosted commands, reachable one invocation at a time.
 pub struct Dispatcher {
     socket: PathBuf,
     token: String,

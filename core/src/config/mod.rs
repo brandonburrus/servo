@@ -1066,11 +1066,8 @@ pub struct StoredKey {
     pub secret: String,
 }
 
-/// The keys a rendered prompt depends on.
-///
-/// The prompt is the base contribution plus whatever the plugins contribute, so
-/// the plugin table belongs here beside the budget: a surface that renders the
-/// prompt without a model still has to load the same plugins a session would.
+/// What the settings select at run time, readable without a model or a
+/// credential.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeSelection {
     providers: BTreeMap<String, ProviderConfig>,
@@ -1162,6 +1159,11 @@ impl RuntimeSelection {
     }
 }
 
+/// The keys a rendered prompt depends on.
+///
+/// The prompt is the base contribution plus whatever the plugins contribute, so
+/// the plugin table belongs here beside the budget: a surface that renders the
+/// prompt without a model still has to load the same plugins a session would.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PromptSetup {
     /// Core token budgets, including the system prompt warning limit.
