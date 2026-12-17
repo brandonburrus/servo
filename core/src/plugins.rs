@@ -584,20 +584,7 @@ fn check_external_commands(
                 "a command name is how the model reaches it, so it has to be unique; rename one",
             ));
         }
-        if !spec.env_allowlist.iter().enumerate().all(|(i, name)| {
-            CommandSpec::is_valid_env_name(name)
-                && !name.starts_with("SERVO_")
-                && !spec.env_allowlist[..i].contains(name)
-        }) {
-            return Err(PluginError::new(
-                format!(
-                    "the `{}` plugin's external command `{}` has an invalid env allowlist",
-                    registered.plugin, spec.name
-                ),
-                "allowlist entries are unique environment variable names matching \
-                 [A-Za-z_][A-Za-z0-9_]* and cannot start with SERVO_",
-            ));
-        }
+        check_env_allowlist(&registered.plugin, "external command", spec)?;
         let path = &registered.command.program;
         if !path.is_absolute() {
             return Err(PluginError::new(
@@ -643,6 +630,31 @@ fn is_executable(meta: &std::fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn is_executable(_meta: &std::fs::Metadata) -> bool {
     true
+}
+
+/// A command's allowlist names variables the dispatcher lets a caller pass in,
+/// so both kinds of command are held to one rule.
+fn check_env_allowlist(
+    plugin: &str,
+    kind: &str,
+    spec: &CommandSpec,
+) -> std::result::Result<(), PluginError> {
+    let valid = spec.env_allowlist.iter().enumerate().all(|(i, name)| {
+        CommandSpec::is_valid_env_name(name)
+            && !name.starts_with("SERVO_")
+            && !spec.env_allowlist[..i].contains(name)
+    });
+    if valid {
+        return Ok(());
+    }
+    Err(PluginError::new(
+        format!(
+            "the `{plugin}` plugin's {kind} `{}` has an invalid env allowlist",
+            spec.name
+        ),
+        "allowlist entries are unique environment variable names matching \
+         [A-Za-z_][A-Za-z0-9_]* and cannot start with SERVO_",
+    ))
 }
 
 fn check_command_names(
@@ -706,6 +718,7 @@ fn check_command_names(
                  rename one of them",
             ));
         }
+        check_env_allowlist(registered.plugin(), "command", spec)?;
         seen.push((spec.name.clone(), registered.plugin()));
     }
     Ok(())
@@ -3101,6 +3114,63 @@ mod tests {
         assert_eq!(external[0].plugin, "ext");
         assert_eq!(external[0].command.spec.name, "probe-ext");
         assert_eq!(external[0].command.spec.env_allowlist, ["HOME", "MY_VAR"]);
+    }
+
+    struct HostedPlugin(Vec<&'static str>);
+
+    impl Plugin for HostedPlugin {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("hosted", "0.0.1", "hosts a command in process")
+        }
+
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+            registry.command(Arc::new(Allowing(self.0.clone())));
+            Ok(())
+        }
+    }
+
+    struct Allowing(Vec<&'static str>);
+
+    #[async_trait]
+    impl Command for Allowing {
+        fn spec(&self) -> CommandSpec {
+            spec("probe-env").with_env_allowlist(self.0.clone())
+        }
+
+        async fn invoke(&self, _: Invocation, _: CommandIo) -> Result<i32> {
+            Ok(0)
+        }
+    }
+
+    fn hosted(allow: &[&'static str]) -> std::result::Result<PluginSet, PluginError> {
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(HostedPlugin(allow.to_vec()))];
+        PluginSet::load(&plugins, &settings("{}"), &[], "servo")
+    }
+
+    #[test]
+    fn a_hosted_command_registers_with_a_valid_allowlist() {
+        hosted(&["HOME", "_private", "MY_VAR2"]).expect("loads");
+        hosted(&[]).expect("no allowlist is valid");
+    }
+
+    #[test]
+    fn a_hosted_command_with_an_invalid_allowlist_stops_startup() {
+        for allow in [
+            &["BAD-NAME"][..],
+            &["1ST"][..],
+            &[""][..],
+            &["HOME", "HOME"][..],
+            &["SERVO_TOKEN"][..],
+        ] {
+            let error = hosted(allow).expect_err("refused");
+            assert!(
+                error
+                    .problem()
+                    .contains("command `probe-env` has an invalid env allowlist"),
+                "{allow:?}: {error}"
+            );
+            assert!(error.problem().contains("`hosted`"), "{error}");
+        }
     }
 
     #[test]

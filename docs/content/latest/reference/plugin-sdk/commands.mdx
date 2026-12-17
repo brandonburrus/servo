@@ -24,7 +24,8 @@ plugin never sees them.
 `CommandSpec` also carries `env_allowlist`; build it with
 `CommandSpec::new(...).with_env_allowlist(["MY_VAR"])`. The host forwards
 `SERVO_*` variables plus only the names in that allowlist. Allowlist entries must
-match `^[A-Za-z_][A-Za-z0-9_]*$`, be unique, and never start with `SERVO_`.
+match `^[A-Za-z_][A-Za-z0-9_]*$`, be unique, and never start with `SERVO_`. A
+list that breaks this stops startup, for in-process and external commands alike.
 Shim env values are filtered on the host, so the model cannot grant itself an
 unlisted variable. `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
 `SERVO_BASH=1` always come from the host, never from the caller, so in-process
