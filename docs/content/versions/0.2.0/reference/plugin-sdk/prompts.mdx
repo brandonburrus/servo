@@ -1,0 +1,58 @@
+---
+title: Prompts
+description: "Contribute a system prompt block with PromptContribution and PromptEnv."
+order: 30
+---
+
+A plugin adds a block to the session system prompt by implementing `PromptContribution` and registering it with `Registry::prompt`.
+
+## Prompt contributions
+
+```rust
+pub trait PromptContribution: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn order(&self) -> i32;
+    fn render(&self, env: &PromptEnv) -> Option<String>;
+}
+```
+
+`PromptEnv` carries `os`, `arch`, `workspace_root`, and `date`, fixed per
+session. The prompt renders once per session and is hashed into
+`session.created`. A `None` return omits the block silently.
+
+Ordering: core base is `0`, the command index is `100`. A block's budget
+attribution in `servo session inspect --system-prompt` is `<plugin id>.<block id>`.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Registration](/reference/plugin-sdk/registration/)
+
+## Example
+
+A block that tells the model where the session workspace is rooted:
+
+```rust
+use servo_agent_sdk::{PromptContribution, PromptEnv};
+
+struct WorkspaceRules;
+
+impl PromptContribution for WorkspaceRules {
+    fn id(&self) -> &'static str {
+        "workspace-rules"
+    }
+
+    fn order(&self) -> i32 {
+        50
+    }
+
+    fn render(&self, env: &PromptEnv) -> Option<String> {
+        Some(format!(
+            "The workspace root is {}. Keep generated files inside it.",
+            env.workspace_root
+        ))
+    }
+}
+```
+
+Register it with `registry.prompt(Arc::new(WorkspaceRules));`.

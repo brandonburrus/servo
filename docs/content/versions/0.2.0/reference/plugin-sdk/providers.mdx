@@ -1,0 +1,101 @@
+---
+title: Providers
+description: "The Provider and Executor traits that connect Servo to model endpoints and process execution."
+order: 60
+---
+
+The `Provider` and `Executor` traits are the seams between the core loop and the model and process implementations compiled into Servo.
+
+## Provider and executor seams
+
+```rust
+#[async_trait]
+pub trait Provider: Send + Sync {
+    fn id(&self) -> &str;
+    fn encode(&self, req: &ModelRequest) -> Result<WireRequest>;
+    fn encoder_version(&self) -> u32;
+    async fn send(&self, wire: WireRequest, cancel: CancellationToken)
+        -> Result<BoxStream<'static, Result<ModelDelta>>>;
+}
+
+pub trait Executor: Send + Sync {
+    fn id(&self) -> &str;
+    fn info(&self) -> ExecutorInfo;
+    fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
+    fn reap(&self, guard: &Path) -> Result<Reaped> { Ok(Reaped::Gone) }
+}
+```
+
+`encode` must be deterministic: the same request and `encoder_version` produce
+identical bytes so stored `body_sha256` hashes re-verify. Bump
+`encoder_version` in the same change that alters encoding. `send` ends after a
+`ModelDelta::Finish`; cancelling the token stops it promptly.
+
+The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`. `reap`
+reconciles a process group a dead Servo left behind and must prove the group is
+the one it recorded before signalling; when it cannot, it returns
+`Reaped::Unverified` and sends nothing.
+
+Provider and executor implementations are compiled-in: the `chat_completions`
+provider and `none` executor are part of the build. Plugins do not register
+provider or executor implementations; the traits remain the seams between the
+core and those built-in implementations.
+
+## Related
+
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Servo Protocol](/reference/servo-protocol/)
+- [Configuration](/reference/configuration/)
+
+## Example
+
+An in-memory provider that encodes the request as JSON and echoes the wire body as its reply:
+
+```rust
+use async_trait::async_trait;
+use futures::stream::{self, BoxStream};
+use servo_agent_sdk::{
+    Error, FinishReason, ModelDelta, ModelRequest, Provider, Result, Usage, WireRequest,
+};
+use tokio_util::sync::CancellationToken;
+
+struct EchoProvider;
+
+#[async_trait]
+impl Provider for EchoProvider {
+    fn id(&self) -> &str {
+        "echo"
+    }
+
+    fn encode(&self, request: &ModelRequest) -> Result<WireRequest> {
+        let body = serde_json::to_vec(request)
+            .map_err(|error| Error::Invalid(error.to_string()))?;
+        Ok(WireRequest { body })
+    }
+
+    fn encoder_version(&self) -> u32 {
+        1
+    }
+
+    async fn send(
+        &self,
+        wire: WireRequest,
+        _cancel: CancellationToken,
+    ) -> Result<BoxStream<'static, Result<ModelDelta>>> {
+        let text = String::from_utf8_lossy(&wire.body).into_owned();
+        Ok(Box::pin(stream::iter([
+            Ok(ModelDelta::Text { text }),
+            Ok(ModelDelta::Finish {
+                finish_reason: FinishReason::new(FinishReason::STOP),
+                usage: Usage {
+                    input_tokens: 0,
+                    output_tokens: 0,
+                    cached_tokens: None,
+                },
+            }),
+        ])))
+    }
+}
+```
+
+A real build wires its provider at the composition root; plugins do not register providers through `Registry`.

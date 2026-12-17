@@ -1,0 +1,45 @@
+---
+title: servo plugin
+description: "List the plugins compiled into this build and the commands, hooks, and prompts each contributes."
+order: 30
+---
+
+`servo plugin` shows what this build of Servo installs. Use it to confirm which
+plugins are compiled in, which ones your settings turned off, and what each one
+adds to a session.
+
+## Synopsis
+
+```text
+servo plugin [ls]
+```
+
+Without a subcommand it lists the plugins, the same output as `servo plugin ls`.
+
+## `servo plugin ls [--json]`
+
+Lists every plugin linked into the build, in load order, including plugins that
+are configured off. Columns show the id, version, description, whether settings
+left it enabled, whether it is required, and its commands, hook points, and
+prompt blocks.
+
+`--json` prints one JSON object per line:
+
+```json
+{"id":"core","version":"0.1.0","description":"…","enabled":true,"required":true,"commands":["bash"],"hooks":[{"point":"tool_before","priority":0}],"prompts":[{"id":"base","order":0}]}
+```
+
+| Field | Notes |
+|---|---|
+| `id`, `version`, `description` | From the plugin manifest. |
+| `enabled` | False when the plugin's top-level settings block sets `disabled: true`. Required plugins cannot be disabled. |
+| `required` | True for `core` and `headless`. |
+| `commands` | Command names, in registration order. Empty when the plugin is disabled. |
+| `hooks` | One entry per registered hook: `point` (wire name) and `priority`. |
+| `prompts` | One entry per prompt contribution: `id` and `order`. |
+
+## Related
+
+- [Plugins](/docs/concepts/plugins/)
+- [Plugin architecture](/docs/architecture/plugin-architecture/)
+- [Plugin SDK reference](/reference/plugin-sdk/)
