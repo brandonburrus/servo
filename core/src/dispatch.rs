@@ -1736,7 +1736,7 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::atomic::AtomicUsize;
 
     use servo_agent_sdk::{Event, SessionId};
@@ -2012,7 +2012,7 @@ mod tests {
 
     /// A shim, as the CLI's client speaks to the socket. Returns the frames the
     /// connection answered with.
-    async fn call(
+    pub(crate) async fn call(
         dispatcher: &Dispatcher,
         name: &str,
         argv: &[&str],

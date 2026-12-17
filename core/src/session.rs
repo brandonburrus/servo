@@ -833,6 +833,11 @@ impl Session {
             Error::Other("this session has no reload wiring installed".to_owned())
         })?;
         let mut refresh = refresher.refresh(&self.settings)?;
+        // A key resolved for a model since switched away from is still in the
+        // transcript, so the new boundary has to know it before it redacts
+        // anything, the rebuilt prompt included.
+        refresh.redaction.add_known_values_from(&self.redaction);
+        refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
         let stored = match &self.settings.blobs {
             Some(store) => Some(store.write(refresh.prompt.text().as_bytes())?),
@@ -6798,6 +6803,82 @@ mod tests {
             servo_agent_sdk::CommandSpec::new("reload-new", "a reloaded command", "help"),
             Arc::new(ReloadNew),
         )]
+    }
+
+    /// A session that already knows `resolved-key`, the way one that switched
+    /// model and back does, with a refresher handing out a boundary that does not.
+    fn knowing_a_key(cwd: &Path, prompt: &'static str) -> (Session, Keeps) {
+        let keeps = Keeps::default();
+        let mut session = Session::start(
+            settings(cwd),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(test_redaction().with_seeds(["resolved-key"]));
+        let cwd = cwd.to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd, reload_prompt(prompt));
+            fresh.redaction = test_redaction().with_seeds(["configured-key"]);
+            fresh.commands = reload_new_command();
+            Ok(fresh)
+        })));
+        (session, keeps)
+    }
+
+    #[tokio::test]
+    async fn a_reload_keeps_the_secret_values_the_session_already_knew() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "after");
+        let fanout = crate::events::Fanout::new(
+            Arc::new(DiscardEvents),
+            Arc::new(DiscardEvents),
+            8,
+            Vec::new(),
+        );
+        let dispatcher = Arc::new(
+            crate::dispatch::Dispatcher::start(
+                None,
+                None,
+                &reload_new_command(),
+                Emitter::new(Arc::clone(&fanout) as Arc<dyn crate::EventSink>),
+                None,
+            )
+            .expect("a dispatcher starts"),
+        );
+        session.settings.dispatcher = Some(Arc::clone(&dispatcher));
+
+        session.reload().expect("the reload succeeds");
+
+        assert_eq!(
+            session.redaction.redact_text("resolved-key configured-key"),
+            "[redacted] [redacted]"
+        );
+        crate::dispatch::tests::call(
+            &dispatcher,
+            "reload-new",
+            &["resolved-key"],
+            dispatcher.token(),
+        )
+        .await;
+        let recorded = serde_json::to_string(&fanout.committed()).expect("events serialize");
+        assert!(recorded.contains("[redacted]"), "{recorded}");
+        assert!(!recorded.contains("resolved-key"), "{recorded}");
+    }
+
+    #[test]
+    fn a_reloaded_prompt_is_redacted_with_the_values_already_known() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "use resolved-key");
+
+        let report = session.reload().expect("the reload succeeds");
+
+        assert_eq!(session.prompt().text(), "use [redacted]");
+        assert_eq!(
+            report.system_prompt_sha256,
+            crate::hash::sha256_hex(b"use [redacted]")
+        );
     }
 
     struct FailsReloaded {
