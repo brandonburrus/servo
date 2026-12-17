@@ -66,14 +66,14 @@ milestones continue at `M13`.
   The Harbor harness and fixed 10-task subset (`F62`) are in place for a future run; recording the first live baseline (`S173`) and FreeHand parity (`F63`) are deferred.
   **Exit gate:**
   - [x] Replay a stored request byte-for-byte with a matching hash.
-- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the 0.1.0 crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
+- [ ] **M3 — Trusted core (proposed).** Run routine macOS coding tasks with containment, trust decisions, secrets, dynamic registration, and per-turn reasoning, and publish the crates. **Requires:** `F13`, `F35`, `F36`, `F37`, `F47`, `F81`, `F87`.
   **Exit gate:**
   - [ ] Demonstrate a workspace task under the default sandbox with an escalation that waits for approval.
-  - [ ] Demonstrate a project trust decision.
-  - [ ] Demonstrate secret redaction.
+  - [x] Demonstrate a project trust decision. ([E2E](../testing/e2e/tests/trust.rs))
+  - [x] Demonstrate secret redaction. ([E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
   - [ ] Demonstrate plugin enable/disable and prompt reload.
   - [x] Demonstrate reasoning-effort switching.
-  - [ ] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order, at `0.1.0`.
+  - [x] Publish `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order. All six are on crates.io as of `0.3.0`; `servo-agent-plugin-sandbox` joined the published set at that version ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)).
 - [ ] **M4 — Context and instructions (proposed).** Bring repository instructions, skills, MCP, managed context, compaction, and caching. **Requires:** `F10`, `F11`, `F48`, `F49`, `F50`, `F99`, `F102`.
   `F99` is pulled forward because project bootstrap depends on repo instructions.
   **Exit gate:**
@@ -183,13 +183,13 @@ milestones continue at `M13`.
     - [x] **S39** — Export `servo.session`, `servo.turn`, `gen_ai.chat`, `servo.tool.bash`, `servo.command`, and `servo.hook` spans to `telemetry.otlp.endpoint`.
     - [x] **S40** — Export nothing without a configured collector; omit message content unless `telemetry.otlp.include_content` is enabled, and exclude credentials even then.
     - [x] **S41** — Continue the session with a bounded warning if the exporter fails.
-  - [x] **F13 — Secrets plugin** (M3) (P1) ([plugin](../plugins/secrets/src/lib.rs), [store](../plugins/secrets/src/store.rs), [redaction](../plugins/secrets/src/redact.rs), [CLI](../cli/src/secrets.rs))
+  - [x] **F13 — Secrets plugin** (M3) ([plugin](../plugins/secrets/src/lib.rs), [store](../plugins/secrets/src/store.rs), [redaction](../plugins/secrets/src/redact.rs), [CLI](../cli/src/secrets.rs))
     - [x] **S34** — Resolve provider credentials from the OS keychain without exposing secrets to commands or diagnostics. ([key resolution](../core/src/provider/mod.rs), [E2E](../testing/e2e/scenarios/secrets-provider.yaml))
     - [x] **S273** — Store and retrieve named secrets, including provider API keys and MCP OAuth tokens, in the OS keychain; never write a secret value to config, a session log, or diagnostics. ([CLI](../cli/src/secrets.rs), [store](../plugins/secrets/src/store.rs))
     - [x] **S274** — Detect common secret formats in command output, tool results, and attached content and redact them before the model sees them, reporting that a redaction happened without printing the value. ([redaction](../plugins/secrets/src/redact.rs), [E2E](../testing/e2e/scenarios/secrets-redaction.yaml))
     - [x] **S275** — Keep storage and redaction in a removable plugin and document what is not covered when it is disabled. ([plugin](../plugins/secrets/src/lib.rs), [disabled E2E](../testing/e2e/scenarios/secrets-disabled.yaml), [README](../README.md), [quality](tech/quality.md))
     - [x] **S454** — Mark commands the bash tool spawns with `SERVO_BASH=1`; when set, the CLI hides and refuses interactive commands such as bare `servo` and `servo session resume` before reading config or starting a surface. ([shell](../core/src/shell.rs), [CLI access](../cli/src/args.rs))
-  - [x] **F87 — Reasoning effort control** (M3) (P1) (after `F2`, `S12`) ([config](../core/src/config/mod.rs), [session](../core/src/session.rs), [encoder](../core/src/provider/chat_completions.rs), [TUI](../plugins/tui/src/commands.rs))
+  - [x] **F87 — Reasoning effort control** (M3) (after `F2`, `S12`) ([config](../core/src/config/mod.rs), [session](../core/src/session.rs), [encoder](../core/src/provider/chat_completions.rs), [TUI](../plugins/tui/src/commands.rs))
     - [x] **S277** — Keep one reasoning level per turn in the canonical transcript and encode it in the provider's own field (`reasoning_effort` for `chat_completions`, the only encoder), omitting it when the model has no such control. Selecting a level never changes the transcript.
     - [x] **S278** — Use `servo run --effort <level>` and `servo run --thinking <level>` for a new or resumed run; both spellings set the same stored level, overriding `providers.<name>.models.<id>.default_reasoning_effort`, and a level the resolved model does not support is refused with the supported set.
     - [x] **S279** — Carry the level across resume, apply a mid-session change only between turns, and commit it after the encoder accepts it.
@@ -310,7 +310,7 @@ milestones continue at `M13`.
     - [ ] **S288** — `servo doctor [--json]` checks the install, resolved config and its sources, credential presence (never values), workspace trust, terminal capability, and Git, and returns a nonzero status when a check fails.
     - [ ] **S289** — Print a bounded, credential-free diagnostic bundle suitable for pasting into a bug report.
     - [ ] **S326** — `/changelog` shows the changelog for the running version and reports when the installed changelog is missing rather than showing an empty view.
-    - [x] **S372** — `servo --version` (and `-V`) prints `0.1.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
+    - [x] **S372** — `servo --version` (and `-V`) prints the version and build target, for example `0.3.0 (aarch64-apple-darwin)`: the version first, so a script can compare it, then the build target, without resolving config or credentials. It exists without a subcommand so scripts can probe an install. `/changelog` and `servo doctor` report the same version string.
   - [ ] **F23 — Session library** (M10) (P3) (after `F19`, `F37`)
     - [ ] **S60** — `servo session export <id> [--out FILE]` writes a read-only transcript without changing its source session, and `servo session search <query>` searches within a workspace; both ship as `/session export [--out FILE]` and `/session search <query>` in the TUI.
     - [ ] **S61** — `servo session rename <name>` and `servo session archive|unarchive` ship with `/rename` and `/session archive|unarchive`; archived sessions stay on disk and are hidden from default listings, and both surfaces report where the session went and how to bring it back.
@@ -426,7 +426,7 @@ milestones continue at `M13`.
   - [x] **F114 — A transcript that holds still** (M3) (`plugins/tui/src/app.rs`, `plugins/tui/src/view.rs`, `plugins/tui/src/surface.rs`; after `F113`)
     - A fast stream reflows the transcript every time a block arrives: live thoughts and command output grow without bound, finished blocks keep rows they are not being read for, and the viewport follows the live end so the sentence a reader is on moves out from under them. The features stay; what changes is how much of it is on screen at once and when the view moves.
     - [x] **S433** — Make a fast-streaming transcript readable: scrolling off the bottom freezes the rendered rows and counts new rows in a bottom-edge `↓ N new rows · Ctrl+End to follow` overlay that never shifts the view, returning to bottom or `Ctrl+End` resumes following, and a resize rebuilds the frozen snapshot at the new width. Live thoughts, commands and command output clamp to `max(8, floor(terminal height / 2))` rows including the `…` omission row, keeping the newest rows. A finished thought folds immediately to its heading and `Ctrl+O` expands the whole reasoning; a finished command and its output each fold to one clipped row with a dim, right-aligned `(+ N lines)` count, keeping ANSI colour in the preview and painting a failed command's output in dim `ALERT` red. `Ctrl+O` targets the newest expandable block the visible window holds — command or reply thought — one at a time, `Esc` closes it, and the hint reads `Ctrl+O expand`. The readout and turn clock move from the transcript's last row to a fixed sticky row directly above the completion list and prompt, reserved blank while idle so transcript height stays constant (`S404`, `S405`, `S406`).
-  - [x] **F117 — Compact transcript mode** (M3) (P2)
+  - [x] **F117 — Compact transcript mode** (M3)
     - [x] **S446** — `tui.transcript_verbosity`: `full` (per-block rendering) or `condensed` (default). In condensed mode, contiguous pure thoughts and working or succeeded commands coalesce into one summary row (`Thought for <total> and ran <N> commands`, naming only the halves present), with the current action shown normally until the next action arrives, settled trailing pure thoughts folding immediately, and a closed thought on answering prose folding into the preceding group's summary without a duplicate row, and `Ctrl+O` expanding one group at a time. Prose, notes, failures, slash output, and user turns stay visible and split groups; closed turns and idle groups fold whole. Grouping and streaming behavior is settled here without reopening `F114`.
   - [ ] **F29 — Ask User Questions (proposed)** (M6) (P2) (after `F37`)
     - [ ] **S81** — Let the model ask the owner an open-ended question and return the answer without treating it as approval.
@@ -515,7 +515,7 @@ milestones continue at `M13`.
     - [ ] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
     - [ ] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
     - [ ] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, every escalation granted this session with its extent, and which first-match `F38` `permissions.rules` entry decided and from which config source; rules never widen sandbox containment. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
-  - [x] **F37 — Project trust** (M3) (P1) (after `F17`)
+  - [x] **F37 — Project trust** (M3) (after `F17`)
     - [x] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
     - [x] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
   - [ ] **F33 — Background jobs** (M6) (P2) (after `F31`, `F42`, `F45`)
@@ -758,11 +758,11 @@ milestones continue at `M13`.
     - [x] **S207** — Put plugin contracts and serializable wire types in one MIT crate, `servo-agent-sdk`, with the protocol modules under `servo_agent_sdk::protocol` and re-exported at the root so a plugin author needs one import path.
     - [x] **S208** — Keep plugins independent of `servo-agent-core`; enforce the dependency direction in verification.
     - [x] **S209** — Round-trip representative event, message, and prompt types independently of a transport.
-  - [ ] **F81 — Rust SDK distribution** (M3) (P1)
+  - [x] **F81 — Rust SDK distribution** (M3)
     - [x] **S440** — Choose the crates.io prefix and rename every crate for it, publishing nothing: `servo` belongs to Mozilla, so the CLI crate is `servo-agent` with its `[[bin]]` still named `servo`, the harness is `servo-agent-core`, the frontend is `servo-agent-tui`, and the MIT crate is `servo-agent-sdk`. The TUI becomes a default-on feature of the CLI so `cargo install servo-agent` installs the whole thing while a build without it compiles no ratatui. Versions move to `0.1.0`; `S452` flips the published set to `publish = true`. See [ADR-0010](adr/0010-publishable-crates.md).
     - [x] **S452** — Prepare the six published crates for the registry: only `servo-agent-sdk`, `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent` set `publish = true`; `servo-agent` becomes a library plus thin binary with no test-only dependencies; and the fixture-enabled `servo-fixture` binary moves to the unpublished `servo-agent-e2e` crate. See [ADR-0013](adr/0013-publish-the-secrets-plugin.md) and [ADR-0016](adr/0016-publish-the-sandbox-plugin.md).
     - [x] **S453** — Release through the repository `release` skill: prepare one `chore: release v<version>` PR from clean synced `main` with the changelog, archived docs, and workspace/lockfile version bump, then after merge publish the six crates locally with cargo credentials, push the release tag, and create the GitHub Release that deploys the docs. See [ADR-0014](adr/0014-local-releases-with-the-release-skill.md).
-    - [ ] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order using the release skill's post-merge step.
+    - [x] **S213** — Publish `servo-agent-sdk`, then `servo-agent-core`, `servo-agent-tui`, `servo-agent-plugin-secrets`, `servo-agent-plugin-sandbox`, and `servo-agent`, in that order using the release skill's post-merge step.
   - [ ] **F80 — Version compatibility** (M16) (P5)
     - [ ] **S210** — Verify version negotiation and explicit refusal of incompatible external clients (after `F53`).
     - [ ] **S211** — Preserve additive public API and protocol changes within the supported major version.
@@ -788,7 +788,7 @@ decision before it becomes a feature.
 
 - **First Harbor benchmark baseline and FreeHand parity.** Recording the first live baseline (`S173`) and reaching FreeHand parity (`F63`) are deferred until a frontier-model run is scheduled; the harness and fixed task subset (`F62`) are in place, and the closed M2 gate does not wait on the run.
 - **Spend limits and automatic compaction.** Deferred out of the daily-driver gate
-  into the `budgeting` and compaction plugins (`F12` in `M8`, `F11` in `M4`). Core
+  into the `budgeting` and compaction plugins (`F12` in `M15`, `F11` in `M4`). Core
   keeps no default cap and never compacts on its own; re-propose only as a plugin
   change.
 - **Plan and execute mode.** A no-write planning phase before execution is not

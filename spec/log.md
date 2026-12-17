@@ -2,6 +2,10 @@
 
 ## 2026-12-17
 
+- Corrected roadmap drift: `S213` and `F81` are checked because all six crates
+  are on crates.io as of `0.3.0`, the trust and secret-redaction exit-gate items
+  cite their end-to-end evidence, `S372` no longer pins `0.1.0`, the Deferred
+  note places `F12` in `M15`, and closed features no longer carry a priority.
 - Added end-to-end coverage of reasoning effort (`F87`) to the quality spec and
   corrected `S277`, which named a thinking budget no encoder sends.
 - Made `servo-agent-plugin-sandbox` the sixth published crate
