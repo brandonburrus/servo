@@ -40,6 +40,19 @@ fields control the request:
 - `api` is optional and defaults to `chat_completions`, the only value this version accepts.
 - `headers` and `extra_body` add fields to every request for gateways and proxies. Setting an encoder header such as `authorization` or `content-type` is an error.
 
+You can use [secrets](/docs/concepts/secrets/) to store provider API keys in the
+OS keychain instead of putting them in config or an environment variable. Store
+the key, then reference its name from `api_key_secret`:
+
+```sh
+servo secret set provider/openai
+```
+
+When neither `api_key_env` nor `api_key_secret` is set, Servo uses the secret
+`provider/<name>`, so `provider/openai` is the default for a provider named
+`openai`. The [`servo secret`](/reference/commands/secret/) command manages
+stored entries.
+
 Every explicit model role is validated at startup, including its provider,
 endpoint, and credential source. The `api` value of every configured provider
 is checked eagerly, even one you do not select. `SERVO_BASE_URL` and
