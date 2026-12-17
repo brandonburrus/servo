@@ -6,9 +6,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity,
-};
+use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
 
 use super::error::ConfigError;
 use super::files::{KeyPath, Origins};

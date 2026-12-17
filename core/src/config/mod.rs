@@ -29,9 +29,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{
-    CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity,
-};
+use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
 
 use files::Origins;
 

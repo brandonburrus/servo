@@ -17,11 +17,11 @@ use servo_agent_core::{
     Prompt, Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
     render_with, resolve_key, today,
 };
-use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 use servo_agent_sdk::{
     AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
     SessionId, TextRedactor,
 };
+use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 
 /// Everything a surface needs before it makes a session.
 pub(crate) struct Prepared {
