@@ -477,6 +477,12 @@ pub(crate) struct App {
     pub(crate) status: Status,
     /// The first row of the transcript the view shows, once it is scrolled up.
     pub(crate) scroll: usize,
+    /// The bottom row the last draw reported, used to leave follow mode from a
+    /// stale anchor that folded past the live end.
+    pub(crate) bottom: usize,
+    /// The transcript area's height on the last draw, so a viewport change can
+    /// rebase a follow anchor that belonged to the old height.
+    pub(crate) window: usize,
     /// Whether the transcript follows the newest line.
     ///
     /// A reader who paged up keeps the rows they are reading while a turn streams
@@ -599,6 +605,8 @@ impl App {
             usage: None,
             status: Status::Idle,
             scroll: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             frozen: None,
             frozen_high: 0,
@@ -771,11 +779,14 @@ impl App {
     /// Keep `block` at the end of the transcript.
     fn push_block(&mut self, block: Block) {
         let at = self.blocks.len();
-        let from = if self.transcript == TranscriptVerbosity::Condensed {
-            units(&self.blocks, self.transcript)
-                .last()
-                .filter(|unit| matches!(unit, Unit::Group { .. }))
-                .map_or(at, |unit| unit.start())
+        let from = if self.transcript == TranscriptVerbosity::Condensed
+            && self.blocks.last().is_some_and(groupable)
+        {
+            let mut start = at - 1;
+            while start > 0 && groupable(&self.blocks[start - 1]) {
+                start -= 1;
+            }
+            start
         } else {
             at
         };
@@ -786,6 +797,8 @@ impl App {
     /// Where the draw left the transcript, and that the lines it shows are current.
     pub(crate) fn settle(&mut self, settled: crate::view::Settled) {
         self.scroll = settled.top;
+        self.bottom = settled.bottom;
+        self.window = settled.window;
         self.follow = settled.follow;
         self.viewport = settled.height;
         self.command = settled.command;
@@ -824,8 +837,13 @@ impl App {
             return;
         }
         if up {
+            let from = if self.follow {
+                self.scroll.min(self.bottom)
+            } else {
+                self.scroll
+            };
             self.follow = false;
-            self.scroll = self.scroll.saturating_sub(rows);
+            self.scroll = from.saturating_sub(rows);
         } else {
             self.scroll = self.scroll.saturating_add(rows);
         }
@@ -2842,6 +2860,8 @@ mod tests {
         // Everything drawn, as it is after a frame at rest.
         app.settle(crate::view::Settled {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -2930,6 +2950,8 @@ mod tests {
         fn owed(app: &mut App, add: impl FnOnce(&mut App), what: &str) {
             app.settle(crate::view::Settled {
                 top: 0,
+                bottom: 0,
+                window: 0,
                 follow: true,
                 height: 0,
                 command: None,
@@ -3206,6 +3228,8 @@ mod tests {
         app.apply(thought("Let me look."));
         app.settle(crate::view::Settled {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -3419,6 +3443,8 @@ mod tests {
         app.apply(delta("the reply begins"));
         app.settle(crate::view::Settled {
             top: 30,
+            bottom: 0,
+            window: 0,
             follow: false,
             height: 0,
             command: None,
@@ -3434,6 +3460,8 @@ mod tests {
         );
         app.settle(crate::view::Settled {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -3453,6 +3481,8 @@ mod tests {
         let mut app = app();
         app.settle(crate::view::Settled {
             top: 100,
+            bottom: 0,
+            window: 0,
             follow: false,
             height: 20,
             command: None,
@@ -3487,6 +3517,8 @@ mod tests {
         let mut app = app();
         app.settle(crate::view::Settled {
             top: 10,
+            bottom: 0,
+            window: 0,
             follow: false,
             height: 20,
             command: None,
@@ -3530,6 +3562,8 @@ mod tests {
         app.apply(delta("an older reply"));
         app.settle(crate::view::Settled {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -3976,6 +4010,8 @@ last line\n",
             .collect();
         app.settle(crate::view::Settled {
             top: 40,
+            bottom: 0,
+            window: 0,
             follow: false,
             height: 20,
             command: None,
@@ -4324,6 +4360,8 @@ last line\n",
 
         app.settle(crate::view::Settled {
             top: 25,
+            bottom: 0,
+            window: 0,
             follow: false,
             height: 10,
             command: None,
@@ -4360,6 +4398,25 @@ last line\n",
         assert_eq!(
             app.scroll, 0,
             "paging down while following does not scroll past the newest row"
+        );
+    }
+
+    /// A fold can leave the follow anchor far below the live bottom; the first
+    /// upward gesture starts one row above that bottom instead of clamping back
+    /// to it and resuming follow.
+    #[test]
+    fn an_upward_scroll_after_a_fold_leaves_follow_from_the_live_bottom() {
+        let mut app = app();
+        app.follow = true;
+        app.scroll = 40;
+        app.bottom = 12;
+        app.window = 20;
+
+        app.scroll_by(true, 1);
+        assert!(!app.follow, "the gesture leaves follow mode");
+        assert_eq!(
+            app.scroll, 11,
+            "it moves up from the live bottom rather than the stale anchor"
         );
     }
 
@@ -4706,6 +4763,8 @@ last line\n",
         let mut draw = |app: &mut App| {
             let mut settled = crate::view::Settled {
                 top: app.scroll,
+                bottom: 0,
+                window: 0,
                 follow: app.follow,
                 height: app.viewport,
                 command: app.command,

@@ -257,6 +257,8 @@ pub struct FrontendStart {
     pub resume: Option<ResumeTarget>,      // None: start a new session
     pub model: Option<String>,             // resolved the way `run -m` resolves it
     pub task: Option<String>,              // sent as the session's first turn
+    pub commands: CommandLevel,            // how much of a command the surface shows
+    pub transcript: TranscriptVerbosity,   // full or condensed working
 }
 ```
 
@@ -278,7 +280,15 @@ pub trait SessionManager: Send + Sync + 'static {
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened>;
     async fn list(&self, filter: ListFilter) -> Result<Listing>;
     fn models(&self) -> Vec<String>;       // `provider/model`, for `/model`
+    /// The presentation settings of the workspace at `cwd`; switching to a
+    /// session in another workspace applies that destination's config.
+    fn presentation(&self, cwd: &Path) -> Presentation;
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()>;
+}
+
+pub struct Presentation {
+    pub commands: CommandLevel,            // how much of a command the surface shows
+    pub transcript: TranscriptVerbosity,   // full or condensed working
 }
 
 pub struct Opened {

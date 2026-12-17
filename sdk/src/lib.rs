@@ -51,7 +51,7 @@ pub use hooks::{
     SessionState,
 };
 pub use manager::{
-    CreateOpts, ListFilter, Listing, Opened, ResumeOpts, ResumeTarget, SessionManager,
+    CreateOpts, ListFilter, Listing, Opened, Presentation, ResumeOpts, ResumeTarget, SessionManager,
 };
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};

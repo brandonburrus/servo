@@ -77,6 +77,9 @@ pub(crate) struct View<'a> {
     /// streaming block that grows and then folds does not move the rows above it
     /// back down.
     pub(crate) scroll: usize,
+    /// The transcript area's height on the previous draw, used to rebase a follow
+    /// anchor when the viewport geometry changes.
+    pub(crate) window: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
     /// The last line the reply being written has streamed, for the status row.
@@ -133,6 +136,7 @@ impl<'a> From<&'a App> for View<'a> {
             usage: app.usage,
             status: &app.status,
             scroll: app.scroll,
+            window: app.window,
             follow: app.follow,
             preview: app.preview(),
             queued: &app.queued,
@@ -165,6 +169,12 @@ impl<'a> From<&'a App> for View<'a> {
 pub(crate) struct Settled {
     /// The first row the view showed.
     pub(crate) top: usize,
+    /// The live bottom row this draw computed, before any follow anchor kept the
+    /// view higher. Upward scrolling leaves follow from here so a stale anchor
+    /// does not swallow the gesture.
+    pub(crate) bottom: usize,
+    /// The transcript area's height this draw used.
+    pub(crate) window: usize,
     /// Whether the view was at the bottom, and so follows what arrives.
     pub(crate) follow: bool,
     /// How many rows of transcript the view showed, which is a page to the keys
@@ -186,6 +196,8 @@ impl Default for Settled {
     fn default() -> Self {
         Self {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -659,8 +671,15 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     };
     let live_bottom = bottom_of(live_total);
     // Following keeps the highest row the transcript has reached, so a live
-    // block that grows and then folds leaves the rows above it where they rose.
-    let follow_top = live_bottom.max(view.scroll.min(live_total.saturating_sub(1)));
+    // block that grows and then folds leaves the rows above it where they rose,
+    // without letting the anchor land past the last real row. A viewport change
+    // rebases it because the old height's row no longer sits at the bottom.
+    let last_content = live_total.saturating_sub(2);
+    let follow_top = if view.window != 0 && view.window != height {
+        live_bottom
+    } else {
+        live_bottom.max(view.scroll.min(last_content))
+    };
 
     let mut freeze = None;
     let mut unseen = 0usize;
@@ -806,6 +825,8 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
     }
     Settled {
         top,
+        bottom: live_bottom,
+        window: height,
         follow,
         // The rows the transcript gave up to the marker are not a page: paging by
         // them would step past a row the reader never saw.
@@ -930,6 +951,13 @@ pub(crate) struct Rendered {
     /// keep the source window it last laid out instead of re-reading and
     /// re-parsing everything the model has thought since the turn began.
     streams: Vec<ThoughtStream>,
+    /// How many rows each folded group member has arrived in, parallel to the
+    /// transcript's blocks.
+    ///
+    /// Folded members draw no rows, but their arrival count still keeps the
+    /// unseen marker honest. Caching it keeps a live update in the trailing group
+    /// from re-rendering the settled history hidden above it.
+    folded: Vec<Option<usize>>,
 }
 
 /// The tones a transcript block is drawn in.
@@ -1030,6 +1058,7 @@ impl Rendered {
             self.arrived.clear();
             self.summaries.clear();
             self.streams.clear();
+            self.folded.clear();
             self.layout.clear();
             self.width = width;
             self.ink = Some(ink);
@@ -1090,6 +1119,11 @@ impl Rendered {
         } else {
             self.streams.truncate(blocks.len());
         }
+        if self.folded.len() < blocks.len() {
+            self.folded.resize(blocks.len(), None);
+        } else {
+            self.folded.truncate(blocks.len());
+        }
         self.layout = layout.to_vec();
         let last_shown =
             |unit: Unit, cache: &[Vec<Line<'static>>], index: usize| -> Option<&Block> {
@@ -1131,10 +1165,11 @@ impl Rendered {
                             unit_index
                                 .checked_sub(1)
                                 .and_then(|previous| layout.get(previous)),
-                            Some(Unit::Group { end, .. }) if *end == at
+                            Some(Unit::Group { start, end })
+                                if *end == at && expanded_group != Some(*start)
                         )
                         && carried_thought(&blocks[at]).is_some();
-                    spaced(
+                    let arrived = spaced(
                         &mut lines,
                         &blocks[at],
                         previous,
@@ -1146,7 +1181,9 @@ impl Rendered {
                         suppress_thought,
                         &mut self.streams[at],
                     )
-                    .0
+                    .0;
+                    self.folded[at] = None;
+                    arrived
                 }
                 Unit::Group { start, end } => {
                     let normal = group_normal_start(blocks, busy, turn_start, unit);
@@ -1160,18 +1197,30 @@ impl Rendered {
                     let mut arrived = 0;
                     for at in start..end {
                         if at < render_start {
-                            let mut hidden = Vec::new();
-                            arrived += block_lines_stream(
-                                &mut hidden,
-                                &blocks[at],
-                                width,
-                                ink,
-                                commands,
-                                live,
-                                false,
-                                false,
-                                &mut self.streams[at],
-                            );
+                            let cached = if at < dirty {
+                                self.folded.get(at).copied().flatten()
+                            } else {
+                                None
+                            };
+                            arrived += match cached {
+                                Some(rows) => rows,
+                                None => {
+                                    let mut hidden = Vec::new();
+                                    let rows = block_lines_stream(
+                                        &mut hidden,
+                                        &blocks[at],
+                                        width,
+                                        ink,
+                                        commands,
+                                        live,
+                                        false,
+                                        false,
+                                        &mut self.streams[at],
+                                    );
+                                    self.folded[at] = Some(rows);
+                                    rows
+                                }
+                            };
                         } else {
                             let after_summary = has_summary && at == render_start;
                             let prev = if after_summary {
@@ -1181,7 +1230,7 @@ impl Rendered {
                             } else {
                                 Some(&blocks[at - 1])
                             };
-                            arrived += spaced(
+                            let rows = spaced(
                                 &mut lines,
                                 &blocks[at],
                                 prev,
@@ -1194,6 +1243,8 @@ impl Rendered {
                                 &mut self.streams[at],
                             )
                             .0;
+                            self.folded[at] = None;
+                            arrived += rows;
                         }
                     }
                     arrived
@@ -2989,6 +3040,7 @@ mod tests {
             }),
             status,
             scroll: 0,
+            window: 0,
             follow: true,
             frozen: None,
             frozen_high: 0,
@@ -3426,6 +3478,8 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
         let mut settled = Settled {
             top: usize::MAX,
+            bottom: 0,
+            window: 0,
             follow: false,
             height: 0,
             command: None,
@@ -3623,6 +3677,8 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
         let mut settled = Settled {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -3763,6 +3819,8 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(40, 12)).expect("a buffer");
         let mut settled = Settled {
             top: 0,
+            bottom: 0,
+            window: 0,
             follow: true,
             height: 0,
             command: None,
@@ -6415,6 +6473,140 @@ mod tests {
         assert_eq!(folded.matches("Thought for").count(), 1, "{folded}");
         assert!(!folded.contains("Thinking"), "{folded}");
         assert!(!folded.contains("checking the output"), "{folded}");
+    }
+
+    /// A group opened taller than the viewport and then closed leaves the
+    /// summary visible instead of clamping the follow anchor past the content.
+    #[test]
+    fn collapsing_an_oversized_group_leaves_its_summary_visible() {
+        let mut blocks = vec![pure_thought(1_200, "weigh the change")];
+        for _ in 0..30 {
+            blocks.push(Block::Tool(finished("ok\n")));
+        }
+        let idle = Status::Idle;
+        let mut screen = view(&blocks, &idle);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.expanded_group = Some(0);
+        let (_, expanded) = drawn_settled(&screen, 60, 10);
+        assert!(
+            expanded.top > 0,
+            "the expanded group is taller than the view"
+        );
+
+        screen.scroll = expanded.top;
+        screen.window = expanded.window;
+        screen.follow = expanded.follow;
+        screen.expanded_group = None;
+        let (collapsed, done) = drawn_settled(&screen, 60, 10);
+        assert!(done.follow, "the view is still following");
+        assert!(
+            collapsed.contains("Thought for 1.2s and ran 30 commands"),
+            "the closed group's summary is not blanked out:\n{collapsed}"
+        );
+    }
+
+    /// A viewport that shrinks and then grows rebases the follow anchor instead
+    /// of keeping the shorter viewport's higher row and blanking the bottom.
+    #[test]
+    fn a_viewport_change_rebases_the_follow_anchor() {
+        let blocks: Vec<Block> = (1..=30).map(|n| turn(&format!("question {n}"))).collect();
+        let idle = Status::Idle;
+        let mut screen = view(&blocks, &idle);
+        let (_, tall) = drawn_settled(&screen, 60, 20);
+        assert!(tall.follow);
+        screen.scroll = tall.top;
+        screen.window = tall.window;
+        screen.follow = tall.follow;
+        let (_, short) = drawn_settled(&screen, 60, 10);
+        assert!(short.follow);
+        assert_ne!(short.window, tall.window, "the transcript area shrank");
+        assert!(short.top > tall.top, "the smaller viewport moved down");
+
+        screen.scroll = short.top;
+        screen.window = short.window;
+        screen.follow = short.follow;
+        let (_, restored) = drawn_settled(&screen, 60, 20);
+        assert!(restored.follow);
+        assert_eq!(
+            restored.top, restored.bottom,
+            "the restored viewport is anchored to its live bottom"
+        );
+    }
+
+    /// Opening a condensed group keeps the prose reply's carried `Thought for`
+    /// row beneath it, while closing the group folds that thought into the
+    /// summary.
+    #[test]
+    fn an_expanded_group_keeps_the_carried_thought_visible() {
+        let blocks = vec![
+            pure_thought(1_200, "The suite is slow, so run it quiet."),
+            Block::Tool(finished("ok\n")),
+            Block::Reply {
+                reasoning: "The result is clear.".to_owned(),
+                text: "the answer".to_owned(),
+                running: false,
+                thought: Some(Duration::from_millis(576)),
+                thinking: false,
+            },
+        ];
+        let working = Status::Working;
+        let mut screen = view(&blocks, &working);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let collapsed = drawn_at(&screen, 80, 16);
+        assert!(
+            !collapsed.contains("576ms"),
+            "a closed group folds the carried thought away:\n{collapsed}"
+        );
+
+        screen.expanded_group = Some(0);
+        let expanded = drawn_at(&screen, 80, 16);
+        assert!(
+            expanded.contains("Thought for 576ms"),
+            "the expanded group shows the reply's carried thought:\n{expanded}"
+        );
+        assert!(expanded.contains("the answer"), "{expanded}");
+    }
+
+    /// An update to the live tail of a condensed group reuses settled hidden
+    /// members' cached arrival counts instead of re-rendering their layout.
+    #[test]
+    fn a_live_update_does_not_re_render_hidden_folded_members() {
+        let cache = std::cell::RefCell::new(Rendered::default());
+        let mut blocks = vec![
+            pure_thought(1_200, "first hidden thought"),
+            Block::Tool(finished("ok\n")),
+            Block::Tool(running_tool()),
+        ];
+        let executing = Status::Executing;
+        let draw = |blocks: &[Block], dirty: usize, cache: &std::cell::RefCell<Rendered>| {
+            let mut screen = view(blocks, &executing);
+            screen.transcript = TranscriptVerbosity::Condensed;
+            screen.cache = Some(cache);
+            screen.turn_start = 0;
+            screen.dirty = dirty;
+            drawn_at(&screen, 80, 16)
+        };
+        let first = draw(&blocks, 0, &cache);
+        assert!(first.contains("cargo test"), "{first}");
+        {
+            let mut rendered = cache.borrow_mut();
+            assert!(
+                rendered.folded[0].is_some() && rendered.folded[1].is_some(),
+                "both settled members were folded and cached"
+            );
+            rendered.streams[0].seen = 999;
+        }
+
+        if let Block::Tool(tool) = &mut blocks[2] {
+            tool.output.push_str("still running\n");
+        }
+        let second = draw(&blocks, 2, &cache);
+        assert!(second.contains("cargo test"), "{second}");
+        assert_eq!(
+            cache.borrow().streams[0].seen,
+            999,
+            "the hidden thought was not laid out again"
+        );
     }
 
     /// Full verbosity draws the same transcript as before: no summary row and

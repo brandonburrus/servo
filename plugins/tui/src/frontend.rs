@@ -609,10 +609,10 @@ async fn switch(
     // and a fresh `History::load()` would drop it.
     let history = std::mem::replace(&mut shared.app().history, History::at(None)).carried();
     let mut app = App::new(model, history);
-    app.transcript = shared.app().transcript;
     if let Some(info) = &info {
         app.opened(&info.cwd);
     }
+    apply_presentation(&mut app, manager, info.as_ref());
     app.replay(drain(&mut stream), &[]);
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
@@ -636,6 +636,15 @@ async fn switch(
             .warning(format!("the previous session could not be closed: {error}"));
     }
     Ok(stream)
+}
+
+/// Apply the destination workspace's presentation settings to a switched session.
+fn apply_presentation(app: &mut App, manager: &dyn SessionManager, info: Option<&SessionInfo>) {
+    let presentation = info.map_or_else(Default::default, |info| {
+        manager.presentation(Path::new(&info.cwd))
+    });
+    app.commands = presentation.commands;
+    app.transcript = presentation.transcript;
 }
 
 /// The name and the arguments of a `/name args` line.
@@ -1310,12 +1319,34 @@ mod tests {
         );
     }
 
+    /// Switching sessions adopts the destination workspace's presentation settings
+    /// instead of keeping the settings of the session being replaced.
+    #[test]
+    fn a_switch_adopts_the_destination_workspaces_presentation() {
+        let manager = Where::default();
+        *manager
+            .presentation
+            .lock()
+            .expect("the record is not poisoned") = Some(servo_agent_sdk::Presentation {
+            commands: servo_agent_sdk::CommandLevel::Output,
+            transcript: servo_agent_sdk::TranscriptVerbosity::Full,
+        });
+        let info = Finished::on("a/model").info.expect("the session has info");
+        let mut app = App::new(String::new(), History::at(None));
+        app.commands = servo_agent_sdk::CommandLevel::Description;
+        app.transcript = servo_agent_sdk::TranscriptVerbosity::Condensed;
+        apply_presentation(&mut app, &manager, Some(&info));
+        assert_eq!(app.commands, servo_agent_sdk::CommandLevel::Output);
+        assert_eq!(app.transcript, servo_agent_sdk::TranscriptVerbosity::Full);
+    }
+
     /// A manager that only writes down what it was asked to open, so the request a
     /// surface makes can be read back without a store behind it.
     #[derive(Default)]
     struct Where {
         created: std::sync::Mutex<Vec<CreateOpts>>,
         resumed: std::sync::Mutex<Vec<ResumeOpts>>,
+        presentation: std::sync::Mutex<Option<servo_agent_sdk::Presentation>>,
     }
 
     impl Where {
@@ -1363,6 +1394,13 @@ mod tests {
                 entries: Vec::new(),
                 warnings: Vec::new(),
             })
+        }
+
+        fn presentation(&self, _cwd: &Path) -> servo_agent_sdk::Presentation {
+            self.presentation
+                .lock()
+                .expect("the record is not poisoned")
+                .unwrap_or_default()
         }
 
         fn models(&self) -> Vec<String> {

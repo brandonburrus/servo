@@ -7,9 +7,10 @@
 //! composition root to show a conversation.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::frontend::{CommandLevel, TranscriptVerbosity};
 use crate::protocol::SessionMeta;
 use async_trait::async_trait;
 
@@ -172,6 +173,19 @@ impl ListFilter {
     }
 }
 
+/// How a frontend should present a workspace's session.
+///
+/// A resumed session runs where it was stored, so its surface reads the
+/// presentation settings of that workspace rather than those of the directory the
+/// resume was typed in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Presentation {
+    /// How much of a command the surface shows by default.
+    pub commands: CommandLevel,
+    /// How much working the transcript folds into a summary.
+    pub transcript: TranscriptVerbosity,
+}
+
 /// What a frontend opens sessions through.
 ///
 /// One per process, shared by every frontend the frontend asks for: two sessions
@@ -206,6 +220,16 @@ pub trait SessionManager: Send + Sync + 'static {
 
     /// The model names a session can be switched to, as `provider/model`.
     fn models(&self) -> Vec<String>;
+
+    /// The presentation settings of the workspace at `cwd`.
+    ///
+    /// A frontend calls this when it switches to a session in another workspace so
+    /// the destination's config, not the previous session's, decides how much the
+    /// surface shows. The default is a fresh surface's settings.
+    fn presentation(&self, cwd: &Path) -> Presentation {
+        let _ = cwd;
+        Presentation::default()
+    }
 
     /// End a session and stop driving it.
     ///
