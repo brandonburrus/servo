@@ -717,8 +717,8 @@ Commands:
   (none)                 Start an interactive session in the terminal
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, or inspect a session
-  secret <cmd>           Store, list, and remove secrets in the keychain
-  plugin <cmd>           Show the plugins this build installs
+  secret <cmd>           Store, list, and remove secrets from the OS keychain
+  plugin <cmd>           Show the plugins this installed
   help [command]         Show this text, or one command's
 
 Options:
