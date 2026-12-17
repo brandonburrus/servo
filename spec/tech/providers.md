@@ -18,6 +18,10 @@ A provider is a thin deterministic encoder from the canonical transcript to one 
 
 The core ships one provider, `chat_completions`: the OpenAI-compatible `/v1/chat/completions` wire format, `messages[]` plus `tools[]` with SSE streaming. OpenAI, OpenRouter, LiteLLM, vLLM, Ollama, Azure, and GitHub Models all speak it ([ADR-0004](../adr/0004-chat-completions-only-core.md)). Other providers are plugins implementing the same trait plus a `ProviderFactory` registered through `Registry::provider`, keyed by the `api` value. A configured endpoint (`providers.<name>`, see [Configuration](config.md#configuration)) names its implementation through `api`; the host resolves the endpoint's URL, key, `extra_body`, and headers, then asks the registered factory to build a provider for that endpoint and model. One factory serves many endpoints, and the built-in `chat_completions` provider is registered through the same path as a plugin (by the required `core` plugin). No API id is special-cased in config extraction: structural config loading reads `providers.*.api` as a string, and post-registration validation in `PluginSet::validate_config`/`validate_runtime` refuses an `api` no enabled plugin implements, naming the configured key and the registered api ids; the `messages` hint names the planned Anthropic provider (`F13`/`S361`).
 
+`ProviderEndpoint`'s `Debug` output redacts the key and every header and
+`extra_body` value, showing only their names, so a plugin that logs one leaks no
+credential.
+
 ```rust
 pub struct ProviderEndpoint {
     pub api: String,

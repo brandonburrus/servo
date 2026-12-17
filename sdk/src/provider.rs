@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 use crate::Result;
@@ -15,7 +16,7 @@ use crate::Result;
 ///
 /// The host resolves keys and config into this type so a plugin never depends on
 /// the host's configuration types.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProviderEndpoint {
     /// The configured `api` dialect id this endpoint speaks.
     pub api: String,
@@ -40,6 +41,35 @@ impl ProviderEndpoint {
             extra_body: Map::new(),
             headers: BTreeMap::new(),
         }
+    }
+}
+
+/// The key, header values, and body values can all carry credentials, so a
+/// plugin that logs an endpoint shows only their names.
+impl fmt::Debug for ProviderEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const REDACTED: &str = "[redacted]";
+        f.debug_struct("ProviderEndpoint")
+            .field("api", &self.api)
+            .field("base_url", &self.base_url)
+            .field("api_key", &self.api_key.as_ref().map(|_| REDACTED))
+            .field(
+                "extra_body",
+                &self
+                    .extra_body
+                    .keys()
+                    .map(|name| (name, REDACTED))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .field(
+                "headers",
+                &self
+                    .headers
+                    .keys()
+                    .map(|name| (name, REDACTED))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .finish()
     }
 }
 
@@ -94,6 +124,38 @@ pub trait Provider: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_endpoint_debugs_without_its_key_header_values_or_body_values() {
+        let mut endpoint = ProviderEndpoint::new("chat_completions");
+        endpoint.base_url = Some("https://api.example.test/v1".to_owned());
+        endpoint.api_key = Some("sk-do-not-print".to_owned());
+        endpoint
+            .headers
+            .insert("x-team".to_owned(), "header-do-not-print".to_owned());
+        endpoint.extra_body.insert(
+            "user".to_owned(),
+            serde_json::json!({ "token": "body-do-not-print" }),
+        );
+        let printed = format!("{endpoint:?}");
+        assert!(!printed.contains("do-not-print"), "{printed}");
+        for shown in [
+            "chat_completions",
+            "https://api.example.test/v1",
+            "x-team",
+            "user",
+            "[redacted]",
+        ] {
+            assert!(printed.contains(shown), "{shown}: {printed}");
+        }
+    }
+
+    #[test]
+    fn an_endpoint_with_nothing_secret_debugs_as_empty_rather_than_redacted() {
+        let printed = format!("{:?}", ProviderEndpoint::new("chat_completions"));
+        assert!(printed.contains("api_key: None"), "{printed}");
+        assert!(!printed.contains("[redacted]"), "{printed}");
+    }
 
     /// Providers are handed out behind a trait object, so both the borrowed and
     /// the owned form have to compile.
