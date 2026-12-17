@@ -386,7 +386,12 @@ mod tests {
             report.configured_mode,
             servo_agent_core::default_sandbox_mode()
         );
-        assert_eq!(report.posture.is_some(), cfg!(target_os = "macos"));
+        let posture = report
+            .posture
+            .as_ref()
+            .expect("the default executor is available");
+        assert_eq!(posture.executor, servo_agent_core::default_sandbox_mode());
+        assert_eq!(posture.sandboxed, cfg!(target_os = "macos"));
     }
 
     #[cfg(target_os = "macos")]
