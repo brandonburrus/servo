@@ -2,6 +2,11 @@
 
 ## 2026-12-17
 
+- Split two slices that held delivered or near-term features open behind later
+  work: `S100` now covers only the command path and is checked, closing `F35`,
+  with the job path verified by new `S455` under `F33` and persistent shells by
+  `S97`; `S202` (native Windows packaging) moved from `F75` to new `F120`, an
+  optional feature beside `F41`.
 - Corrected roadmap drift: `S213` and `F81` are checked because all six crates
   are on crates.io as of `0.3.0`, the trust and secret-redaction exit-gate items
   cite their end-to-end evidence, `S372` no longer pins `0.1.0`, the Deferred

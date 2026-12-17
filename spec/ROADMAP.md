@@ -139,7 +139,7 @@ milestones continue at `M13`.
   - [ ] Write a local diagnostic log.
   - [ ] Keep acceptance and transport coverage current, including the session RPC contract.
 - [ ] **M16 — Portability and language SDKs (proposed).** Run with supported Linux and container executors and distribute the language SDKs. **Requires:** `F39`, `F40`, `F80`, `F82`, `F83`.
-  Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) is assigned here as an optional platform and does not gate.
+  Version compatibility (`F80`) is pulled forward because the SDKs depend on it; Native Windows runtime (`F41`) and its distribution (`F120`) are assigned here as an optional platform and do not gate.
   **Exit gate:**
   - [ ] On Linux and container backends, demonstrate workspace containment, interrupt, and resume.
   - [ ] Publish the Python SDK under the version-compatibility policy.
@@ -502,10 +502,10 @@ milestones continue at `M13`.
     - [x] **S88** — Guard the process group on spawn and reconcile it on resume before reading config, task input, or history.
     - [x] **S89** — Stop verified groups, report uncertain outcomes instead of signalling unverified processes, and carry verdicts through a later interrupted resume.
     - [x] **S90** — Record `command.reaped` and tell the resumed model whether the interrupted call should be checked before repeating it.
-  - [ ] **F35 — macOS containment** (M3) (P1) (after `S129`) ([ADR-0015](adr/0015-macos-containment-policy-and-egress.md), [executor](../plugins/sandbox/src/lib.rs))
+  - [x] **F35 — macOS containment** (M3) (after `S129`) ([ADR-0015](adr/0015-macos-containment-policy-and-egress.md), [executor](../plugins/sandbox/src/lib.rs))
     - [x] **S98** — Default to a pluggable macOS executor with workspace, temp, and session writes and network off.
     - [x] **S99** — Enforce protected paths and the documented dispatcher socket boundary.
-    - [ ] **S100** — Verify command, job, and persistent-shell paths use the selected executor as each ships. The command path uses the selected executor; job and persistent shells are not shipped yet.
+    - [x] **S100** — Verify the command path uses the selected executor. The job path is verified by `S455` and named persistent shells by `S97`, each when its feature ships.
     - [x] **S101** — Make hosted plugin operations' separate trust boundary visible; do not imply they are automatically sandboxed.
     - [x] **S303** — Enforce a per-project network allowlist (hostnames and ports) in the macOS executor and record each denied connection by host and port without logging payloads.
     - [x] **S304** — `servo sandbox status [--json]` reports the selected executor, whether network is off, allowlisted, or open, the allowlist entries, and the protected paths in force.
@@ -527,6 +527,7 @@ milestones continue at `M13`.
     - [ ] **S371** — `/jobs [list|logs <id>|kill <id>]` gives the owner the same window the model has, so a running job can be seen and stopped without asking the model; it reads the same records as `S92`/`S232` and never starts a job of its own.
     - [ ] **S234** — The session-end hook stops any still-running session-owned jobs before closing the session.
     - [ ] **S94** — Define and verify what resume does with orphaned jobs using the executor's guard/reconcile contract.
+    - [ ] **S455** — Verify jobs run through the selected executor, including under macOS containment (split from `S100`).
   - [ ] **F38 — Broader command permissions (proposed)** (M9) (P3) (after `F36`, `F37`)
     - [ ] **S107** — Define ordered, command-centric `permissions.rules` as `{ command, decision: allow|ask|deny }` with no `tool` field because `bash` is the only model-facing tool; first match wins, provenance is shown, and rules never widen sandbox containment.
     - [ ] **S108** — Define scope, revocation, and headless behavior; keep approvals distinct from containment.
@@ -744,7 +745,6 @@ milestones continue at `M13`.
     - [x] **S436** — Reproduce the gate locally with `task coverage`, which runs `task coverage:collect` and then the checker, and needs the `cargo-llvm-cov` pin and the `llvm-tools-preview` component that `task setup` installs.
   - [ ] **F75 — Distribution and first run** (M5) (P2)
     - [ ] **S201** — Produce and verify macOS and Linux musl release artifacts and the documented install paths.
-    - [ ] **S202** — Package and smoke-test native Windows after `F41`; a build recipe is not a published artifact.
   - [x] **F119 — Public documentation site** (M5) ([docs](../docs), [tech spec](tech/docs-site.md))
     - [x] **S448** — Build an Astro site at `getservo.dev` covering concepts, tutorials/cookbook guides, and manual reference for the CLI, configuration, session protocol, and plugin SDK, with Pagefind search and a reading-first visual system.
     - [x] **S449** — Serve the current release at `/docs/...` and frozen older editions at `/v/<version>/...`, driven by `versions.json`, with version-aware link rewriting, a slug-preserving version switcher, and archive/release tooling that refuses unsafe transitions.
@@ -753,6 +753,8 @@ milestones continue at `M13`.
   - [ ] **F76 — Self-update** (M10) (P3)
     - [ ] **S203** — Define and verify a source and integrity check for updates; retain a working installation on failure.
     - [ ] **S367** — `servo update [--check]` reports the running version against the latest available and installs only on an explicit request; `--check` changes nothing and returns a documented status when an update exists.
+  - [ ] **F120 — Native Windows distribution** (M16) (P5) (after `F41`, `F75`)
+    - [ ] **S202** — Package and smoke-test native Windows; a build recipe is not a published artifact.
 - [ ] **E11 — Plugin SDK**
   - [x] **F79 — Public Rust API and wire crates** (M1) ([SDK](../sdk), [crate names](adr/0010-publishable-crates.md), [license decision](adr/0006-licensing.md))
     - [x] **S207** — Put plugin contracts and serializable wire types in one MIT crate, `servo-agent-sdk`, with the protocol modules under `servo_agent_sdk::protocol` and re-exported at the root so a plugin author needs one import path.
