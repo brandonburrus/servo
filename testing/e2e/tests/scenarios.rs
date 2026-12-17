@@ -124,6 +124,11 @@ fn a_plugin_command_starts_a_child_session_and_reads_its_answer() {
 }
 
 #[test]
+fn a_child_session_runs_a_plugin_external_command() {
+    common::run("child-external");
+}
+
+#[test]
 fn a_child_resumed_on_its_own_keeps_the_filter_it_was_spawned_under() {
     common::run("child-resume");
 }

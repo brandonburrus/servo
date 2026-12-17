@@ -168,14 +168,6 @@ impl ChildSessions {
             eprintln!("warning: {warning}");
             self.logging.acknowledge_warning();
         }
-        // What the child is given comes before what it is told it has: its index is
-        // rendered from the commands its socket will actually host.
-        let commands = allowed_commands(&prepared.plugins, spec, request.parent_commands);
-        let hosted: Vec<String> = commands
-            .iter()
-            .map(|registered| registered.spec().name.clone())
-            .collect();
-        let prompt = prepared.child_prompt(&cwd, &hosted, spec.system_prompt.as_deref());
         // Redact before storing and hashing, the same way the top-level session
         // does, so a secret in the spawned prompt never reaches the child log.
         let redaction = prepared.redaction();
@@ -183,7 +175,6 @@ impl ChildSessions {
         // Keep the parent's handle in step with what this child resolved, so a
         // grandchild started through that handle still inherits the values.
         request.parent_redaction.add_known_values_from(&redaction);
-        let prompt = redaction.redact_prompt(&prompt);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
@@ -193,6 +184,28 @@ impl ChildSessions {
         if let Some(local_log) = &local_log {
             emitter.attach_logging_with_warning(local_log, &id, false);
         }
+
+        // One executor serves the child's shell and its external commands, so
+        // both are recorded under the child's own guard directory.
+        let executor = prepared.create_executor_with_redaction(
+            &dir,
+            Some(open.as_ref()),
+            Some(&emitter),
+            &redaction,
+        )?;
+        // What the child is given comes before what it is told it has: its index is
+        // rendered from the commands its socket will actually host.
+        let commands = allowed_commands(
+            prepared.hosted_commands(executor.clone(), Some(&open.run_dir())),
+            spec,
+            request.parent_commands,
+        );
+        let hosted: Vec<String> = commands
+            .iter()
+            .map(|registered| registered.spec().name.clone())
+            .collect();
+        let prompt = prepared.child_prompt(&cwd, &hosted, spec.system_prompt.as_deref());
+        let prompt = redaction.redact_prompt(&prompt);
 
         // Everything that can fail without a socket is done before one exists.
         store_prompt(&open, prompt.text())?;
@@ -239,13 +252,7 @@ impl ChildSessions {
         let extra_env = dispatcher
             .as_ref()
             .map_or_else(Vec::new, |dispatcher| dispatcher.shell_env());
-        let shell = prepared.shell_with_redaction(
-            &dir,
-            Some(open.as_ref()),
-            &extra_env,
-            Some(&emitter),
-            &redaction,
-        )?;
+        let shell = prepared.shell_over(executor, &dir, Some(open.as_ref()), &extra_env);
         let settings = SessionSettings {
             session_id: id,
             parent_id: Some(request.parent.clone()),
@@ -273,25 +280,24 @@ impl ChildSessions {
     }
 }
 
-/// The commands a child is given: what its own filter keeps, and only where the
-/// session that started it hosts that command too.
+/// The commands a child is given out of everything its own config hosts: what its
+/// own filter keeps, and only where the session that started it hosts that command
+/// too.
 ///
 /// A filter narrows; it never grants. `Only(["delegate"])` on a child would
 /// otherwise hand it `delegate` and, through the grandchild it could start with an
 /// `All` filter, everything this process knows how to host.
 fn allowed_commands(
-    plugins: &PluginSet,
+    hosted: Vec<RegisteredCommand>,
     spec: &ChildSpec,
     parent_commands: &[String],
 ) -> Vec<RegisteredCommand> {
-    plugins
-        .commands()
-        .iter()
+    hosted
+        .into_iter()
         .filter(|registered| {
             let name = &registered.spec().name;
-            spec.commands.allows(name) && parent_commands.iter().any(|hosted| hosted == name)
+            spec.commands.allows(name) && parent_commands.iter().any(|held| held == name)
         })
-        .cloned()
         .collect()
 }
 
@@ -534,6 +540,14 @@ mod tests {
             .expect("registers")
     }
 
+    /// What a session whose config loads `plugins` would host.
+    fn offered(plugins: PluginSet) -> Vec<RegisteredCommand> {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut prepared = crate::assemble::tests::prepared(dir.path());
+        prepared.plugins = plugins;
+        prepared.hosted_commands(Arc::new(servo_agent_core::LocalExecutor::new()), None)
+    }
+
     fn names(commands: &[RegisteredCommand]) -> Vec<&str> {
         commands
             .iter()
@@ -550,32 +564,101 @@ mod tests {
         // `All` is a filter like any other: it cannot hand over `delegate` from a
         // session that does not host it, which is what keeps a grandchild from
         // regaining what its own parent was stripped of.
-        let plugins = hosting();
+        let plugins = offered(hosting());
         let parent: [String; 0] = [];
-        assert!(allowed_commands(&plugins, &ChildSpec::new("go"), &parent).is_empty());
+        assert!(allowed_commands(plugins.clone(), &ChildSpec::new("go"), &parent).is_empty());
 
         let parent = ["delegate".to_owned()];
         assert_eq!(
-            names(&allowed_commands(&plugins, &ChildSpec::new("go"), &parent)),
+            names(&allowed_commands(plugins, &ChildSpec::new("go"), &parent)),
             ["delegate"]
         );
     }
 
     #[test]
     fn a_childs_filter_can_only_narrow_what_its_parent_hosts() {
-        let plugins = hosting();
+        let plugins = offered(hosting());
         let parent = ["delegate".to_owned()];
 
         let narrowed =
             ChildSpec::new("go").with_commands(CommandFilter::Only(vec!["delegate".to_owned()]));
         assert_eq!(
-            names(&allowed_commands(&plugins, &narrowed, &parent)),
+            names(&allowed_commands(plugins.clone(), &narrowed, &parent)),
             ["delegate"]
         );
 
         let elsewhere =
             ChildSpec::new("go").with_commands(CommandFilter::Only(vec!["hello".to_owned()]));
-        assert!(allowed_commands(&plugins, &elsewhere, &parent).is_empty());
+        assert!(allowed_commands(plugins, &elsewhere, &parent).is_empty());
+    }
+
+    /// A plugin that hosts an external executable beside the fixture commands.
+    #[derive(Debug)]
+    struct External;
+
+    impl servo_agent_sdk::Plugin for External {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("external", "0.0.0", "hosts one external command")
+        }
+
+        fn register(&self, registry: &mut Registry, _config: &PluginConfig) -> PluginResult<()> {
+            registry.external_command(CommandSpec::new("ext", "external", "ext"), "/bin/sh".into());
+            Ok(())
+        }
+    }
+
+    fn with_external() -> PluginSet {
+        PluginSet::load(
+            &[Arc::new(Hosts), Arc::new(External)],
+            &PluginSettings::default(),
+            &[],
+            "servo",
+        )
+        .expect("registers")
+    }
+
+    #[test]
+    fn a_child_is_given_the_external_commands_its_parent_hosts() {
+        let parent = ["delegate".to_owned(), "ext".to_owned()];
+        assert_eq!(
+            names(&allowed_commands(
+                offered(with_external()),
+                &ChildSpec::new("go"),
+                &parent
+            )),
+            ["delegate", "ext"]
+        );
+        let only = ChildSpec::new("go").with_commands(CommandFilter::Only(vec!["ext".to_owned()]));
+        assert_eq!(
+            names(&allowed_commands(offered(with_external()), &only, &parent)),
+            ["ext"]
+        );
+    }
+
+    #[test]
+    fn a_child_is_given_no_external_command_its_parent_or_filter_leaves_out() {
+        let parent = ["delegate".to_owned()];
+        assert_eq!(
+            names(&allowed_commands(
+                offered(with_external()),
+                &ChildSpec::new("go"),
+                &parent
+            )),
+            ["delegate"],
+            "the parent does not host `ext`"
+        );
+        let parent = ["delegate".to_owned(), "ext".to_owned()];
+        let without =
+            ChildSpec::new("go").with_commands(CommandFilter::Only(vec!["delegate".to_owned()]));
+        assert_eq!(
+            names(&allowed_commands(
+                offered(with_external()),
+                &without,
+                &parent
+            )),
+            ["delegate"],
+            "the filter does not name `ext`"
+        );
     }
 
     #[test]

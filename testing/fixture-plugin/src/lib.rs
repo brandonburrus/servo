@@ -282,11 +282,12 @@ impl Command for Delegate {
             return Ok(2);
         }
         let task = invocation.argv.join(" ");
-        // Narrowed on purpose: the child keeps `delegate` and nothing else, so the
-        // resume scenario has a filter to come back to and a command it must not
-        // have afterwards.
+        // Narrowed on purpose: the child keeps `delegate` and the external
+        // command and nothing else, so the resume scenario has a filter to come
+        // back to and a command it must not have afterwards.
         let spec = ChildSpec::new(task).with_commands(servo_agent_sdk::CommandFilter::Only(vec![
             "delegate".to_owned(),
+            EXTERNAL_NAME.to_owned(),
         ]));
         let spawned = session.spawn(spec).await?;
         write(io.stdout(), format!("{}\n", spawned.reply).as_bytes()).await?;

@@ -502,20 +502,8 @@ impl Prepared {
         emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
         let boundary = self.redaction();
-        self.shell_with_redaction(workspace, session, extra_env, emitter, &boundary)
-    }
-
-    /// A shell whose executor redacts through the session's active boundary.
-    pub(crate) fn shell_with_redaction(
-        &self,
-        workspace: &Path,
-        session: Option<&servo_agent_core::OpenSession>,
-        extra_env: &[(String, String)],
-        emitter: Option<&Emitter>,
-        boundary: &servo_agent_core::RedactionBoundary,
-    ) -> Result<Shell, Fail> {
         let executor =
-            self.create_executor_with_redaction(workspace, session, emitter, boundary)?;
+            self.create_executor_with_redaction(workspace, session, emitter, &boundary)?;
         Ok(self.shell_over(executor, workspace, session, extra_env))
     }
 
