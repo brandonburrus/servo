@@ -5,8 +5,8 @@ order: 10
 ---
 
 Servo reads JSONC from a user file and project `.servo.json` files. This page
-lists every key the build accepts. Unknown keys and unsupported reserved names
-are errors rather than ignored settings.
+lists every key the build accepts. Unknown keys are errors rather than ignored
+settings.
 
 ## Layers and precedence
 
@@ -17,7 +17,7 @@ Later layers override earlier ones, key by key:
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
 | 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys; `sandbox` may only narrow the user's policy, and plugin and built-in blocks apply only when the canonical project root is trusted. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
-| 4 (highest) | `-m` / `--model` and `--bash-verbosity LEVEL` on `servo run` | The default model role, or the command block verbosity (`description`, `command`, `output`). |
+| 4 (highest) | `-m` / `--model`, `--effort LEVEL` / `--thinking LEVEL`, and `--bash-verbosity LEVEL` on `servo run` | The default model role, the reasoning effort override, or the command block verbosity (`description`, `command`, `output`). |
 
 `SERVO_CONFIG` replaces the user file path. `SERVO_HOME` replaces `~/.servo`
 for config, sessions, history, logs, and the project trust store
@@ -48,7 +48,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
+| `tui` | `disabled` and `hook_timeout_s` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `experimental` | Yes | object | reserved |
@@ -99,8 +99,17 @@ and `decision` roles stay where they are.
       "api": "chat_completions",
       "base_url": "https://api.openai.com/v1",
       "api_key_secret": "provider/openai",
-      "extra_body": { "reasoning_effort": "high" },
-      "headers": { "x-opencode-session": "servo-local" }
+      "extra_body": { "parallel_tool_calls": false },
+      "headers": { "x-opencode-session": "servo-local" },
+      "capabilities": {
+        "reasoning": { "efforts": ["low", "medium", "high"] }
+      },
+      "models": {
+        "gpt-5": { "default_reasoning_effort": "medium" },
+        "gpt-5-mini": {
+          "capabilities": { "reasoning": { "efforts": [] } }
+        }
+      }
     }
   }
 }
@@ -112,8 +121,10 @@ and `decision` roles stay where they are.
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1–200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
-| `extra_body` | No | object | Merged into every request body for the endpoint. |
+| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
+| `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`: the reasoning levels this provider's models accept (see below). |
+| `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort` and `capabilities.reasoning.efforts` (see below). |
 
 Encoder-owned headers that config may not replace: `authorization`,
 `content-type`, `accept`, `host`, `content-length`, `connection`, and
@@ -124,8 +135,15 @@ every provider is defined in config or by the environment-only default. The
 `core` plugin registers the built-in `chat_completions` provider factory; other
 plugins can register more `api` factories.
 
-Rejected: `pricing`, `caching`, `models.<id>`, and `capabilities` on a provider
-or model. Each fails with a hint naming the key.
+### Reasoning effort
+
+- `capabilities.reasoning.efforts` (provider and model) declares the levels the model accepts as free-form single-token strings: non-empty, trimmed, with no whitespace or control characters. Declared order is preserved and duplicates collapse.
+- A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. A model `reasoning` object without `efforts` inherits the provider's levels. With neither declared, the model supports no levels and every effort is refused.
+- `models.<id>.default_reasoning_effort` is the default for new sessions using that model. It must be one of the model's effective declared levels or config load fails with a message naming the provider, model, and supported levels. It applies only when the session has no override; `--effort`/`--thinking`, `/effort`, and a resumed session's stored override take precedence.
+- Levels are authoritative and never sniffed. There is no top-level `reasoning` root.
+- Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort` are user-only and rejected in project files.
+
+Unknown keys on a provider or model entry are errors naming the key.
 
 ## `budgets`
 
@@ -237,10 +255,8 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 `bash_verbosity` and `transcript_verbosity` are presentation config read by
 core, accepted even in a build without the TUI plugin linked. `disabled` and
 `hook_timeout_s` are host-owned plugin keys and require the TUI plugin. An
-invalid verbosity names its accepted values.
-
-Rejected: `tui.submit_while_running` and
-`tui.components.{titleline,statusline}`.
+invalid verbosity names its accepted values. Unknown `tui` keys are errors
+naming the key.
 
 ## `telemetry`
 
@@ -324,7 +340,10 @@ Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 
 The startup checks run before the first request: required `model.default`, every
 explicit role's provider, `base_url`, key source, and a usable key (non-empty
-credential variable or keychain secret). `servo session inspect --system-prompt` and `servo plugin ls` load
+credential variable or keychain secret), plus every configured reasoning effort
+list and default. `servo run --effort` validates the requested level against the
+resolved model before the session is built.
+`servo session inspect --system-prompt` and `servo plugin ls` load
 config with the model and key checks relaxed, so they can report what the build
 would assemble without a configured provider.
 

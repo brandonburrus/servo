@@ -219,6 +219,27 @@ pub trait SessionHandle: Send + Sync {
     /// Wait for the session to be idle and report the turn that last ended.
     async fn wait_idle(&self) -> Result<TurnOutcome>;
 
+    /// The reasoning effort the next turn will ask for, and the levels this
+    /// model supports.
+    ///
+    /// A handle that cannot say — one that only reproduces a stored log, or a
+    /// test's stub — answers with the default (no effort, no supported levels)
+    /// rather than guessing.
+    fn reasoning(&self) -> ReasoningInfo {
+        ReasoningInfo::default()
+    }
+
+    /// Set the effort the next turns ask for, or clear the override so the
+    /// model's own default applies again.
+    ///
+    /// A level the model does not support is refused and leaves the session
+    /// unchanged. `None` clears the override.
+    async fn set_reasoning(&self, _effort: Option<&str>) -> Result<ReasoningInfo> {
+        Err(crate::Error::Invalid(
+            "this session handle cannot change reasoning effort".to_owned(),
+        ))
+    }
+
     /// Ask the next turns of another model, and report what the session is on now.
     ///
     /// The name is the `provider/model` form config uses, resolved against the
@@ -304,6 +325,15 @@ pub struct TurnOutcome {
     pub text: String,
 }
 
+/// The reasoning effort a session is asking for and what its model supports.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReasoningInfo {
+    /// The effort the next request carries, when one is in force.
+    pub effort: Option<String>,
+    /// The levels the model offers, as configured.
+    pub supported: Vec<String>,
+}
+
 /// The model a session is asking now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelInfo {
@@ -345,6 +375,13 @@ impl fmt::Debug for dyn SessionHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasoning_info_defaults_to_no_effort_and_no_levels() {
+        let info = ReasoningInfo::default();
+        assert_eq!(info.effort, None);
+        assert!(info.supported.is_empty());
+    }
 
     #[test]
     fn all_lets_every_command_through() {

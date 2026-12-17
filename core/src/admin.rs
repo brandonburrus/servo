@@ -1024,6 +1024,7 @@ mod tests {
                     messages: Vec::new(),
                     tools: servo_agent_sdk::ToolDefinition::bash(),
                     params: serde_json::Map::new(),
+                    reasoning_effort: None,
                 })
                 .is_ok()
         );

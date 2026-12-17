@@ -6,8 +6,8 @@
 //! plugin boundary, and plugins may depend only on this crate.
 
 use crate::protocol::{
-    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, SessionId, Sha256Hex, TurnId,
-    TurnReason,
+    CallId, Event, EventPayload, Message, MsgId, ReapOutcome, ReasoningEffort, SessionId,
+    Sha256Hex, TurnId, TurnReason,
 };
 
 /// What `session.created` said about the session.
@@ -21,6 +21,7 @@ pub struct SessionInfo {
     pub executor: String,
     pub servo_version: String,
     pub system_prompt_sha256: Sha256Hex,
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 /// One turn, ended or in flight.

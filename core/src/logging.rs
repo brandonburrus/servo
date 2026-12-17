@@ -486,6 +486,7 @@ impl LocalLogHandle {
                 api,
                 executor,
                 servo_version,
+                reasoning_effort,
                 ..
             } => (
                 LogLevel::Info,
@@ -498,13 +499,18 @@ impl LocalLogHandle {
                     .string("provider", provider)
                     .string("api", api)
                     .string("executor", executor)
-                    .string("version", servo_version),
+                    .string("version", servo_version)
+                    .opt_string(
+                        "reasoning_effort",
+                        reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                    ),
             ),
             EventPayload::SessionResumed {
                 recovered_events,
                 dropped_bytes,
                 model,
                 provider,
+                reasoning_effort,
                 ..
             } => (
                 LogLevel::Info,
@@ -513,7 +519,11 @@ impl LocalLogHandle {
                     .uint("recovered_events", *recovered_events)
                     .uint("dropped_bytes", *dropped_bytes)
                     .opt_string("model", model.as_deref())
-                    .opt_string("provider", provider.as_deref()),
+                    .opt_string("provider", provider.as_deref())
+                    .opt_string(
+                        "reasoning_effort",
+                        reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                    ),
             ),
             EventPayload::SessionReloaded {
                 system_prompt_sha256,
@@ -537,6 +547,14 @@ impl LocalLogHandle {
                     .string("provider", provider)
                     .string("model", model)
                     .string("api", api),
+            ),
+            EventPayload::ReasoningChanged { reasoning_effort } => (
+                LogLevel::Info,
+                "reasoning.changed",
+                fields().opt_string(
+                    "reasoning_effort",
+                    reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                ),
             ),
             EventPayload::UserMessage { msg_id, content } => {
                 let parts = content.len();
@@ -590,6 +608,7 @@ impl LocalLogHandle {
                 api,
                 encoder_version,
                 model,
+                reasoning_effort,
                 message_ids,
                 body_len,
                 ..
@@ -604,6 +623,10 @@ impl LocalLogHandle {
                     .string("api", api)
                     .string("model", model)
                     .uint("encoder_version", u64::from(*encoder_version))
+                    .opt_string(
+                        "reasoning_effort",
+                        reasoning_effort.as_ref().map(|effort| effort.as_str()),
+                    )
                     .uint("message_count", message_ids.len() as u64)
                     .uint("body_len", *body_len),
             ),
@@ -1457,6 +1480,7 @@ mod tests {
                 plugins: Vec::new(),
                 system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
                 system_prompt_blob: BlobRef::new("blob_prompt"),
+                reasoning_effort: None,
             },
         );
         let text = read_log(&dir);
@@ -1465,6 +1489,91 @@ mod tests {
         assert_eq!(text.matches("session_id=").count(), 1, "{text}");
         assert!(!text.contains("/private/workspace"), "{text}");
         assert!(!text.contains("blob_prompt"), "{text}");
+    }
+
+    #[test]
+    fn reasoning_events_record_the_effort_they_use() {
+        let (dir, _clock, _log, handle) = setup(LogLevel::Info, false, 1_780_000_000);
+        let high = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
+        let low = servo_agent_sdk::ReasoningEffort::parse("low").unwrap();
+        handle.observe(
+            &session(),
+            &EventPayload::SessionCreated {
+                schema_version: 1,
+                session_id: SessionId::from("ses_1"),
+                parent_id: None,
+                depth: 0,
+                cwd: "/work".to_owned(),
+                model: "gpt-5".to_owned(),
+                provider: "openai".to_owned(),
+                api: "chat_completions".to_owned(),
+                executor: "local".to_owned(),
+                servo_version: "0.1.0".to_owned(),
+                plugins: Vec::new(),
+                system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
+                system_prompt_blob: BlobRef::new("sha256:abc"),
+                reasoning_effort: Some(high.clone()),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::SessionResumed {
+                recovered_events: 1,
+                dropped_bytes: 0,
+                servo_version: "0.1.0".to_owned(),
+                system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
+                system_prompt_blob: BlobRef::new("sha256:abc"),
+                model: None,
+                provider: None,
+                reasoning_effort: Some(low.clone()),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::ModelRequest {
+                turn_id: TurnId::from("turn_1"),
+                req_id: ReqId::from("req_1"),
+                attempt: 1,
+                provider: "openai".to_owned(),
+                api: "chat_completions".to_owned(),
+                encoder_version: 4,
+                model: "gpt-5".to_owned(),
+                reasoning_effort: Some(low.clone()),
+                message_ids: vec![MsgId::from("msg_1")],
+                messages_blob: None,
+                tools_blob: None,
+                params: serde_json::Map::new(),
+                system_prompt_sha256: Sha256Hex::new("a".repeat(64)),
+                body_sha256: Sha256Hex::new("b".repeat(64)),
+                body_len: 12,
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::ReasoningChanged {
+                reasoning_effort: Some(high),
+            },
+        );
+        handle.observe(
+            &session(),
+            &EventPayload::ReasoningChanged {
+                reasoning_effort: None,
+            },
+        );
+        let text = read_log(&dir);
+        assert!(text.contains("session.created"), "{text}");
+        assert!(text.contains("session.resumed"), "{text}");
+        assert!(text.contains("model.request"), "{text}");
+        assert!(text.contains("reasoning.changed"), "{text}");
+        assert!(
+            text.matches("reasoning_effort=\"high\"").count() >= 2,
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("reasoning_effort=\"low\"").count(),
+            2,
+            "{text}"
+        );
     }
 
     #[test]

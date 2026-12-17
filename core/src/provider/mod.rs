@@ -11,7 +11,7 @@ use servo_agent_sdk::{
 };
 
 use crate::config::{Config, Endpoint, KeySource};
-use crate::session::{ModelChoice, Providers};
+use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
 
@@ -154,10 +154,7 @@ pub fn resolve_key(
 }
 
 impl ConfiguredProviders {
-    fn resolve_with_values(
-        &self,
-        spec: &str,
-    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+    fn resolve_with_values(&self, spec: &str) -> Result<ResolvedProviderWithRedaction> {
         let (model, endpoint) = self
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
@@ -185,6 +182,7 @@ impl ConfiguredProviders {
                 &model.id,
             )
             .map_err(|error| Error::Invalid(error.to_string()))?;
+        let reasoning = self.config.reasoning_profile(&model);
         Ok((
             provider,
             ModelChoice {
@@ -192,6 +190,7 @@ impl ConfiguredProviders {
                 model: model.id,
                 api: endpoint.api,
             },
+            reasoning,
             values,
         ))
     }
@@ -218,9 +217,9 @@ fn redaction_values_for(
 }
 
 impl Providers for ConfiguredProviders {
-    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)> {
-        let (provider, choice, _) = self.resolve_with_values(spec)?;
-        Ok((provider, choice))
+    fn resolve(&self, spec: &str) -> Result<ResolvedProvider> {
+        let (provider, choice, reasoning, _) = self.resolve_with_values(spec)?;
+        Ok((provider, choice, reasoning))
     }
 
     fn redaction_values(&self, spec: &str) -> Vec<String> {
@@ -233,20 +232,19 @@ impl Providers for ConfiguredProviders {
         redaction_values_for(&endpoint, &self.env, key.as_deref())
     }
 
-    fn resolve_with_redaction(
-        &self,
-        spec: &str,
-    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+    fn resolve_with_redaction(&self, spec: &str) -> Result<ResolvedProviderWithRedaction> {
         self.resolve_with_values(spec)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use servo_agent_sdk::{Error, ProviderFactory, Result, SecretEntry, SecretStore, SecretValue};
+    use servo_agent_sdk::{
+        Error, Provider, ProviderEndpoint, ProviderFactory, Result, SecretEntry, SecretStore,
+        SecretValue,
+    };
 
     use crate::config::{KeySource, Sources, load};
     use crate::session::Providers;
@@ -360,10 +358,55 @@ mod tests {
         let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::with("provider/local", "k"));
         let providers = ConfiguredProviders::new(config, sources.env, Some(store))
             .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
-        let (_, choice) = providers
+        let (_, choice, _) = providers
             .resolve("local/qwen3")
             .expect("the stored key is found");
         assert_eq!(choice.model, "qwen3");
+    }
+
+    /// The levels come from config, so a switch reports them whichever factory
+    /// serves the endpoint's api.
+    #[test]
+    fn a_switch_through_a_plugin_factory_reports_the_declared_levels() {
+        struct PluginDialect;
+        impl ProviderFactory for PluginDialect {
+            fn api(&self) -> &str {
+                "plugin_dialect"
+            }
+
+            fn create(&self, _: &ProviderEndpoint, model: &str) -> Result<Arc<dyn Provider>> {
+                ChatCompletionsFactory.create(&ProviderEndpoint::new(self.api()), model)
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "model": {"default": "mine/m"},
+                "providers": {"mine": {
+                    "api": "plugin_dialect",
+                    "base_url": "http://127.0.0.1:1/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {"m": {"default_reasoning_effort": "high"}}
+                }}
+            }"#,
+        )
+        .expect("write the config");
+        let sources = Sources::new(dir.path())
+            .with_user_config(path)
+            .with_env("K", "k");
+        let config = load(&sources, None).expect("loads");
+        let providers = ConfiguredProviders::new(config, sources.env, None)
+            .with_factories([Arc::new(PluginDialect) as Arc<dyn ProviderFactory>]);
+
+        let (_, choice, reasoning) = providers.resolve("mine/m").expect("resolves");
+
+        assert_eq!(choice.api, "plugin_dialect");
+        assert_eq!(reasoning.supported.len(), 2);
+        assert_eq!(reasoning.default.expect("a default").as_str(), "high");
     }
 
     #[test]
@@ -406,7 +449,7 @@ mod tests {
             (KEY_VAR, "from-the-snapshot"),
         ]);
 
-        let (_, choice) = providers
+        let (_, choice, _) = providers
             .resolve("local/qwen3")
             .expect("the snapshot's key is enough, though the process has none");
 
@@ -453,7 +496,7 @@ mod tests {
         )
         .with_factories([Arc::new(ChatCompletionsFactory) as Arc<dyn ProviderFactory>]);
 
-        let (_, choice, values) = providers
+        let (_, choice, _, values) = providers
             .resolve_with_redaction("local/qwen3")
             .expect("the stored key is found");
 

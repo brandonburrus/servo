@@ -412,6 +412,7 @@ mod tests {
             plugins: Vec::new(),
             system_prompt_sha256: Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
+            reasoning_effort: None,
         }
     }
 

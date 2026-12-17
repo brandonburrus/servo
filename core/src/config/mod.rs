@@ -29,7 +29,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
+use servo_agent_sdk::{
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
+};
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
 pub use files::ConfigEdit;
@@ -76,6 +78,75 @@ pub(crate) const RESERVED_HEADERS: &[&str] = &[
     "transfer-encoding",
 ];
 
+/// Where to declare reasoning levels when a model's effort is unsupported.
+pub const REASONING_CAPABILITIES_HINT: &str = "declare the accepted levels in providers.<name>.capabilities.reasoning.efforts, or \
+     per model in providers.<name>.models.<id>.capabilities.reasoning.efforts";
+
+/// Reasoning capability declared for a provider or model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReasoningCapabilities {
+    /// The effort levels this provider or model accepts, in declared order.
+    pub efforts: Vec<ReasoningEffort>,
+}
+
+/// Provider capability declarations read by this build.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderCapabilities {
+    /// Endpoint-level reasoning capability, if declared.
+    pub reasoning: Option<ReasoningCapabilities>,
+}
+
+/// Model capability declarations read by this build.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelCapabilities {
+    /// Model-level reasoning capability, overriding the provider's when present.
+    pub reasoning: Option<ReasoningCapabilities>,
+}
+
+/// One configured model profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModelProfile {
+    /// Default reasoning effort for new sessions using this model.
+    pub default_reasoning_effort: Option<ReasoningEffort>,
+    /// Model-level capability overrides.
+    pub capabilities: Option<ModelCapabilities>,
+}
+
+/// The effective reasoning settings for one resolved model.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReasoningProfile {
+    /// Levels the model accepts, in declared order.
+    pub supported: Vec<ReasoningEffort>,
+    /// Configured default for the model, if any.
+    pub default: Option<ReasoningEffort>,
+}
+
+impl ReasoningProfile {
+    /// Whether `effort` is among the declared levels.
+    #[must_use]
+    pub fn supports(&self, effort: &ReasoningEffort) -> bool {
+        self.supported.contains(effort)
+    }
+
+    /// Why an effort the model does not declare is refused.
+    #[must_use]
+    pub fn refusal(&self, provider: &str, model: &str, effort: &ReasoningEffort) -> String {
+        if self.supported.is_empty() {
+            format!(
+                "provider `{provider}` model `{model}` declares no reasoning levels, so \
+                 `{effort}` cannot be selected; {REASONING_CAPABILITIES_HINT}"
+            )
+        } else {
+            let supported: Vec<&str> = self.supported.iter().map(ReasoningEffort::as_str).collect();
+            format!(
+                "provider `{provider}` model `{model}` does not support reasoning effort \
+                 `{effort}`; supported: {}",
+                supported.join(", ")
+            )
+        }
+    }
+}
+
 /// One configured endpoint, as written.
 ///
 /// `base_url`, `api_key_env`, and `api_key_secret` are optional because the
@@ -99,6 +170,10 @@ pub struct ProviderConfig {
     /// Extra headers on every request to this endpoint, for gateways that route
     /// or cache on one. Values can be credentials, so `Debug` prints only names.
     pub headers: BTreeMap<String, String>,
+    /// Explicit capability declarations for this provider.
+    pub capabilities: ProviderCapabilities,
+    /// Per-model profiles keyed by wire model id.
+    pub models: BTreeMap<String, ModelProfile>,
 }
 
 // A configured header value may be a session token, so the derived `Debug` would
@@ -112,6 +187,8 @@ impl fmt::Debug for ProviderConfig {
             .field("api_key_secret", &self.api_key_secret)
             .field("extra_body", &self.extra_body)
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
+            .field("capabilities", &self.capabilities)
+            .field("models", &self.models)
             .finish()
     }
 }
@@ -125,6 +202,8 @@ impl Default for ProviderConfig {
             api_key_secret: None,
             extra_body: Map::new(),
             headers: BTreeMap::new(),
+            capabilities: ProviderCapabilities::default(),
+            models: BTreeMap::new(),
         }
     }
 }
@@ -527,8 +606,24 @@ impl Config {
         extract::endpoint_for(&role.provider, &mut providers, env, false)
     }
 
-    /// Every environment variable a provider named as its key, plus the resolved
-    /// endpoint's key variable, sorted and deduped.
+    /// The effective reasoning capability and default for `model`.
+    #[must_use]
+    pub fn reasoning_profile(&self, model: &ResolvedModel) -> ReasoningProfile {
+        let Some(provider) = self.providers.get(&model.provider) else {
+            return ReasoningProfile::default();
+        };
+        let profile = provider.models.get(&model.id);
+        let supported = profile
+            .and_then(|profile| profile.capabilities.as_ref())
+            .and_then(|capabilities| capabilities.reasoning.as_ref())
+            .or(provider.capabilities.reasoning.as_ref())
+            .map(|reasoning| reasoning.efforts.clone())
+            .unwrap_or_default();
+        let default = profile.and_then(|profile| profile.default_reasoning_effort.clone());
+        ReasoningProfile { supported, default }
+    }
+
+    /// Every environment variable a provider named as its key, sorted and deduped.
     ///
     /// The shell manager withholds these from every command: a key servo was given
     /// is not the model's to read. The resolved endpoint's variable is included so
@@ -1532,6 +1627,232 @@ mod tests {
             .with_user_config(dir.path().join("home/config.json"))
             .with_env("OPENAI_API_KEY", "sk-test");
         (dir, sources)
+    }
+
+    fn config_from(value: serde_json::Value) -> Result<Config, ConfigError> {
+        let dir = tree(&[("home/config.json", &value.to_string())]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        load(&sources, None)
+    }
+
+    #[test]
+    fn reasoning_profile_inherits_provider_levels_and_model_default() {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high", "low"]}},
+                    "models": {
+                        "gpt-5": {"default_reasoning_effort": "high"}
+                    }
+                }
+            }
+        }))
+        .expect("loads");
+        let profile = config.reasoning_profile(&config.model);
+        assert_eq!(
+            profile
+                .supported
+                .iter()
+                .map(ReasoningEffort::as_str)
+                .collect::<Vec<_>>(),
+            ["low", "high"]
+        );
+        assert_eq!(
+            profile.default.as_ref().map(ReasoningEffort::as_str),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn a_model_reasoning_object_without_efforts_inherits_the_providers() {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {
+                        "gpt-5": {
+                            "default_reasoning_effort": "high",
+                            "capabilities": {"reasoning": {}}
+                        }
+                    }
+                }
+            }
+        }))
+        .expect("an inherited level is a valid default");
+        let profile = config.reasoning_profile(&config.model);
+        assert_eq!(
+            profile
+                .supported
+                .iter()
+                .map(ReasoningEffort::as_str)
+                .collect::<Vec<_>>(),
+            ["low", "high"]
+        );
+    }
+
+    #[test]
+    fn model_reasoning_levels_override_provider_levels_even_when_empty() {
+        let inherited = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {
+                        "gpt-5": {"capabilities": {"reasoning": {"efforts": ["medium"]}}}
+                    }
+                }
+            }
+        }))
+        .expect("loads");
+        let profile = inherited.reasoning_profile(&inherited.model);
+        assert_eq!(
+            profile
+                .supported
+                .iter()
+                .map(ReasoningEffort::as_str)
+                .collect::<Vec<_>>(),
+            ["medium"]
+        );
+
+        let disabled = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {
+                        "gpt-5": {"capabilities": {"reasoning": {"efforts": []}}}
+                    }
+                }
+            }
+        }))
+        .expect("loads");
+        assert!(
+            disabled
+                .reasoning_profile(&disabled.model)
+                .supported
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_model_default_must_be_in_the_effective_supported_set() {
+        let error = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {
+                        "gpt-5": {"default_reasoning_effort": "max"}
+                    }
+                }
+            }
+        }))
+        .expect_err("unsupported default");
+        assert!(
+            error.problem().contains(
+                "providers.openai.models.gpt-5.default_reasoning_effort is `max`, which openai/gpt-5 does not support"
+            ),
+            "{}",
+            error.problem()
+        );
+        assert!(error.hint().contains("low, high"), "{}", error.hint());
+
+        let undeclared = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "models": {"gpt-5": {"default_reasoning_effort": "low"}}
+                }
+            }
+        }))
+        .expect_err("no declared levels");
+        assert!(
+            undeclared.hint().contains("capabilities.reasoning.efforts"),
+            "{}",
+            undeclared.hint()
+        );
+
+        config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low"]}},
+                    "models": {
+                        "gpt-5": {
+                            "capabilities": {"reasoning": {"efforts": []}},
+                            "default_reasoning_effort": "low"
+                        }
+                    }
+                }
+            }
+        }))
+        .expect_err("empty model levels disable the inherited effort");
+    }
+
+    #[test]
+    fn reasoning_levels_and_defaults_are_validated_tokens_and_user_only() {
+        let error = config_from(json!({
+            "providers": {
+                "openai": {
+                    "capabilities": {"reasoning": {"efforts": ["very high"]}}
+                }
+            }
+        }))
+        .expect_err("space is not a single token");
+        assert!(
+            error.problem().contains("single token"),
+            "{}",
+            error.problem()
+        );
+
+        let dir = tree(&[
+            (
+                "home/config.json",
+                &json!({
+                    "model": {"default": "openai/gpt-5"},
+                    "providers": {
+                        "openai": {
+                            "base_url": "https://api.openai.com/v1",
+                            "api_key_env": "K"
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+            (
+                ".servo.json",
+                &json!({
+                    "providers": {"openai": {"models": {"gpt-5": {"default_reasoning_effort": "low"}}}}
+                })
+                .to_string(),
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let error = load(&sources, None).expect_err("project model profiles are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.default_reasoning_effort, which only user config may set"
+        );
     }
 
     fn error(sources: &Sources, flag: Option<&str>) -> ConfigError {

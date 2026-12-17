@@ -23,7 +23,7 @@ Config is loaded in layers. Each layer overrides the ones before it:
 | 1 (lowest) | User config: `~/.servo/config.json` | `SERVO_CONFIG` replaces this path; `SERVO_HOME` replaces `~/.servo` |
 | 2 | Project config: every `.servo.json` from the git repository root down to the cwd | Nearer files override farther ones. Outside a git repository, only the cwd is checked. A resumed session layers from the session's own `cwd`, not from wherever the resume was typed, so a resume runs with the configuration the workspace had. The surface a resume starts is chosen from those same layers, so they are read from the session's workspace before the surface is built: resuming project A from project B starts A's frontend, not B's. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See environment overrides below |
-| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL` | Model value (`provider/model` or `model`); or a `tui.bash_verbosity` level (`description`, `command`, `output`) |
+| 4 (highest) | CLI flags: `-m/--model`, `--bash-verbosity LEVEL`, `--effort LEVEL`/`--thinking LEVEL` | Model value (`provider/model` or `model`); a `tui.bash_verbosity` level (`description`, `command`, `output`); or a reasoning effort level the resolved model declares (`--effort` and `--thinking` set the same override, which outranks `default_reasoning_effort` and, on resume, a stored override) |
 
 Every config file is parsed as **JSONC**: `//` and `/* */` comments and trailing commas are valid. Other JSON5 extensions are not accepted; single quotes, bare property names, missing commas, and non-JSON numbers are syntax errors naming the file and line/column. A UTF-8 BOM is ignored, and a comments-only file is an empty settings object. The same parser is the intended parser for the dedicated keybind and theme files; wire payloads, session records, and plugin payloads remain strict JSON.
 
@@ -95,11 +95,11 @@ The setting arrives with background jobs (`F33`).
 - **Providers are named endpoints.** `providers.<name>` holds:
   - `base_url` and a key source: where requests go and where the key comes from. `api_key_env` names an environment variable. `api_key_secret` names a logical secret in the `secrets` plugin's OS keychain store, normally `provider/<name>`; setting both `api_key_env` and `api_key_secret` on one provider is an error because the source is ambiguous. `SERVO_API_KEY_ENV` overrides either source for the resolved provider.
   - `api`: the provider factory that encodes for that endpoint. It defaults to `chat_completions`, which the required `core` plugin registers through the same `Registry::provider` path plugins use (the OpenAI-compatible Chat Completions wire format). Config extraction reads `api` structurally; after plugins load, every configured `providers.*.api` is validated against the enabled registrations, and an unknown id is an error naming the key and the registered ids. The planned Anthropic-compatible API name is `messages`; it is unsupported until its plugin ships and its error hint names `F13`/`S361`.
-  - `extra_body`: merged into every request body (for example, reasoning params).
+  - `extra_body`: merged into every request body (for example, reasoning params). A canonical `reasoning_effort` the session asks for overrides `extra_body` and `params` for that key, and an absent canonical effort removes any configured `reasoning_effort` from the body; other keys pass through untouched. A configured `extra_body.reasoning_effort` is therefore never sent, and a run warns about it, naming the keys that replace it.
   - `headers`: extra request headers, sent on every request to that endpoint. For gateways that route or cache on one, such as OpenCode's `x-opencode-session`, or for a client-specific `user-agent`. Header names are case-insensitive and stored lowercased. The encoder's own headers (`authorization`, `content-type`, `accept`), and the framing headers it must control (`host`, `content-length`, `connection`, `transfer-encoding`), cannot be replaced: setting one is an error at load rather than a duplicate on the wire.
   - `pricing` and `caching`: reserved for cost display, evals, and cache pricing; this build rejects them with hints (`F12`/`S31`, `F102`/`S348`/`S349`, `F118`/`S447`).
-  - `models.<id>`: planned per-model profile. Explicit pricing and cache pricing override models.dev inference; `default_reasoning_effort` sets that model's default and is overridden by session flags and slash commands. There is no top-level `reasoning` root.
-  - `capabilities` (provider and model): planned declarations of roles, parts, request params, and reasoning echo/efforts. Configured declarations are authoritative; omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
+  - `models.<id>`: per-model profile. `default_reasoning_effort` is the default reasoning effort for new sessions using that model: user-only, a free-form single-token level validated against the model's effective declared efforts, applied when a session has no override, and overridden by `--effort`/`--thinking`, `/effort`, and a resumed session's stored override. Explicit pricing and cache pricing remain planned and override models.dev inference (`F12`/`F102`). There is no top-level `reasoning` root.
+  - `capabilities` (provider and model): `capabilities.reasoning.efforts` declares the free-form single-token reasoning levels an endpoint and model accept, in declared order with duplicates collapsed. It is user-only. A model's `efforts` list overrides the provider's even when empty, so an empty model list disables reasoning there, while a model `reasoning` object without `efforts` inherits the provider's; with neither declared, effective supported levels are empty. The effective set is authoritative: every flag, slash command, and configured default is validated against it, and the selected encoder can refuse a level its dialect cannot carry; reasoning levels are never sniffed, so an undeclared endpoint supports none and the error points at this key. Roles, parts, request params, and reasoning echo remain planned (`F112`/`S421`/`S424`/`S425`); explicit declarations for those win and omitted endpoint capabilities are sniffed once per endpoint, cached, and never re-guessed per reply.
 
   Two names can share an `api`. For example, `openai` and `github` both speak `chat_completions`. Servo ships no built-in provider definitions; plugins may contribute provider factories, and the required `core` plugin contributes the built-in `chat_completions` factory. Every provider is still defined in config or environment. Every configured provider's `api` is validated after plugin registration, even if it is not selected, so an unsupported encoder cannot sit dormant until selected. `sandbox.mode` is validated the same way against registered executor ids. Context policy selection stays host code (identity today) and adds no `context.policy` key; plugin registration, reload, and enable/disable likewise add no config keys.
 - **Model roles and resolution.** `model` is an object:
@@ -183,7 +183,8 @@ The setting arrives with background jobs (`F33`).
     writer and failure latch stay shared by the process.
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
-  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (when added), or a provider model's `capabilities` / `default_reasoning_effort` (when added)
+  - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (including `capabilities.reasoning.efforts`), or a provider model's `capabilities` / `default_reasoning_effort`
+  - anything under `sandbox`
   - `bash.env_strip`
   - anything under `telemetry`
   - anything under `logging`
@@ -239,10 +240,11 @@ The setting arrives with background jobs (`F33`).
   only in user config and ignored by validation; no known key names inside it
   produce hints. Every planned core root is reserved now so a plugin cannot claim
   it: `permissions` and `session` get hints naming their owning slices, and
-  `providers.*.pricing`/`caching`/`models`, provider/model `capabilities`,
-  `default_reasoning_effort`, and planned plugin blocks are rejected with hints
-  until the code that reads them ships. `sandbox` and `sandbox.network` are read by
-  this build. Unknown keys elsewhere
+  `providers.*.pricing`/`caching`, model pricing/caching and capabilities beyond
+  `reasoning.efforts`, and planned plugin blocks are rejected with hints until the
+  code that reads them ships. `sandbox`, `sandbox.network`, provider/model
+  `capabilities.reasoning.efforts`, and per-model `default_reasoning_effort` are
+  read by this build. Unknown keys elsewhere
   are errors naming the accepted keys. JSONC syntax errors name the file and
   line/column.
 - **Errors are actionable:** every config error uses the two-line standard shape
@@ -292,8 +294,10 @@ owning roadmap item; they are not accepted early.
       "extra_body": {},
       "headers": {},
 
-      // PLANNED F112/S421/S424/S425 — explicit declarations win; omitted
-      // endpoint capabilities are sniffed once per endpoint and cached.
+      // `reasoning.efforts` is shipped (F87): explicit reasoning levels,
+      // never sniffed. The rest is PLANNED F112/S421/S424/S425 — explicit
+      // declarations win; omitted endpoint capabilities are sniffed once per
+      // endpoint and cached.
       "capabilities": {
         "roles": ["default", "summarizer", "decision"],
         "parts": ["text", "image"],
@@ -303,11 +307,12 @@ owning roadmap item; they are not accepted early.
 
       "models": {
         "gpt-5": {
+          // PLANNED F112/S421 — capabilities beyond reasoning efforts.
           "capabilities": { "parts": ["text", "image"] },
 
-          // PLANNED F87/S277/S278/S301 — default for new sessions; flags and
-          // slash commands override per session. There is no top-level
-          // `reasoning` root.
+          // Shipped F87 — default for new sessions; flags and slash commands
+          // override per session. S301 covers showing config-sourced values
+          // read-only in the surface. There is no top-level `reasoning` root.
           "default_reasoning_effort": "medium",
 
           // PLANNED F12/S31 — explicit provider/model pricing wins over
@@ -392,10 +397,12 @@ Future domains, owned by existing roadmap slices, are:
   command-centric `permissions.rules` (`{ command, decision: allow|ask|deny }`, no
   `tool` field). Rules never widen sandbox containment.
 - **Providers and models** (`F12`/`F13`/`F87`/`F102`/`F112`): explicit pricing and
-  cache pricing, per-model `default_reasoning_effort`, explicit `capabilities`, and
-  credential references. Explicit declarations are authoritative; unconfigured
-  endpoint capabilities are sniffed once per endpoint and cached, never re-guessed
-  per reply. `F118`/`S447` adds models.dev pricing fetch/caching as a fallback when
+  cache pricing, remaining explicit `capabilities`, and credential references.
+  Reasoning defaults and `capabilities.reasoning.efforts` already ship (`F87`):
+  they are user-only, never sniffed, and a model's declaration overrides the
+  provider's even when empty. Explicit declarations are authoritative; remaining
+  unconfigured endpoint capabilities are sniffed once per endpoint and cached,
+  never re-guessed per reply. `F118`/`S447` adds models.dev pricing fetch/caching as a fallback when
   no explicit pricing is configured, with explicit values always winning, a local
   cache with refresh, and offline/failure behavior that never blocks a request.
 - **Session** (`F101`): `session.worktree_root` and `session.storage_limit`. The

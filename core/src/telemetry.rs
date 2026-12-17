@@ -957,6 +957,7 @@ impl SessionTrace {
                 executor,
                 servo_version,
                 schema_version,
+                reasoning_effort,
                 ..
             } => {
                 let mut attrs = vec![
@@ -972,6 +973,12 @@ impl SessionTrace {
                 if let Some(parent) = parent_id {
                     attrs.push(KeyValue::new("session.parent_id", parent.to_string()));
                 }
+                if let Some(effort) = reasoning_effort {
+                    attrs.push(KeyValue::new(
+                        "servo.reasoning_effort",
+                        effort.as_str().to_owned(),
+                    ));
+                }
                 self.start_session(session_id.clone(), attrs);
             }
             EventPayload::SessionResumed {
@@ -980,6 +987,7 @@ impl SessionTrace {
                 servo_version,
                 model,
                 provider,
+                reasoning_effort,
                 ..
             } => {
                 let session_id = self.session_label();
@@ -1001,6 +1009,12 @@ impl SessionTrace {
                 }
                 if let Some(provider) = provider {
                     attrs.push(KeyValue::new("servo.provider", provider.clone()));
+                }
+                if let Some(effort) = reasoning_effort {
+                    attrs.push(KeyValue::new(
+                        "servo.reasoning_effort",
+                        effort.as_str().to_owned(),
+                    ));
                 }
                 self.start_session_label(session_id, attrs);
             }
@@ -1108,10 +1122,11 @@ impl SessionTrace {
                 encoder_version,
                 body_len,
                 turn_id,
+                reasoning_effort,
                 ..
             } => {
                 let parent = self.turn_parent();
-                let attrs = vec![
+                let mut attrs = vec![
                     KeyValue::new("gen_ai.system", provider.clone()),
                     KeyValue::new("gen_ai.request.model", model.clone()),
                     KeyValue::new("gen_ai.request.attempt", i64::from(*attempt)),
@@ -1126,6 +1141,12 @@ impl SessionTrace {
                     KeyValue::new("turn.id", turn_id.to_string()),
                     KeyValue::new("session.id", self.session_label()),
                 ];
+                if let Some(effort) = reasoning_effort {
+                    attrs.push(KeyValue::new(
+                        "servo.reasoning_effort",
+                        effort.as_str().to_owned(),
+                    ));
+                }
                 let span = SpanNode::start(
                     self.tracer(),
                     "gen_ai.chat",
@@ -1463,6 +1484,18 @@ impl SessionTrace {
                     span.span.finish(status, attrs);
                 }
             }
+            EventPayload::ReasoningChanged { reasoning_effort } => {
+                if let Some(session) = &self.session {
+                    let mut attrs = Vec::new();
+                    if let Some(effort) = reasoning_effort {
+                        attrs.push(KeyValue::new(
+                            "servo.reasoning_effort",
+                            effort.as_str().to_owned(),
+                        ));
+                    }
+                    session.span.add_event("reasoning.changed", attrs);
+                }
+            }
             EventPayload::Warning { message, .. } if content => {
                 if let Some(span) = self.deepest_active() {
                     span.span.add_event(
@@ -1627,7 +1660,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
 
-    use opentelemetry::trace::{SpanKind, Status};
+    use opentelemetry::trace::{Event as OtelEvent, SpanKind, Status};
     use opentelemetry::{KeyValue, Value};
     use opentelemetry_sdk::error::{OTelSdkError, OTelSdkResult};
     use servo_agent_sdk::{
@@ -1734,6 +1767,7 @@ mod tests {
             plugins: vec![],
             system_prompt_sha256: sha(),
             system_prompt_blob: blob(),
+            reasoning_effort: None,
         }
     }
 
@@ -1753,6 +1787,7 @@ mod tests {
             system_prompt_sha256: sha(),
             body_sha256: sha(),
             body_len: 12,
+            reasoning_effort: None,
         }
     }
 
@@ -1827,6 +1862,18 @@ mod tests {
 
     fn attr(span: &SpanData, key: &str) -> Option<String> {
         span.attributes.iter().find_map(|kv| {
+            if kv.key.as_str() != key {
+                return None;
+            }
+            match &kv.value {
+                Value::String(value) => Some(value.as_str().to_owned()),
+                other => Some(other.to_string()),
+            }
+        })
+    }
+
+    fn attr_event(event: &OtelEvent, key: &str) -> Option<String> {
+        event.attributes.iter().find_map(|kv| {
             if kv.key.as_str() != key {
                 return None;
             }
@@ -1932,6 +1979,108 @@ mod tests {
             }),
         });
         trace.finish("completed", false);
+    }
+
+    fn with_effort(mut payload: EventPayload, effort: &str) -> EventPayload {
+        let effort = servo_agent_sdk::ReasoningEffort::parse(effort).unwrap();
+        match &mut payload {
+            EventPayload::SessionCreated {
+                reasoning_effort, ..
+            }
+            | EventPayload::SessionResumed {
+                reasoning_effort, ..
+            }
+            | EventPayload::ModelRequest {
+                reasoning_effort, ..
+            }
+            | EventPayload::ReasoningChanged { reasoning_effort } => {
+                *reasoning_effort = Some(effort);
+            }
+            _ => panic!("not an event with reasoning effort"),
+        }
+        payload
+    }
+
+    #[tokio::test]
+    async fn reasoning_effort_is_recorded_on_session_chat_and_change_events() {
+        let collector = Collector::default();
+        let session_telemetry = telemetry(collector.clone(), false);
+        let trace = session_telemetry.session(SessionId::from("sess-effort"));
+        {
+            let mut trace = trace.lock().unwrap();
+            trace.observe(&with_effort(session_created("sess-effort"), "high"));
+            trace.observe(&EventPayload::TurnStarted {
+                turn_id: TurnId::from("turn-1"),
+            });
+            trace.observe(&with_effort(model_request("req-1"), "low"));
+            trace.observe(&EventPayload::Warning {
+                code: "warn".into(),
+                message: "noise".into(),
+            });
+            trace.observe(&with_effort(
+                EventPayload::ReasoningChanged {
+                    reasoning_effort: None,
+                },
+                "medium",
+            ));
+            trace.observe(&EventPayload::ReasoningChanged {
+                reasoning_effort: None,
+            });
+            trace.observe(&EventPayload::TurnFinished {
+                turn_id: TurnId::from("turn-1"),
+                reason: TurnReason::Completed,
+                stopped_by: None,
+            });
+            trace.finish("completed", false);
+        }
+        session_telemetry.flush().await;
+        let spans = collector.spans();
+        let session = find(&spans, "servo.session");
+        assert_eq!(
+            attr(session, "servo.reasoning_effort").as_deref(),
+            Some("high")
+        );
+        let chat = find(&spans, "gen_ai.chat");
+        assert_eq!(attr(chat, "servo.reasoning_effort").as_deref(), Some("low"));
+        let changes: Vec<_> = session
+            .events
+            .iter()
+            .filter(|event| event.name == "reasoning.changed")
+            .collect();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(
+            attr_event(changes[0], "servo.reasoning_effort").as_deref(),
+            Some("medium")
+        );
+        assert_eq!(attr_event(changes[1], "servo.reasoning_effort"), None);
+
+        let collector = Collector::default();
+        let resumed_telemetry = telemetry(collector.clone(), false);
+        let trace = resumed_telemetry.session(SessionId::from("sess-resumed"));
+        {
+            let mut trace = trace.lock().unwrap();
+            trace.observe(&with_effort(
+                EventPayload::SessionResumed {
+                    recovered_events: 2,
+                    dropped_bytes: 0,
+                    servo_version: "1.2.3".into(),
+                    system_prompt_sha256: sha(),
+                    system_prompt_blob: blob(),
+                    model: None,
+                    provider: None,
+                    reasoning_effort: None,
+                },
+                "minimal",
+            ));
+            trace.finish("completed", false);
+        }
+        resumed_telemetry.flush().await;
+        let spans = collector.spans();
+        let session = find(&spans, "servo.session");
+        assert_eq!(
+            attr(session, "servo.reasoning_effort").as_deref(),
+            Some("minimal")
+        );
     }
 
     #[tokio::test]
@@ -2480,6 +2629,7 @@ mod tests {
                 system_prompt_blob: blob(),
                 model: None,
                 provider: None,
+                reasoning_effort: None,
             });
             trace.finish("completed", false);
         }

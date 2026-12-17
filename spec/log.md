@@ -2,6 +2,8 @@
 
 ## 2026-12-17
 
+- Added end-to-end coverage of reasoning effort (`F87`) to the quality spec and
+  corrected `S277`, which named a thinking budget no encoder sends.
 - Made `servo-agent-plugin-sandbox` the sixth published crate
   ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)): the CLI links it
   unconditionally, so it sets `publish = true`, ships its own `LICENSE.md`, and

@@ -17,10 +17,12 @@ use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
     Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, ProjectConfigPolicy,
-    RetryPolicy, Session, SessionSettings, SessionStore, commands_from, granted_from,
+    ReasoningSelector, RetryPolicy, Session, SessionSettings, SessionStore, commands_from,
+    granted_from,
 };
 use servo_agent_sdk::{
-    ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
+    ChildSpec, CommandFilter, Error, ReasoningInfo, RegisteredCommand, Result as PluginResult,
+    SessionHandle,
 };
 use servo_agent_sdk::{Event, EventPayload, SessionId, SessionMeta};
 
@@ -217,6 +219,20 @@ impl ChildSessions {
         // Shared with the session below: a grandchild started after a model switch
         // inherits the model this child asks now.
         let selector = ModelSelector::new(prepared.config.model_selector());
+        // Children resolve their own reasoning profile and default; a parent's
+        // explicit effort is not inherited.
+        let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
+        let reasoning_selector = ReasoningSelector::new(ReasoningInfo {
+            effort: reasoning
+                .default
+                .as_ref()
+                .map(|effort| effort.as_str().to_owned()),
+            supported: reasoning
+                .supported
+                .iter()
+                .map(|effort| effort.as_str().to_owned())
+                .collect(),
+        });
         // Made before the session is, and installed on it below: a child this
         // child starts before its first turn ends writes its identity first.
         let identity = Identity::pending();
@@ -229,6 +245,7 @@ impl ChildSessions {
                 Hosting::new(id.clone(), request.depth, &dir)
                     .with_commands(hosted)
                     .with_model(selector.clone())
+                    .with_reasoning(reasoning_selector.clone())
                     .with_identity(identity.clone())
                     .with_redaction(redaction.clone()),
                 host,
@@ -265,6 +282,8 @@ impl ChildSessions {
             servo_version: SERVO_VERSION.to_owned(),
             plugins: prepared.plugins.refs(),
             params: self.params.clone(),
+            reasoning,
+            reasoning_effort: None,
             providers: Some(Arc::new(prepared.providers())),
             retry: RetryPolicy::default(),
             blobs: Some(blobs),
@@ -275,6 +294,7 @@ impl ChildSessions {
         let mut session = Session::start(settings, prompt, provider, shell, emitter);
         session.set_redaction(redaction);
         session.share_model(&selector);
+        session.share_reasoning(&reasoning_selector);
         session.share_identity(&identity);
         Ok(session)
     }
@@ -693,6 +713,7 @@ mod tests {
             plugins: Vec::new(),
             system_prompt_sha256: Sha256Hex::new("00"),
             system_prompt_blob: BlobRef::new("sha256:00"),
+            reasoning_effort: None,
         }
     }
 

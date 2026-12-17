@@ -174,3 +174,13 @@ fn disabling_the_secrets_plugin_is_refused_while_a_provider_key_is_stored_in_it(
 fn listing_plugins_and_rendering_the_prompt_need_no_provider_credential() {
     common::run("secrets-unconfigured");
 }
+
+#[test]
+fn the_reasoning_level_is_sent_overridden_carried_and_refused() {
+    common::run("reasoning-effort");
+}
+
+#[test]
+fn a_model_with_no_reasoning_levels_is_sent_none_and_refuses_one() {
+    common::run("reasoning-unsupported");
+}

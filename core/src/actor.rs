@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use servo_agent_sdk::{
-    ChildSpec, EndReason, Error, EventStream, ModelInfo, Result, SessionHandle, Spawned,
-    TurnOutcome,
+    ChildSpec, EndReason, Error, EventStream, ModelInfo, ReasoningInfo, Result, SessionHandle,
+    Spawned, TurnOutcome,
 };
 use servo_agent_sdk::{SessionId, SessionSnapshot, TurnId, TurnReason};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -50,6 +50,11 @@ enum Call {
     /// Rebuild config, plugins, and wiring; refused while a turn runs.
     Reload {
         reply: oneshot::Sender<Result<servo_agent_sdk::ReloadReport>>,
+    },
+    /// Change the reasoning effort the next turns ask for.
+    SetReasoning {
+        effort: Option<String>,
+        reply: oneshot::Sender<Result<ReasoningInfo>>,
     },
     /// End the session, and stop driving it.
     End {
@@ -190,6 +195,10 @@ impl SessionHandle for Driven {
         self.hosted.sandbox()
     }
 
+    fn reasoning(&self) -> ReasoningInfo {
+        self.hosted.reasoning()
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
     }
@@ -301,6 +310,22 @@ impl SessionHandle for Driven {
         }
         let (reply, answer) = oneshot::channel();
         if self.calls.send(Call::Reload { reply }).is_err() {
+            return Err(gone(&"the session"));
+        }
+        answer.await.map_err(|_| gone(&"the session"))?
+    }
+
+    async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
+        reached_itself(&self.hosted.id())?;
+        let (reply, answer) = oneshot::channel();
+        if self
+            .calls
+            .send(Call::SetReasoning {
+                effort: effort.map(ToOwned::to_owned),
+                reply,
+            })
+            .is_err()
+        {
             return Err(gone(&"the session"));
         }
         answer.await.map_err(|_| gone(&"the session"))?
@@ -782,7 +807,7 @@ fn serve_while_running(
             cancel.cancel();
             Some(call)
         }
-        Call::SetModel { .. } => Some(call),
+        Call::SetModel { .. } | Call::SetReasoning { .. } => Some(call),
         // Idle-only: a reload mid-turn would change the prompt and wiring under
         // the turn that is running, so it is refused at once rather than deferred.
         Call::Reload { reply } => {
@@ -835,6 +860,10 @@ async fn serve(
         }
         Call::Reload { reply } => {
             let _ = reply.send(session.reload());
+            Served::Continue
+        }
+        Call::SetReasoning { effort, reply } => {
+            let _ = reply.send(session.set_reasoning(effort.as_deref()));
             Served::Continue
         }
         // The end itself is run by `end`, which owns the child-first order and is
@@ -1118,6 +1147,32 @@ mod tests {
         );
     }
 
+    /// A reasoning change is like a model switch: it changes the next turn, so
+    /// one asked for while a turn runs waits for that turn to end.
+    #[test]
+    fn a_reasoning_change_asked_for_during_a_turn_waits_for_the_next_one() {
+        let mut queue = std::collections::VecDeque::new();
+        let (reply, mut answered) = oneshot::channel();
+        let held = serve_while_running(
+            Call::SetReasoning {
+                effort: Some("high".to_owned()),
+                reply,
+            },
+            &CancellationToken::new(),
+            &Ids::new(),
+            &mut queue,
+        );
+        assert!(
+            matches!(held, Some(Call::SetReasoning { .. })),
+            "the change is handed back to be served after the turn"
+        );
+        assert!(queue.is_empty(), "a change is not a turn waiting to be run");
+        assert!(
+            answered.try_recv().is_err(),
+            "nothing is told the change happened while the turn is still running"
+        );
+    }
+
     /// A session that only has to exist for a handle to be built on it.
     struct Hosted(SessionId);
 
@@ -1161,6 +1216,13 @@ mod tests {
 
         async fn set_model(&self, _spec: &str) -> Result<ModelInfo> {
             Err(Error::Other("nothing to switch".to_owned()))
+        }
+
+        async fn set_reasoning(
+            &self,
+            _effort: Option<&str>,
+        ) -> Result<servo_agent_sdk::ReasoningInfo> {
+            Err(Error::Other("nothing to change".to_owned()))
         }
     }
 
@@ -1253,6 +1315,30 @@ mod tests {
         };
         let refused = crate::child::EXECUTING
             .scope(hosted, async { driven.ask("hello").await })
+            .await;
+        assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
+    }
+
+    /// A command cannot change the reasoning effort of the session whose turn
+    /// is waiting for it: the change would wait for that same turn.
+    #[tokio::test]
+    async fn a_command_cannot_change_the_reasoning_of_the_session_it_runs_inside() {
+        let hosted = SessionId::from("01J0000000000000000000000A");
+        let idle = Arc::new(Idle::default());
+        let (calls, _mailbox) = mpsc::unbounded_channel();
+        let driven = Driven {
+            hosted: Arc::new(Hosted(hosted.clone())),
+            calls,
+            fanout: Fanout::new(
+                Arc::new(DiscardEvents),
+                Arc::new(DiscardEvents),
+                8,
+                Vec::new(),
+            ),
+            idle,
+        };
+        let refused = crate::child::EXECUTING
+            .scope(hosted, async { driven.set_reasoning(Some("high")).await })
             .await;
         assert!(matches!(refused, Err(Error::Reentrant(_))), "{refused:?}");
     }
@@ -1433,6 +1519,46 @@ mod tests {
             }
         }
 
+        /// The handle changes the effort on an idle session and reports what is
+        /// in force; the next request carries it.
+        #[tokio::test]
+        async fn setting_reasoning_through_the_handle_changes_the_next_request() {
+            let high = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
+            let profile = crate::config::ReasoningProfile {
+                supported: vec![high.clone()],
+                default: None,
+            };
+            let provider = Scripted::new([Reply::Answers]);
+            let driven = driven_with_reasoning(
+                Arc::clone(&provider),
+                Arc::new(Ended::default()),
+                None,
+                profile,
+            );
+            let info = driven
+                .session
+                .set_reasoning(Some("high"))
+                .await
+                .expect("the level is supported");
+            assert_eq!(info.effort.as_deref(), Some("high"));
+            assert_eq!(info.supported, vec!["high".to_owned()]);
+            assert_eq!(driven.session.reasoning().effort.as_deref(), Some("high"));
+            let refused = driven
+                .session
+                .set_reasoning(Some("low"))
+                .await
+                .expect_err("low is not declared")
+                .to_string();
+            assert!(refused.contains("supported: high"), "{refused}");
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                driven.closer.close(EndReason::Completed),
+            )
+            .await
+            .expect("the driver closes")
+            .expect("nothing failed on the way out");
+        }
+
         /// An ask that arrives at the driver is run as a turn, and the answer that
         /// turn gave goes back to the caller rather than being dropped with it.
         #[tokio::test]
@@ -1529,7 +1655,11 @@ mod tests {
             }
         }
 
-        fn settings(cwd: &std::path::Path, ended: &Arc<Ended>) -> SessionSettings {
+        fn settings(
+            cwd: &std::path::Path,
+            ended: &Arc<Ended>,
+            reasoning: crate::config::ReasoningProfile,
+        ) -> SessionSettings {
             SessionSettings {
                 session_id: "sess_1".into(),
                 parent_id: None,
@@ -1551,6 +1681,8 @@ mod tests {
                     Arc::clone(ended) as Arc<dyn Hook>,
                 )],
                 hook_timeouts: std::collections::BTreeMap::new(),
+                reasoning,
+                reasoning_effort: None,
             }
         }
 
@@ -1575,6 +1707,20 @@ mod tests {
             ended: Arc<Ended>,
             frontend: Option<Arc<dyn EventSink>>,
         ) -> Driven {
+            driven_with_reasoning(
+                provider,
+                ended,
+                frontend,
+                crate::config::ReasoningProfile::default(),
+            )
+        }
+
+        fn driven_with_reasoning(
+            provider: Arc<Scripted>,
+            ended: Arc<Ended>,
+            frontend: Option<Arc<dyn EventSink>>,
+            reasoning: crate::config::ReasoningProfile,
+        ) -> Driven {
             let cwd = std::env::temp_dir();
             let keeps = Arc::new(Kept::default());
             // The session writes through the fanout the driver releases, so the
@@ -1587,8 +1733,10 @@ mod tests {
             );
             let stream = fanout.subscribe(None);
             let as_provider: Arc<dyn Provider> = Arc::clone(&provider) as Arc<dyn Provider>;
-            let session = Session::start(
-                settings(&cwd, &ended),
+            let selector =
+                crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default());
+            let mut session = Session::start(
+                settings(&cwd, &ended, reasoning),
                 crate::prompt::render(
                     &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
                     &servo_agent_sdk::Contributions::default(),
@@ -1599,7 +1747,8 @@ mod tests {
                 Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
                 Emitter::new(Arc::clone(&fanout) as Arc<dyn EventSink>),
             );
-            let hosted = Arc::new(Unused(provider.id().to_owned()));
+            session.share_reasoning(&selector);
+            let hosted = Arc::new(Unused(provider.id().to_owned(), selector));
             let started = start(session, hosted, Children::new(), fanout);
             Driven {
                 session: started.session,
@@ -1612,12 +1761,16 @@ mod tests {
 
         /// Enough of a handle for `start` to have something to give a command,
         /// which none of these turns runs.
-        struct Unused(String);
+        struct Unused(String, crate::child::ReasoningSelector);
 
         #[async_trait]
         impl SessionHandle for Unused {
             fn id(&self) -> servo_agent_sdk::SessionId {
                 servo_agent_sdk::SessionId::from(&*self.0)
+            }
+
+            fn reasoning(&self) -> servo_agent_sdk::ReasoningInfo {
+                self.1.get()
             }
 
             fn depth(&self) -> u8 {
@@ -1666,6 +1819,15 @@ mod tests {
             ) -> servo_agent_sdk::Result<servo_agent_sdk::ModelInfo> {
                 Err(servo_agent_sdk::Error::Other(
                     "nothing to switch".to_owned(),
+                ))
+            }
+
+            async fn set_reasoning(
+                &self,
+                _effort: Option<&str>,
+            ) -> servo_agent_sdk::Result<servo_agent_sdk::ReasoningInfo> {
+                Err(servo_agent_sdk::Error::Other(
+                    "nothing to change".to_owned(),
                 ))
             }
         }
@@ -1947,7 +2109,10 @@ mod tests {
         /// through the session that is waiting on it.
         #[tokio::test]
         async fn a_hosted_handle_refuses_the_turns_it_is_asked_for() {
-            let hosted = Unused("01J0000000000000000000000A".to_owned());
+            let hosted = Unused(
+                "01J0000000000000000000000A".to_owned(),
+                crate::child::ReasoningSelector::new(servo_agent_sdk::ReasoningInfo::default()),
+            );
             assert_eq!(hosted.id().as_str(), "01J0000000000000000000000A");
             assert_eq!(hosted.depth(), 0);
             assert!(hosted.interrupt().await.is_ok(), "nothing was running");

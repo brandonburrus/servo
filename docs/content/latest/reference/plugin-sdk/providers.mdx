@@ -24,6 +24,9 @@ pub trait Provider: Send + Sync {
     fn id(&self) -> &str;
     fn encode(&self, req: &ModelRequest) -> Result<WireRequest>;
     fn encoder_version(&self) -> u32;
+    fn accepts_reasoning_effort(&self, effort: &ReasoningEffort) -> Result<()> {
+        Ok(())
+    }
     async fn send(&self, wire: WireRequest, cancel: CancellationToken)
         -> Result<BoxStream<'static, Result<ModelDelta>>>;
 }
@@ -50,6 +53,12 @@ pub trait ExecChild: Send {
 identical bytes so stored `body_sha256` hashes re-verify. Bump
 `encoder_version` in the same change that alters encoding. `send` ends after a
 `ModelDelta::Finish`; cancelling the token stops it promptly.
+
+`ModelRequest.reasoning_effort` carries the canonical effort a session asks for.
+`accepts_reasoning_effort` defaults to accepting every level; a dialect without
+the knob returns an error so the session refuses the effort before a request is
+built. The session validates the post-hook effort with this method and against
+the model's declared levels before encoding and sending.
 
 The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`. `posture`
 reports the paths, network policy, broker, and hosted-boundary caveat that

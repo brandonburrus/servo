@@ -269,6 +269,7 @@ impl Interactive {
         app.transcript = start.transcript;
         let folded = Instant::now();
         app.replay(drain(&mut stream), &warnings);
+        app.effort = session.reasoning().effort;
         // A task the command line named is the session's first turn, sent the way a
         // typed prompt is, so the surface opens on a turn already running rather than
         // on an empty transcript nobody asked it to wait for. It is sent before the
@@ -340,6 +341,7 @@ impl Interactive {
                             if shared.app().status.busy() {
                                 absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
                             }
+                            refresh_reasoning(&shared, &**session);
                             shared.app().finished(&outcome);
                             dirty = true;
                         }
@@ -347,6 +349,7 @@ impl Interactive {
                             // A turn the session cannot report an outcome for names no
                             // turn to stop at, so only what has already arrived is read.
                             absorb(&mut stream, &shared, None).await;
+                            refresh_reasoning(&shared, &**session);
                             shared.app().unreported();
                             dirty = true;
                         }
@@ -370,7 +373,11 @@ impl Interactive {
                             // turn runs queues, so only the turn the surface moved
                             // on to starts the signals over.
                             let was = shared.app().turn();
+                            let refresh = touches_reasoning(&item);
                             shared.fold(item);
+                            if refresh {
+                                refresh_reasoning(&shared, &**session);
+                            }
                             stops.reached(was.as_ref(), shared.app().turn().as_ref());
                         }
                         None => break,
@@ -493,10 +500,12 @@ impl Interactive {
             match outcome {
                 Ok(outcome) => {
                     absorb(&mut stream, &shared, Some(&outcome.turn_id)).await;
+                    refresh_reasoning(&shared, &**session);
                     shared.app().finished(&outcome);
                 }
                 Err(_) => {
                     absorb(&mut stream, &shared, None).await;
+                    refresh_reasoning(&shared, &**session);
                     shared.app().unreported();
                 }
             }
@@ -632,6 +641,7 @@ async fn slash(
     if !model.is_empty() {
         shared.app().model = model;
     }
+    refresh_reasoning(shared, &**session);
     let switched = shared.take_switch();
     // The app is about to be replaced, so what the command said in it goes with
     // it unless it is taken off here and put up again in the new one.
@@ -689,6 +699,7 @@ async fn switch(
     }
     apply_presentation(&mut app, manager, info.as_ref());
     app.replay(drain(&mut stream), &[]);
+    app.effort = next.reasoning().effort;
     app.blocks.extend(said);
     let old = std::mem::replace(session, next);
     shared.replace(app);
@@ -812,6 +823,30 @@ fn asked(session: &dyn SessionHandle, named: Option<&str>) -> String {
         true => named.unwrap_or_default().to_owned(),
         false => said,
     }
+}
+
+/// Keep the status row's reasoning effort in step with the session.
+///
+/// The event carries an override and not the default it falls back to, so the
+/// session is asked what the next turn will actually ask for.
+fn refresh_reasoning(shared: &Shared, session: &dyn SessionHandle) {
+    shared.app().effort = session.reasoning().effort;
+}
+
+/// Whether folding `item` can change the effective reasoning effort, even when
+/// the event itself only carries a cleared override or a new model default.
+fn touches_reasoning(item: &StreamItem) -> bool {
+    matches!(
+        item,
+        StreamItem::Event { event, .. }
+            if matches!(
+                &event.payload,
+                EventPayload::ReasoningChanged { .. }
+                    | EventPayload::ModelChanged { .. }
+                    | EventPayload::SessionCreated { .. }
+                    | EventPayload::SessionResumed { .. }
+            )
+    )
 }
 
 /// The turn the surface exits on: the last one it saw, or the one it left running.
@@ -1093,6 +1128,7 @@ mod tests {
                     executor: "local".to_owned(),
                     servo_version: "0.0.0".to_owned(),
                     system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
+                    reasoning_effort: None,
                 }),
                 ..Self::ended(None, None)
             }
@@ -1216,6 +1252,30 @@ mod tests {
         let mut stream: EventStream = Box::pin(futures::stream::pending());
         let deadline = tokio::time::Instant::now() + SETTLE;
         assert!(next_before(&mut stream, deadline).await.is_none());
+    }
+
+    /// The events that can change the effective effort are the ones the loop
+    /// refreshes from the session after folding; a delta or a tool finish is not
+    /// one, and no refresh is spent on it.
+    #[test]
+    fn only_events_that_can_change_the_effort_ask_for_a_refresh() {
+        let event = |payload| StreamItem::Event {
+            event: Box::new(servo_agent_sdk::Event::committed(
+                1,
+                "1970-01-01T00:00:00.000Z",
+                payload,
+            )),
+            queued_at: None,
+        };
+        assert!(touches_reasoning(&event(EventPayload::ReasoningChanged {
+            reasoning_effort: None,
+        })));
+        assert!(touches_reasoning(&event(EventPayload::ModelChanged {
+            provider: "a".to_owned(),
+            model: "b".to_owned(),
+            api: "chat".to_owned(),
+        })));
+        assert!(!touches_reasoning(&closing("t1")));
     }
 
     /// The end of a turn, as the stream writes it.

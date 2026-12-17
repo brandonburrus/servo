@@ -53,12 +53,9 @@ Project files can set only:
 - Plugin and built-in settings blocks, after you trust the project root.
 
 Security-owned keys stay user-only even for a trusted project: `providers`
-(`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`, and model
-`capabilities`/`default_reasoning_effort`), `telemetry`, `logging`,
-`experimental`, `trust.*`, `bash.env_strip`, `tui.disabled`,
-`tui.hook_timeout_s`, `tui.submit_while_running`, and host-owned plugin
-`disabled`/`hook_timeout_s`. External subprocess plugin `command`/`args` are
-rejected until the subprocess host ships.
+(`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`), `telemetry`,
+`logging`, `experimental`, `trust.*`, `bash.env_strip`, `tui.disabled`, and
+`tui.hook_timeout_s`, plus host-owned plugin `disabled`/`hook_timeout_s`.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or setting the matching

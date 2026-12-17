@@ -60,16 +60,19 @@ The default view maps each event to at most one message:
 | Event | Contribution to the transcript |
 |---|---|
 | `session.created`, latest `session.reloaded`, latest `session.resumed` | The system message, pointing at the stored system prompt blob. |
+| `reasoning.changed` | No message. It updates the session's stored reasoning-effort override; an absent `reasoning_effort` clears it. |
 | `user.message` | A user message with its content parts. |
 | `model.response` | An assistant message with text, reasoning when present, and any tool calls. |
 | `tool.finished`, `tool.vetoed` | A tool result keyed by call ID. A vetoed call reads `denied by <plugin>: <reason>`. |
 | `command.invoked`, `command.finished` | No message. These record plugin command invocations inside the session. |
 | `turn.started`, `model.request`, `model.retry`, `model.error`, `turn.finished` | No message. These record the mechanics of a turn. |
+| `model.changed` | No message. It records a model switch. |
 
 The sequence is ordered by `seq`. Tool results match the assistant's call IDs.
 Providers reject an assistant message whose tool call has no matching result,
 so the pair stays complete across turns and across a crash. The fold also
-tracks session status, current model, and usage from the events it reads.
+tracks session status, current model, the stored reasoning-effort override, and
+usage from the events it reads.
 
 The system prompt is rendered once when a session starts or resumes, and again
 only when a user runs `/reload`. Servo writes the prompt to a content-addressed
@@ -87,8 +90,8 @@ A normal turn follows a fixed event sequence:
    the turn ID.
 2. `model.request` records the exact request recipe. It contains the provider
    and API names, encoder version, wire model ID, `message_ids` the transcript
-   held, tool list reference, params, prompt hash, and the encoded body's
-   SHA-256 and length.
+   held, tool list reference, params, post-hook `reasoning_effort` when one is
+   asked for, prompt hash, and the encoded body's SHA-256 and length.
 3. The model streams `model.delta` events (while redaction is active, text and
    reasoning stream as safe redacted prefixes; tool-call id and name metadata
    is streamed as it arrives while argument fragments are buffered and emitted
@@ -115,7 +118,16 @@ When a hook denies a tool call, `tool.vetoed` records the plugin and reason and
 the model sees that denial as a tool result on the next request. When a model
 call retries, each attempt remains visible in the log. When a model changes in
 a resumed session, `model.changed` or the optional model fields on
-`session.resumed` record the switch without changing the session ID.
+`session.resumed` record the switch without changing the session ID. Explicit
+reasoning-effort levels are remembered per provider and model: a model switch
+records `reasoning.changed` after `model.changed` when it restores the target
+model's remembered level, falls back to its configured default, or drops a
+remembered level the model no longer declares. Levels chosen on several models
+before the first message follow `session.created` as `model.changed` and
+`reasoning.changed` pairs that end on the model in use. A resume
+records `reasoning.changed` when the resolved model changes the effective
+override or does not declare the stored one. Replaying the log reconstructs each
+provider and model's remembered level.
 
 ## Verifiable records
 
@@ -148,8 +160,12 @@ directory or at a blocking file.
 The `extra_body` setting on a provider endpoint is the one request input the
 recipe does not carry, because the encoder merges it into every body. A request
 from such an endpoint replays as a fingerprint mismatch instead of a verified
-body. For the same key, request params override `extra_body`, so a request that
-set that key in params replays exactly.
+body, unless the only extra field was `reasoning_effort`: that key is stripped
+when no canonical effort is set and replaced by the canonical effort when one
+is, so replay reproduces the body exactly. For the same key, request params
+override `extra_body`, so a request that set that key in params replays exactly.
+Encoder version 4 added the canonical `reasoning_effort` behavior, and replay
+refuses logs written by an older encoder version for the same API.
 
 ## Recovery closes an open turn
 
@@ -174,7 +190,15 @@ weakest wins, so a stopped claim is never paired with an unverified one.
 After the repair, resume appends `session.resumed` with the recovered event
 count, dropped byte count, Servo version, and the fresh system prompt blob.
 When the run uses a different model than the log recorded, `session.resumed`
-also carries the new model and provider. `command.reaped` records each process
+also carries the new model and provider. When the run's `--effort` or
+`--thinking` flag sets a supported level that differs from the stored
+override, or from the level remembered for the model in use,
+`session.resumed` carries that override. A stored override the resolved model
+does not declare is cleared with a following `reasoning.changed` that has no
+`reasoning_effort` field, and a model change with `-m` records the target model's
+remembered level with `reasoning.changed` when it differs from the stored
+override. A `/reload` whose model no longer declares the override clears it with
+`reasoning.changed` after `session.reloaded`. `command.reaped` records each process
 group a resume stopped or could not confirm stopped. Together these records
 make a resumed session a continuous log rather than a new file.
 
@@ -214,6 +238,7 @@ therefore safe to inspect.
 | Transient events | `model.delta` and `tool.output` stream live and are folded into later committed events. |
 | Fold | Pure function turning events into the canonical transcript and state, shared by live and resumed sessions. |
 | System prompt | Stored as a blob and cited by `session.created`, `session.resumed`, or `session.reloaded`; never part of `message_ids`. |
+| Reasoning effort | Stored as an override by `session.created`, `session.resumed`, and `reasoning.changed`; `model.request` records the canonical effort actually asked for. |
 | Request recipe | `model.request` holds enough to re-encode and verify a request; raw HTTP bodies are not stored. |
 | Reply blob | Content-addressed parsed reply written before `model.response`; raw wire bytes are not stored. |
 | Recovery | Synthetic tool results and `turn.finished` close a crashed turn; `session.resumed` and `command.reaped` record the repair. |

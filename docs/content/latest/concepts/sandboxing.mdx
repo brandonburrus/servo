@@ -237,8 +237,7 @@ covers proxy variables and the log location.
   confidentiality boundary for the rest of your home directory.
 - Hosted plugin commands that the harness invokes over its hosted boundary run
   outside this containment. `servo sandbox status` and `/sandbox` report this.
-- Runtime escalation and approval prompts are not part of this build;
-  `escalation_grants` is always `0`. Change the policy in configuration to grant
+- `escalation_grants` is always `0`. Change the policy in configuration to grant
   broader access.
 - `SERVO_BASH`, which hides `servo secret` from model-started commands, is a
   guardrail rather than a security boundary. The executor's confinement and the

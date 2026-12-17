@@ -1304,7 +1304,7 @@ mod tests {
         // process environment a test runs in, so a switch that resolved here
         // resolved against the read and not against `std::env`.
         assert_eq!(prepared.env.get("K").map(String::as_str), Some("sk-test"));
-        let (_, choice) = prepared
+        let (_, choice, _) = prepared
             .providers()
             .resolve("openai/gpt-5-mini")
             .expect("the key came from the environment startup read");

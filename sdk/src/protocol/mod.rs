@@ -37,8 +37,8 @@ pub use event::{
 };
 pub use hook::HookPoint;
 pub use message::{
-    ContentPart, FinishReason, Message, ModelDelta, ModelReply, ModelRequest, ToolCall, Usage,
-    WireRequest,
+    ContentPart, FinishReason, Message, ModelDelta, ModelReply, ModelRequest, ReasoningEffort,
+    ToolCall, Usage, WireRequest,
 };
 pub use prompt::PromptEnv;
 pub use session::{SessionMeta, SessionStatus};

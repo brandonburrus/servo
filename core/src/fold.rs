@@ -76,6 +76,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 executor,
                 servo_version,
                 system_prompt_sha256,
+                reasoning_effort,
                 ..
             } => {
                 snapshot.session = Some(SessionInfo {
@@ -87,6 +88,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     executor,
                     servo_version,
                     system_prompt_sha256,
+                    reasoning_effort,
                 });
             }
             EventPayload::SessionResumed {
@@ -94,6 +96,7 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 system_prompt_sha256,
                 model,
                 provider,
+                reasoning_effort,
                 ..
             } => {
                 // A resume restates what the log cannot be trusted for: the
@@ -108,6 +111,14 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                     if let Some(provider) = provider {
                         session.provider = provider;
                     }
+                    if let Some(reasoning_effort) = reasoning_effort {
+                        session.reasoning_effort = Some(reasoning_effort);
+                    }
+                }
+            }
+            EventPayload::ReasoningChanged { reasoning_effort } => {
+                if let Some(session) = snapshot.session.as_mut() {
+                    session.reasoning_effort = reasoning_effort;
                 }
             }
             EventPayload::SessionReloaded {
@@ -266,6 +277,7 @@ mod tests {
             plugins: Vec::new(),
             system_prompt_sha256: Sha256Hex::new("abc"),
             system_prompt_blob: BlobRef::new("sha256:abc"),
+            reasoning_effort: None,
         }
     }
 
@@ -629,6 +641,7 @@ mod tests {
                     system_prompt_blob: BlobRef::new("sha256:resumed"),
                     model: Some("other".to_owned()),
                     provider: Some("elsewhere".to_owned()),
+                    reasoning_effort: None,
                 },
             ),
         ];
@@ -642,6 +655,71 @@ mod tests {
         // choice this run makes.
         assert_eq!(session.cwd, "/work");
         assert_eq!(session.api, "chat_completions");
+    }
+
+    /// Effort follows the log: a resume restates it only when it has one, and
+    /// a later change is what the session uses now.
+    #[test]
+    fn reasoning_effort_folds_from_creation_resume_and_changes() {
+        let resume = |effort: Option<&str>| EventPayload::SessionResumed {
+            recovered_events: 1,
+            dropped_bytes: 0,
+            servo_version: "0.0.0".to_owned(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+            model: None,
+            provider: None,
+            reasoning_effort: effort.map(|e| servo_agent_sdk::ReasoningEffort::parse(e).unwrap()),
+        };
+        let resumed = fold(vec![
+            committed(1, created()),
+            committed(2, resume(Some("high"))),
+        ]);
+        assert_eq!(
+            resumed.session.unwrap().reasoning_effort,
+            Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap())
+        );
+
+        let retained = fold(vec![
+            committed(1, created()),
+            committed(2, resume(Some("high"))),
+            committed(3, resume(None)),
+        ]);
+        assert_eq!(
+            retained.session.unwrap().reasoning_effort,
+            Some(servo_agent_sdk::ReasoningEffort::parse("high").unwrap())
+        );
+
+        let changed = fold(vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::ReasoningChanged {
+                    reasoning_effort: Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap()),
+                },
+            ),
+        ]);
+        assert_eq!(
+            changed.session.unwrap().reasoning_effort,
+            Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap())
+        );
+
+        let cleared = fold(vec![
+            committed(1, created()),
+            committed(
+                2,
+                EventPayload::ReasoningChanged {
+                    reasoning_effort: Some(servo_agent_sdk::ReasoningEffort::parse("low").unwrap()),
+                },
+            ),
+            committed(
+                3,
+                EventPayload::ReasoningChanged {
+                    reasoning_effort: None,
+                },
+            ),
+        ]);
+        assert_eq!(cleared.session.unwrap().reasoning_effort, None);
     }
 
     /// A resume with no override leaves the stored model alone.
@@ -659,6 +737,7 @@ mod tests {
                     system_prompt_blob: BlobRef::new("sha256:abc"),
                     model: None,
                     provider: None,
+                    reasoning_effort: None,
                 },
             ),
         ];

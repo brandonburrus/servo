@@ -321,6 +321,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         messages_blob,
         tools_blob,
         params,
+        reasoning_effort,
         system_prompt_sha256,
         body_sha256,
         body_len,
@@ -377,6 +378,7 @@ pub fn replay(store: &SessionStore, session: &SessionId, seq: u64) -> Result<Rep
         messages,
         tools,
         params: params.clone(),
+        reasoning_effort: reasoning_effort.clone(),
     };
     // The one input the recipe does not carry: the endpoint's `extra_body` is
     // merged by the encoder, and the record names the request's own `params` only.
@@ -561,6 +563,7 @@ mod tests {
         tools: Vec<ToolDefinition>,
         cited: Vec<String>,
         params: Map<String, Value>,
+        reasoning_effort: Option<servo_agent_sdk::ReasoningEffort>,
         sha: Option<Sha256Hex>,
         len: Option<u64>,
         api: String,
@@ -581,6 +584,7 @@ mod tests {
                 tools: ToolDefinition::bash(),
                 cited: cited.iter().map(|id| (*id).to_owned()).collect(),
                 params: Map::new(),
+                reasoning_effort: None,
                 sha: None,
                 len: None,
                 api: crate::DEFAULT_API.to_owned(),
@@ -633,6 +637,7 @@ mod tests {
                 plugins: Vec::new(),
                 system_prompt_sha256: prompt_hash.clone(),
                 system_prompt_blob: BlobRef::new(format!("sha256:{prompt_hash}")),
+                reasoning_effort: None,
             });
             open.write_blob(PROMPT.as_bytes()).expect("the prompt");
             Self {
@@ -722,6 +727,7 @@ mod tests {
                 messages: recipe.messages.clone(),
                 tools: recipe.tools.clone(),
                 params: recipe.params.clone(),
+                reasoning_effort: recipe.reasoning_effort.clone(),
             };
             let wire = encoder().encode(&request).expect("the request encodes");
             let messages_blob = recipe
@@ -755,6 +761,7 @@ mod tests {
                 messages_blob,
                 tools_blob,
                 params: recipe.params,
+                reasoning_effort: recipe.reasoning_effort,
                 system_prompt_sha256: recipe
                     .prompt_hash
                     .unwrap_or_else(|| sha256_hex(recipe.prompt.as_bytes())),
@@ -820,6 +827,7 @@ mod tests {
                 messages,
                 tools: ToolDefinition::bash(),
                 params: Map::new(),
+                reasoning_effort: None,
             })
             .expect("encodes");
         assert_eq!(replayed.body, expected.body);
@@ -830,6 +838,23 @@ mod tests {
         assert_eq!(body["messages"][1]["content"], "list the tree");
         assert_eq!(body["tools"][0]["function"]["name"], "bash");
         assert!(replayed.body_text().contains("\"stream\":true"));
+    }
+
+    #[test]
+    fn a_recorded_reasoning_effort_replays_into_the_reencoded_body() {
+        let seeded = Seeded::new();
+        seeded.say("msg_1", "list the tree");
+        let effort = servo_agent_sdk::ReasoningEffort::parse("high").unwrap();
+        let seq = seeded.record(Recipe {
+            reasoning_effort: Some(effort),
+            ..Recipe::new(PROMPT, vec![user("list the tree")], &["msg_1"])
+        });
+
+        let replayed = seeded.replay(seq).expect("the record replays");
+        assert!(replayed.verified());
+        assert_eq!(replayed.encoder_version, 4);
+        let body: Value = serde_json::from_slice(&replayed.body).expect("the body is json");
+        assert_eq!(body["reasoning_effort"], "high");
     }
 
     /// The prompt is read from the blob the record cites, not from
@@ -1641,6 +1666,8 @@ mod tests {
             providers: None,
             hooks,
             hook_timeouts: BTreeMap::new(),
+            reasoning: crate::config::ReasoningProfile::default(),
+            reasoning_effort: None,
         };
         let prompt = crate::render(
             &servo_agent_sdk::PromptEnv::new(

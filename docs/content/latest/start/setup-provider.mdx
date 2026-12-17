@@ -84,7 +84,7 @@ If your endpoint is a gateway or router with its own routing headers or body fie
         "x-session-routing": "servo-local",
       },
       "extra_body": {
-        "reasoning_effort": "high"
+        "parallel_tool_calls": false
       }
     }
   }
@@ -93,7 +93,13 @@ If your endpoint is a gateway or router with its own routing headers or body fie
 
 Servo sends `headers` on every request and merges `extra_body` into every
 request body. Some transport headers are owned by Servo's encoder and cannot be
-set here. The [config.json reference](/reference/configuration/config-json/) lists the
+set here. Reasoning effort is configured explicitly with
+`capabilities.reasoning.efforts` and `models.<id>.default_reasoning_effort`; a
+canonical `reasoning_effort` the session asks for overrides
+`extra_body.reasoning_effort`, and no effort set removes that key. If your
+config sets `extra_body.reasoning_effort`, Servo warns at startup: declare the
+level with the two keys above instead. The
+[config.json reference](/reference/configuration/config-json/) lists the
 protected headers and the provider keys that are rejected.
 
 ## Next Steps

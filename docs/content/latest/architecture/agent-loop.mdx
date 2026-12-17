@@ -18,8 +18,12 @@ blocks; they do not replace it or run a loop of their own.
    `user.message` event records the message and a `turn.started` event opens the
    turn.
 2. **The request is built.** The fold of committed events produces the messages
-   a provider sees. The system prompt is rendered once per session. A
-   `model.request` event records the request fingerprint before encoding.
+   a provider sees. The system prompt is rendered once per session. The canonical
+   request carries the session's effective reasoning effort, if any, from the
+   stored override or the model's configured default. After `ModelRequest` hooks
+   run, that effort is validated against the model's declared levels and the
+   encoder before encoding. A `model.request` event records the request
+   fingerprint before encoding.
 3. **The provider encodes and sends.** The provider turns the canonical request
    into deterministic wire bytes and streams a reply. `model.delta` events arrive
    while it streams; `model.response` records the decoded reply and a
@@ -116,7 +120,7 @@ sentence, so its stated intent stays visible next to the command.
 | Tool call | `HookPoint::ToolBefore` | Rewrite the call or deny it |
 | Tool output | `HookPoint::ToolAfter` | Rewrite inline output, or observe truncation |
 | User input | `HookPoint::UserMessage` | Modify the input text before it is committed |
-| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request |
+| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request, including its reasoning effort |
 | Reply | `HookPoint::ModelResponse` | Read the reply before its calls run |
 | Turn | `HookPoint::TurnStart` / `SessionStart` / `SessionEnd` | Observe and optionally stop a turn |
 | Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |
@@ -129,6 +133,11 @@ returned `Continue`. `Deny` is valid at
 read-only to hooks, because rewriting it would put words in the model's mouth in
 the transcript.
 
+A `ModelRequest` hook can change `params` or set and clear the canonical
+`reasoning_effort`. The loop validates the post-hook effort before encoding. If
+it names a level the model does not declare or the encoder does not accept, the
+turn ends with an error and no request is sent.
+
 ## Child sessions
 
 A session can spawn a child through the session API. A child starts with its own
@@ -137,7 +146,9 @@ the child ID and the task spec on the parent. A session cannot ask itself
 reentrantly; `ask` on its own session returns an error.
 
 Child work is recorded as ordinary events in the child's log, so inspecting a
-child uses the same inspector as inspecting the parent.
+child uses the same inspector as inspecting the parent. A child uses its own
+model profile and configured default reasoning effort; it never inherits the
+parent's explicit reasoning-effort override.
 
 ## Surfaces call the same session API
 

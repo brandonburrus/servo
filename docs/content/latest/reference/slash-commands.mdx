@@ -15,6 +15,7 @@ Lines that start with `/` are handled by the terminal interface and are not sent
 | `/resume [session-id]` | Pick a previous session from this directory, or resume one by ID prefix |
 | `/model [provider/model]` | Show the current model, or switch it between turns |
 | `/sandbox` | Show what confines this session's commands, including network policy and protected paths |
+| `/effort [level]` | Show the current reasoning effort and supported levels, or set it between turns (`/thinking` is an alias) |
 | `/reload` | Re-read config and plugin registrations, re-render the prompt, and rebuild session wiring for later turns |
 | `/plugin [ls\|enable <name>\|disable <name>]` | List installed plugins, or enable or disable one in user config |
 | `/quit` | Exit the terminal interface (`/exit` and `/q` also work) |
@@ -37,6 +38,7 @@ With no argument, `/help` lists every command registered in the current build, a
 - [`/resume`](/reference/slash-commands/resume/)
 - [`/model`](/reference/slash-commands/model/)
 - [`/sandbox`](/reference/slash-commands/sandbox/)
+- [`/effort`](/reference/slash-commands/effort/)
 - [`/reload`](/reference/slash-commands/reload/)
 - [`/plugin`](/reference/slash-commands/plugin/)
 
