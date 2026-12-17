@@ -1089,22 +1089,21 @@ impl RuntimeSelection {
     #[must_use]
     pub fn provider_api(&self, model: Option<&str>) -> Option<String> {
         let provider = self.provider_name(model)?;
-        if let Some(configured) = self.providers.get(&provider) {
-            Some(configured.api.clone())
-        } else if self.env_provides {
-            Some(DEFAULT_API.to_owned())
-        } else {
-            None
-        }
+        // A resolved provider that no file defines is the environment's.
+        Some(self.providers.get(&provider).map_or_else(
+            || DEFAULT_API.to_owned(),
+            |configured| configured.api.clone(),
+        ))
     }
 
     /// The provider `model` names, or the configured default's when it names none.
     fn provider_name(&self, model: Option<&str>) -> Option<String> {
         match model.map(str::trim) {
-            Some(spec) if !spec.is_empty() => match spec.split_once('/') {
-                Some((provider, _)) => (!provider.is_empty()).then(|| provider.to_owned()),
-                None => model::family(spec).map(str::to_owned),
-            },
+            Some(spec) if !spec.is_empty() => {
+                model::resolve(spec, &self.providers, self.env_provides, "model")
+                    .ok()
+                    .map(|resolved| resolved.provider)
+            }
             _ => self.default_provider.clone(),
         }
     }
@@ -3816,6 +3815,29 @@ mod tests {
         "kept":{"base_url":"http://x"},
         "named":{"base_url":"http://x","api_key_secret":"team/key"}
     }"#;
+
+    #[test]
+    fn a_provider_api_is_selected_the_way_a_model_string_resolves() {
+        let config = r#"{"providers":{"openai":{"base_url":"http://x","api":"custom"}},
+            "model":{"default":"openai/m"}}"#;
+        let selected = selection(config, &[]);
+        for spec in [None, Some("openai/vendor/m"), Some("gpt-5")] {
+            assert_eq!(
+                selected.provider_api(spec).as_deref(),
+                Some("custom"),
+                "{spec:?}"
+            );
+        }
+        for spec in ["openai/", "/m", "unplaceable", "gone/m"] {
+            assert_eq!(selected.provider_api(Some(spec)), None, "{spec}");
+        }
+        let env = selection(config, &[("SERVO_BASE_URL", "http://x")]);
+        assert_eq!(
+            env.provider_api(Some("gone/m")).as_deref(),
+            Some(DEFAULT_API),
+            "the environment defines the endpoint"
+        );
+    }
 
     #[test]
     fn a_provider_without_a_key_variable_reads_its_key_from_the_store() {
