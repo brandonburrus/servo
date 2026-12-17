@@ -1,0 +1,30 @@
+---
+title: TUI
+description: "The terminal built-in plugin: interactive sessions, slash commands, keybinds, and display settings."
+order: 40
+---
+
+`tui` is the interactive terminal frontend. It is the surface you get when you run `servo` without a subcommand. The default build enables it; a build compiled without the `tui` feature has no interactive frontend, and a linked `tui` plugin can be turned off with `tui.disabled`.
+
+## Contributions
+
+- The interactive terminal frontend with a transcript, streaming replies, tool output, and a prompt.
+- The built-in slash commands: `/help`, `/new`, `/resume`, `/model`, and `/quit`.
+- Plugin-contributed slash commands, collected from every enabled plugin.
+
+## Settings
+
+The `tui` config block is shared with the `servo run` stream. See [config.json](/reference/configuration/config-json/#tui) for full types and validation rules.
+
+| Key | Default | Behavior |
+|---|---|---|
+| `bash_verbosity` | `"command"` | How much of a command block appears by default: `description`, `command`, or `output`. Failed commands always show output. `servo run --bash-verbosity LEVEL` overrides this for one run. |
+| `hook_timeout_s` | `5` | Seconds a hook may run before it is disabled for the session. User-only and requires the `tui` plugin. |
+| `disabled` | `false` | Turns off the `tui` plugin. User-only. |
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [Slash commands](/reference/slash-commands/)
+- [Keybinds](/reference/keybinds/)
+- [Interactive Sessions](/docs/interactive-sessions/)

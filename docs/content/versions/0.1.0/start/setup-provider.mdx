@@ -1,0 +1,103 @@
+---
+title: Set Up a Provider
+description: "Configure a model provider for Servo to use."
+order: 20
+---
+
+Servo does not include any model or provider configuration out of the box.
+To get started, you will need to configure a provider and set a default model.
+
+## Configure a provider in your user config
+
+Servo reads user settings from `~/.servo/config.json`. Create the file if it
+does not exist and add one provider entry and a default model:
+
+```jsonc title="~/.servo/config.json"
+{
+  // The model Servo uses unless a command or setting chooses another.
+  "model": {
+    "default": "openai/gpt-6.2-sol"
+  },
+  "providers": {
+    // "openai" is a name you choose for this model provider.
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "api_key_env": "OPENAI_API_KEY"
+    }
+  }
+}
+```
+
+The file accepts JSONC, so comments and trailing commas are allowed.
+
+`model.default` and any other model references are always structured as `<provider>/<model>` references,
+where `<provider>` is the key under `"providers"` in your config.
+
+The provider `base_url` is the API URL Servo calls. Servo appends the appropriate API path based on the
+configured API type, such as `/chat/completions` for Chat Completions APIs.
+
+<Callout type="note" label="Supported API types">
+Currently Servo supports only OpenAI-compatible Chat Completions APIs. Support for OpenAI-compatible Responses
+APIs and Anthropic-compatible Messages APIs will be added in a future release.
+</Callout>
+
+## Store the API key in your environment
+
+The `"api_key_env"` key tells Servo which environment variable holds your API key for that provider. Servo reads this
+variable when using a model from that provider, and reports an error if the key is unset or invalid.
+
+The example above uses `OPENAI_API_KEY`, so set it in your environment:
+
+```sh
+export OPENAI_API_KEY="your-key-here"
+```
+
+Add the export to your shell profile if you want it in new terminals. Servo
+checks that the variable exists at startup, but it never writes the value into
+your config.
+
+## Set up with environment variables only
+
+If you prefer to configure everything with environment variables, set the following:
+
+```sh
+export SERVO_MODEL="openai/gpt-5"
+export SERVO_BASE_URL="https://api.openai.com/v1"
+export SERVO_API_KEY_ENV="OPENAI_API_KEY"
+export OPENAI_API_KEY="your-key-here"
+```
+
+## Using a gateway
+
+If your endpoint is a gateway or router with its own routing headers or body fields, add
+`headers` and `extra_body` to the provider entry:
+
+```jsonc title="~/.servo/config.json"
+{
+  "model": {
+    "default": "gateway/kimi-k3"
+  },
+  "providers": {
+    "gateway": {
+      "base_url": "https://llm.internal.example/v1",
+      "api_key_env": "GATEWAY_TOKEN",
+      "headers": {
+        "x-session-routing": "servo-local",
+      },
+      "extra_body": {
+        "reasoning_effort": "high"
+      }
+    }
+  }
+}
+```
+
+Servo sends `headers` on every request and merges `extra_body` into every
+request body. Some transport headers are owned by Servo's encoder and cannot be
+set here. The [config.json reference](/reference/configuration/config-json/) lists the
+protected headers and the provider keys that are rejected.
+
+## Next Steps
+
+Now that your model provider is configured, you can start your first [interactive session](/docs/interactive-sessions/).
+
