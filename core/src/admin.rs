@@ -135,6 +135,13 @@ pub fn row(set: &PluginSet, required: &[&str], id: &str) -> Option<PluginListing
         .find(|plugin| plugin.id == id)
 }
 
+impl From<crate::config::ConfigError> for PluginError {
+    fn from(error: crate::config::ConfigError) -> Self {
+        let source = error.source().unwrap_or("the user config");
+        Self::new(format!("{source} {}", error.problem()), error.hint())
+    }
+}
+
 fn unknown(set: &PluginSet, id: &str) -> PluginError {
     let installed: Vec<&str> = set
         .installed()
@@ -263,6 +270,8 @@ pub struct ToggleRequest<'a> {
 ///
 /// Validation happens before the file is touched: `validate` checks the candidate
 /// plugin set and the configured provider/executor selections against each other.
+/// It runs under the config lock and has to read the config itself, so that the
+/// candidate it accepts includes every edit made before this one.
 /// `reload` loads the plugin set again after the write; if it fails, the config
 /// file has already changed and the error says so.
 pub fn set_enabled<V, F>(
@@ -289,11 +298,7 @@ where
     if !enabled {
         refuse_disable(set, id, required, runtime, stored_key)?;
     }
-    validate()?;
-    let edit = config::set_plugin_disabled(sources, id, !enabled).map_err(|error| {
-        let source = error.source().unwrap_or("the user config");
-        PluginError::new(format!("{source} {}", error.problem()), error.hint())
-    })?;
+    let edit = config::set_plugin_disabled_if(sources, id, !enabled, validate)?;
     let rebuilt = reload().map_err(|error| {
         PluginError::new(
             error.problem(),
@@ -736,6 +741,115 @@ mod tests {
         })];
         PluginSet::load(&plugins, &disabled(&["counted"]), &[], "servo").expect("loads");
         assert_eq!(registered.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// Registers the one command `clash`, so only one of two can be enabled.
+    struct Clashing(&'static str);
+
+    impl Plugin for Clashing {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(self.0, "0.1.0", "registers a command its twin does too")
+        }
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+            registry.command(Arc::new(CommandOne));
+            Ok(())
+        }
+    }
+
+    fn twins() -> Vec<Arc<dyn Plugin>> {
+        vec![Arc::new(Clashing("one")), Arc::new(Clashing("two"))]
+    }
+
+    /// The plugin set the config on disk describes, with `enabled` turned on.
+    fn candidate(
+        sources: &Sources,
+        enabled: Option<&str>,
+    ) -> std::result::Result<PluginSet, PluginError> {
+        let mut settings = crate::config::load_prompt_config(sources)
+            .expect("the config reads")
+            .plugins;
+        if let Some(entry) = enabled.and_then(|id| settings.get_mut(id)) {
+            entry.remove("disabled");
+        }
+        PluginSet::load(&twins(), &settings, &[], "servo")
+    }
+
+    /// Enable `id`, running `validated` while its candidate is held valid.
+    fn enable(
+        sources: &Sources,
+        id: &str,
+        validated: impl FnOnce(),
+    ) -> std::result::Result<PluginToggle, PluginError> {
+        let set = candidate(sources, None).expect("the config on disk loads");
+        set_enabled(
+            ToggleRequest {
+                sources,
+                set: &set,
+                id,
+                enabled: true,
+                required: &[],
+                runtime: &runtime(None, None, None, None),
+                stored_key: None,
+            },
+            || {
+                candidate(sources, Some(id))?;
+                validated();
+                Ok(())
+            },
+            || candidate(sources, None),
+        )
+    }
+
+    fn twins_off(dir: &Path) -> Sources {
+        let user = dir.join("config.json");
+        std::fs::write(
+            &user,
+            r#"{"one": {"disabled": true}, "two": {"disabled": true}}"#,
+        )
+        .expect("a config");
+        Sources::new(dir).with_user_config(user)
+    }
+
+    #[test]
+    fn two_concurrent_enables_cannot_together_make_an_unloadable_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = twins_off(dir.path());
+        let (validating, first_validated) = std::sync::mpsc::channel();
+        let first = {
+            let sources = sources.clone();
+            std::thread::spawn(move || {
+                enable(&sources, "one", move || {
+                    validating.send(()).expect("the other is waiting");
+                    // Long enough for the second to validate and write, were
+                    // nothing holding it back.
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                })
+            })
+        };
+        first_validated.recv().expect("the first validates");
+
+        let second = enable(&sources, "two", || {});
+
+        first.join().expect("no panic").expect("the first is valid");
+        let error = second.expect_err("the two cannot both be on");
+        assert!(error.problem().contains("alpha-cmd"), "{error}");
+        candidate(&sources, None).expect("the config still loads");
+    }
+
+    #[test]
+    fn a_refused_candidate_leaves_the_file_and_the_lock_free() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = twins_off(dir.path());
+        enable(&sources, "one", || {}).expect("one alone is valid");
+        let before = std::fs::read_to_string(dir.path().join("config.json")).unwrap();
+
+        enable(&sources, "two", || {}).expect_err("it collides with one");
+
+        let after = std::fs::read_to_string(dir.path().join("config.json")).unwrap();
+        assert_eq!(after, before);
+        // The next edit takes the lock the refusal let go of.
+        let again = enable(&sources, "one", || {}).expect("already enabled");
+        assert!(!again.changed);
     }
 
     #[test]

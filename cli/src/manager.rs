@@ -349,7 +349,7 @@ impl Sessions {
                 runtime: &runtime,
                 stored_key: stored_key.as_ref(),
             },
-            || plugins::validate_candidate(&setup, name, enabled),
+            || plugins::validate_candidate(&sources, name, enabled),
             || {
                 let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
                 Ok(set)

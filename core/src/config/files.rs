@@ -274,12 +274,27 @@ pub(super) fn set_plugin_disabled(
     id: &str,
     disabled: bool,
 ) -> Result<ConfigEdit, ConfigError> {
+    set_plugin_disabled_if(path, id, disabled, || Ok(()))
+}
+
+/// [`set_plugin_disabled`], refusing when `check` does.
+///
+/// `check` runs while the lock is held whenever there is an edit to make, so what
+/// it reads from the file is what the edit changes: two edits that are each
+/// acceptable alone cannot both pass and then combine.
+pub(super) fn set_plugin_disabled_if<E: From<ConfigError>>(
+    path: &Path,
+    id: &str,
+    disabled: bool,
+    check: impl FnOnce() -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
     let unchanged = || ConfigEdit {
         path: path.to_path_buf(),
         changed: false,
     };
     // Asked before locking so that an edit with nothing to do creates nothing.
     if plugin_edit(path, id, disabled)?.is_none() {
+        check()?;
         return Ok(unchanged());
     }
     let target = link_target(path).map_err(|error| {
@@ -290,6 +305,7 @@ pub(super) fn set_plugin_disabled(
         )
     })?;
     let _lock = lock_config(&target)?;
+    check()?;
     let Some(updated) = plugin_edit(path, id, disabled)? else {
         return Ok(unchanged());
     };

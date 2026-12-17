@@ -832,13 +832,28 @@ pub fn set_plugin_disabled(
     id: &str,
     disabled: bool,
 ) -> Result<ConfigEdit, ConfigError> {
-    let path = sources.user_config.as_ref().ok_or_else(|| {
+    files::set_plugin_disabled(user_file(sources)?, id, disabled)
+}
+
+/// [`set_plugin_disabled`], refusing when `check` does. `check` runs under the
+/// lock the edit is made under.
+pub(crate) fn set_plugin_disabled_if<E: From<ConfigError>>(
+    sources: &Sources,
+    id: &str,
+    disabled: bool,
+    check: impl FnOnce() -> Result<(), E>,
+) -> Result<ConfigEdit, E> {
+    files::set_plugin_disabled_if(user_file(sources)?, id, disabled, check)
+}
+
+/// The user config file an edit for `sources` writes.
+fn user_file(sources: &Sources) -> Result<&Path, ConfigError> {
+    sources.user_config.as_deref().ok_or_else(|| {
         ConfigError::global(
             "there is no user config file to edit",
             "set SERVO_CONFIG or SERVO_HOME, or make sure HOME is set",
         )
-    })?;
-    files::set_plugin_disabled(path, id, disabled)
+    })
 }
 
 /// Load and validate the configuration for `sources`, with the `-m` value if given.

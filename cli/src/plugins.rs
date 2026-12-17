@@ -317,7 +317,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
             runtime: &runtime,
             stored_key: stored_key.as_ref(),
         },
-        || validate_candidate(&setup, name, enabled),
+        || validate_candidate(&sources, name, enabled),
         || {
             let (_, set) = load_validated(&reload_sources, enabled)?;
             Ok(set)
@@ -382,11 +382,16 @@ pub(crate) fn load_validated(
 }
 
 /// Validate the plugin set a toggle would produce before the config is written.
+///
+/// The config is read here and not taken from the caller: the toggle runs this
+/// under the config lock, after any edit another process made in the meantime.
 pub(crate) fn validate_candidate(
-    setup: &servo_agent_core::PromptSetup,
+    sources: &Sources,
     id: &str,
     enabled: bool,
 ) -> Result<(), PluginError> {
+    let setup = servo_agent_core::load_prompt_config(sources)
+        .map_err(|error| PluginError::new(error.problem(), error.hint()))?;
     let mut settings = setup.plugins.clone();
     if enabled {
         if let Some(entry) = settings.get_mut(id) {
@@ -1061,7 +1066,8 @@ mod tests {
         );
         let error = load_set(&setup, true).expect_err("unknown provider api is rejected");
         assert!(error.problem().contains("unknown_api"), "{error}");
-        let error = validate_candidate(&setup, "tui", false).expect_err("candidate is invalid too");
+        let error =
+            validate_candidate(&sources, "tui", false).expect_err("candidate is invalid too");
         assert!(error.problem().contains("unknown_api"), "{error}");
 
         std::fs::write(
@@ -1071,7 +1077,7 @@ mod tests {
         .expect("write");
         let setup = servo_agent_core::load_prompt_config(&sources).expect("loads");
         load_set(&setup, true).expect("registered ids validate");
-        validate_candidate(&setup, "tui", false).expect("disabling tui keeps the build valid");
-        validate_candidate(&setup, "tui", true).expect("enabling tui is valid");
+        validate_candidate(&sources, "tui", false).expect("disabling tui keeps the build valid");
+        validate_candidate(&sources, "tui", true).expect("enabling tui is valid");
     }
 }
