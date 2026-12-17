@@ -142,6 +142,7 @@
 }
 
 html {
+  background-color: var(--page);
   scroll-behavior: smooth;
 }
 
@@ -168,7 +169,7 @@ body {
 }
 
 ::view-transition {
-  background: var(--page);
+  background-color: var(--page);
 }
 
 ::view-transition-old(root) {
@@ -3941,6 +3942,8 @@ svg {
     animation: none;
   }
 
+  ::view-transition-group(root),
+  ::view-transition-image-pair(root),
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation: none;
