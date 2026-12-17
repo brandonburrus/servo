@@ -105,8 +105,16 @@ pub trait SecretStore: Send + Sync + 'static {
     /// Values already resolved by this store, for exact-match redaction.
     ///
     /// This must not read a backend or enumerate entries. The default returns
-    /// none: a store that caches values it has actually fetched or stored can
-    /// override this to make them available for redaction.
+    /// none.
+    ///
+    /// # Breaking change from the eager contract
+    ///
+    /// The default used to enumerate [`list`](Self::list) and call
+    /// [`get`](Self::get) for every entry, reading the whole store on startup.
+    /// A store that relied on that must cache values resolved by `get` and
+    /// `set`, evict them on `remove`, and return the cached values here.
+    /// Returning none loses exact-match redaction for secrets the redactor does
+    /// not recognize on its own.
     fn known_values(&self) -> Vec<String> {
         Vec::new()
     }

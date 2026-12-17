@@ -79,6 +79,21 @@ pub trait Providers: Send + Sync + fmt::Debug {
     fn redaction_values(&self, _spec: &str) -> Vec<String> {
         Vec::new()
     }
+
+    /// Resolve `spec` and return the values to seed redaction with.
+    ///
+    /// The default calls [`resolve`](Self::resolve) and then
+    /// [`redaction_values`](Self::redaction_values). Implementations whose
+    /// resolution reads a secret store should override this so a model switch
+    /// resolves the key once.
+    fn resolve_with_redaction(
+        &self,
+        spec: &str,
+    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+        let (provider, choice) = self.resolve(spec)?;
+        let values = self.redaction_values(spec);
+        Ok((provider, choice, values))
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -616,11 +631,11 @@ impl Session {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
-        let (provider, choice) = providers.resolve(spec)?;
+        let (provider, choice, redaction) = providers.resolve_with_redaction(spec)?;
         if choice == self.model_choice() {
             return Ok(choice);
         }
-        self.redaction.add_seeds(providers.redaction_values(spec));
+        self.redaction.add_seeds(redaction);
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
         // nothing would say the session switched, so this waits for it and then

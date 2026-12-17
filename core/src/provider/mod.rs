@@ -96,13 +96,17 @@ pub fn resolve_key(
     }
 }
 
-impl Providers for ConfiguredProviders {
-    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)> {
+impl ConfiguredProviders {
+    fn resolve_with_values(
+        &self,
+        spec: &str,
+    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
         let (model, endpoint) = self
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
             .map_err(|error| Error::Invalid(error.to_string()))?;
         let key = resolve_key(&endpoint, &self.env, self.store.as_deref())?;
+        let values = redaction_values_for(&endpoint, &self.env, Some(key.expose_secret()));
         let provider =
             ChatCompletions::with_key(&endpoint, &model.id, key.expose_secret().to_owned())
                 .map_err(|error| Error::Invalid(error.to_string()))?;
@@ -113,26 +117,52 @@ impl Providers for ConfiguredProviders {
                 model: model.id,
                 api: endpoint.api,
             },
+            values,
         ))
+    }
+}
+
+fn redaction_values_for(
+    endpoint: &Endpoint,
+    env: &BTreeMap<String, String>,
+    key: Option<&str>,
+) -> Vec<String> {
+    let mut values: Vec<String> = endpoint.headers.values().cloned().collect();
+    if let KeySource::Env(name) = &endpoint.key
+        && let Some(value) = env.get(name)
+    {
+        values.push(value.clone());
+    }
+    if let Some(key) = key {
+        values.push(key.to_owned());
+    }
+    values.retain(|value| !value.is_empty());
+    values.sort();
+    values.dedup();
+    values
+}
+
+impl Providers for ConfiguredProviders {
+    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)> {
+        let (provider, choice, _) = self.resolve_with_values(spec)?;
+        Ok((provider, choice))
     }
 
     fn redaction_values(&self, spec: &str) -> Vec<String> {
         let Ok((_, endpoint)) = self.config.resolve_again(spec, &self.env, "redaction") else {
             return Vec::new();
         };
-        let mut values: Vec<String> = endpoint.headers.values().cloned().collect();
-        if let KeySource::Env(name) = &endpoint.key
-            && let Some(value) = self.env.get(name)
-        {
-            values.push(value.clone());
-        }
-        if let Ok(key) = resolve_key(&endpoint, &self.env, self.store.as_deref()) {
-            values.push(key.expose_secret().to_owned());
-        }
-        values.retain(|value| !value.is_empty());
-        values.sort();
-        values.dedup();
-        values
+        let key = resolve_key(&endpoint, &self.env, self.store.as_deref())
+            .ok()
+            .map(|key| key.expose_secret().to_owned());
+        redaction_values_for(&endpoint, &self.env, key.as_deref())
+    }
+
+    fn resolve_with_redaction(
+        &self,
+        spec: &str,
+    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+        self.resolve_with_values(spec)
     }
 }
 
@@ -151,12 +181,14 @@ mod tests {
     #[derive(Default)]
     struct MemoryStore {
         entries: Mutex<BTreeMap<String, String>>,
+        gets: std::sync::atomic::AtomicUsize,
     }
 
     impl MemoryStore {
         fn with(name: &str, value: &str) -> Self {
             Self {
                 entries: Mutex::new(BTreeMap::from([(name.to_owned(), value.to_owned())])),
+                gets: std::sync::atomic::AtomicUsize::new(0),
             }
         }
     }
@@ -167,6 +199,7 @@ mod tests {
         }
 
         fn get(&self, name: &str) -> Result<Option<SecretValue>> {
+            self.gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(self
                 .entries
                 .lock()
@@ -326,6 +359,31 @@ mod tests {
         let stored = ConfiguredProviders::new(config, sources.env, Some(store));
         let values = stored.redaction_values("local/qwen3");
         assert!(values.contains(&"sk-stored".to_owned()), "{values:?}");
+    }
+
+    #[test]
+    fn resolving_for_redaction_reads_a_stored_key_once() {
+        let mut sources = Sources::new(std::env::temp_dir());
+        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+        let config = load(&sources, Some("local/qwen3")).expect("loads");
+        let store = Arc::new(MemoryStore::with("provider/local", "sk-stored"));
+        let providers = ConfiguredProviders::new(
+            config,
+            sources.env,
+            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
+        );
+
+        let (_, choice, values) = providers
+            .resolve_with_redaction("local/qwen3")
+            .expect("the stored key is found");
+
+        assert_eq!(choice.model, "qwen3");
+        assert!(values.contains(&"sk-stored".to_owned()), "{values:?}");
+        assert_eq!(
+            store.gets.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "redaction reuses the key resolved for the provider"
+        );
     }
 
     /// The table holds the environment the keys came from, and it reaches a

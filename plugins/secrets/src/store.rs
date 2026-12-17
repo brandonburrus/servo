@@ -7,9 +7,9 @@
 //! following `SERVO_HOME`: an index that moved with the home would hide
 //! entries that still authenticate providers in another home. It is mode 0600,
 //! atomically replaced, and every read-modify-write holds a cross-process lock.
-//! An entry deleted outside Servo stays in the index: `list` reports the
-//! index without contacting the keychain, and the entry remains until removed
-//! or a later `get` reports it absent.
+//! An entry deleted outside Servo stays in the index until a `get` confirms it
+//! is absent and prunes it, or `rm` removes it; `list` reports the index
+//! without contacting the keychain.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -344,17 +344,23 @@ impl StoreInner {
 impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
-        let value = self.backend()?.get(&account).map_err(map_keyring_error)?;
-        match value {
-            Some(value) => {
-                self.remember_value(logical, &value);
-                Ok(Some(SecretValue::new(value)))
+        self.with_index_lock(|| {
+            let value = self.backend()?.get(&account).map_err(map_keyring_error)?;
+            match value {
+                Some(value) => {
+                    self.remember_value(logical, &value);
+                    Ok(Some(SecretValue::new(value)))
+                }
+                None => {
+                    self.forget_value(logical);
+                    let mut index = self.read_index()?;
+                    if index.remove(logical).is_some() {
+                        self.write_index(&index)?;
+                    }
+                    Ok(None)
+                }
             }
-            None => {
-                self.forget_value(logical);
-                Ok(None)
-            }
-        }
+        })
     }
 
     fn write_index(&self, index: &Index) -> Result<()> {
@@ -669,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn list_trusts_the_index_without_reading_or_pruning_the_keychain() {
+    fn list_trusts_the_index_and_a_get_prunes_an_absent_entry() {
         let dir = tempdir().unwrap();
         let backend = Arc::new(CountingBackend {
             inner: MemoryBackend::new(),
@@ -690,11 +696,11 @@ mod tests {
 
         assert_eq!(store.get("b").unwrap(), None);
         assert_eq!(backend.gets.load(Ordering::SeqCst), 1);
-        assert_eq!(names(&store), vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(names(&store), vec!["a".to_owned()]);
         assert_eq!(
             store.read_index().unwrap().len(),
-            2,
-            "a later get reports absence without pruning the index"
+            1,
+            "a get that confirms absence prunes the entry it read"
         );
     }
 
@@ -928,6 +934,11 @@ mod tests {
             store.known_values(),
             vec!["value-a".to_owned()],
             "a failed read does not cache the unread value"
+        );
+        assert_eq!(
+            store.read_index().unwrap().len(),
+            2,
+            "a failed read does not prune the index"
         );
     }
 

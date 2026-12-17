@@ -493,6 +493,15 @@ impl RedactionBoundary {
         guard.dedup();
     }
 
+    /// Add the values another boundary has already seeded or resolved.
+    ///
+    /// A child session's boundary uses this to inherit its parent's resolved
+    /// credentials before storing a prompt, without reading any secret store
+    /// again.
+    pub fn add_known_values_from(&self, other: &Self) {
+        self.add_seeds(other.known_values());
+    }
+
     /// Compatibility no-op retained for callers that used to refresh the store
     /// before an operation. Stores now expose only values they have already
     /// resolved, without backend reads at host boundaries.
@@ -2135,6 +2144,21 @@ mod tests {
         assert_eq!(boundary.redact_text("later-secret"), "later-secret");
         assert_eq!(store.gets.load(Ordering::SeqCst), 0);
         assert_eq!(store.lists.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_child_boundary_inherits_the_parent_resolved_values() {
+        let parent = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+        )
+        .with_seeds(["seed-secret"]);
+        let child = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        child.add_known_values_from(&parent);
+        assert_eq!(
+            child.redact_text("stored-secret and seed-secret"),
+            "[redacted] and [redacted]\n[redacted 2 secret(s)]"
+        );
     }
 
     #[test]

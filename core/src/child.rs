@@ -45,6 +45,10 @@ pub struct ChildRequest<'a> {
     /// The model `parent` resolved to, as `provider/model`. A child that names no
     /// model of its own asks the same endpoint its parent asked.
     pub parent_model: &'a str,
+    /// The parent's redaction boundary, carrying the values it has already
+    /// seeded or resolved. The child inherits these before storing its prompt,
+    /// so it scrubs a parent credential without reading the keychain again.
+    pub parent_redaction: &'a RedactionBoundary,
     /// What the plugin asked for.
     pub spec: &'a ChildSpec,
 }
@@ -642,6 +646,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
             depth,
             parent_commands: &hosting.commands,
             parent_model: &hosting.model.get(),
+            parent_redaction: &hosting.redaction,
             spec: &spec,
         })
         .await?;
@@ -1103,6 +1108,7 @@ mod tests {
         parent: servo_agent_sdk::SessionId,
         parent_cwd: std::path::PathBuf,
         depth: u8,
+        parent_redaction: String,
     }
 
     /// Builds children the way a composition root would, and records what it was
@@ -1125,6 +1131,7 @@ mod tests {
                     parent: request.parent.clone(),
                     parent_cwd: request.parent_cwd.to_path_buf(),
                     depth: request.depth,
+                    parent_redaction: request.parent_redaction.redact_text("sk-inherited"),
                 });
             }
             // Each child gets a directory of its own, so a test can tell whose
@@ -1765,6 +1772,36 @@ mod tests {
         drop(spawned);
     }
 
+    #[tokio::test]
+    async fn spawning_hands_the_parents_redaction_boundary_to_the_host() {
+        let dir = tempdir("child-redaction");
+        let host = std::sync::Arc::new(Host {
+            cwd: dir.clone(),
+            asked: Mutex::new(Vec::new()),
+            ended: std::sync::Arc::new(Mutex::new(Vec::new())),
+        });
+        let redaction = RedactionBoundary::new(Some(Arc::new(KnownRedactor)), None)
+            .with_seeds(["sk-inherited"]);
+        let handle = CurrentSession::handle(
+            Hosting::new("sess_parent".into(), 0, &dir)
+                .with_identity(Identity::created())
+                .with_redaction(redaction),
+            host.clone(),
+            Emitter::new(std::sync::Arc::new(DiscardEvents)),
+            Children::new(),
+        );
+        handle
+            .spawn(servo_agent_sdk::ChildSpec::new("go"))
+            .await
+            .expect("the child starts");
+        let asked = host.asked.lock().unwrap();
+        assert_eq!(
+            asked[0].parent_redaction, "[redacted]\n[redacted 1 secret(s)]",
+            "the child sees the values its parent already seeded"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Digging one level deeper is what the limit is for.
     #[tokio::test]
     async fn a_child_may_start_a_child_while_it_is_allowed() {
@@ -1845,6 +1882,33 @@ mod tests {
                 }
             } else {
                 servo_agent_sdk::Redaction::unchanged(text)
+            }
+        }
+    }
+
+    struct KnownRedactor;
+
+    impl servo_agent_sdk::Redactor for KnownRedactor {
+        fn id(&self) -> &str {
+            "known"
+        }
+
+        fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+            let mut output = text.to_owned();
+            let mut count = 0;
+            for needle in known {
+                let hits = output.matches(needle.as_str()).count();
+                if hits > 0 {
+                    count += hits;
+                    output = output.replace(needle.as_str(), "[redacted]");
+                }
+            }
+            if count > 0 {
+                output.push_str(&format!("\n[redacted {count} secret(s)]"));
+            }
+            servo_agent_sdk::Redaction {
+                text: output,
+                count,
             }
         }
     }

@@ -173,6 +173,10 @@ impl ChildSessions {
         // Redact before storing and hashing, the same way the top-level session
         // does, so a secret in the spawned prompt never reaches the child log.
         let redaction = prepared.redaction();
+        redaction.add_known_values_from(request.parent_redaction);
+        // Keep the parent's handle in step with what this child resolved, so a
+        // grandchild started through that handle still inherits the values.
+        request.parent_redaction.add_known_values_from(&redaction);
         let prompt = redaction.redact_prompt(&prompt);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
