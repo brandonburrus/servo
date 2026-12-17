@@ -41,18 +41,21 @@ refactor, and needs an ADR in `spec/adr/`.
   CLI crate is `servo-agent` and its `[[bin]]` is still `servo`. The five
   crates named in `spec/adr/0013-publish-the-secrets-plugin.md` set `publish = true`;
   everything else, including the test-only crates, stays `publish = false`.
-- **Releasing a new crate or a new API.** crates.io versions are immutable, and
+- **Releases use the `release` skill.** Cut every release with `/release`
+  (`.agents/skills/release/SKILL.md`); never publish crates, push a release tag,
+  or create a release GitHub Release by hand. The skill requires a clean
+  checkout synced from `main`, writes the changelog and docs archive, runs
+  `scripts/set-release-version.py`, and opens one `chore: release v<version>`
+  PR. Only after that PR merges does it publish with local cargo credentials
+  through `scripts/publish-crates.sh`, push the tag, and create the GitHub
+  Release that deploys the docs. crates.io versions are immutable, and
   `cargo publish` verifies packaged dependencies against the registry version,
-  not workspace paths. Never reuse a published version for changed crates or
-  APIs; cut a fresh version. Trusted Publishing only works after a crate exists,
-  so bootstrap its first version manually: merge the change, run
-  `python3 scripts/set-release-version.py v<version>`, publish with a
-  temporary crates.io token via `scripts/publish-crates.sh --allow-dirty` (the
-  SDK and other dependents must appear in the index first), configure the new
-  crate's Trusted Publisher for owner `brandonburrus`, repository `servo`,
-  workflow `release.yml`, and environment `release`, revoke the token, restore
-  the manifests, and only then publish the GitHub Release. See
-  `spec/adr/0012-publish-releases-with-oidc.md` and
+  not workspace paths; never reuse a published version for changed crates or
+  APIs. For a new publishable crate, add it to `scripts/publish-crates.sh` and
+  the release skill, and record the published-set change in a new ADR that
+  amends ADR-0013 before cutting the release; do not bootstrap a first version
+  by hand outside the skill. See
+  `spec/adr/0014-local-releases-with-the-release-skill.md` and
   `spec/adr/0013-publish-the-secrets-plugin.md`.
 
 ## Layout

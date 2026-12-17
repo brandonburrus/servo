@@ -97,8 +97,11 @@ the current root-relative path.
 - Each release records whether its Rust crates are published; only a release
   with `cratesPublished: true` links to the version-pinned docs.rs API docs.
 
-The archive is immutable once written. New releases follow the two-step flow
-documented in `docs/README.md`: `task docs:archive -- <outgoing>` copies the
+The archive is immutable once written. The `release` skill at
+`.agents/skills/release/SKILL.md` runs this flow as part of its release PR, then
+publishes the crates and creates the GitHub Release after the PR merges. New
+releases follow the two-step flow documented in `docs/README.md`:
+`task docs:archive -- <outgoing>` copies the
 current `content/latest/` tree into `content/versions/<outgoing>/` and marks the
 release archived; `task docs:release -- <new> [--date ...] [--crates-published]`
 advances `current` after verifying the previous release is archived and a

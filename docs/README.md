@@ -62,6 +62,12 @@ Every entry needs `title` and `description` frontmatter and may set `order`
 `content/versions/<version>/`. Every archived release older than `current` is
 served at `/v/<version>/`. Archived directories are immutable.
 
+Releases run through the repository `release` skill at
+`.agents/skills/release/SKILL.md`: its release PR performs the archive,
+changelog, metadata, and manifest steps below; after that PR merges, it publishes
+the crates locally, tags the release commit, and creates the GitHub Release that
+deploys the docs. The manual commands below remain valid for recovery.
+
 When starting the next release cycle:
 
 1. Freeze the outgoing docs from `content/latest/` into
@@ -92,8 +98,9 @@ When starting the next release cycle:
    target edition and falls back to that edition's home when the page is
    missing.
 
-After crates for a release are published to crates.io, expose the pinned
-docs.rs link with:
+The release skill passes `--crates-published` in the release PR because the
+GitHub Release that deploys the docs is created only after the crates are
+published. To expose the pinned docs.rs link after a recovery publish, run:
 
 ```sh
 task docs:release -- <version> --crates-published
