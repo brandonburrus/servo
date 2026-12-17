@@ -5,6 +5,7 @@ import { docsAreaLinks } from '../lib/nav';
 import { manifest } from '../lib/site';
 
 const areas = await docsAreaLinks();
+const docsHref = areas.find((area) => area.key === 'docs')?.href ?? '/docs/';
 const installCommand = 'cargo install servo-agent';
 ---
 
@@ -48,7 +49,7 @@ const installCommand = 'cargo install servo-agent';
             <Icon name="check" size={15} class="check-icon" />
           </button>
         </div>
-        <a class="button button--primary" href="/docs/">
+        <a class="button button--primary" href={docsHref}>
           <Icon name="cog" size={20} class="button-cog" />
           Get Started
         </a>

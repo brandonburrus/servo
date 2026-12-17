@@ -102,7 +102,7 @@ The feel is float and settle. Elements rise a short distance, decelerate, and st
 - Hover: nothing moves and no glow or inset edge appears. Area cards deepen their glass, take a fixed cyan accent outline, and turn their title cyan. Index cards fill with a soft selected well. Icon tiles deepen their cyan wash and border. Controls brighten their glass edge and icons pick up the accent. No transform, no hard offsets, no box-shadow change.
 - Header: glass opacity and shadow tighten after `12px` of scroll.
 - Dialog: scrim fades, panel slides in slightly from `-10px` and scales from `0.985` to `1`.
-- Page changes: internal navigations cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without cross-document View Transitions navigate normally.
+- Page changes: internal navigations swap in place through Astro's ClientRouter and cross-fade the viewport over `180ms` out and `300ms` in over the page ground. Browsers without View Transitions use Astro's animation fallback, and the page ground stays painted on the root canvas throughout.
 - Ambient motion: the cover topography fades in and drifts on a 48 second loop. Two soft accent-light gradient bands sweep across the contour paths over 24 seconds. The landing cover reveals in sequence: the title enters first, the tagline settles, the install row fades in, then the three area cards rise one by one with a slower duration and wider stagger. Each element takes its timing from `--reveal-duration` and `--reveal-delay`. All motion and the fade stop under `prefers-reduced-motion`.
 - Reduced motion: every transform and drift is disabled; state changes remain as instant color and opacity shifts.
 
