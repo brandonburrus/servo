@@ -1,0 +1,115 @@
+---
+title: Plugins
+description: "What plugins are and an overview of how Servo's plugin architecture works"
+order: 30
+---
+
+Servo is assembled from plugins around a small core. The core owns the agent
+loop, sessions, the command runtime, and the prompt. Features that sit around
+that loop, such as a group of commands or a terminal surface, arrive as plugins.
+
+A plugin is a Rust crate compiled into the Servo binary. It declares itself
+through the SDK and registers its contributions at startup, before any session
+begins. A build chooses which plugins it links, and the loop stays the same.
+
+## What a plugin contributes
+
+A plugin registers one or more contributions into a single registry:
+
+| Contribution | What it does | Example |
+|---|---|---|
+| Command | Adds a command the model invokes through `bash`. The command documents itself with `--help`. | Built-in `bash` |
+| Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
+| Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
+| Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
+| Executor | Registers an executor factory for one `sandbox.mode` id. | `none` from core, `macos` from the `sandbox` plugin |
+
+Every contribution carries the ID of the plugin that registered it. That ID
+appears in `servo session inspect --system-prompt` and `servo plugin ls`.
+
+The host freezes the registry after registration. All contributions are known
+before a session starts, and two plugins cannot register the same command or
+slash command name. A collision stops startup with an error naming both plugins.
+
+## What the core keeps
+
+Plugins add to the loop without replacing it. A plugin does not run its own loop
+or edit the transcript directly. The core decides when a command runs, when a
+hook fires, how the prompt is assembled, and how turns are recorded.
+
+The model-facing surface stays the same as well. Servo has one model-facing
+tool, `bash`, so a new capability for the model is a command registered by a
+plugin. Providers are compiled code behind a core trait. Executors are
+registered contributions: a plugin supplies an `ExecutorFactory`, the core
+selects the factory named by `sandbox.mode`, and the build refuses two factories
+with the same id. A different sandbox is still a different `Executor`.
+
+## Built-in plugins
+
+The default build links five plugins:
+
+| Plugin | Required | Contributes |
+|---|---|---|
+| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `none` executor factory, and core settings |
+| [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive session entry point used by `servo run` |
+| [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
+| [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
+
+## Loading and startup checks
+
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `tui` when its feature is compiled in, then `sandbox`. The composition root lists the plugins for the build.
+A plugin's manifest priority orders its own contributions within a kind, such as
+prompt blocks or hooks at the same point. It does not reorder the plugin list.
+
+Before a session starts, Servo checks the installed set:
+
+- Manifest IDs are valid, unique, and agree with the host API version.
+- Every top-level config block names an installed plugin or a core setting.
+- Required plugins are present and disabled plugins are dropped before they
+  register.
+- Each enabled plugin registers in load order. The first error stops startup and
+  names the plugin.
+
+`core` and `headless` are required, so disabling either makes startup fail.
+`tui` is optional. Setting `tui.disabled` turns off the terminal interface and
+its slash commands while `servo run` continues to work. `sandbox` is optional,
+but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
+keeping that mode makes startup fail with no executor for `macos`.
+
+## Inspecting and configuring plugins
+
+```sh
+servo plugin ls
+servo plugin ls --json
+```
+
+The list follows load order and includes plugins that settings left disabled.
+Each row shows the ID, version, description, whether the plugin is enabled,
+whether it is required, and its commands, hook points, and prompt blocks.
+`--json` prints one JSON object per line.
+
+Each plugin owns a top-level block in your user config, keyed by its ID:
+
+```jsonc title="~/.servo/config.json"
+{
+  "tui": { "disabled": true }
+}
+```
+
+The host owns `disabled` and `hook_timeout_s`. A plugin may add its own settings
+inside the same block. A disabled plugin still appears in `servo plugin ls`,
+with `enabled: false`, and its contributions stay out of the session. An
+unknown plugin block stops startup with the list of plugins the build installs.
+
+Project `.servo.json` files cannot disable plugins or change plugin settings. A
+repository can adjust presentation settings such as `tui.bash_verbosity` and `tui.transcript_verbosity`, but
+plugin setup stays in user config.
+
+## Where to go next
+
+- [Secrets](/docs/concepts/secrets/) explains keychain storage, provider key resolution, and redaction.
+- [Plugin architecture](/docs/architecture/plugin-architecture/) covers crates, dependencies, and the boundaries behind the contract.
+- [Plugin SDK reference](/reference/plugin-sdk/) documents manifests, traits, and every contribution type.
+- [Built-in plugins](/reference/built-in-plugins/) describes the plugins linked into the default build.
+- [servo plugin reference](/reference/commands/plugin/) lists flags and output fields.

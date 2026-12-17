@@ -1,0 +1,154 @@
+---
+title: Agentic Loop
+description: "The fixed turn loop, the single bash tool, the executor bounds, and the seams where plugins participate."
+order: 10
+---
+
+The core loop is fixed. A user message starts a turn; the loop builds a request
+from the session's transcript, asks the provider, runs any tool calls the reply
+contains, and asks again until the model replies without a tool call or the turn
+is stopped. Plugins contribute to that loop through hooks, commands, and prompt
+blocks; they do not replace it or run a loop of their own.
+
+## One turn, event by event
+
+<Steps>
+
+1. **The message arrives.** The frontend or a headless run sends text. A
+   `user.message` event records the message and a `turn.started` event opens the
+   turn.
+2. **The request is built.** The fold of committed events produces the messages
+   a provider sees. The system prompt is rendered once per session. A
+   `model.request` event records the request fingerprint before encoding.
+3. **The provider encodes and sends.** The provider turns the canonical request
+   into deterministic wire bytes and streams a reply. `model.delta` events arrive
+   while it streams; `model.response` records the decoded reply and a
+   content-addressed blob of it.
+4. **Tool calls run.** Each `bash` call is checked by `ToolBefore` hooks, then run
+   by the executor. `tool.started`, optional `tool.output`, and `tool.finished`
+   or `tool.vetoed` record what happened. The model sees the results on the next
+   request.
+5. **The loop repeats or closes.** A reply with no tool calls is the answer. The
+   turn closes with `turn.finished` and one of four reasons: `completed`,
+   `interrupted`, `error`, or `stopped`.
+
+</Steps>
+
+A model request can be retried or fail before a response. Retries are recorded
+as `model.retry` events between attempts, and a final failure is `model.error`
+with the error kind and optional HTTP status.
+
+## One bash tool
+
+The model receives exactly one tool: `bash`. There is no separate tool for
+reading files, editing, searching the web, or spawning a helper. The system
+prompt defines the `bash` tool and lists the commands the build contributes. A
+call carries a description and a command; Servo sends the command through the
+session's executor, captures the exit status and output, and returns the result
+to the model.
+
+A new model-facing capability is always a command reachable through `bash`,
+never a second tool definition. That keeps the provider request shape stable
+across plugins and surfaces, and command discovery stays in one place instead of
+spreading features across a tool list the model must learn.
+
+### Commands are programs
+
+A command contributed by a plugin has a name, a one-line summary for the prompt
+index, and full `--help` text. At session start, Servo installs one symlink per
+command in `<session>/bin/` pointing at the `servo` binary, then prepends that
+directory to the session's `PATH`. `argv[0]`'s basename selects the command, and
+the shim forwards the invocation to the running Servo process over a local Unix
+socket. The plugin implementation runs inside the host process.
+
+Two details follow:
+
+- The model can run a command with flags or `--help` like any other CLI program.
+  `-h` and `--help` are answered from the command's spec and never reach the
+  plugin.
+- Command output belongs to the turn. It is captured, shown in the transcript
+  according to the surface's verbosity, and recorded in the session.
+
+A frontend slash command such as `/model` is different: a person types it, the
+surface handles it, and it never reaches the model.
+
+### What the shell allows and bounds
+
+The default executor runs commands in the session's working directory with a
+normal shell environment, minus credentials. It sets `SESSION`,
+`SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `PAGER=cat`, `GIT_PAGER=cat`,
+and `TERM=dumb`, strips configured credential variables, and adds the session's
+`bin` directory at the front of `PATH`.
+
+Limits apply per command:
+
+- A command runs with the session's timeout; `bash.default_timeout_s` is 120
+  seconds and `bash.max_timeout_s` is 3600 seconds.
+- Output is shown inline up to `bash.inline_output_bytes` (16384) and
+  `bash.inline_output_lines` (400). Beyond that, the full output is written to
+  `outputs/bash-<n>.txt` and the tool result points at the path.
+- Binary output is detected and reported rather than pasted into the transcript.
+
+Timed-out, interrupted, and signalled commands are recorded as failures with the
+outcome named. Every call starts a fresh `bash -c` process, so working directory
+and shell state never carry over to the next call; `shell_reset` is always
+`false`.
+
+<Callout type="note" label="Sandboxing">
+Sandboxing is the executor's job, so a different sandbox is a different
+`Executor` rather than a flag on the `bash` tool. On macOS `sandbox.mode`
+defaults to `macos`, which runs commands under `sandbox-exec` with credential
+paths protected; on other platforms the default is `none`. `sandbox.network`
+controls outbound access. See [Configuration](/reference/configuration/config-json/#sandbox)
+and [Plugin Architecture](/docs/architecture/plugin-architecture/) for that seam.
+</Callout>
+
+Every tool block shows the evidence of one command: what the model said it would
+do, what actually ran, and the result. The description is the model's own
+sentence, so its stated intent stays visible next to the command.
+
+## What a plugin can change
+
+| Seam | Point or contribution | Power |
+|---|---|---|
+| System prompt | `PromptContribution` | Add a named block at an `order` weight; core owns 0 and 100 |
+| Command | `Command` | Add an executable program reachable through `bash` |
+| Tool call | `HookPoint::ToolBefore` | Rewrite the call or deny it |
+| Tool output | `HookPoint::ToolAfter` | Rewrite inline output, or observe truncation |
+| User input | `HookPoint::UserMessage` | Modify the input text before it is committed |
+| Request | `HookPoint::ModelRequest` | Observe or adjust the canonical request |
+| Reply | `HookPoint::ModelResponse` | Read the reply before its calls run |
+| Turn | `HookPoint::TurnStart` / `SessionStart` / `SessionEnd` | Observe and optionally stop a turn |
+| Surface | `Frontend` and `SlashCommand` | Drive sessions and add typed commands |
+
+Hooks at one point run in ascending priority, then by plugin id. A hook that
+returns `Err`, panics, or exceeds its timeout disables every hook owned by that
+plugin for the rest of the session, and the loop continues as if the hook
+returned `Continue`. `Deny` is valid at
+`ToolBefore`; `Stop` is valid at points inside a turn. A model's reply is
+read-only to hooks, because rewriting it would put words in the model's mouth in
+the transcript.
+
+## Child sessions
+
+A session can spawn a child through the session API. A child starts with its own
+log, working directory, and depth in the session tree. `child.spawned` records
+the child ID and the task spec on the parent. A session cannot ask itself
+reentrantly; `ask` on its own session returns an error.
+
+Child work is recorded as ordinary events in the child's log, so inspecting a
+child uses the same inspector as inspecting the parent.
+
+## Surfaces call the same session API
+
+The TUI and `servo run` are frontends that use `SessionManager` and
+`SessionHandle` from the SDK. `create` or `resume` yields a handle; the frontend
+sends messages, subscribes to events, interrupts, and waits for the turn to
+finish. Keeping that API as the single entry point is what makes a new frontend a
+plugin rather than a second loop.
+
+## Next
+
+The [Servo Events reference](/reference/servo-events/) lists the
+event log and recovery behavior, and the [SDK reference](/reference/plugin-sdk/)
+shows the registration API.

@@ -13,6 +13,7 @@ Both phases require a clean checkout synced from `main`.
 
 - **Clean, synced `main`:** start only when `git status --porcelain` is empty, the current branch is `main`, and after `git fetch origin` `HEAD` equals `origin/main`. Stop and report otherwise; never stash, reset, or work around a dirty tree.
 - **One release commit:** put the changelog, archived docs, `docs/versions.json`, workspace version bump, and `Cargo.lock` in one `chore: release v<version>` commit on a `release/v<version>` branch, opened as a pull request to `main`.
+- **Strictly user-facing changelog:** write `CHANGELOG.md` and `docs/content/changelog/$SLUG.md` for end users: new capabilities, configuration, commands, behavior changes, and observable fixes. Omit internal refactors, implementation details, test/build/CI/dependency churn, and developer API or SDK symbol inventories. Describe what a user can do or observe, not the APIs or internals added to implement it.
 - **Choose the version from the changes:** inspect commits since the previous final `v<major>.<minor>.<patch>` tag, review what changed, and choose between a minor and a patch bump. Use a minor bump for new features or capabilities and a patch bump for fixes, docs, tests, refactors, build, CI, or chores. A breaking change (`!` or `BREAKING CHANGE:`) does not require a major bump: classify it by what changed, like any other commit. Use a major bump only when the owner explicitly asks for major; never prompt for one on your own.
 - **Explicit input overrides:** an explicit version or tag from the owner wins. Never infer a major bump, and never choose a version that is already tagged or published.
 - **Prereleases:** support `v<version>-rc.<n>` only when the owner explicitly asks for a prerelease. Pass `true` as the second argument to `set-release-version.py`, create the GitHub Release with `--prerelease`, and never reuse a published version. If an rc tag already exists for the computed base version and the owner did not specify final or another rc, stop and ask.
@@ -67,8 +68,9 @@ Both phases require a clean checkout synced from `main`.
    `docs/content/changelog/` for voice and structure. Both files carry the same
    release notes grouped under the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
    categories (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and
-   `Security`), omitting empty categories, internal-only changes, and test-only
-   churn unless it affects users. Do not invent changes.
+   `Security`), covering strictly user-facing changes: omit empty categories,
+   internal refactors, implementation details, test/build/CI churn, and
+   developer API or SDK symbol inventories. Do not invent changes.
 
    - Update the root `CHANGELOG.md`: add `## [<version>] - <YYYY-MM-DD>` directly
      below `## [Unreleased]`, then the category sections and bullets covering the
