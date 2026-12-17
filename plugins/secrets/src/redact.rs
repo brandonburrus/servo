@@ -357,6 +357,9 @@ impl PatternRedactor {
         if let Some(start) = unclosed_credential_quote_start(text) {
             cut = cut.min(start);
         }
+        if let Some(start) = unclosed_url_userinfo_start(text) {
+            cut = cut.min(start);
+        }
         let spans = self.spans(text, known);
         loop {
             let next = spans
@@ -475,18 +478,102 @@ impl Redactor for PatternRedactor {
     }
 }
 
-/// Where the trailing token still being written starts.
+/// Where the trailing token still being written starts, if more bytes could
+/// turn part of it into a credential token.
 ///
-/// A token only ends at whitespace, so the last token of a fragment is the one
-/// place more bytes can turn what is already there into a secret.
+/// Ordinary prose is emitted at once rather than held back just for being the
+/// last word of a chunk: only token prefixes and partial URL userinfo can still
+/// grow into a match.
 fn incomplete_token_start(text: &str) -> usize {
     if text.is_empty() || text.chars().last().is_some_and(char::is_whitespace) {
         return text.len();
     }
-    text.char_indices()
+    let token_start = text
+        .char_indices()
         .rev()
         .find(|(_, ch)| ch.is_whitespace())
-        .map_or(0, |(at, ch)| at + ch.len_utf8())
+        .map_or(0, |(at, ch)| at + ch.len_utf8());
+    let token = &text[token_start..];
+    for (offset, ch) in token.char_indices() {
+        if !ch.is_ascii_alphabetic() {
+            continue;
+        }
+        if offset > 0 {
+            let previous = token[..offset].chars().next_back();
+            if previous.is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+                continue;
+            }
+        }
+        if could_be_secret_token(&token[offset..]) {
+            return token_start + offset;
+        }
+    }
+    text.len()
+}
+
+fn could_be_secret_token(suffix: &str) -> bool {
+    type AllowedChar = fn(char) -> bool;
+    const TOKEN_PATTERNS: &[(&str, AllowedChar)] = &[
+        ("sk-", is_auth_token_char),
+        ("rk-", is_auth_token_char),
+        ("pk-", is_auth_token_char),
+        ("ghp_", |ch| ch.is_ascii_alphanumeric()),
+        ("gho_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghu_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghs_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghr_", |ch| ch.is_ascii_alphanumeric()),
+        ("github_pat_", |ch| ch.is_ascii_alphanumeric() || ch == '_'),
+        ("xoxb-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxa-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxp-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxr-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxs-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("AKIA", |ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()),
+        ("AIza", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("glpat-", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("npm_", |ch| ch.is_ascii_alphanumeric()),
+        ("pypi-", is_auth_token_char),
+        ("SG.", |ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
+        }),
+    ];
+    for (literal, allowed) in TOKEN_PATTERNS {
+        if literal.starts_with(suffix) {
+            return true;
+        }
+        if let Some(rest) = suffix.strip_prefix(literal)
+            && rest.chars().all(allowed)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where a URL that has not yet terminated its userinfo starts.
+fn unclosed_url_userinfo_start(text: &str) -> Option<usize> {
+    static SCHEME: OnceLock<Regex> = OnceLock::new();
+    let scheme = SCHEME.get_or_init(|| {
+        Regex::new(r"(?i)\b[a-z][a-z0-9+.-]*://").expect("URL scheme pattern is valid")
+    });
+    for found in scheme.find_iter(text) {
+        let rest = &text[found.end()..];
+        if rest.is_empty() {
+            return Some(found.start());
+        }
+        if let Some(end) = rest.find(|ch: char| ch == '@' || ch == '/' || ch.is_whitespace()) {
+            if rest[end..].starts_with('@') {
+                continue;
+            }
+            continue;
+        }
+        return Some(found.start());
+    }
+    None
 }
 
 fn is_named_value_delimiter(ch: char) -> bool {
@@ -607,7 +694,7 @@ fn partial_known_start(text: &str, known: &[String]) -> Option<usize> {
             continue;
         }
         let max = value.len().min(text.len());
-        for k in (1..max).rev() {
+        for k in (1..=max).rev() {
             if !value.is_char_boundary(k) || !text.is_char_boundary(text.len() - k) {
                 continue;
             }
@@ -624,10 +711,15 @@ fn partial_known_start(text: &str, known: &[String]) -> Option<usize> {
 /// Where a PEM header that has not finished arriving starts, when everything
 /// after it could still belong to a private-key block.
 fn partial_pem_start(text: &str) -> Option<usize> {
+    static PEM_END: OnceLock<Regex> = OnceLock::new();
+    let pem_end = PEM_END.get_or_init(|| {
+        Regex::new(r"-----END [A-Z0-9 ]*PRIVATE KEY-----").expect("PEM end pattern is valid")
+    });
     let idx = text.rfind("-----BEGIN")?;
     let rest = &text[idx + "-----BEGIN".len()..];
-    if rest.contains("PRIVATE KEY-----") {
-        return None;
+    if let Some(marker) = rest.find("PRIVATE KEY-----") {
+        let after = &rest[marker + "PRIVATE KEY-----".len()..];
+        return (!pem_end.is_match(after)).then_some(idx);
     }
     if !rest.is_empty() && !rest.starts_with(' ') {
         return None;
@@ -1625,6 +1717,56 @@ mod tests {
     }
 
     #[test]
+    fn streaming_redaction_holds_a_newline_aligned_private_key_header_and_body() {
+        let prefixes = streamed_check(
+            &[
+                "prefix -----BEGIN RSA PRIVATE KEY-----\n",
+                "MIIEowIBAAKCAQEA\n",
+                "-----END RSA PRIVATE KEY-----\n trailing words",
+            ],
+            &[],
+            &["-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA"],
+            MARKER,
+        );
+        assert!(
+            prefixes
+                .iter()
+                .all(|prefix| !prefix.contains("BEGIN RSA PRIVATE KEY")),
+            "{prefixes:?}"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_an_unclosed_url_until_its_userinfo_ends() {
+        let prefixes = streamed_check(
+            &["See https://alice", ":secret@host and more words"],
+            &[],
+            &["https://alice:secret@host"],
+            MARKER,
+        );
+        assert!(
+            prefixes.iter().any(|prefix| prefix == "See "),
+            "{prefixes:?}"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_whole_buffer_that_matches_a_stored_value_prefix() {
+        let redactor = PatternRedactor::new();
+        let known = vec!["hunter hunter2".to_owned()];
+        assert_eq!(
+            redactor.redact_stream("hunter ", &known),
+            StreamRedaction::default()
+        );
+        let mut pending = "hunter ".to_owned();
+        pending.push_str("hunter2 ");
+        let redaction = redactor.redact_stream(&pending, &known);
+        assert_eq!(redaction.consumed, pending.len());
+        assert!(redaction.text.contains(MARKER), "{:?}", redaction.text);
+        assert!(!redaction.text.contains("hunter"), "{:?}", redaction.text);
+    }
+
+    #[test]
     fn streaming_redaction_holds_a_stored_value_arriving_in_parts() {
         let known = vec!["ordinary-word-value".to_owned()];
         streamed_check(
@@ -1641,11 +1783,10 @@ mod tests {
     #[test]
     fn streaming_redaction_emits_long_safe_prefixes_immediately() {
         let redactor = PatternRedactor::new();
-        let redaction =
-            redactor.redact_stream("Hello there friend, this is a long enough sentence", &[]);
-        assert!(redaction.consumed > 0);
-        assert_eq!(redaction.text, "Hello there friend, this is a long enough ");
-        assert_eq!(redaction.text.len(), redaction.consumed);
+        let text = "Hello there friend, this is a long enough sentence";
+        let redaction = redactor.redact_stream(text, &[]);
+        assert_eq!(redaction.consumed, text.len());
+        assert_eq!(redaction.text, text);
     }
 
     #[test]
@@ -1654,8 +1795,8 @@ mod tests {
         assert_eq!(
             redactor.redact_stream("short answer", &[]),
             StreamRedaction {
-                text: "short ".into(),
-                consumed: "short ".len(),
+                text: "short answer".into(),
+                consumed: "short answer".len(),
             }
         );
         assert_eq!(
@@ -1663,6 +1804,25 @@ mod tests {
             StreamRedaction {
                 text: "short answer ".into(),
                 consumed: "short answer ".len(),
+            }
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_token_literal_prefix_until_it_resolves() {
+        let redactor = PatternRedactor::new();
+        assert_eq!(
+            redactor.redact_stream("use sk", &[]),
+            StreamRedaction {
+                text: "use ".into(),
+                consumed: "use ".len(),
+            }
+        );
+        assert_eq!(
+            redactor.redact_stream("use sky", &[]),
+            StreamRedaction {
+                text: "use sky".into(),
+                consumed: "use sky".len(),
             }
         );
     }

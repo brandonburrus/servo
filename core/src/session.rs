@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
-    BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint, Message,
-    ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId,
+    BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
+    Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReqId, SessionId,
     SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta, ToolDefinition, TurnId, TurnReason,
     Usage,
 };
@@ -1301,9 +1301,7 @@ impl Session {
                 let mut thought_ms = None;
                 let mut stream = provider.send(wire, cancel).await?;
                 let mut stream_error = None;
-                let mut reasoning_stream = StreamedField::default();
-                let mut text_stream = StreamedField::default();
-                let mut tool_meta = StreamedToolMeta::default();
+                let mut redacted_stream = StreamedReply::default();
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
                     let delta = match delta {
                         Ok(delta) => delta,
@@ -1314,30 +1312,17 @@ impl Session {
                     };
                     // With a redactor active, each field streams through its own
                     // holdback buffer: safe prefixes go out as they arrive, while a
-                    // tail that may still complete a secret stays buffered.
-                    match (&stream_redaction, &delta) {
-                        (Some(pass), ModelDelta::Reasoning { text }) => {
-                            if let Some(text) = reasoning_stream.push(text, pass)
-                                && let Some(event) =
-                                    delta_event(&req_id, &ModelDelta::Reasoning { text })
-                            {
+                    // tail that may still complete a secret stays buffered. A later
+                    // field waits while an earlier one is still holding bytes so the
+                    // live transcript never shows answer text or a tool call ahead
+                    // of the reasoning or prose it follows.
+                    match &stream_redaction {
+                        Some(pass) => {
+                            for event in redacted_stream.push(&req_id, &delta, pass) {
                                 emitter.transient(event);
                             }
                         }
-                        (Some(pass), ModelDelta::Text { text }) => {
-                            if let Some(text) = text_stream.push(text, pass)
-                                && let Some(event) =
-                                    delta_event(&req_id, &ModelDelta::Text { text })
-                            {
-                                emitter.transient(event);
-                            }
-                        }
-                        (Some(pass), _) => {
-                            if let Some(event) = tool_meta.push(&req_id, &delta, pass) {
-                                emitter.transient(event);
-                            }
-                        }
-                        (None, _) => {
+                        None => {
                             if let Some(event) = delta_event(&req_id, &delta) {
                                 emitter.transient(event);
                             }
@@ -1363,14 +1348,7 @@ impl Session {
                     shared.thought_ms = thought_ms;
                 }
                 if let Some(pass) = &stream_redaction {
-                    if let Some(text) = reasoning_stream.finish(pass)
-                        && let Some(event) = delta_event(&req_id, &ModelDelta::Reasoning { text })
-                    {
-                        emitter.transient(event);
-                    }
-                    if let Some(text) = text_stream.finish(pass)
-                        && let Some(event) = delta_event(&req_id, &ModelDelta::Text { text })
-                    {
+                    for event in redacted_stream.finish(&req_id, pass) {
                         emitter.transient(event);
                     }
                     let snapshot = partial
@@ -2141,6 +2119,10 @@ struct StreamedField {
 }
 
 impl StreamedField {
+    fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     fn push(&mut self, fragment: &str, pass: &RedactionPass) -> Option<String> {
         self.pending.push_str(fragment);
         let mut emitted = String::new();
@@ -2169,6 +2151,96 @@ impl StreamedField {
     }
 }
 
+/// The ordered live stream of a reply when a redactor is active.
+///
+/// Reasoning precedes answer text, and both precede tool-call metadata. A field
+/// that arrives while an earlier field still holds buffered bytes is deferred so
+/// redacting one field never lets a later field overtake it on screen.
+#[derive(Default)]
+struct StreamedReply {
+    reasoning: StreamedField,
+    text: StreamedField,
+    deferred_text: String,
+    tool_meta: StreamedToolMeta,
+}
+
+impl StreamedReply {
+    fn push(
+        &mut self,
+        req_id: &ReqId,
+        delta: &ModelDelta,
+        pass: &RedactionPass,
+    ) -> Vec<EventPayload> {
+        let mut events = Vec::new();
+        match delta {
+            ModelDelta::Reasoning { text } => {
+                if let Some(text) = self.reasoning.push(text, pass)
+                    && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+                {
+                    events.push(event);
+                }
+                self.release_deferred_text(req_id, pass, &mut events);
+            }
+            ModelDelta::Text { text } => {
+                if self.reasoning.has_pending() {
+                    self.deferred_text.push_str(text);
+                } else if let Some(text) = self.text.push(text, pass)
+                    && let Some(event) = delta_event(req_id, &ModelDelta::Text { text })
+                {
+                    events.push(event);
+                }
+            }
+            ModelDelta::ToolCall { .. } => {
+                if !self.reasoning.has_pending()
+                    && self.deferred_text.is_empty()
+                    && !self.text.has_pending()
+                    && let Some(event) = self.tool_meta.push(req_id, delta, pass)
+                {
+                    events.push(event);
+                }
+            }
+            ModelDelta::Finish { .. } => {}
+        }
+        events
+    }
+
+    fn release_deferred_text(
+        &mut self,
+        req_id: &ReqId,
+        pass: &RedactionPass,
+        events: &mut Vec<EventPayload>,
+    ) {
+        if self.reasoning.has_pending() || self.deferred_text.is_empty() {
+            return;
+        }
+        let deferred = std::mem::take(&mut self.deferred_text);
+        if let Some(text) = self.text.push(&deferred, pass)
+            && let Some(event) = delta_event(req_id, &ModelDelta::Text { text })
+        {
+            events.push(event);
+        }
+    }
+
+    fn finish(&mut self, req_id: &ReqId, pass: &RedactionPass) -> Vec<EventPayload> {
+        let mut events = Vec::new();
+        if let Some(text) = self.reasoning.finish(pass)
+            && let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text })
+        {
+            events.push(event);
+        }
+        if !self.deferred_text.is_empty() {
+            let deferred = std::mem::take(&mut self.deferred_text);
+            self.text.pending.push_str(&deferred);
+        }
+        if let Some(text) = self.text.finish(pass)
+            && let Some(event) = delta_event(req_id, &ModelDelta::Text { text })
+        {
+            events.push(event);
+        }
+        events
+    }
+}
+
 /// Tool-call metadata that can stream while the redactor holds the arguments.
 ///
 /// Arguments must be redacted as a whole document, so they stay buffered until
@@ -2193,6 +2265,13 @@ impl StreamedToolMeta {
         else {
             return None;
         };
+        // A legacy decoder reports a cumulative name, so a name partway through
+        // `https://user:secret@host` can look like arbitrary text until `@host`
+        // makes the credential recognizable. Only the fixed supported tool name
+        // streams live; every other name waits for the whole-field-redacted call.
+        if name.as_deref().is_some_and(|name| name != BASH_TOOL_NAME) {
+            return None;
+        }
         let (prior_id, prior_name) = self.seen.get(index).cloned().unwrap_or((None, None));
         let id = id.clone();
         let id_changed = id.is_some() && id != prior_id;
@@ -6184,6 +6263,157 @@ mod tests {
         let arguments = deltas[1].arguments.as_deref().expect("full arguments");
         assert!(arguments.contains("[redacted]"), "{arguments}");
         assert!(!arguments.contains("session-secret"), "{arguments}");
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+    }
+
+    #[tokio::test]
+    async fn a_legacy_cumulative_tool_name_does_not_stream_before_whole_field_redaction() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("https://alice:sess".to_owned()),
+                    arguments: Some("{}".to_owned()),
+                }),
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: None,
+                    name: Some("https://alice:session-secret@host".to_owned()),
+                    arguments: None,
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(streaming_test_redaction());
+        session
+            .send("run", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let deltas: Vec<servo_agent_sdk::ToolCallDelta> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                } => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            deltas.len(),
+            1,
+            "only the whole-field redacted call: {deltas:?}"
+        );
+        assert_eq!(
+            deltas[0].name.as_deref(),
+            Some("https://alice:[redacted]@host")
+        );
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+    }
+
+    #[tokio::test]
+    async fn held_reasoning_tail_flushes_before_answer_text() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Reasoning {
+                text: "thinking session-".to_owned(),
+            }),
+            Ok(ModelDelta::Text {
+                text: "answer".to_owned(),
+            }),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(streaming_test_redaction());
+        session
+            .send("answer", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let deltas: Vec<(Option<String>, Option<String>)> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    reasoning, text, ..
+                } if reasoning.is_some() || text.is_some() => Some((reasoning, text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            deltas,
+            vec![
+                (Some("thinking ".to_owned()), None),
+                (Some("session-".to_owned()), None),
+                (None, Some("answer".to_owned())),
+            ]
+        );
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+    }
+
+    #[tokio::test]
+    async fn held_text_flushes_before_tool_metadata() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::Text {
+                    text: "Answer session-".to_owned(),
+                }),
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some("{\"command\":\"true\"}".to_owned()),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(streaming_test_redaction());
+        session
+            .send("run", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let mut text = String::new();
+        let mut tool_seen = false;
+        for event in keeps.events() {
+            match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    text: Some(chunk), ..
+                } => {
+                    if !tool_seen {
+                        text.push_str(&chunk);
+                    }
+                }
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    tool_call_delta: Some(delta),
+                    ..
+                } => {
+                    assert_eq!(
+                        text, "Answer session-",
+                        "tool metadata arrived before held answer text: {delta:?}"
+                    );
+                    tool_seen = true;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(text, "Answer session-");
+        assert!(tool_seen);
         let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
         assert!(!all_events.contains("session-secret"), "{all_events}");
     }
