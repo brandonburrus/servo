@@ -22,6 +22,15 @@ use crate::shell::DRAIN;
 
 const CHUNK: usize = 8 * 1024;
 
+/// How much is collected after a program exits.
+///
+/// An exited program's unread output is at most what its pipe holds, and it is
+/// ahead of anything written since, so this keeps all of it while a background
+/// process that is still writing cannot grow the session's memory. The ceiling:
+/// 1 MiB is the largest pipe an unprivileged Linux process can ask for, so a
+/// privileged program or a buffering executor could hold more.
+const DRAIN_LIMIT: usize = 1024 * 1024;
+
 /// Whether a command is granted the environment variable `name`.
 pub(crate) fn granted(spec: &CommandSpec, name: &str) -> bool {
     name.starts_with("SERVO_") || spec.env_allowlist.iter().any(|allowed| allowed == name)
@@ -274,7 +283,7 @@ impl Command for ExternalCommand {
         let mut rest = Vec::new();
         let window = tokio::time::sleep(DRAIN);
         tokio::pin!(window);
-        while open {
+        while open && rest.len() < DRAIN_LIMIT {
             tokio::select! {
                 biased;
                 _ = &mut window => break,
@@ -561,14 +570,26 @@ mod tests {
         assert_eq!(out.text(), "bye\n");
     }
 
-    /// An executor whose program has already exited, with `tail` still in a pipe
-    /// that then either fails or stays open for good.
+    /// What the pipe of an exited program does after giving up what it held.
+    #[derive(Clone, Copy)]
+    enum After {
+        /// A background process keeps it open and says nothing.
+        Held,
+        Fails,
+        /// A background process writes to it as fast as it is read.
+        Floods,
+    }
+
+    /// An executor whose program has already exited, with `tail` still in the
+    /// pipe.
     struct Exited {
-        fails: bool,
+        tail: Vec<u8>,
+        after: After,
     }
 
     struct ExitedChild {
-        fails: bool,
+        tail: Vec<u8>,
+        after: After,
     }
 
     struct Held {
@@ -599,7 +620,10 @@ mod tests {
         }
 
         fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
-            Ok(Box::new(ExitedChild { fails: self.fails }))
+            Ok(Box::new(ExitedChild {
+                tail: self.tail.clone(),
+                after: self.after,
+            }))
         }
     }
 
@@ -610,10 +634,14 @@ mod tests {
         }
 
         fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
-            Box::new(AsyncReadExt::chain(
-                io::Cursor::new(b"tail".to_vec()),
-                Held { fails: self.fails },
-            ))
+            let tail = io::Cursor::new(self.tail.clone());
+            match self.after {
+                After::Held => Box::new(tail.chain(Held { fails: false })),
+                After::Fails => Box::new(tail.chain(Held { fails: true })),
+                // Finite, so an unbounded drain fails the test instead of the
+                // machine running it.
+                After::Floods => Box::new(tail.chain(tokio::io::repeat(b'x').take(FLOOD))),
+            }
         }
 
         fn signal_group(&self, _: Signal) -> Result<()> {
@@ -628,12 +656,17 @@ mod tests {
         }
     }
 
-    async fn run_exited(fails: bool) -> (Result<i32>, String) {
+    const FLOOD: u64 = 64 * 1024 * 1024;
+
+    async fn run_exited(tail: &[u8], after: After) -> (Result<i32>, String) {
         let dir = tempfile::tempdir().unwrap();
         let command = ExternalCommand::new(
             spec(&[]),
             executable_program(dir.path()),
-            Arc::new(Exited { fails }),
+            Arc::new(Exited {
+                tail: tail.to_vec(),
+                after,
+            }),
             None,
         );
         let out = Capture::default();
@@ -649,16 +682,31 @@ mod tests {
 
     #[tokio::test]
     async fn external_command_drains_what_is_left_after_the_program_exited() {
-        let (result, out) = run_exited(false).await;
+        let (result, out) = run_exited(b"tail", After::Held).await;
         assert_eq!(result.unwrap(), 0);
         assert_eq!(out, "tail");
     }
 
     #[tokio::test]
     async fn external_command_reports_a_read_failure_while_draining() {
-        let (result, _) = run_exited(true).await;
+        let (result, _) = run_exited(b"tail", After::Fails).await;
         let error = result.expect_err("the pipe failed");
         assert!(error.to_string().contains("could not be read"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn external_command_bounds_what_it_drains_and_keeps_the_program_tail() {
+        // As much as a pipe can hold, which is the most an exited program can
+        // still have in it.
+        let tail = vec![b't'; 1024 * 1024];
+        let (result, out) = run_exited(&tail, After::Floods).await;
+        assert_eq!(result.unwrap(), 0);
+        assert!(out.as_bytes().starts_with(&tail));
+        assert!(
+            out.len() <= tail.len() + CHUNK,
+            "drained {} bytes",
+            out.len()
+        );
     }
 
     #[tokio::test]
