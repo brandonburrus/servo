@@ -26,7 +26,7 @@ plugin id.
 | `SessionEnd` | `session_end` | A session ends. |
 | `TurnStart` | `turn_start` | A user turn begins. |
 | `UserMessage` | `user_message` | The user's message is recorded. |
-| `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, or prompt. |
+| `ModelRequest` | `model_request` | Before a request is encoded; can edit messages, tools, prompt, params, or reasoning effort. |
 | `ModelResponse` | `model_response` | After a reply is parsed. |
 | `ToolBefore` | `tool_before` | Before a tool call runs; may deny it. |
 | `ToolAfter` | `tool_after` | After a tool finishes; can replace output text. |
@@ -42,6 +42,12 @@ and type. The closure is synchronous; do not await inside it.
 An error, panic, or timeout in a hook disables all hooks owned by that plugin
 for the rest of the session, records `plugin.error`, and lets the turn continue
 as `Continue`. The timeout is `<plugin-id>.hook_timeout_s`, default 5 seconds.
+
+A `ModelRequest` hook receives the canonical request and may set or clear
+`reasoning_effort` alongside editing messages, tools, the prompt, and params.
+After all hooks run, the loop validates the post-hook effort against the model's
+declared levels and the encoder. A refused effort ends the turn with an error
+and no request is sent.
 
 `BashOutput::set_text` updates a command's returned text and recomputes its
 line and byte counts unless the output is truncated or binary.

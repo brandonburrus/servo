@@ -14,7 +14,7 @@ A session keeps the full state needed to pick up where you left off:
 
 - The system prompt rendered for the session.
 - Every turn: your message plus the model and command work it produced.
-- The session ID, working directory, model, and provider.
+- The session ID, working directory, model, provider, and any explicit reasoning-effort override.
 
 Servo saves sessions to disk at `~/.servo/sessions/<session_id>/` on the file system. 
 
@@ -49,6 +49,11 @@ the directory where you typed the command. Project configuration and the
 terminal surface both come from that stored path. If the directory moved or was
 removed, the stored path may no longer exist.
 
+A resumed session keeps its stored reasoning-effort override when the resolved
+model still declares that level. `servo run --resume --effort LEVEL` (or
+`--thinking`) replaces the stored override, and an override the current model no
+longer supports is cleared so the model's configured default applies.
+
 <Callout type="tip" label="Use Servo to find old sessions">
 If you ever move or rename a project directory, you can use Servo to help you find and update
 those old sessions. Try the following prompt:
@@ -62,12 +67,28 @@ My project has moved from <old folder> to <new folder>. Help me update my servo 
 
 Use `/model` to switch the model between turns. The conversation carries over.
 A running turn has to finish or be interrupted before a switch takes effect. If the new model name cannot
-be resolved, the session stays on its current model and reports why.
+be resolved, the session stays on its current model and reports why. A stored
+reasoning-effort override is cleared when the new model does not declare that
+level, and the new model's configured default applies instead.
 
 <Callout type="warning" label="Switching models causes a cache loss">
 When switching between models, you will incur the cost of a cache loss due to the entire session needing to be
 sent to the model being switched to.
 </Callout>
+
+## Reasoning effort
+
+`/effort` without an argument reports the effective reasoning effort for the
+next turns and the levels the model declares. `/effort LEVEL` sets the override
+between turns; an undeclared level is refused and the session stays unchanged.
+`/thinking` is an alias. `servo run` accepts the same override with `--effort
+LEVEL` or `--thinking LEVEL`.
+
+An explicit override outranks the model's configured `default_reasoning_effort`.
+When neither is present, requests carry no reasoning effort. Levels must be
+declared in config under `providers.<name>.capabilities.reasoning.efforts` or
+`providers.<name>.models.<id>.capabilities.reasoning.efforts`; Servo does not
+sniff endpoint capabilities.
 
 ## Interruption
 
