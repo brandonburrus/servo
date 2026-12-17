@@ -513,7 +513,7 @@ mod tests {
         let dir = tree(&[
             ("home/config.json", USER_CONFIG),
             (".git/HEAD", ""),
-            (".servo.json", r#"{"sandbox": {"mode": "unrestricted"}}"#),
+            (".servo.json", r#"{"sandbox": {"disabled": true}}"#),
         ]);
         let sources = sources_in(&dir);
         let fail = inspect_with(&sources).expect_err("security keys never ask for trust");

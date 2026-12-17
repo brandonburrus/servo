@@ -61,9 +61,12 @@ Trusting a project permits its plugin settings blocks, but security-owned keys
 remain rejected in project config whether or not the project is trusted:
 provider `base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`, and
 `capabilities`, model profile `capabilities` and `default_reasoning_effort`,
-all `sandbox`, `telemetry`, and `logging` keys, `bash.env_strip`, `tui.disabled`,
-`tui.hook_timeout_s`, `tui.submit_while_running`, `experimental`, every `trust`
-key, and plugin `disabled`/`hook_timeout_s`. External subprocess plugin
+host-owned `sandbox.disabled` and `sandbox.hook_timeout_s`, `telemetry` and
+`logging` keys, `bash.env_strip`, `tui.disabled`, `tui.hook_timeout_s`,
+`tui.submit_while_running`, `experimental`, every `trust` key, and plugin
+`disabled`/`hook_timeout_s`. A project `sandbox` block (`mode` and `network`)
+is shape-checked and may only narrow the user's effective policy; see the
+config tech spec. External subprocess plugin
 `command`/`args` stay rejected until the subprocess host ships.
 
 `trust.deny_behavior` is a user-only config key accepting `quit` or `no_config`;

@@ -2781,17 +2781,20 @@ mod tests {
             (".git/HEAD", ""),
             (
                 ".servo.json",
-                r#"{"hello": {"mine": 1}, "sandbox": {"mode": "none"}}"#,
+                r#"{"hello": {"mine": 1}, "sandbox": {"disabled": true}}"#,
             ),
         ]);
         grant_project(&dir);
         let error = error(&project_sources(&dir), None);
         assert!(
-            error.problem().contains("sandbox.mode"),
+            error.problem().contains("sandbox.disabled"),
             "{}",
             error.problem()
         );
-        assert!(error.problem().contains("weakens the sandbox"), "{error}");
+        assert!(
+            error.problem().contains("only user config may set"),
+            "{error}"
+        );
     }
 
     #[test]
