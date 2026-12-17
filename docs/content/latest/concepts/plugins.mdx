@@ -105,8 +105,8 @@ prints one JSON object per line. `enable` and `disable` write `<id>.disabled` in
 user config with a surgical JSONC edit that preserves comments and formatting,
 validate the result before writing, and report whether the change applies
 `after /reload` or in the `next session`. Required plugins, the active frontend
-plugin, and a plugin in use by the running provider, executor, or context policy
-are refused before the file is touched. `enable` and `disable` are also refused
+plugin, a plugin in use by the running provider, executor, or context policy,
+and the secret store a provider reads its key from are refused before the file is touched. `enable` and `disable` are also refused
 inside bash tool calls (`SERVO_BASH`). The same operations are available in the
 TUI as `/plugin`, and `/reload` rebuilds the session with the changed set.
 

@@ -73,6 +73,10 @@ Refusals happen before the file is touched:
 - Disabling the active frontend plugin, or a plugin providing the session's
   selected provider `api`, executor id (`sandbox.mode`), or context policy is
   refused, naming what the session depends on.
+- Disabling the plugin that supplies the secret store is refused while a
+  provider in use (the session's, the configured default, or a summarizer or
+  decision role) reads its key from it. A provider whose key comes from an
+  environment variable (`api_key_env` or `SERVO_API_KEY_ENV`) does not.
 - The resulting plugin set is validated against the config before writing.
 
 A successful toggle prints the plugin's resulting row and a line naming where the

@@ -50,7 +50,7 @@ pub use config::{
     ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig,
     MACOS_SANDBOX_MODE, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
     ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, RuntimeSelection, SandboxConfig,
-    SandboxSetup, Sources, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    SandboxSetup, Sources, StoredKey, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
     default_sandbox_mode, in_repository, load, load_prompt_config, load_prompt_config_report,
     load_sandbox_config, load_tui_config, load_with, load_with_report, project_config_files,
     set_plugin_disabled,

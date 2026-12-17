@@ -960,6 +960,15 @@ fn role_error(error: ConfigError, role: &str, origin: Option<&Path>) -> ConfigEr
     }
 }
 
+/// A provider in use whose key is read from the secret store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredKey {
+    /// The provider's configured name.
+    pub provider: String,
+    /// The logical name of the secret holding its key.
+    pub secret: String,
+}
+
 /// The keys a rendered prompt depends on.
 ///
 /// The prompt is the base contribution plus whatever the plugins contribute, so
@@ -970,6 +979,10 @@ pub struct RuntimeSelection {
     providers: BTreeMap<String, ProviderConfig>,
     default_provider: Option<String>,
     env_provides: bool,
+    /// Whether `SERVO_API_KEY_ENV` names the default provider's key.
+    env_key: bool,
+    /// The providers the summarizer and decision roles name.
+    role_providers: Vec<String>,
     sandbox_mode: String,
 }
 
@@ -978,20 +991,7 @@ impl RuntimeSelection {
     /// `model` is `None`. Returns `None` when the model does not resolve.
     #[must_use]
     pub fn provider_api(&self, model: Option<&str>) -> Option<String> {
-        let provider = match model {
-            Some(spec) if !spec.trim().is_empty() => {
-                let spec = spec.trim();
-                if let Some((provider, _)) = spec.split_once('/') {
-                    if provider.is_empty() {
-                        return None;
-                    }
-                    provider.to_owned()
-                } else {
-                    model::family(spec)?.to_owned()
-                }
-            }
-            _ => self.default_provider.clone()?,
-        };
+        let provider = self.provider_name(model)?;
         if let Some(configured) = self.providers.get(&provider) {
             Some(configured.api.clone())
         } else if self.env_provides {
@@ -1001,10 +1001,51 @@ impl RuntimeSelection {
         }
     }
 
+    /// The provider `model` names, or the configured default's when it names none.
+    fn provider_name(&self, model: Option<&str>) -> Option<String> {
+        match model.map(str::trim) {
+            Some(spec) if !spec.is_empty() => match spec.split_once('/') {
+                Some((provider, _)) => (!provider.is_empty()).then(|| provider.to_owned()),
+                None => model::family(spec).map(str::to_owned),
+            },
+            _ => self.default_provider.clone(),
+        }
+    }
+
     /// The provider api the configured default model selects.
     #[must_use]
     pub fn default_provider_api(&self) -> Option<String> {
         self.provider_api(None)
+    }
+
+    /// The first provider in use that reads its key from the secret store.
+    ///
+    /// In use means the one `model` selects, the configured default, and the
+    /// summarizer and decision roles, whose keys are all resolved by a run.
+    /// `SERVO_API_KEY_ENV` reaches the first two and never a separate role.
+    #[must_use]
+    pub fn stored_key(&self, model: Option<&str>) -> Option<StoredKey> {
+        let selected = self.provider_name(model);
+        let overridable = selected
+            .iter()
+            .chain(&self.default_provider)
+            .filter(|_| !self.env_key);
+        let roles = self
+            .role_providers
+            .iter()
+            .filter(|role| Some(*role) != self.default_provider.as_ref());
+        overridable.chain(roles).find_map(|name| {
+            let secret = match self.providers.get(name) {
+                Some(provider) if provider.api_key_env.is_some() => return None,
+                Some(provider) => provider.api_key_secret.clone(),
+                None if self.env_provides => None,
+                None => return None,
+            };
+            Some(StoredKey {
+                provider: name.clone(),
+                secret: secret.unwrap_or_else(|| format!("provider/{name}")),
+            })
+        })
     }
 
     /// The configured `sandbox.mode` value.
@@ -1130,10 +1171,24 @@ pub fn load_prompt_config_report(
     } else {
         None
     };
+    let role_providers = ["/model/summarizer", "/model/decision"]
+        .iter()
+        .filter_map(|pointer| merged.pointer(pointer).and_then(Value::as_str))
+        .filter_map(|spec| {
+            model::resolve_role(spec, &settings.providers, env_provides, "model").ok()
+        })
+        .map(|resolved| resolved.provider)
+        .collect();
+    let env_key = sources
+        .env
+        .get("SERVO_API_KEY_ENV")
+        .is_some_and(|value| !value.is_empty());
     let runtime = RuntimeSelection {
         providers: settings.providers,
         default_provider,
         env_provides,
+        env_key,
+        role_providers,
         sandbox_mode: settings.sandbox.mode,
     };
     Ok((
@@ -3377,6 +3432,90 @@ mod tests {
         assert_eq!(
             error.problem(),
             "sets sandbox.network.mode to `allowlist`, which is wider than `off`"
+        );
+    }
+
+    /// The selections `json` and `env` describe, read without a model.
+    fn selection(json: &str, env: &[(&str, &str)]) -> RuntimeSelection {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, json).expect("write");
+        let mut sources = Sources::new(dir.path()).with_user_config(&path);
+        for (name, value) in env {
+            sources = sources.with_env(name, value);
+        }
+        load_prompt_config(&sources).expect("loads").runtime
+    }
+
+    fn stored(provider: &str, secret: &str) -> Option<StoredKey> {
+        Some(StoredKey {
+            provider: provider.to_owned(),
+            secret: secret.to_owned(),
+        })
+    }
+
+    const KEYS: &str = r#"{"providers":{
+        "env":{"base_url":"http://x","api_key_env":"K"},
+        "kept":{"base_url":"http://x"},
+        "named":{"base_url":"http://x","api_key_secret":"team/key"}
+    }"#;
+
+    #[test]
+    fn a_provider_without_a_key_variable_reads_its_key_from_the_store() {
+        let default = selection(&format!(r#"{KEYS},"model":{{"default":"kept/m"}}}}"#), &[]);
+        assert_eq!(default.stored_key(None), stored("kept", "provider/kept"));
+
+        let named = selection(&format!(r#"{KEYS},"model":{{"default":"named/m"}}}}"#), &[]);
+        assert_eq!(named.stored_key(None), stored("named", "team/key"));
+
+        let env_only = selection(
+            r#"{"model":{"default":"bare/m"}}"#,
+            &[("SERVO_BASE_URL", "http://x")],
+        );
+        assert_eq!(env_only.stored_key(None), stored("bare", "provider/bare"));
+    }
+
+    #[test]
+    fn a_key_from_the_environment_leaves_the_store_unused() {
+        let config = format!(r#"{KEYS},"model":{{"default":"env/m"}}}}"#);
+        assert_eq!(selection(&config, &[]).stored_key(None), None);
+
+        let config = format!(r#"{KEYS},"model":{{"default":"kept/m"}}}}"#);
+        let overridden = selection(&config, &[("SERVO_API_KEY_ENV", "K")]);
+        assert_eq!(overridden.stored_key(None), None);
+
+        assert_eq!(
+            selection("{}", &[]).stored_key(None),
+            None,
+            "no model is selected, so no key is read"
+        );
+        assert_eq!(
+            selection(r#"{"model":{"default":"gone/m"}}"#, &[]).stored_key(None),
+            None,
+            "an undefined provider resolves no key"
+        );
+    }
+
+    #[test]
+    fn a_secondary_role_or_a_switched_model_can_be_what_uses_the_store() {
+        for role in ["summarizer", "decision"] {
+            let config = format!(r#"{KEYS},"model":{{"default":"env/m","{role}":"kept/m"}}}}"#);
+            assert_eq!(
+                selection(&config, &[]).stored_key(None),
+                stored("kept", "provider/kept"),
+                "{role}"
+            );
+            // The override reaches the default provider only.
+            assert_eq!(
+                selection(&config, &[("SERVO_API_KEY_ENV", "K")]).stored_key(None),
+                stored("kept", "provider/kept"),
+                "{role}"
+            );
+        }
+        let config = format!(r#"{KEYS},"model":{{"default":"env/m"}}}}"#);
+        assert_eq!(
+            selection(&config, &[]).stored_key(Some("kept/m")),
+            stored("kept", "provider/kept")
         );
     }
 }

@@ -59,6 +59,18 @@ impl Surface {
     }
 
     fn start_with(binary: &str, cwd: &Path, home: &Path, args: &[&str], mock: &Mock) -> Self {
+        Self::start_env(binary, cwd, home, args, mock, |_| {})
+    }
+
+    /// [`Surface::start_with`], with the environment adjusted before the spawn.
+    fn start_env(
+        binary: &str,
+        cwd: &Path,
+        home: &Path,
+        args: &[&str],
+        mock: &Mock,
+        env: impl FnOnce(&mut CommandBuilder),
+    ) -> Self {
         let pair = native_pty_system()
             .openpty(PtySize {
                 rows: 24,
@@ -78,6 +90,7 @@ impl Surface {
         command.env("SERVO_BASE_URL", mock.base_url());
         command.env("SERVO_API_KEY_ENV", "MOCK_API_KEY");
         command.env("MOCK_API_KEY", "scenario-key");
+        env(&mut command);
         for arg in args {
             command.arg(*arg);
         }
@@ -439,6 +452,64 @@ fn reload_and_plugin_work_from_the_surface() {
     surface.type_at("/quit\r");
     assert_eq!(surface.wait_for_exit(), 0);
     assert_eq!(mock.received(), 0, "reload and plugin are surface commands");
+}
+
+/// `/plugin` refuses the same disable the CLI does: the session's provider key is
+/// in the store the secrets plugin supplies.
+#[test]
+fn the_surface_refuses_to_disable_the_store_holding_the_provider_key() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(Vec::new());
+    let config = scratch.path().join(".servo/config.json");
+    std::fs::create_dir_all(config.parent().expect("a parent")).expect("a servo home");
+    std::fs::write(
+        &config,
+        format!(
+            r#"{{"providers":{{"mock":{{"api":"chat_completions","base_url":"{}"}}}}}}"#,
+            mock.base_url()
+        ),
+    )
+    .expect("a config");
+    let backend = scratch.path().join("secrets-backend.json");
+    let mut set = harness::command_for("servo-fixture", scratch.path(), &mock.base_url())
+        .args(["secret", "set", "provider/mock"])
+        .env("SERVO_SECRETS_TEST_BACKEND", &backend)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("servo starts");
+    set.stdin
+        .take()
+        .expect("a pipe")
+        .write_all(b"sk-surface-e2e\n")
+        .expect("the secret is written");
+    assert!(set.wait().expect("it exits").success());
+
+    let mut surface = Surface::start_env(
+        "servo-fixture",
+        scratch.path(),
+        scratch.path(),
+        &[],
+        &mock,
+        |command| {
+            command.env("SERVO_SECRETS_TEST_BACKEND", &backend);
+            command.env_remove("SERVO_API_KEY_ENV");
+        },
+    );
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("reads its key from");
+    surface.wait_for(SETTLED);
+
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(
+        !std::fs::read_to_string(&config)
+            .expect("the config")
+            .contains("disabled"),
+        "a refused toggle leaves the config alone"
+    );
 }
 
 /// `/help` is answered from the registry, so what it lists is what can be typed —

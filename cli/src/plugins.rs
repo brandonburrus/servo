@@ -302,6 +302,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
         &set,
         None,
     );
+    let stored_key = setup.runtime.stored_key(None);
     let reload_sources = sources.clone();
     let toggle = admin::set_enabled(
         admin::ToggleRequest {
@@ -311,6 +312,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
             enabled,
             required: REQUIRED,
             runtime: &runtime,
+            stored_key: stored_key.as_ref(),
         },
         || validate_candidate(&setup, name, enabled),
         || {

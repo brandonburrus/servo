@@ -336,6 +336,7 @@ impl Sessions {
             &set,
             frontend.as_deref(),
         );
+        let stored_key = setup.runtime.stored_key(selected_model.as_deref());
         let reload_sources = sources.clone();
         servo_agent_core::admin::set_enabled(
             servo_agent_core::admin::ToggleRequest {
@@ -345,6 +346,7 @@ impl Sessions {
                 enabled,
                 required: plugins::REQUIRED,
                 runtime: &runtime,
+                stored_key: stored_key.as_ref(),
             },
             || plugins::validate_candidate(&setup, name, enabled),
             || {

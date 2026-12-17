@@ -166,6 +166,11 @@ fn disabling_the_secrets_plugin_removes_its_store_and_says_so() {
 }
 
 #[test]
+fn disabling_the_secrets_plugin_is_refused_while_a_provider_key_is_stored_in_it() {
+    common::run("secrets-in-use-disable");
+}
+
+#[test]
 fn listing_plugins_and_rendering_the_prompt_need_no_provider_credential() {
     common::run("secrets-unconfigured");
 }

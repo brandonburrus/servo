@@ -10,7 +10,7 @@ use servo_agent_sdk::{
     PluginRuntimeView, PluginToggle,
 };
 
-use crate::config::{self, Sources};
+use crate::config::{self, Sources, StoredKey};
 use crate::plugins::{PluginError, PluginSet};
 
 /// Every installed plugin, enabled or not, with its contributions.
@@ -152,6 +152,7 @@ fn refuse_disable(
     id: &str,
     required: &[&str],
     runtime: &PluginRuntimeView,
+    stored_key: Option<&StoredKey>,
 ) -> Result<(), PluginError> {
     if required.contains(&id) {
         return Err(PluginError::new(
@@ -216,6 +217,24 @@ fn refuse_disable(
             ),
         ));
     }
+    if let Some(key) = stored_key
+        && let Some(store) = contributions
+            .secret_stores()
+            .iter()
+            .find(|store| store.plugin() == id)
+    {
+        return Err(PluginError::new(
+            format!(
+                "the `{id}` plugin provides the secret store `{}`, which provider `{}` reads its key from",
+                store.store().id(),
+                key.provider
+            ),
+            format!(
+                "replace the secret `{}` with providers.{}.api_key_env before disabling `{id}`",
+                key.secret, key.provider
+            ),
+        ));
+    }
     Ok(())
 }
 
@@ -234,6 +253,8 @@ pub struct ToggleRequest<'a> {
     pub required: &'a [&'a str],
     /// What the running session currently depends on.
     pub runtime: &'a PluginRuntimeView,
+    /// The provider in use that reads its key from the secret store, if any.
+    pub stored_key: Option<&'a StoredKey>,
 }
 
 /// Enable or disable one installed plugin in the user config and report the
@@ -259,12 +280,13 @@ where
         enabled,
         required,
         runtime,
+        stored_key,
     } = request;
     let Some(current) = row(set, required, id) else {
         return Err(unknown(set, id));
     };
     if !enabled {
-        refuse_disable(set, id, required, runtime)?;
+        refuse_disable(set, id, required, runtime, stored_key)?;
     }
     validate()?;
     let edit = config::set_plugin_disabled(sources, id, !enabled).map_err(|error| {
@@ -638,13 +660,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let set = load(executable(dir.path()), PluginSettings::new());
         let core = runtime(None, None, None, None);
-        let refused = refuse_disable(&set, "core", &["core"], &core).unwrap_err();
+        let refused = refuse_disable(&set, "core", &["core"], &core, None).unwrap_err();
         assert!(
             refused.problem().contains("cannot be disabled"),
             "{refused}"
         );
         assert!(
-            refuse_disable(&set, "plain", &["core"], &core).is_ok(),
+            refuse_disable(&set, "plain", &["core"], &core, None).is_ok(),
             "an unused optional plugin can be disabled"
         );
         for view in [
@@ -653,7 +675,7 @@ mod tests {
             runtime(None, None, Some("alpha_mode"), None),
             runtime(None, None, None, Some("alpha_policy")),
         ] {
-            let refused = refuse_disable(&set, "alpha", &["core"], &view).unwrap_err();
+            let refused = refuse_disable(&set, "alpha", &["core"], &view, None).unwrap_err();
             assert!(
                 refused.problem().contains("alpha"),
                 "the refusal names the plugin: {refused}"
@@ -670,7 +692,58 @@ mod tests {
             Some("none"),
             Some("identity"),
         );
-        assert!(refuse_disable(&set, "alpha", &["core"], &other).is_ok());
+        assert!(refuse_disable(&set, "alpha", &["core"], &other, None).is_ok());
+    }
+
+    fn kept_key() -> StoredKey {
+        StoredKey {
+            provider: "kept".to_owned(),
+            secret: "provider/kept".to_owned(),
+        }
+    }
+
+    #[test]
+    fn disabling_the_store_a_provider_key_is_read_from_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = executable(dir.path());
+        let config_path = dir.path().join("config.json");
+        let sources = Sources::new(dir.path()).with_user_config(&config_path);
+        let set = load(program, PluginSettings::new());
+        let key = kept_key();
+        let refused = set_enabled(
+            ToggleRequest {
+                sources: &sources,
+                set: &set,
+                id: "alpha",
+                enabled: false,
+                required: &["core"],
+                runtime: &runtime(None, None, None, None),
+                stored_key: Some(&key),
+            },
+            || panic!("validation must not run after a refusal"),
+            || panic!("reload must not run after a refusal"),
+        )
+        .unwrap_err();
+        assert!(
+            refused.problem().contains("secret store `alpha-store`"),
+            "{refused}"
+        );
+        assert!(refused.problem().contains("provider `kept`"), "{refused}");
+        assert!(refused.hint().contains("api_key_env"), "{refused}");
+        assert!(!config_path.exists(), "nothing was written");
+    }
+
+    #[test]
+    fn a_plugin_without_the_store_can_be_disabled_while_a_key_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = load(executable(dir.path()), PluginSettings::new());
+        let view = runtime(None, None, None, None);
+        let key = kept_key();
+        assert!(refuse_disable(&set, "plain", &["core"], &view, Some(&key)).is_ok());
+        assert!(
+            refuse_disable(&set, "alpha", &["core"], &view, None).is_ok(),
+            "a key from the environment leaves the store unused"
+        );
     }
 
     #[test]
@@ -691,6 +764,7 @@ mod tests {
                 enabled: false,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || Ok(()),
             || {
@@ -730,6 +804,7 @@ mod tests {
                 enabled: true,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || {
                 Err(PluginError::new(
@@ -752,6 +827,7 @@ mod tests {
                 enabled: true,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || Ok(()),
             || Err(PluginError::new("broken after write", "check it")),
@@ -772,6 +848,7 @@ mod tests {
                 enabled: false,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || panic!("validation must not run for an unknown plugin"),
             || panic!("reload must not run for an unknown plugin"),
@@ -797,6 +874,7 @@ mod tests {
                 enabled: false,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || Ok(()),
             || {
@@ -868,6 +946,7 @@ mod tests {
                 enabled: false,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || Ok(()),
             || panic!("reload must not run when the config cannot be written"),
@@ -893,6 +972,7 @@ mod tests {
                 enabled: false,
                 required: &["core"],
                 runtime: &view,
+                stored_key: None,
             },
             || Ok(()),
             || {
