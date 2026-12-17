@@ -1,0 +1,98 @@
+---
+title: Sandbox
+description: "The base sandbox plugin: a sandbox-exec executor on macOS, loopback egress broker, denial audit, and sandbox status."
+order: 40
+---
+
+`sandbox` is the base sandbox plugin. Its first executor is `macos`, which runs
+each command under `/usr/bin/sandbox-exec` with a generated Seatbelt profile,
+and is the default executor on macOS. Linux and Windows executors will expand
+the same plugin.
+
+## Contributions
+
+- The `macos` executor factory, registered under the id `macos` and selected by
+  `sandbox.mode` (available only on macOS).
+- A loopback HTTP/CONNECT egress broker for sessions whose effective
+  `sandbox.network.mode` is `allowlist`.
+- Metadata-only network denial audit records: a `plugin.event` session event with
+  `kind: "network.denied"` and lines in `<servo_home>/logs/network-denials.jsonl`.
+- The `/sandbox` slash command.
+
+## Availability
+
+The executor is available when the host is macOS and `/usr/bin/sandbox-exec`
+exists. Otherwise its availability check reports one of:
+
+- `the macos executor runs only on macOS`
+- `/usr/bin/sandbox-exec` is not installed`
+
+`servo sandbox status` and session startup show that reason. On other platforms
+the default `sandbox.mode` is `none`, so the plugin sits idle.
+
+## Confinement
+
+The generated profile starts from `(deny default)` and then allows:
+
+- reading files generally, except the protected paths below, which are denied
+  for read and write;
+- reading the session's own directory;
+- writing the workspace, the session directory, the temporary directory,
+  `/private/tmp`, `/dev/null`, `/dev/tty`, `/dev/random`, and `/dev/urandom`;
+- process creation, signalling only the command's own process group, and the
+  system services commands need to start (`sysctl-read`, `mach-lookup`);
+- outbound network according to `sandbox.network` (below).
+
+Protected paths are resolved from the user's home directory when they exist:
+`~/.ssh`, `~/.gnupg`, `~/Library/Keychains`, `~/.servo/config.json`,
+`~/.servo/secrets.json`, `~/.servo/credentials.json`, and
+`~/.servo/sessions`. They are canonicalized and deduplicated.
+
+In every mode except `open`, the profile allows a connection to the dispatcher's
+Unix socket (`SERVO_SOCKET`) when the command has that variable, so command shims
+can call back into Servo. Direct network egress remains denied.
+
+## Network policy
+
+| `network.mode` | Behavior |
+|---|---|
+| `off` (default; alias `deny`) | Deny all outbound network except the dispatcher socket. |
+| `allowlist` | Deny direct egress; start a loopback HTTP/CONNECT broker and allow connections to it only. |
+| `open` | Allow outbound network with no host filter. |
+
+In `allowlist` mode the broker binds `127.0.0.1:0` for the session. On each
+command spawn, the executor mints a fresh 24-byte random credential scoped to
+that command, sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lowercase
+forms to `http://servo:<token>@127.0.0.1:<port>`, and replaces `no_proxy` with
+`NO_PROXY=localhost,127.0.0.1,::1`. Requests without a valid credential get
+`407`. A destination outside the effective allowlist or inside the deny list is
+refused and audited; deny rules win over allow rules. `CONNECT` tunnels forward
+only to matching destinations and do not forward the proxy credential. DNS and
+raw non-HTTP egress from a command are not proxied and fail closed.
+
+Denial records carry only metadata: timestamp, destination host, destination
+port, reason, and the session and command ids when known. Paths, query strings,
+headers, and bodies are never recorded.
+
+## Hosted commands and escalation
+
+Commands executed inside the harness run in the sandbox. Hosted plugin commands
+that the harness invokes over its hosted boundary run outside this containment;
+`sandbox status` and `/sandbox` both say so. Runtime escalation grants are
+reserved for F36 and the posture always reports `escalation_grants: 0`.
+
+## Settings
+
+`sandbox` is a shared block between the host and the plugin. The host owns
+`mode` and `network` (user-level with project narrowing), and the plugin reads
+only the host-owned `disabled` and `hook_timeout_s` keys. The plugin declares no
+settings of its own, and unknown keys are rejected. See
+[config.json](/reference/configuration/config-json/#sandbox).
+
+## Related
+
+- [Built-in Plugins](/reference/built-in-plugins/)
+- [servo sandbox](/reference/commands/sandbox/)
+- [`/sandbox`](/reference/slash-commands/sandbox/)
+- [Configuration](/reference/configuration/config-json/#sandbox)
+- [Plugin SDK: providers and executors](/reference/plugin-sdk/providers/)

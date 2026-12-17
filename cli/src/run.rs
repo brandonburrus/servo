@@ -1165,9 +1165,10 @@ mod tests {
         assert_eq!(turn_answer(&transcript).as_deref(), Some("the answer"));
     }
 
-    /// A record another executor wrote names a group this one must not signal, so
-    /// it is settled as `Gone` — and the verdict is stored before the session is
-    /// read, because the file it came from is gone by now.
+    /// A record another executor wrote shares the process executor's format, so
+    /// it is reaped here too; this group is already gone, so it settles as `Gone`.
+    /// The verdict is stored before the session is read, because the file it came
+    /// from is gone by now.
     #[test]
     fn a_record_from_another_executor_is_settled_and_remembered() {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -1176,13 +1177,17 @@ mod tests {
         let locked = store.lock_only(&id).expect("the lock");
         let run = locked.run_dir();
         fs::create_dir_all(&run).expect("the run directory");
-        fs::write(run.join("5000-0.guard"), b"another-executor\t4242\t1000\n").expect("a record");
+        fs::write(
+            run.join("5000-0.guard"),
+            b"another-executor\t999999999\t1000\n",
+        )
+        .expect("a record");
 
         let (left_behind, rewrite, unsettled, recovery) = reconcile(&locked);
         assert_eq!(
             left_behind,
             vec![Reaped::Gone],
-            "another executor's group is not this one's to stop"
+            "a group another executor recorded and that is already gone settles as Gone"
         );
         assert!(
             rewrite,

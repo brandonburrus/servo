@@ -10,7 +10,7 @@ order: 10
 
 - The agent loop that turns user input into model requests, tool calls, and event log entries.
 - The built-in `bash` tool and its system prompt guidance.
-- The built-in `chat_completions` provider and the `none` executor.
+- The built-in `chat_completions` provider and the `LocalExecutorFactory` that registers the `none` executor.
 - The identity context view that folds committed events into the next model request.
 - The core system prompt blocks and their budget accounting.
 

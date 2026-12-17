@@ -1,0 +1,72 @@
+---
+title: servo sandbox
+description: "Show the resolved sandbox executor, network policy, and protected paths without starting a session."
+order: 40
+---
+
+`servo sandbox status` reports what would confine a session's commands. It reads
+the user and project configuration, resolves the executor named by
+`sandbox.mode`, and prints its posture without opening a session or running a
+command. Use it to check the effective policy before trusting a task with
+sensitive files.
+
+## Synopsis
+
+```text
+servo sandbox [status] [--json]
+```
+
+`status` is the only subcommand and is the default. `servo sandbox` and
+`servo sandbox status` are equivalent. The command is read-only; it creates no
+session, no log, and no audit file.
+
+## Human output
+
+```text
+executor: macos
+available: yes
+network: allowlist
+  allow: api.github.com, *.npmjs.org:443
+  deny:  telemetry.example.com
+containment: sandboxed
+summary: macOS seatbelt: workspace, session, and temp writes only
+writable paths: /Users/me/project, /private/tmp, ...
+protected paths: /Users/me/.ssh, /Users/me/.gnupg, ...
+egress broker: 127.0.0.1:54321
+hosted commands outside containment: yes
+```
+
+When the configured executor is unavailable, `available` shows `no` with the
+reason and the posture lines are omitted. `allow` appears only when the
+effective allowlist is non-empty, `deny` only when deny rules are configured,
+and `egress broker` only in `allowlist` network mode.
+
+## `--json`
+
+Prints one JSON object with `schema_version: 1`:
+
+| Field | Notes |
+|---|---|
+| `configured_mode` | The resolved `sandbox.mode`. |
+| `executor` | The reporting executor's id, or `null` when unavailable. |
+| `available` | Whether the executor could be created on this machine. |
+| `unavailable_reason` | Why not, or `null`. |
+| `sandboxed` | Whether commands are confined, or `null` when unavailable. |
+| `summary` | One-line description of the confinement. |
+| `writable_paths`, `protected_paths` | Absolute paths the profile allows writes to and denies access to. |
+| `network.mode`, `network.allow`, `network.deny`, `network.effective_allow` | The configured policy and the allow rules left after deny rules are applied. |
+| `egress_broker` | `127.0.0.1:<port>` in allowlist mode, otherwise `null`. |
+| `hosted_boundary_outside_containment` | True when hosted plugin commands run outside the sandbox. |
+| `escalation_grants` | Reserved; always `0` in this build. |
+| `available_executors` | Executor ids this build can create on this machine. |
+
+The report reflects project narrowing: a project `.servo.json` can tighten the
+user's policy, and the resolved result is what this command shows. An invalid or
+widening configuration fails with the same error a session start would report.
+
+## Related
+
+- [Configuration](/reference/configuration/config-json/#sandbox)
+- [Sandbox plugin](/reference/built-in-plugins/sandbox/)
+- [Slash command `/sandbox`](/reference/slash-commands/sandbox/)
+- [servo session](/reference/commands/session/)

@@ -131,13 +131,25 @@ The setting arrives with background jobs (`F33`).
 
   Terminal and runtime-directory conventions Servo observes but does not own: `NO_COLOR` (non-empty disables colour), `COLORTERM` (`truecolor`/`24bit` selects 24-bit colour), `TERM=dumb` (plain output), `HOME` (fallback for the user's home directory), and `XDG_RUNTIME_DIR` / `TMPDIR` (choose the dispatcher socket root, with `/tmp` as the fallback; see [Sessions and storage](sessions.md)). Provider credentials are arbitrary variable names named by a provider's `api_key_env` (for example `OPENAI_API_KEY` or `GITHUB_TOKEN`), or for the resolved provider by `SERVO_API_KEY_ENV`; Servo reads them for auth and strips every configured credential variable plus the resolved endpoint's effective variable from command environments.
 
-  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. These are session wiring, not user configuration.
+  Servo sets these in the environment of every session command and command shim, overriding any inherited value: `SESSION` (the session directory), `SERVO_SESSION_ID`, `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_BASH=1` (commands spawned by the bash tool, after `bash.env_strip` so config cannot remove it), `PAGER=cat`, `GIT_PAGER=cat`, and `TERM=dumb`, and prepends the session `bin/` directory to `PATH`. In `sandbox.network.mode = "allowlist"` under the `macos` executor it also sets `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and their lower-case forms to the per-command broker URL `http://servo:<token>@127.0.0.1:<port>`, and `NO_PROXY=localhost,127.0.0.1,::1` (replacing any inherited `no_proxy`). These are session wiring, not user configuration.
 
   Build and evaluation harness only, never runtime configuration: `SERVO_TARGET` is set by Cargo for Servo's build script and compiled into `--version`, `SERVO_BIN` selects the binary in the benchmark Taskfile, and `SERVO_SECRETS_TEST_BACKEND` is read only by the test-only `servo-fixture` binary to choose the fixture secret backend's path (defaulting to `secrets-backend.json` in the working directory); the production `servo` binary never reads it.
 - **Merge and provenance:** objects merge key by key; scalars and arrays replace. The nearest file wins per leaf, and a replacing scalar or array drops the old subtree's origins. Errors and config writes name the file that supplied the offending value, not merely the merged object; a source is never labelled twice.
 - **Budgets.** `budgets.system_prompt_warn_limit` (default `4000`, non-negative integer; `0` is rejected because it would warn on every prompt) is a diagnostic threshold in estimated tokens. Exceeding it prints a warning naming the top contributors at startup and in `servo session inspect --system-prompt`; the session still starts and the prompt is not trimmed.
-- `sandbox.mode` defaults to `none`. An absent `telemetry.otlp` disables tracing
-  and exports nothing.
+- **Sandbox.** `sandbox.mode` names the executor: `macos` (default on macOS,
+  available when `/usr/bin/sandbox-exec` exists) or `none` (default elsewhere).
+  `sandbox.network` is `{ mode, allow, deny }`: `mode` is `off` (alias `deny`),
+  `allowlist`, or `open`, defaulting to `off`; `allow` and `deny` are host rules
+  (`host`, `host:port`, `[ipv6]:port`, with a leading `*.` matching strict
+  subdomains and an omitted port matching every port), and `deny` always beats
+  `allow`. A project `.servo.json` may narrow this block but never widen it: it may
+  replace `sandbox.mode = "none"` with a confined executor, cannot remove or switch
+  a confined executor, may lower `sandbox.network.mode` (`off < allowlist < open`),
+  may only keep allow rules that a user allow rule covers, and may append deny
+  rules. Choosing a confined executor where the user allowed `none` is narrower;
+  widening the network is user-only. The executor contract and denial audit are in
+  [executors](executors.md#macos-containment). An absent `telemetry.otlp` disables
+  tracing and exports nothing.
 - **OTLP tracing.** `telemetry.otlp` holds:
   - `endpoint` (required, absolute `http://` or `https://` URL): the collector.
     URL userinfo is rejected. For gRPC, the endpoint is an authority or a root path
@@ -174,11 +186,11 @@ The setting arrives with background jobs (`F33`).
   - anything under `telemetry`
   - anything under `logging`
   - `experimental`
-  - any plugin/built-in top-level block, including `tui.disabled`, `tui.hook_timeout_s`, and planned `permissions` and `session`; plugin registration waits for the trust contract (`F37`)
+  - any plugin/built-in top-level block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, `sandbox.hook_timeout_s`, and planned `permissions` and `session`; plugin registration waits for the trust contract (`F37`)
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
-  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing. Setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
-- **`tui` is the terminal surface's shared block.** `tui.bash_verbosity` is
+  A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
+- **`tui` and `sandbox` are shared blocks.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
   the output too. A failure shows its output at every level. The level is read by
@@ -195,7 +207,7 @@ The setting arrives with background jobs (`F33`).
   stripped before the TUI plugin reads its settings; presentation-only `tui` config
   is not passed to plugin settings, so a build without the TUI plugin linked still
   accepts `tui.bash_verbosity` and `tui.transcript_verbosity`, while those
-  host-owned keys require the TUI plugin.
+  host-owned keys require the TUI plugin. Likewise, the `sandbox` block is shared: the host owns `mode` and `network` (narrowable by a project), while the `sandbox` plugin reads only `disabled` and `hook_timeout_s`, and unknown keys are shape errors.
 - **Dedicated user files.** Two surfaces do not live in `config.json`:
   - Keybinds live in `~/.servo/keybinds.json` (`$SERVO_HOME/keybinds.json` when
     `SERVO_HOME` is set). There is no `keybinds` config key and no project-level
@@ -214,8 +226,8 @@ The setting arrives with background jobs (`F33`).
   entry setting either field is rejected with a hint naming that ownership. Core
   validates and strips `disabled` and `hook_timeout_s` before the plugin reads its
   settings; the plugin validates the rest. A plugin id that collides with a current,
-  planned, or legacy core root is rejected (the documented `tui` shared root is the
-  exception). An id that is not compiled into the build is an error listing the
+  planned, or legacy core root is rejected (the documented `tui` and `sandbox`
+  shared roots are the exceptions). An id that is not compiled into the build is an error listing the
   installed plugins and the core keys, so a typo cannot silently leave a plugin
   enabled.
 - **Disabled secrets plugin:** with `secrets.disabled: true`, or a build without the `secrets` plugin, there is no keychain storage or retrieval, no default or `api_key_secret` provider key resolution (startup fails with an error naming the plugin when a provider needs it), no `servo secret` operations (the command reports the disabled plugin), no redaction hooks, and no redactor contribution for the host boundary to apply. Telemetry's credential sanitizer remains independent and still applies to traces.
@@ -224,8 +236,9 @@ The setting arrives with background jobs (`F33`).
   produce hints. Every planned core root is reserved now so a plugin cannot claim
   it: `permissions` and `session` get hints naming their owning slices, and
   `providers.*.pricing`/`caching`/`models`, provider/model `capabilities`,
-  `default_reasoning_effort`, `sandbox.network`, and planned plugin blocks are
-  rejected with hints until the code that reads them ships. Unknown keys elsewhere
+  `default_reasoning_effort`, and planned plugin blocks are rejected with hints
+  until the code that reads them ships. `sandbox` and `sandbox.network` are read by
+  this build. Unknown keys elsewhere
   are errors naming the accepted keys. JSONC syntax errors name the file and
   line/column.
 - **Errors are actionable:** every config error uses the two-line standard shape
@@ -317,10 +330,10 @@ owning roadmap item; they are not accepted early.
     "env_strip": []
   },
 
-  // PLANNED F35/S303 — deny beats allow.
+  // F35/S303 — deny beats allow; `deny` is an alias for `off`.
   "sandbox": {
-    "mode": "none",
-    "network": { "mode": "deny", "allow": [], "deny": [] }
+    "mode": "macos",
+    "network": { "mode": "off", "allow": [], "deny": [] }
   },
 
   // PLANNED F101/S342/S443 — storage_limit accepts SI (KB/MB/GB/TB, powers of
@@ -386,8 +399,6 @@ Future domains, owned by existing roadmap slices, are:
   unit: SI `KB`/`MB`/`GB`/`TB` (powers of 1000) or IEC `KiB`/`MiB`/`GiB`/`TiB`
   (powers of 1024), such as `"10mb"` or `"100KiB"`. Bare numbers are rejected; the
   proposed default is `"32GiB"`.
-- **Sandbox network** (`F35`): `sandbox.network = { mode, allow, deny }` with
-  `deny` taking precedence over `allow`.
 - **Plugins and built-ins** (`F33`/`F48`/`F53`/...): `budgeting.limits` (no limits
   means unbounded) and `budgeting.reminder`, `compaction.auto` (default `false`)
   with `compaction.auto_threshold_percent` (integer 1–100, default `80`, percentage

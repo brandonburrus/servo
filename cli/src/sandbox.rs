@@ -1,0 +1,458 @@
+//! `servo sandbox status`: what would confine a session, without starting one.
+
+use std::path::PathBuf;
+
+use serde_json::{Value, json};
+use servo_agent_core::{SandboxSetup, Sources, load_sandbox_config};
+use servo_agent_sdk::SandboxPosture;
+
+use crate::args::Fail;
+use crate::plugins;
+
+const SCHEMA_VERSION: u32 = 1;
+
+pub(crate) fn status(json_output: bool) -> Result<u8, Fail> {
+    let sources = Sources::from_process().map_err(|error| {
+        Fail::new(
+            format!("the config could not be read: {error}"),
+            "check the user and project config files",
+        )
+    })?;
+    let setup: SandboxSetup = load_sandbox_config(&sources)
+        .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;
+    let set = servo_agent_core::PluginSet::load(
+        &plugins::builtins(),
+        &setup.plugins,
+        plugins::REQUIRED,
+        "servo",
+    )
+    .map_err(|error| Fail::new(error.problem().to_owned(), error.hint().to_owned()))?;
+    let home = sources
+        .servo_home()
+        .map(|home| crate::sessions::absolute_home(&home))
+        .transpose()
+        .map_err(|error| {
+            Fail::new(
+                format!("the home directory could not be resolved: {error}"),
+                "set SERVO_HOME to a directory servo may write to",
+            )
+        })?;
+    let mode = setup.sandbox.mode.clone();
+    let report = describe(&mode, &setup, &set, home, &sources.cwd);
+    drop(set);
+    if json_output {
+        let value = report.json();
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).map_err(|error| {
+                Fail::new(
+                    format!("the sandbox report could not be serialized: {error}"),
+                    "this is a bug in servo",
+                )
+            })?
+        );
+    } else {
+        print!("{}", report.human());
+    }
+    Ok(0)
+}
+
+struct Report {
+    configured_mode: String,
+    unavailable_reason: Option<String>,
+    posture: Option<SandboxPosture>,
+    available_executors: Vec<String>,
+    network: servo_agent_sdk::NetworkPolicy,
+}
+
+fn describe(
+    mode: &str,
+    setup: &SandboxSetup,
+    set: &servo_agent_core::PluginSet,
+    home: Option<PathBuf>,
+    cwd: &std::path::Path,
+) -> Report {
+    let available_executors: Vec<String> = set
+        .contributions()
+        .executors()
+        .iter()
+        .filter(|registered| registered.executor.availability().is_ok())
+        .map(|registered| registered.executor.id().to_owned())
+        .collect();
+    let Some(registered) = set.executor(mode) else {
+        return Report {
+            configured_mode: mode.to_owned(),
+            unavailable_reason: Some(format!("this build has no executor for `{mode}`")),
+            posture: None,
+            available_executors,
+            network: setup.sandbox.network.clone(),
+        };
+    };
+    if let Err(reason) = registered.executor.availability() {
+        return Report {
+            configured_mode: mode.to_owned(),
+            unavailable_reason: Some(reason),
+            posture: None,
+            available_executors,
+            network: setup.sandbox.network.clone(),
+        };
+    }
+    let audit_path = home
+        .as_ref()
+        .map(|home| home.join("logs/network-denials.jsonl"));
+    let context = servo_agent_sdk::ExecutorContext {
+        workspace: cwd.to_path_buf(),
+        session_dir: None,
+        session_id: None,
+        home,
+        temp_dir: std::env::temp_dir(),
+        policy: setup.sandbox.network.clone(),
+        audit_path,
+        audit: None,
+    };
+    let (posture, reason) = match registered.executor.create(&context) {
+        Ok(executor) => (Some(executor.posture()), None),
+        Err(error) => (
+            None,
+            Some(format!("the executor could not be created: {error}")),
+        ),
+    };
+    Report {
+        configured_mode: mode.to_owned(),
+        unavailable_reason: reason,
+        posture,
+        available_executors,
+        network: setup.sandbox.network.clone(),
+    }
+}
+
+impl Report {
+    fn json(&self) -> Value {
+        let posture = self.posture.as_ref();
+        json!({
+            "schema_version": SCHEMA_VERSION,
+            "configured_mode": self.configured_mode,
+            "executor": posture.map(|posture| posture.executor.clone()),
+            "available": posture.is_some(),
+            "unavailable_reason": self.unavailable_reason,
+            "sandboxed": posture.map(|posture| posture.sandboxed),
+            "summary": posture.map(|posture| posture.summary.clone()),
+            "writable_paths": posture.map(|posture| posture.writable_paths.clone()),
+            "protected_paths": posture.map(|posture| posture.protected_paths.clone()),
+            "network": {
+                "mode": self.network.mode.as_str(),
+                "allow": self.network.allow.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "deny": self.network.deny.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                "effective_allow": self.network.effective_allow().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            },
+            "egress_broker": posture.and_then(|posture| posture.egress_broker.clone()),
+            "hosted_boundary_outside_containment": posture
+                .map(|posture| posture.hosted_boundary_outside_containment),
+            "escalation_grants": posture.map(|posture| posture.escalation_grants),
+            "available_executors": self.available_executors,
+        })
+    }
+
+    fn human(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("executor: {}\n", self.configured_mode));
+        if let Some(reason) = &self.unavailable_reason {
+            out.push_str(&format!("available: no ({reason})\n"));
+        } else {
+            out.push_str("available: yes\n");
+        }
+        out.push_str(&format!("network: {}\n", self.network.mode.as_str()));
+        let effective = self.network.effective_allow();
+        if !effective.is_empty() {
+            out.push_str(&format!(
+                "  allow: {}\n",
+                effective
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if !self.network.deny.is_empty() {
+            out.push_str(&format!(
+                "  deny:  {}\n",
+                self.network
+                    .deny
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        if let Some(posture) = &self.posture {
+            out.push_str(&format!(
+                "containment: {}\n",
+                if posture.sandboxed {
+                    "sandboxed"
+                } else {
+                    "none"
+                }
+            ));
+            out.push_str(&format!("summary: {}\n", posture.summary));
+            if !posture.writable_paths.is_empty() {
+                out.push_str(&format!(
+                    "writable paths: {}\n",
+                    posture
+                        .writable_paths
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if !posture.protected_paths.is_empty() {
+                out.push_str(&format!(
+                    "protected paths: {}\n",
+                    posture
+                        .protected_paths
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            if let Some(broker) = &posture.egress_broker {
+                out.push_str(&format!("egress broker: {broker}\n"));
+            }
+            out.push_str(&format!(
+                "hosted commands outside containment: {}\n",
+                if posture.hosted_boundary_outside_containment {
+                    "yes"
+                } else {
+                    "no"
+                }
+            ));
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn setup(entry: &str) -> (tempfile::TempDir, Sources) {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let config = dir.path().join("config.json");
+        fs::write(&config, entry).expect("config written");
+        let sources = Sources::new(dir.path().join("work"))
+            .with_user_config(&config)
+            .with_env("SERVO_HOME", &dir.path().join("home").to_string_lossy());
+        fs::create_dir_all(&sources.cwd).expect("workspace");
+        (dir, sources)
+    }
+
+    fn report(sources: &Sources) -> Report {
+        let setup = load_sandbox_config(sources).expect("sandbox config loads");
+        let set = servo_agent_core::PluginSet::load(
+            &plugins::builtins(),
+            &setup.plugins,
+            plugins::REQUIRED,
+            "servo",
+        )
+        .expect("plugins load");
+        let home = sources
+            .servo_home()
+            .map(|home| crate::sessions::absolute_home(&home))
+            .transpose()
+            .expect("home resolves");
+        describe(&setup.sandbox.mode, &setup, &set, home, &sources.cwd)
+    }
+
+    #[test]
+    fn status_json_reports_the_schema_and_the_configured_network_policy() {
+        let (_dir, sources) = setup(
+            r#"{
+                "sandbox": {
+                    "mode": "none",
+                    "network": {
+                        "mode": "allowlist",
+                        "allow": ["example.com:443", "*.trusted.test"],
+                        "deny": ["blocked.test"]
+                    }
+                }
+            }"#,
+        );
+        let report = report(&sources);
+        let value = report.json();
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["configured_mode"], "none");
+        assert_eq!(value["executor"], "none");
+        assert_eq!(value["available"], true);
+        assert_eq!(value["sandboxed"], false);
+        assert_eq!(value["network"]["mode"], "allowlist");
+        assert_eq!(
+            value["network"]["allow"],
+            serde_json::json!(["example.com:443", "*.trusted.test"])
+        );
+        assert_eq!(
+            value["network"]["deny"],
+            serde_json::json!(["blocked.test"])
+        );
+        assert_eq!(
+            value["network"]["effective_allow"],
+            serde_json::json!(["example.com:443", "*.trusted.test"])
+        );
+        assert_eq!(value["hosted_boundary_outside_containment"], false);
+        assert_eq!(value["escalation_grants"], 0);
+        assert!(value["egress_broker"].is_null());
+        assert_eq!(value["unavailable_reason"], Value::Null);
+        assert!(
+            value["available_executors"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .any(|id| id == "none")
+        );
+        let human = report.human();
+        assert!(human.contains("executor: none"), "{human}");
+        assert!(human.contains("available: yes"), "{human}");
+        assert!(human.contains("network: allowlist"), "{human}");
+        assert!(
+            human.contains("allow: example.com:443, *.trusted.test"),
+            "{human}"
+        );
+        assert!(human.contains("deny:  blocked.test"), "{human}");
+        assert!(human.contains("containment: none"), "{human}");
+    }
+
+    #[test]
+    fn status_reports_the_effective_allowlist_after_deny_filtering() {
+        let (_dir, sources) = setup(
+            r#"{
+                "sandbox": {
+                    "mode": "none",
+                    "network": {
+                        "mode": "allowlist",
+                        "allow": ["example.com:443", "blocked.test", "*.allowed.test"],
+                        "deny": ["blocked.test", "*.allowed.test"]
+                    }
+                }
+            }"#,
+        );
+        let report = report(&sources);
+        let value = report.json();
+        assert_eq!(
+            value["network"]["allow"],
+            serde_json::json!(["example.com:443", "blocked.test", "*.allowed.test"])
+        );
+        assert_eq!(
+            value["network"]["effective_allow"],
+            serde_json::json!(["example.com:443"])
+        );
+        let human = report.human();
+        assert!(human.contains("allow: example.com:443\n"), "{human}");
+        assert!(
+            human.contains("deny:  blocked.test, *.allowed.test"),
+            "{human}"
+        );
+    }
+
+    #[test]
+    fn status_reports_an_unregistered_mode_as_unavailable() {
+        let (_dir, sources) =
+            setup(r#"{"sandbox": {"mode": "docker", "network": {"mode": "off"}}}"#);
+        let report = report(&sources);
+        let value = report.json();
+        assert_eq!(value["configured_mode"], "docker");
+        assert_eq!(value["available"], false);
+        assert_eq!(value["executor"], Value::Null);
+        assert_eq!(value["sandboxed"], Value::Null);
+        assert!(
+            value["unavailable_reason"]
+                .as_str()
+                .expect("a reason")
+                .contains("no executor for `docker`"),
+            "{value}"
+        );
+        assert!(
+            report.human().contains("available: no"),
+            "{}",
+            report.human()
+        );
+    }
+
+    #[test]
+    fn a_default_config_reports_the_platform_default_executor() {
+        let (_dir, sources) = setup("{}");
+        let report = report(&sources);
+        assert_eq!(
+            report.configured_mode,
+            servo_agent_core::default_sandbox_mode()
+        );
+        assert_eq!(report.posture.is_some(), cfg!(target_os = "macos"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_status_reports_seatbelt_and_the_broker_for_an_allowlist() {
+        let (_dir, sources) = setup(
+            r#"{"sandbox": {"mode": "macos", "network": {"mode": "allowlist", "allow": ["example.com"]}}}"#,
+        );
+        let report = report(&sources);
+        let posture = report.posture.as_ref().expect("macos executor exists");
+        assert_eq!(posture.executor, "macos");
+        assert!(posture.sandboxed);
+        assert!(posture.available);
+        let workspace = std::fs::canonicalize(&sources.cwd).expect("canonical workspace");
+        assert!(
+            posture.writable_paths.contains(&workspace),
+            "the workspace is writable: {:?}",
+            posture.writable_paths
+        );
+        assert!(
+            posture.egress_broker.is_some(),
+            "an allowlist starts a broker"
+        );
+        let value = report.json();
+        assert_eq!(value["executor"], "macos");
+        assert_eq!(value["sandboxed"], true);
+        assert_eq!(
+            value["available_executors"],
+            serde_json::json!(["none", "macos"])
+        );
+        let human = report.human();
+        assert!(human.contains("executor: macos"), "{human}");
+        assert!(human.contains("containment: sandboxed"), "{human}");
+        assert!(human.contains("egress broker: 127.0.0.1:"), "{human}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_with_network_off_starts_no_broker() {
+        let (_dir, sources) =
+            setup(r#"{"sandbox": {"mode": "macos", "network": {"mode": "off"}}}"#);
+        let report = report(&sources);
+        assert!(
+            report
+                .posture
+                .as_ref()
+                .expect("posture")
+                .egress_broker
+                .is_none()
+        );
+        assert!(report.json()["egress_broker"].is_null());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_with_open_network_starts_no_broker() {
+        let (_dir, sources) =
+            setup(r#"{"sandbox": {"mode": "macos", "network": {"mode": "open"}}}"#);
+        let report = report(&sources);
+        assert!(
+            report
+                .posture
+                .as_ref()
+                .expect("posture")
+                .egress_broker
+                .is_none()
+        );
+    }
+}

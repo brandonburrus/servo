@@ -155,6 +155,7 @@ impl PluginSet {
         }
 
         check_command_names(&contributions, program)?;
+        check_executors(&contributions)?;
         check_frontends(&contributions)?;
         check_slash_commands(&contributions)?;
         check_secret_stores(&contributions)?;
@@ -196,6 +197,15 @@ impl PluginSet {
     #[must_use]
     pub fn hooks(&self) -> &[RegisteredHook] {
         self.contributions.hooks()
+    }
+
+    /// The factory registered for a `sandbox.mode` value, when one is enabled.
+    #[must_use]
+    pub fn executor(&self, id: &str) -> Option<&servo_agent_sdk::RegisteredExecutor> {
+        self.contributions
+            .executors()
+            .iter()
+            .find(|registered| registered.executor.id() == id)
     }
 
     /// The enabled plugins as the log records them.
@@ -284,6 +294,21 @@ impl PluginSet {
 /// `PATH` ambiguous and the index list the same name twice. Registration order would
 /// settle it silently, which is exactly the kind of bug that shows up as "the wrong
 /// command ran".
+fn check_executors(contributions: &Contributions) -> std::result::Result<(), PluginError> {
+    let mut seen: Vec<&str> = Vec::new();
+    for registered in contributions.executors() {
+        let id = registered.executor.id();
+        if seen.contains(&id) {
+            return Err(PluginError::new(
+                format!("two plugins registered the `{id}` sandbox executor"),
+                "disable one of the plugins that registers it, or remove the duplicate",
+            ));
+        }
+        seen.push(id);
+    }
+    Ok(())
+}
+
 fn check_command_names(
     contributions: &Contributions,
     program: &str,
@@ -1054,14 +1079,15 @@ fn collect(plugins: &[Arc<dyn Plugin>]) -> std::result::Result<Vec<Manifest>, Pl
                  characters, starting with a letter",
             ));
         }
-        if manifest.id != "tui" && crate::config::is_reserved_root(manifest.id) {
+        if !matches!(manifest.id, "tui" | "sandbox") && crate::config::is_reserved_root(manifest.id)
+        {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin id collides with a reserved core config key",
                     manifest.id
                 ),
-                "core roots own those top-level keys; rename the plugin; `tui` is the one \
-                 documented shared root",
+                "core roots own those top-level keys; rename the plugin; `tui` and \
+                 `sandbox` are the documented shared roots",
             ));
         }
         if manifests.iter().any(|other| other.id == manifest.id) {
@@ -1184,6 +1210,7 @@ impl Plugin for CorePlugin {
         // The command index is not: it is built from the commands the other plugins
         // registered, which are not known until they have all registered.
         config.expect_no_settings()?;
+        registry.executor(std::sync::Arc::new(crate::exec::LocalExecutorFactory));
         registry.prompt(base());
         Ok(())
     }
@@ -1646,13 +1673,17 @@ mod tests {
             );
         }
 
-        PluginSet::load(
-            &arced(vec![TestPlugin::new("tui")]),
-            &settings("{}"),
-            &[],
-            "servo",
-        )
-        .expect("`tui` is the documented shared-root exception");
+        for id in ["tui", "sandbox"] {
+            PluginSet::load(
+                &arced(vec![TestPlugin::new(id)]),
+                &settings("{}"),
+                &[],
+                "servo",
+            )
+            .unwrap_or_else(|error| {
+                panic!("`{id}` is a documented shared-root exception: {error}")
+            });
+        }
     }
 
     #[test]
@@ -1680,6 +1711,35 @@ mod tests {
             "servo",
         )
         .expect("a build that links `tui` owns the host settings");
+    }
+
+    #[test]
+    fn host_sandbox_settings_are_refused_when_the_sandbox_plugin_is_absent() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let error = PluginSet::load(
+            &plugins,
+            &settings(r#"{"sandbox": {"disabled": true, "mode": "none"}}"#),
+            &[],
+            "servo",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .problem()
+                .contains("no plugin in this build is named `sandbox`"),
+            "{error}"
+        );
+
+        let with_sandbox = arced(vec![TestPlugin::new("core"), TestPlugin::new("sandbox")]);
+        PluginSet::load(
+            &with_sandbox,
+            &settings(r#"{"sandbox": {"disabled": true, "mode": "none"}}"#),
+            &[],
+            "servo",
+        )
+        .expect(
+            "a build that links `sandbox` owns the host settings without receiving policy keys",
+        );
     }
 
     #[test]

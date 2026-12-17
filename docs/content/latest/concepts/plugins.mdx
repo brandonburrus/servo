@@ -22,6 +22,7 @@ A plugin registers one or more contributions into a single registry:
 | Hook | Runs at a fixed point in a session, model turn, or tool call. It can observe or change work and stop or deny an action. | A policy that refuses a command |
 | Prompt contribution | Adds a named block to the system prompt with an ordering weight. | Core instructions |
 | Slash command | Adds a command a person types in the terminal interface. | `/help`, `/model` |
+| Executor | Registers an executor factory for one `sandbox.mode` id. | `none` from core, `macos` from the `sandbox` plugin |
 
 Every contribution carries the ID of the plugin that registered it. That ID
 appears in `servo session inspect --system-prompt` and `servo plugin ls`.
@@ -38,24 +39,26 @@ hook fires, how the prompt is assembled, and how turns are recorded.
 
 The model-facing surface stays the same as well. Servo has one model-facing
 tool, `bash`, so a new capability for the model is a command registered by a
-plugin. Providers and executors are compiled code behind core traits rather than
-plugin contributions. A different sandbox is a different `Executor`.
+plugin. Providers are compiled code behind a core trait. Executors are
+registered contributions: a plugin supplies an `ExecutorFactory`, the core
+selects the factory named by `sandbox.mode`, and the build refuses two factories
+with the same id. A different sandbox is still a different `Executor`.
 
 ## Built-in plugins
 
-The default build links four plugins:
+The default build links five plugins:
 
 | Plugin | Required | Contributes |
 |---|---|---|
-| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, and core settings |
+| [`core`](/reference/built-in-plugins/core/) | Yes | `bash`, base system prompt blocks, the command index, the `none` executor factory, and core settings |
 | [`headless`](/reference/built-in-plugins/headless/) | Yes | The non-interactive session entry point used by `servo run` |
 | [`secrets`](/reference/built-in-plugins/secrets/) | No, enabled by default | Keychain-backed secret storage, provider key resolution, and redaction |
 | [`tui`](/reference/built-in-plugins/tui/) | No, enabled by default | The terminal interface and its slash commands |
+| [`sandbox`](/reference/built-in-plugins/sandbox/) | No, enabled by default | The `macos` executor factory (`sandbox-exec`), loopback egress broker, and denial audit |
 
 ## Loading and startup checks
 
-Plugins register in a fixed order: `core`, `headless`, `secrets`, then `tui`
-when its feature is compiled in. The composition root lists the plugins for the build.
+Plugins register in a fixed order: `core`, `headless`, `secrets`, `tui` when its feature is compiled in, then `sandbox`. The composition root lists the plugins for the build.
 A plugin's manifest priority orders its own contributions within a kind, such as
 prompt blocks or hooks at the same point. It does not reorder the plugin list.
 
@@ -70,7 +73,9 @@ Before a session starts, Servo checks the installed set:
 
 `core` and `headless` are required, so disabling either makes startup fail.
 `tui` is optional. Setting `tui.disabled` turns off the terminal interface and
-its slash commands while `servo run` continues to work.
+its slash commands while `servo run` continues to work. `sandbox` is optional,
+but on macOS the default `sandbox.mode` is `macos`; disabling the plugin while
+keeping that mode makes startup fail with no executor for `macos`.
 
 ## Inspecting and configuring plugins
 

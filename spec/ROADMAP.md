@@ -261,7 +261,7 @@ milestones continue at `M13`.
 - [ ] **E2 — CLI**
   - [x] **F17 — Setup, configuration, and help** (M1) ([args](../cli/src/args.rs), [config](../core/src/config/mod.rs))
     - [x] **S42** — Load JSONC user config from `~/.servo/config.json` (`SERVO_HOME` changes the directory; `SERVO_CONFIG` changes the file), with comments and trailing commas allowed. Apply workspace `.servo.json` layers, `SERVO_MODEL`/`SERVO_BASE_URL`/`SERVO_API_KEY_ENV`, then CLI model flags. Resolve `model` roles (`default`, optional `summarizer`, optional `decision`) and `budgets.system_prompt_warn_limit` (default `4000`). Use the stored workspace on resume.
-    - [x] **S43** — Refuse project overrides of provider endpoint, API, header, capability, and key-source settings; sandbox, telemetry, logging, and `experimental`; `bash.env_strip`; session-behavior `tui.submit_while_running`; planned `permissions` and `session`; and every plugin/built-in top-level entry (including `<id>.disabled` and `<id>.hook_timeout_s`). TUI rendering preferences (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`) remain project-settable. Report the file, key, and remedy.
+    - [x] **S43** — Refuse project overrides of provider endpoint, API, header, capability, and key-source settings; telemetry, logging, and `experimental`; `bash.env_strip`; session-behavior `tui.submit_while_running`; planned `permissions` and `session`; and every plugin/built-in top-level entry (including `<id>.disabled` and `<id>.hook_timeout_s`). TUI rendering preferences (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`) remain project-settable. Report the file, key, and remedy. `F35` supersedes the sandbox exclusion: a project `sandbox` block is shape-checked and accepted only where it narrows the effective user policy.
     - [x] **S44** — Resolve the default, summarizer, and decision model roles and each role's endpoint before starting a task; fail early on missing configuration or credentials, naming the role and source file.
     - [x] **S45** — Show the short command index with `servo --help`, `servo -h`, or `servo help`.
     - [x] **S217** — Give topic help through `servo help <command> [subcommand...]` or that command's `--help`/`-h`; cover `run`, `session`, `session ls`, `session resume`, `session inspect`, `session inspect request`, `plugin`, and `plugin ls`.
@@ -502,14 +502,14 @@ milestones continue at `M13`.
     - [x] **S88** — Guard the process group on spawn and reconcile it on resume before reading config, task input, or history.
     - [x] **S89** — Stop verified groups, report uncertain outcomes instead of signalling unverified processes, and carry verdicts through a later interrupted resume.
     - [x] **S90** — Record `command.reaped` and tell the resumed model whether the interrupted call should be checked before repeating it.
-  - [ ] **F35 — macOS containment** (M3) (P1) (after `S129`)
-    - [ ] **S98** — Default to a pluggable macOS executor with workspace, temp, and session writes and network off.
-    - [ ] **S99** — Enforce protected paths and the documented dispatcher socket boundary.
-    - [ ] **S100** — Verify command, job, and persistent-shell paths use the selected executor as each ships.
-    - [ ] **S101** — Make hosted plugin operations' separate trust boundary visible; do not imply they are automatically sandboxed.
-    - [ ] **S303** — Enforce a per-project network allowlist (hostnames and ports) in the macOS executor and record each denied connection by host and port without logging payloads.
-    - [ ] **S304** — `servo sandbox status [--json]` reports the selected executor, whether network is off, allowlisted, or open, the allowlist entries, and the protected paths in force.
-    - [ ] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and any escalation granted this session with its extent. It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
+  - [ ] **F35 — macOS containment** (M3) (P1) (after `S129`) ([ADR-0015](adr/0015-macos-containment-policy-and-egress.md), [executor](../plugins/sandbox/src/lib.rs))
+    - [x] **S98** — Default to a pluggable macOS executor with workspace, temp, and session writes and network off.
+    - [x] **S99** — Enforce protected paths and the documented dispatcher socket boundary.
+    - [ ] **S100** — Verify command, job, and persistent-shell paths use the selected executor as each ships. The command path uses the selected executor; job and persistent shells are not shipped yet.
+    - [x] **S101** — Make hosted plugin operations' separate trust boundary visible; do not imply they are automatically sandboxed.
+    - [x] **S303** — Enforce a per-project network allowlist (hostnames and ports) in the macOS executor and record each denied connection by host and port without logging payloads.
+    - [x] **S304** — `servo sandbox status [--json]` reports the selected executor, whether network is off, allowlisted, or open, the allowlist entries, and the protected paths in force.
+    - [x] **S354** — `/sandbox` shows the same posture for the running session: live executor, network mode, allowlist, protected paths, and any escalation granted this session with its extent. It is read-only by design; a change goes through `/config` or the approval prompt (`F36`), so no slash command can widen a sandbox in one keystroke.
   - [ ] **F36 — Sandbox escalation and approvals** (M3) (P1) (after `F35`)
     - [ ] **S102** — Request a one-command escalation after a detected denial. Record `approval.requested` followed by `approval.resolved` with `allow_once` or `deny`; refusal and cancellation do not run the command.
     - [ ] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
@@ -568,7 +568,7 @@ milestones continue at `M13`.
     - [x] **S128** — Validate frontend IDs, slash names, and aliases and route contributions to the enabled surface.
     - [x] **S237** — Fixture-only `/fixture-thing [args]` prints a marker and any arguments in the TUI, with no model turn, only in the unpublished E2E `servo-fixture` binary.
   - [ ] **F47 — Additional registration and reload** (M3) (P1)
-    - [ ] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable. Context-policy selection stays internal with no `context.policy` config key.
+    - [ ] **S129** — Implement `Registry::provider`, `Registry::executor`, and `Registry::context_policy`; select the registered provider and executor by configuration and define context-policy selection without making the loop swappable. Context-policy selection stays internal with no `context.policy` config key. Executor factory registration and `sandbox.mode` selection landed with `F35`; provider and context-policy registration remain.
     - [ ] **S130** — Register an external executable on the command path and pass additional environment only through its allowlist.
     - [ ] **S131** — Provide the explicit prompt refresh used by `/reload`, rebuilding contributions for the session without rebuilding on every turn.
     - [ ] **S355** — `servo plugin enable <name>` and `servo plugin disable <name>` write `<id>.disabled` in user config, change enablement, and report the resulting contributions, refusing a name this build does not have. Without them `servo plugin ls` can report a state nothing can change.

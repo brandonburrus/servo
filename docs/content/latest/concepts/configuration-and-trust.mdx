@@ -49,6 +49,7 @@ Project files can set only:
 - `model` and `budgets`.
 - `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, and `bash.inline_output_lines`.
 - `tui.bash_verbosity` and `tui.transcript_verbosity`.
+- `sandbox` only to **narrow** the effective policy: it cannot weaken the configured mode, widen `sandbox.network.mode`, add allowlist destinations outside the user allowlist, or drop a user deny rule. Project denials are appended to the user's.
 
 Everything else is user-only: `providers` (`base_url`, `api_key_env`, `api_key_secret`, `headers`, `api`, `extra_body`), `sandbox`, `telemetry`, `logging`, `experimental`, `bash.env_strip`, `secrets.disabled`, `tui.disabled`, `tui.hook_timeout_s`, and every plugin settings block.
 
@@ -92,10 +93,14 @@ environment of every shell command it runs, in addition to any names in
 (`SERVO_BASH`), which is an implicit guardrail rather than a security boundary:
 the real boundary is the executor and OS keychain access controls.
 
-<Callout type="warning" label="Commands run with your permissions">
-In 0.1.0 `sandbox.mode` accepts only `"none"`, so every command runs with your
-user permissions. Review tasks that touch important files or credentials, and
-treat the model's output as untrusted until you have checked it.
+<Callout type="warning" label="Containment depends on the platform">
+On macOS, `sandbox.mode` defaults to `macos`, so commands run under Seatbelt with
+credential paths protected and network access off unless configured. On other
+platforms the default is `none`, and every command runs with your user
+permissions. A project can narrow the sandbox but never widen or remove it.
+Hosted plugin commands run outside this containment. Run `servo sandbox status`
+before trusting a task with sensitive files, and treat the model's output as
+untrusted until you have checked it.
 </Callout>
 
 ## Logging and telemetry

@@ -331,6 +331,12 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
+    /// What confines this shell's commands: the executor's live posture.
+    #[must_use]
+    pub fn posture(&self) -> servo_agent_sdk::SandboxPosture {
+        self.executor.posture()
+    }
+
     /// A shell over `executor`, with the environment servo was started with.
     pub fn new(executor: Arc<dyn Executor>, settings: ShellSettings) -> Self {
         Self::with_env(executor, settings, crate::env::vars())
@@ -422,6 +428,7 @@ impl Shell {
                 cwd: cwd.clone(),
                 env: self.env.clone(),
                 stdin: Stdin::Null,
+                command_id: Some(call.call_id.to_owned()),
             })
             .map_err(ShellError::Executor)?;
         // The record is written as the very first thing after `spawn` returns:
@@ -1678,10 +1685,14 @@ mod tests {
         settings.guard_dir = Some(records.path().to_path_buf());
         let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
         for name in ["one.guard", "two.guard"] {
-            // A record another executor wrote: it is dropped as `Gone`, which is
-            // the only verdict needed to see when the sink runs.
-            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
-                .expect("write");
+            // A record another executor wrote whose group is already gone: it is
+            // settled as `Gone`, which is the only verdict needed to see when the
+            // sink runs.
+            std::fs::write(
+                records.path().join(name),
+                b"other\t999999999\t1700000000000\n",
+            )
+            .expect("write");
         }
 
         let mut left = Vec::new();
@@ -1762,10 +1773,14 @@ mod tests {
         settings.guard_dir = Some(records.path().to_path_buf());
         let shell = Shell::with_env(Arc::new(LocalExecutor::new()), settings, Vec::new());
         for name in ["one.guard", "two.guard"] {
-            // A record another executor wrote is dropped as `Gone`, which names no
-            // process: the file name is all a caller can match it against later.
-            std::fs::write(records.path().join(name), b"other\t4242\t1700000000000\n")
-                .expect("write");
+            // A record another executor wrote whose group is already gone settles
+            // as `Gone`, which names no process: the file name is all a caller can
+            // match it against later.
+            std::fs::write(
+                records.path().join(name),
+                b"other\t999999999\t1700000000000\n",
+            )
+            .expect("write");
         }
 
         let mut settled = Vec::new();
@@ -2603,7 +2618,7 @@ mod tests {
         let broken = run.join("1-0.guard");
         std::fs::write(&broken, "not a record\n").expect("a malformed record");
         let foreign = run.join("2-0.guard");
-        std::fs::write(&foreign, "sandbox\t4711\t1700000000000\n").expect("a record");
+        std::fs::write(&foreign, "sandbox\t999999999\t1700000000000\n").expect("a record");
 
         let mut settings = ShellSettings::new(dir.path());
         settings.guard_dir = Some(run.clone());

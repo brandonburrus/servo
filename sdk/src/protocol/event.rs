@@ -464,6 +464,14 @@ pub enum EventPayload {
     },
     #[serde(rename = "warning")]
     Warning { code: String, message: String },
+    /// A plugin-authored record, namespaced by the plugin that wrote it. The
+    /// data is opaque to the core and must carry metadata only.
+    #[serde(rename = "plugin.event")]
+    PluginEvent {
+        plugin: String,
+        kind: String,
+        data: Value,
+    },
 }
 
 /// One fragment of a streamed tool call. Providers send the name and arguments

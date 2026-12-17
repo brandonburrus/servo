@@ -15,7 +15,7 @@ Later layers override earlier ones, key by key:
 | Order | Source | Applies to |
 |---|---|---|
 | 1 (lowest) | User file: `~/.servo/config.json` | Everything, including user-only keys. |
-| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys. Nearer files override farther ones. Outside a repository only the working directory is checked. |
+| 2 | Project files: every `.servo.json` from the git repository root down to the working directory | Everything except user-only keys, and `sandbox`, which may only narrow the user's policy. Nearer files override farther ones. Outside a repository only the working directory is checked. |
 | 3 | Environment: `SERVO_MODEL`, `SERVO_BASE_URL`, `SERVO_API_KEY_ENV` | See [Environment Variables](/reference/configuration/environment-variables/). `SERVO_API_KEY_ENV` overrides either provider key source. |
 | 4 (highest) | `-m` / `--model` and `--bash-verbosity LEVEL` on `servo run` | The default model role, or the command block verbosity (`description`, `command`, `output`). |
 
@@ -45,7 +45,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `model` | No | object of roles | `default` required after overrides |
 | `providers` | Partly; see below | object keyed by provider name | none built in |
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
-| `sandbox` | Yes | object | `mode: "none"` |
+| `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
 | `tui` | `disabled` and `hook_timeout_s` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
@@ -55,7 +55,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 
 A top-level key that is neither a core key nor an installed plugin id is an
 error listing the installed plugins. The default build installs `core`,
-`headless`, `secrets`, and `tui`.
+`headless`, `secrets`, `tui`, and `sandbox`.
 
 ## `model`
 
@@ -133,10 +133,53 @@ or model. Each fails with a hint naming the key.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `mode` | string | `"none"` | Executor id. `none` is the only mode this build implements. Any other value is an error listing the modes the build implements. |
+| `mode` | string | `"macos"` on macOS, `"none"` elsewhere | Executor id. `none` runs commands unconfined. `macos` runs them under `sandbox-exec` with a generated Seatbelt profile; it is available only on macOS when `/usr/bin/sandbox-exec` exists. An unknown or unavailable id learned from config is an error naming the installed executors. |
+| `network.mode` | `"off"` \| `"allowlist"` \| `"open"` | `"off"` | How much outbound network commands may use. `"deny"` is an accepted alias for `"off"`. |
+| `network.allow` | array of rules | `[]` | Destinations reachable in `allowlist` mode. Each rule is `host`, `host:port`, or `[ipv6]:port`; a leading `*.` matches strict subdomains. Port `0` is rejected. |
+| `network.deny` | array of rules | `[]` | Destinations always denied. Deny wins over allow. |
+
+```jsonc
+{
+  "sandbox": {
+    "mode": "macos",
+    "network": {
+      "mode": "allowlist",
+      "allow": ["api.github.com", "*.npmjs.org:443"],
+      "deny": ["telemetry.example.com"]
+    }
+  }
+}
+```
 
 The executor owns sandboxing; the tool never implements it. A different sandbox
-is a different `Executor`. `sandbox` is user-only.
+is a different `Executor`, and plugins register executor factories by id.
+
+### Network policy
+
+- `off` denies all outbound network. In the macOS profile the dispatcher's Unix
+  socket is still allowed so command shims can call back.
+- `allowlist` denies direct egress and starts a loopback HTTP/CONNECT broker for
+  the session. Each command receives an ephemeral credential and proxy
+  variables; the broker rejects missing or wrong credentials with `407`, denies
+  destinations outside `allow` or inside `deny`, and records only metadata
+  (`host`, `port`, `reason`) to the session event log and
+  `<servo_home>/logs/network-denials.jsonl`. Raw non-HTTP egress and DNS from a
+  command are not proxied and fail closed.
+- `open` allows outbound network with no host filter. It is user-level only.
+
+### Project narrowing
+
+A project `.servo.json` may set `sandbox`, but only to narrow the result of the
+user file and environment. It can replace `mode: "none"` with a confined
+executor, cannot weaken a confined mode to `none` or swap it for another,
+cannot raise `network.mode` (`off` < `allowlist` < `open`), cannot allow a
+destination outside the user's allowlist, and cannot remove a user deny rule.
+Project denials are appended. A widening attempt is a configuration error naming
+the file and key.
+
+Run [`servo sandbox status`](/reference/commands/sandbox/) or `/sandbox` in a
+session to see the resolved policy, writable and protected paths, and whether
+hosted commands fall outside containment.
 
 ## `bash`
 
@@ -219,7 +262,10 @@ operations, and redaction; providers that need a keychain key then fail at
 startup naming the plugin. A plugin id not compiled into the build is refused
 with the installed-plugin list. A plugin with no settings rejects keys it does
 not declare (`config.expect_no_settings()`); `core`, `headless`, and `secrets`
-accept no plugin-owned settings. A `jobs` block is rejected because no jobs
+accept no plugin-owned settings. `sandbox` is a shared block: the host owns
+`mode` and `network`, the plugin reads `disabled` and `hook_timeout_s`, and the
+plugin declares no settings of its own. The same split applies to `tui`, where
+the host owns rendering keys. A `jobs` block is rejected because no jobs
 plugin is installed in the build.
 
 ## Dedicated user files (planned)

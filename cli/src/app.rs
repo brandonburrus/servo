@@ -8,18 +8,20 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
-use servo_agent_core::{
-    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
-    DEFAULT_SANDBOX_MODE, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, Prompt,
-    Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
-    render_with, resolve_key, today,
-};
-use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
-use servo_agent_sdk::{Error as SdkError, PromptEnv, SecretStore, SecretValue};
-
 use crate::args::Fail;
 use crate::hint;
 use crate::plugins;
+use servo_agent_core::{
+    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
+    DEFAULT_SANDBOX_MODE, Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet,
+    Prompt, Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
+    render_with, resolve_key, today,
+};
+use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
+use servo_agent_sdk::{
+    AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
+    SessionId,
+};
 
 /// Everything a surface needs before it makes a session.
 pub(crate) struct Prepared {
@@ -400,14 +402,9 @@ impl Prepared {
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         extra_env: &[(String, String)],
+        emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
-        let mode = &self.config.sandbox.mode;
-        if mode != DEFAULT_SANDBOX_MODE {
-            return Err(Fail::new(
-                format!("this build has no executor for `{mode}`"),
-                format!("use `{DEFAULT_SANDBOX_MODE}` until the next sandbox lands"),
-            ));
-        }
+        let executor = self.create_executor(workspace, session, emitter)?;
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
@@ -417,10 +414,122 @@ impl Prepared {
         // What a plugin command needs to be reachable from inside a `bash` call:
         // the shim directory's place on `PATH`, the socket, and its token.
         settings.extra_env.extend(extra_env.iter().cloned());
-        Ok(Shell::new(
-            std::sync::Arc::new(LocalExecutor::new()),
-            settings,
-        ))
+        Ok(Shell::new(executor, settings))
+    }
+
+    /// The executor registered for `sandbox.mode`, checked for availability.
+    pub(crate) fn create_executor(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        emitter: Option<&Emitter>,
+    ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
+        let mode = self.config.sandbox.mode.as_str();
+        let Some(registered) = self.plugins.executor(mode) else {
+            let available: Vec<&str> = self
+                .plugins
+                .contributions()
+                .executors()
+                .iter()
+                .map(|registered| registered.executor.id())
+                .collect();
+            return Err(Fail::new(
+                format!("this build has no executor for `{mode}`"),
+                format!("set `sandbox.mode` to one of: {}", available.join(", ")),
+            ));
+        };
+        if let Err(reason) = registered.executor.availability() {
+            return Err(Fail::new(
+                format!("the `{mode}` sandbox executor is unavailable: {reason}"),
+                format!(
+                    "fix that requirement or set `sandbox.mode` to `{}`",
+                    DEFAULT_SANDBOX_MODE
+                ),
+            ));
+        }
+        let context = self.executor_context(workspace, session, emitter);
+        registered.executor.create(&context).map_err(|error| {
+            Fail::new(
+                format!("the `{mode}` sandbox executor could not start: {error}"),
+                "check the sandbox settings and the session directory",
+            )
+        })
+    }
+
+    /// The context an executor is created with for a workspace and session.
+    pub(crate) fn executor_context(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        emitter: Option<&Emitter>,
+    ) -> servo_agent_sdk::ExecutorContext {
+        let session_dir = session.map(|open| open.dir().to_path_buf());
+        let session_id: Option<SessionId> = session.map(|open| open.meta().id.clone());
+        let audit_path = session_dir
+            .as_ref()
+            .map(|dir| dir.join("network-denials.jsonl"))
+            .or_else(|| {
+                self.home
+                    .as_ref()
+                    .map(|home| home.join("logs/network-denials.jsonl"))
+            });
+        let audit: Option<std::sync::Arc<dyn AuditSink>> = emitter.map(|emitter| {
+            std::sync::Arc::new(SessionAudit {
+                emitter: emitter.clone(),
+            }) as std::sync::Arc<dyn AuditSink>
+        });
+        servo_agent_sdk::ExecutorContext {
+            workspace: workspace.to_path_buf(),
+            session_dir,
+            session_id,
+            home: self.home.clone(),
+            temp_dir: std::env::temp_dir(),
+            policy: self.config.sandbox.network.clone(),
+            audit_path,
+            audit,
+        }
+    }
+}
+
+/// Turns executor denials into committed `plugin.event` records on the session's
+/// log, so the transcript remembers what the sandbox refused.
+struct SessionAudit {
+    emitter: Emitter,
+}
+
+impl AuditSink for SessionAudit {
+    fn record(&self, denial: &NetworkDenial) {
+        let mut data = serde_json::Map::new();
+        data.insert(
+            "ts_ms".to_owned(),
+            serde_json::Value::from(denial.timestamp_ms),
+        );
+        if let Some(session_id) = &denial.session_id {
+            data.insert(
+                "session_id".to_owned(),
+                serde_json::Value::String(session_id.to_string()),
+            );
+        }
+        if let Some(command_id) = &denial.command_id {
+            data.insert(
+                "command_id".to_owned(),
+                serde_json::Value::String(command_id.clone()),
+            );
+        }
+        data.insert(
+            "host".to_owned(),
+            serde_json::Value::String(denial.host.clone()),
+        );
+        data.insert("port".to_owned(), serde_json::Value::from(denial.port));
+        data.insert(
+            "reason".to_owned(),
+            serde_json::Value::String(denial.reason.clone()),
+        );
+        self.emitter.commit(EventPayload::PluginEvent {
+            plugin: "sandbox".to_owned(),
+            kind: "network.denied".to_owned(),
+            data: serde_json::Value::Object(data),
+        });
     }
 }
 
@@ -431,9 +540,9 @@ impl Prepared {
 /// an index or log that could be read. The rest of [`ShellSettings`] describes how
 /// a command runs, which a reconcile never does: it only reads the records under
 /// `run/` and stops the groups they name. The local executor settles them because
-/// it is the only one this build has, and a record belongs to the executor that
-/// wrote it, so a second one is chosen from the record rather than from a config
-/// this cannot read.
+/// every host-process executor (`none` and `macos`) records the same process-group
+/// format, so a session resumed under another `sandbox.mode` still stops the group
+/// its killed predecessor started, without needing a config this cannot read.
 pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
     let mut settings = ShellSettings::new(run_dir.parent().unwrap_or(run_dir));
     settings.guard_dir = Some(run_dir.to_path_buf());
@@ -1065,6 +1174,7 @@ mod tests {
                 Path::new("/work"),
                 None,
                 &[("SERVO_SOCK".to_owned(), "u".to_owned())],
+                None,
             )
             .expect("the local executor is this build's");
         let settings = shell.settings();
@@ -1086,22 +1196,22 @@ mod tests {
     /// A sandbox mode this build has no executor for is refused by name rather
     /// than run unconfined under the name of a confinement.
     ///
-    /// Load refuses a mode outside `AVAILABLE_SANDBOX_MODES`, so reaching this
-    /// takes a config mutated after the load.
+    /// The config parser does not know which executors a build links, so the
+    /// registry is what refuses a mode with no registered executor.
     #[test]
     fn an_executor_this_build_lacks_is_refused_by_name() {
         let (_dir, mut prepared) = configured(&[]);
         prepared.config.sandbox.mode = "docker".to_owned();
         let fail = prepared
-            .shell(Path::new("/work"), None, &[])
+            .shell(Path::new("/work"), None, &[], None)
             .expect_err("no executor for it");
         assert_eq!(fail.to_string(), "this build has no executor for `docker`");
+        let message = fail.message();
         assert!(
-            fail.message()
-                .contains("use `none` until the next sandbox lands"),
-            "{}",
-            fail.message()
+            message.contains("set `sandbox.mode` to one of:"),
+            "{message}"
         );
+        assert!(message.contains("none"), "{message}");
     }
 
     /// A reconcile shell is built from the `run/` directory alone: it settles what

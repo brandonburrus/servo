@@ -43,6 +43,20 @@ file-backed test secret store instead of the OS keychain and reads
 `secrets-backend.json` in the working directory). The production `servo`
 binary does not read it.
 
+When `sandbox.network.mode` is `allowlist`, the macOS executor also sets these
+variables so HTTP clients use the session's loopback egress broker. Each value
+carries an ephemeral credential minted for that command and valid only for that
+command's session:
+
+| Variable | Value |
+|---|---|
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and lowercase forms | `http://servo:<token>@127.0.0.1:<port>` |
+| `NO_PROXY` | `localhost,127.0.0.1,::1` |
+
+`no_proxy` is removed. Other modes set no proxy variables. Network denials the
+broker records are appended to `<servo_home>/logs/network-denials.jsonl` (mode
+`0600`).
+
 SERVO_TARGET is a build-time Cargo variable, not runtime config; `SERVO_BIN`
 selects the binary in the benchmark harness.
 

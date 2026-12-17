@@ -95,10 +95,12 @@ and shell state never carry over to the next call; `shell_reset` is always
 `false`. Named shells and their reset behavior are planned under F34.
 
 <Callout type="note" label="Sandboxing">
-`sandbox.mode` accepts only `"none"`. Sandboxing is the executor's job, so a
-different sandbox is a different `Executor` rather than a flag on the `bash`
-tool. See [Plugin Architecture](/docs/architecture/plugin-architecture/) for that
-seam.
+Sandboxing is the executor's job, so a different sandbox is a different
+`Executor` rather than a flag on the `bash` tool. On macOS `sandbox.mode`
+defaults to `macos`, which runs commands under `sandbox-exec` with credential
+paths protected; on other platforms the default is `none`. `sandbox.network`
+controls outbound access. See [Configuration](/reference/configuration/config-json/#sandbox)
+and [Plugin Architecture](/docs/architecture/plugin-architecture/) for that seam.
 </Callout>
 
 Every tool block shows the evidence of one command: what the model said it would

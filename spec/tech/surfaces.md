@@ -37,6 +37,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo secret rm <name>` | Delete the secret (`remove`/`delete` aliases) and report whether it existed |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
 | `servo plugin [ls] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and the commands, hook points, and prompt blocks it contributes; `ls` is the default sub-command |
+| `servo sandbox [status] [--json]` | Show the configured executor, availability, network policy and allowlist, writable and protected paths, egress broker, hosted-boundary note, and escalation grants; `status` is the default sub-command and `--json` prints one versioned object (`schema_version: 1`). Read-only, and needs no session |
 | `servo run [-r\|--resume[=ID]] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
 
 Commands group by subject rather than by kind: everything about stored sessions is under
@@ -119,6 +120,7 @@ conversation rather than on stored state. `/theme` is a slash convenience over
 the top-level `theme` selector naming a `~/.servo/themes/<theme_name>.json` file while `servo config set theme <value>` is the CLI path; there is no
 `theme` verb, so the pair stays one command wide. Duplicating everything would
 mean two inventories that drift, and most of the second one nobody would type.
+`/sandbox` and `servo sandbox status` are the same read-only posture report from the session and from the shell; the session form shows the live executor's paths for that session, so both exist without duplicating a mutation path.
 
 Every command on either surface carries its conventional aliases:
 `ls`/`list`, `rm`/`remove`/`delete`, `exit`/`quit`. An alias is another spelling

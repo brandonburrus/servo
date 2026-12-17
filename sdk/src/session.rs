@@ -165,6 +165,14 @@ pub trait SessionHandle: Send + Sync {
         String::new()
     }
 
+    /// What confines this session's commands, when the handle can say.
+    ///
+    /// A handle that only reproduces a stored log, or a test stub, answers with
+    /// nothing rather than guessing; a live session reports its executor's posture.
+    fn sandbox(&self) -> Option<crate::SandboxPosture> {
+        None
+    }
+
     /// Start a child, run its task, and hand back the handle that drives it.
     ///
     /// The child gets its own log directory, its own command socket, and a prompt

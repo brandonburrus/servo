@@ -26,8 +26,11 @@ a plugin can depend on the contract without pulling in the host.
   <Block title="servo-agent-plugin-secrets" mono>
     Keychain-backed secret store, redactor, and redaction hooks.
   </Block>
+  <Block title="servo-agent-plugin-sandbox" mono>
+    Base sandbox plugin: the `macos` executor, Seatbelt profile generation, loopback egress broker, and denial audit.
+  </Block>
   <Block title="servo-agent-fixture-plugin" mono>
-    Test-only plugin behind the `fixtures` feature.
+    Test-only plugin installed by the E2E `servo-fixture` binary.
   </Block>
   <Block title="servo-agent-testkit" mono>
     In-process test fakes.
@@ -46,7 +49,7 @@ The jobs plugin, fixture plugin, testkit, and E2E crates stay `publish = false`.
 `servo-agent-core` depends on `servo-agent-sdk` for the shared types and plugin
 contract. A plugin depends only on `servo-agent-sdk`; the workspace rule check
 fails a plugin that reaches into core or another crate. The CLI links core,
-the secrets plugin, and the TUI frontend, plus any plugin its caller adds, which
+the secrets and sandbox plugins, and the TUI frontend, plus any plugin its caller adds, which
 is why it is the composition root.
 
 Two compile checks hold the separation:
@@ -66,7 +69,7 @@ Two compile checks hold the separation:
 ## How plugins load
 
 Plugins are compiled into the binary, and the composition root lists them in
-load order: `core`, `headless`, then `tui` when its feature is on. Registration
+load order: `core`, `headless`, `secrets`, `tui` when its feature is on, then `sandbox`. Registration
 happens in that order. An error registering one plugin stops startup naming that
 plugin and its settings key. `Manifest::priority` orders contributions among
 themselves within their kind, for example prompt blocks with equal `order()` or
@@ -92,12 +95,15 @@ registration, so all contributions are known before any session starts.
     A command a person types at a frontend, such as `/model`. Slash command
     names and aliases share another namespace across the build.
   </Block>
+  <Block title="Executor" icon="cog">
+    A factory for one `sandbox.mode` executor id, selected per session.
+  </Block>
 </Blocks>
 
 Each contribution is tagged with the registering plugin's id. That tag appears in
 the prompt budget breakdown and in `servo plugin ls`. Two plugins cannot register
-the same command name or frontend id; that is a startup error naming both
-plugins.
+the same command name, frontend id, or executor id; that is a startup error
+naming both plugins.
 
 ### Startup checks
 
@@ -120,14 +126,15 @@ stored session names the build that produced it.
 The `core` and `headless` plugins are required; disabling one fails startup
 because the build could not start a session or run headlessly without it. The
 `tui` plugin is on by default and user config can turn it off with
-`tui.disabled`. A plugin id may not collide with a core config root, and an id
+`tui.disabled`. The `sandbox` plugin supplies the default executor on macOS, and
+disabling it while `sandbox.mode` is `macos` fails startup. A plugin id may not collide with a core config root except the documented shared roots `tui` and `sandbox`, and an id
 that is not compiled into the build is refused with the installed plugin list.
 
 A plugin does not run its own loop and does not mutate the transcript directly.
 It contributes to the fixed loop through hooks and prompt blocks, or adds a
-command, frontend, or slash command. The provider and executor seams belong to
-compiled-in code, while the SDK registry exposes commands, hooks, prompt
-contributions, frontends, and slash commands.
+command, frontend, slash command, or executor factory. The SDK registry exposes
+commands, hooks, prompt contributions, frontends, slash commands, and executor
+factories. Providers remain compiled-in code behind the core's `Provider` trait.
 
 ## Where a new capability goes
 
@@ -140,8 +147,9 @@ contributions, frontends, and slash commands.
     `SessionManager`; it can live outside the core and be left out of a build.
   </Block>
   <Block title="Provider or executor" icon="cog">
-    Compiled-in code behind the core's traits. No config switch swaps a sandbox:
-    a different sandbox is a different `Executor`.
+    A provider is compiled-in code behind a core trait. An executor is a plugin
+    contribution: an `ExecutorFactory` registers one `sandbox.mode` id and builds
+    the `Executor` for a session. A different sandbox is a different `Executor`.
   </Block>
   <Block title="Shared type" icon="package">
     A type used across the boundary belongs in `servo-agent-sdk` rather than the

@@ -309,6 +309,8 @@ pub struct Hosting {
     /// The parent's redaction boundary, used to scrub the spec it logs for a
     /// child and inherited by that child's own handle.
     redaction: RedactionBoundary,
+    /// What confines this session's commands, filled in once the shell exists.
+    posture: Option<Arc<std::sync::OnceLock<servo_agent_sdk::SandboxPosture>>>,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -386,7 +388,27 @@ impl Hosting {
             model: ModelSelector::new(""),
             identity: Identity::pending(),
             redaction: RedactionBoundary::default(),
+            posture: None,
         }
+    }
+
+    /// The same session, sharing the slot its executor posture is installed in.
+    ///
+    /// A child inherits the parent's slot through its own hosting, so a handle
+    /// built before the shell still reports the live posture afterwards.
+    #[must_use]
+    pub fn with_posture(
+        mut self,
+        posture: Arc<std::sync::OnceLock<servo_agent_sdk::SandboxPosture>>,
+    ) -> Self {
+        self.posture = Some(posture);
+        self
+    }
+
+    /// The posture installed on this session's slot, when one is known.
+    #[must_use]
+    pub fn posture(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+        self.posture.as_ref().and_then(|slot| slot.get()).cloned()
     }
 
     /// The same session, hosting `commands`.
@@ -457,6 +479,10 @@ impl SessionHandle for CurrentSession {
 
     fn model(&self) -> String {
         self.lineage.hosting.model().get()
+    }
+
+    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+        self.lineage.hosting.posture()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -537,6 +563,10 @@ impl SessionHandle for ChildSession {
 
     fn model(&self) -> String {
         self.lineage.hosting.model().get()
+    }
+
+    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+        self.lineage.hosting.posture()
     }
 
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
@@ -720,6 +750,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     model,
                     identity,
                     redaction: lineage.hosting.redaction.clone(),
+                    posture: None,
                 },
                 host,
                 emitter,

@@ -4,7 +4,7 @@ description: "The on-disk session layout, resume recovery, and verifiable reques
 order: 90
 ---
 
-Each session keeps its state in its own directory under `$SERVO_HOME`. Servo writes the log and derived records there so a session can be inspected, audited, and resumed.
+Each session keeps its state in its own directory under `$SERVO_HOME`. Servo writes the log and derived records there so a session can be inspected, audited, and resumed. Host-wide audit records such as `<servo_home>/logs/network-denials.jsonl` live under `$SERVO_HOME/logs/`.
 
 ## Session directory
 

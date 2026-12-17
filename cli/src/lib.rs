@@ -14,6 +14,7 @@ mod logging;
 mod manager;
 mod plugins;
 mod run;
+mod sandbox;
 mod secrets;
 mod sessions;
 mod shim;
@@ -29,7 +30,7 @@ use std::sync::Arc;
 
 use servo_agent_sdk::{FrontendStart, Plugin, ResumeTarget, SessionManager};
 
-use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
+use args::{Command, Fail, InspectArgs, PluginArgs, SandboxArgs, SessionArgs};
 
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
@@ -104,6 +105,10 @@ pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
             "use `servo run --resume` to continue a session headlessly",
         ),
         Command::Secret(secret_args) => match secrets::run(secret_args) {
+            Ok(code) => ExitCode::from(code),
+            Err(fail) => usage(fail),
+        },
+        Command::Sandbox(SandboxArgs::Status { json }) => match sandbox::status(json) {
             Ok(code) => ExitCode::from(code),
             Err(fail) => usage(fail),
         },

@@ -35,6 +35,8 @@ pub struct SpawnSpec {
     pub env: Vec<(String, String)>,
     /// How to wire stdin.
     pub stdin: Stdin,
+    /// The `bash` call this spawn belongs to, when it is a session command.
+    pub command_id: Option<String>,
 }
 
 impl SpawnSpec {
@@ -47,6 +49,7 @@ impl SpawnSpec {
             cwd: cwd.into(),
             env: Vec::new(),
             stdin: Stdin::Null,
+            command_id: None,
         }
     }
 }
@@ -169,6 +172,28 @@ pub trait Executor: Send + Sync {
     /// Whether this executor confines commands, and how.
     fn info(&self) -> ExecutorInfo;
 
+    /// What this executor enforces, as reported by status surfaces.
+    ///
+    /// The default contains only the executor id, info, and an off network
+    /// policy; a sandbox that restricts more fills in its writable and protected
+    /// paths and the policy it enforces.
+    fn posture(&self) -> crate::SandboxPosture {
+        let info = self.info();
+        crate::SandboxPosture {
+            executor: self.id().to_owned(),
+            available: true,
+            sandboxed: info.sandboxed,
+            summary: info.summary,
+            workspace: None,
+            writable_paths: Vec::new(),
+            protected_paths: Vec::new(),
+            network: crate::NetworkPolicy::default(),
+            egress_broker: None,
+            hosted_boundary_outside_containment: false,
+            escalation_grants: 0,
+        }
+    }
+
     /// Start a child. The caller owns the returned handle and its lifetime.
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
 
@@ -220,9 +245,11 @@ pub trait ExecChild: Send {
     /// deletes the record when the call ends, so a record that survives a servo
     /// means the command outlived it.
     ///
-    /// The format is the executor's own; only [`Executor::reap`] reads it, and it
-    /// should carry the executor's id so a session resumed under a different
-    /// sandbox does not misread another executor's record.
+    /// The format is the executor's own; only [`Executor::reap`] reads it. It
+    /// should carry the executor's id for diagnostics. A process executor shares
+    /// the same group and record semantics across sandbox modes, so its `reap`
+    /// acts on a record another mode wrote instead of dropping a command that
+    /// may still be running.
     ///
     /// The default writes nothing, which matches the default [`Executor::reap`]:
     /// nothing to record, because nothing can outlive the harness.

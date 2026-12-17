@@ -4,7 +4,7 @@ description: "The Provider and Executor traits that connect Servo to model endpo
 order: 60
 ---
 
-The `Provider` and `Executor` traits are the seams between the core loop and the model and process implementations compiled into Servo.
+The `Provider` and `Executor` traits are the seams between the core loop and the model and process implementations. Providers are compiled in. Executors are registered by plugins through an `ExecutorFactory` and selected by `sandbox.mode`.
 
 ## Provider and executor seams
 
@@ -21,8 +21,18 @@ pub trait Provider: Send + Sync {
 pub trait Executor: Send + Sync {
     fn id(&self) -> &str;
     fn info(&self) -> ExecutorInfo;
+    fn posture(&self) -> SandboxPosture { /* from id and info */ }
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
     fn reap(&self, guard: &Path) -> Result<Reaped> { Ok(Reaped::Gone) }
+}
+
+#[async_trait]
+pub trait ExecChild: Send {
+    fn stdin(&mut self) -> Option<Box<dyn AsyncWrite + Send + Unpin>>;
+    fn output(&mut self) -> Box<dyn AsyncRead + Send + Unpin>;
+    fn signal_group(&self, sig: Signal) -> Result<()>;
+    fn guard(&self, path: &Path) -> Result<()> { Ok(()) }
+    async fn wait(&mut self) -> Result<ExitStatus>;
 }
 ```
 
@@ -31,15 +41,24 @@ identical bytes so stored `body_sha256` hashes re-verify. Bump
 `encoder_version` in the same change that alters encoding. `send` ends after a
 `ModelDelta::Finish`; cancelling the token stops it promptly.
 
-The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`. `reap`
-reconciles a process group a dead Servo left behind and must prove the group is
-the one it recorded before signalling; when it cannot, it returns
+The executor owns sandboxing; the tool never does. `id` matches `sandbox.mode`. `posture`
+reports the paths, network policy, broker, and hosted-boundary caveat that
+[`servo sandbox status`](/reference/commands/sandbox/) and `/sandbox` show.
+`reap` reconciles a process group a dead Servo left behind and must prove the
+group is the one it recorded before signalling; when it cannot, it returns
 `Reaped::Unverified` and sends nothing.
 
-Provider and executor implementations are compiled-in: the `chat_completions`
-provider and `none` executor are part of the build. Plugins do not register
-provider or executor implementations; the traits remain the seams between the
-core and those built-in implementations.
+Providers are compiled-in: the `chat_completions` provider is part of the build,
+and plugins do not register providers. Executors are plugin contributions: a
+plugin registers an `ExecutorFactory` under an id, and the core refuses
+duplicate ids. `core` registers `LocalExecutorFactory` for `none`, and the
+`sandbox` plugin registers `macos`.
+
+`ProcessExecutor` in the SDK starts children in their own process group and
+reaps a guarded group. A sandbox plugin wraps or rewrites `SpawnSpec` and
+delegates to it. The `sandbox` plugin uses it with `sandbox-exec` and a generated
+profile; the shared guard format means a resume can reap a group recorded by a
+different executor id.
 
 ## Related
 
@@ -98,4 +117,4 @@ impl Provider for EchoProvider {
 }
 ```
 
-A real build wires its provider at the composition root; plugins do not register providers through `Registry`.
+A real build wires its provider at the composition root; plugins do not register providers through `Registry`. Executors go through `Registry::executor` as shown in [Registration](/reference/plugin-sdk/registration/#registry).

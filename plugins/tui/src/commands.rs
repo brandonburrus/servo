@@ -22,6 +22,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(New),
         Arc::new(Resume),
         Arc::new(Model),
+        Arc::new(Sandbox),
         Arc::new(Quit),
     ]
 }
@@ -71,7 +72,7 @@ impl SlashCommand for Help {
 /// reads or changes it, then the way out. A command a plugin registers is none of
 /// these, so it keeps its registered place after them rather than being sorted
 /// among them by a name this file does not own.
-const LISTED: [&str; 5] = ["new", "resume", "model", "help", "quit"];
+const LISTED: [&str; 6] = ["new", "resume", "model", "sandbox", "help", "quit"];
 
 /// What `/help` says, from the commands the build registered.
 ///
@@ -225,6 +226,127 @@ impl SlashCommand for Resume {
             Err(error) => Err(error),
         }
     }
+}
+
+/// `/sandbox`: what confines this session's commands right now.
+struct Sandbox;
+
+#[async_trait]
+impl SlashCommand for Sandbox {
+    fn name(&self) -> &str {
+        "sandbox"
+    }
+
+    fn summary(&self) -> &str {
+        "Show what confines this session's commands"
+    }
+
+    fn details(&self) -> &str {
+        "Reports the executor, whether commands are sandboxed, the network policy, the writable and protected paths, and whether hosted plugin commands run outside containment. It is read-only and takes no arguments."
+    }
+
+    async fn run(
+        &self,
+        _args: &str,
+        services: &dyn FrontendServices,
+        session: Arc<dyn SessionHandle>,
+    ) -> Result<()> {
+        let Some(posture) = session.sandbox() else {
+            services.print("This session has no sandbox posture to report.");
+            return Ok(());
+        };
+        services.print(&posture_markdown(&posture));
+        Ok(())
+    }
+}
+
+/// The posture as a human-readable block, shared by `/sandbox` and tests.
+fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture) -> String {
+    let mut text = String::from("| | |\n| - | - |\n");
+    let _ = writeln!(text, "| Executor | `{}` |", posture.executor);
+    let _ = writeln!(
+        text,
+        "| Containment | {} |",
+        if posture.sandboxed {
+            posture.summary.as_str()
+        } else {
+            "none"
+        }
+    );
+    let unavailable = if posture.available {
+        ""
+    } else {
+        " (unavailable)"
+    };
+    let _ = writeln!(
+        text,
+        "| Network | `{}`{} |",
+        posture.network.mode.as_str(),
+        unavailable
+    );
+    if !posture.network.allow.is_empty() {
+        let _ = writeln!(
+            text,
+            "| Allow | {} |",
+            posture
+                .network
+                .allow
+                .iter()
+                .map(|host| format!("`{host}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !posture.network.deny.is_empty() {
+        let _ = writeln!(
+            text,
+            "| Deny | {} |",
+            posture
+                .network
+                .deny
+                .iter()
+                .map(|host| format!("`{host}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !posture.writable_paths.is_empty() {
+        let _ = writeln!(
+            text,
+            "| Writable | {} |",
+            posture
+                .writable_paths
+                .iter()
+                .map(|path| format!("`{}`", path.display()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if !posture.protected_paths.is_empty() {
+        let _ = writeln!(
+            text,
+            "| Protected | {} |",
+            posture
+                .protected_paths
+                .iter()
+                .map(|path| format!("`{}`", path.display()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    if let Some(broker) = &posture.egress_broker {
+        let _ = writeln!(text, "| Egress broker | `{broker}` |");
+    }
+    let _ = writeln!(
+        text,
+        "| Hosted commands outside containment | {} |",
+        if posture.hosted_boundary_outside_containment {
+            "yes"
+        } else {
+            "no"
+        }
+    );
+    text
 }
 
 /// The session `name` names, or the one picked out of a list.
@@ -502,6 +624,7 @@ mod tests {
         current: Option<(String, String)>,
         refuse: bool,
         switches: Mutex<Vec<String>>,
+        posture: Option<servo_agent_sdk::SandboxPosture>,
     }
 
     impl Fake {
@@ -511,6 +634,7 @@ mod tests {
                 current: None,
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
+                posture: None,
             })
         }
 
@@ -522,6 +646,7 @@ mod tests {
                 current: Some((provider.to_owned(), model.to_owned())),
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
+                posture: None,
             })
         }
 
@@ -531,6 +656,7 @@ mod tests {
                 current: None,
                 refuse: false,
                 switches: Mutex::new(Vec::new()),
+                posture: None,
             })
         }
 
@@ -542,7 +668,14 @@ mod tests {
                 current: None,
                 refuse: true,
                 switches: Mutex::new(Vec::new()),
+                posture: None,
             })
+        }
+
+        fn postured(posture: servo_agent_sdk::SandboxPosture) -> Arc<Self> {
+            let mut session = Self::ready();
+            Arc::get_mut(&mut session).expect("unique fake").posture = Some(posture);
+            session
         }
 
         fn switches(&self) -> Vec<String> {
@@ -577,6 +710,10 @@ mod tests {
 
         async fn subscribe(&self, _since: Option<u64>) -> Result<EventStream> {
             Err(Error::Other("this session streams nothing".into()))
+        }
+
+        fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+            self.posture.clone()
         }
 
         fn model(&self) -> String {
@@ -1053,7 +1190,70 @@ mod tests {
             .filter_map(|row| row.split('`').nth(1))
             .map(|spelled| spelled.split_whitespace().next().unwrap_or(spelled))
             .collect();
-        assert_eq!(named, vec!["/new", "/resume", "/model", "/help", "/quit"]);
+        assert_eq!(
+            named,
+            vec!["/new", "/resume", "/model", "/sandbox", "/help", "/quit"]
+        );
+    }
+
+    /// `/sandbox` reports the posture the session was handed, including the
+    /// network allowlist and paths, and never changes anything.
+    #[tokio::test]
+    async fn sandbox_reports_the_sessions_posture() {
+        let policy = servo_agent_sdk::NetworkPolicy {
+            mode: servo_agent_sdk::NetworkMode::Allowlist,
+            allow: vec![servo_agent_sdk::HostPort::parse("example.com:443").expect("rule")],
+            deny: vec![servo_agent_sdk::HostPort::parse("*.blocked.test").expect("rule")],
+        };
+        let posture = servo_agent_sdk::SandboxPosture {
+            executor: "macos".to_owned(),
+            available: true,
+            sandboxed: true,
+            summary: "macOS seatbelt: workspace, session, and temp writes only".to_owned(),
+            workspace: Some(std::path::PathBuf::from("/work")),
+            writable_paths: vec![std::path::PathBuf::from("/work")],
+            protected_paths: vec![std::path::PathBuf::from("/home/me/.ssh")],
+            network: policy,
+            egress_broker: Some("127.0.0.1:4321".to_owned()),
+            hosted_boundary_outside_containment: true,
+            escalation_grants: 0,
+        };
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "sandbox").expect("`/sandbox` is a command");
+        command
+            .run("", &surface, Fake::postured(posture))
+            .await
+            .expect("reporting posture is not an error");
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("| Executor | `macos` |"), "{:?}", said[0]);
+        assert!(said[0].contains("macOS seatbelt"), "{:?}", said[0]);
+        assert!(said[0].contains("`allowlist`"), "{:?}", said[0]);
+        assert!(said[0].contains("`example.com:443`"), "{:?}", said[0]);
+        assert!(said[0].contains("`*.blocked.test`"), "{:?}", said[0]);
+        assert!(said[0].contains("`/home/me/.ssh`"), "{:?}", said[0]);
+        assert!(said[0].contains("127.0.0.1:4321"), "{:?}", said[0]);
+        assert!(
+            said[0].contains("Hosted commands") || said[0].contains("hosted"),
+            "{:?}",
+            said[0]
+        );
+    }
+
+    /// A session that was never handed a posture says so rather than inventing one.
+    #[tokio::test]
+    async fn sandbox_without_a_posture_says_so() {
+        let surface = Said::new();
+        let commands = builtins();
+        let command = named(&commands, "sandbox").expect("`/sandbox` is a command");
+        command
+            .run("", &surface, Fake::ready())
+            .await
+            .expect("a missing posture is not an error");
+        let said = surface.said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("no sandbox posture"), "{:?}", said[0]);
     }
 
     /// An alias is a second way to reach the same command, not a second command:

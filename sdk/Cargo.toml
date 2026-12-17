@@ -18,11 +18,13 @@ async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "process", "net", "time", "sync"] }
+nix = { workspace = true, features = ["signal", "process"] }
 tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true
