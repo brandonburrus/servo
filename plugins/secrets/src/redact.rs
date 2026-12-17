@@ -409,10 +409,12 @@ impl Hook for RedactionHook {
     }
 
     async fn call(&self, event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
+        if matches!(event, HookEvent::SessionStart { .. }) {
+            return Ok(HookOutcome::Continue);
+        }
         let redactor = &self.redactor;
-        let known = self.store.prepared_known_values().await;
+        let known = self.store.known_values();
         match event {
-            HookEvent::SessionStart { .. } => {}
             HookEvent::ToolAfter { output } => {
                 let redaction = redactor.redact(&output.text, &known);
                 if redaction.count > 0 {
@@ -487,9 +489,12 @@ mod tests {
         BashOutput, CallId, ContentPart, Message, ModelRequest, SecretStore, SessionId,
         SessionState, Sha256Hex, ToolCall,
     };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use tempfile::tempdir;
 
-    use crate::backend::{DeniedBackend, MemoryBackend};
+    use crate::backend::{DeniedBackend, MemoryBackend, SecretBackend};
+    use crate::store::account_for;
 
     fn test_store() -> (tempfile::TempDir, Arc<KeychainStore>) {
         let dir = tempdir().expect("tempdir");
@@ -498,6 +503,53 @@ mod tests {
             dir.path().join("secrets-index.json"),
         ));
         (dir, store)
+    }
+
+    #[derive(Debug)]
+    struct CountingBackend {
+        inner: MemoryBackend,
+        gets: Arc<AtomicUsize>,
+    }
+
+    impl SecretBackend for CountingBackend {
+        fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            self.inner.get(account)
+        }
+
+        fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+            self.inner.set(account, value)
+        }
+
+        fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+            self.inner.remove(account)
+        }
+    }
+
+    fn indexed_store(
+        entries: &[(&str, &str)],
+    ) -> (tempfile::TempDir, Arc<KeychainStore>, Arc<AtomicUsize>) {
+        let dir = tempdir().expect("tempdir");
+        let gets = Arc::new(AtomicUsize::new(0));
+        let backend = Arc::new(CountingBackend {
+            inner: MemoryBackend::new(),
+            gets: Arc::clone(&gets),
+        });
+        for (name, value) in entries {
+            backend.inner.set(&account_for(name), value).unwrap();
+        }
+        let index = format!(
+            "{{{}}}",
+            entries
+                .iter()
+                .map(|(name, _)| format!(r#""{name}":null"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let index_path = dir.path().join("secrets-index.json");
+        std::fs::write(&index_path, index).unwrap();
+        let store = Arc::new(KeychainStore::new(backend, index_path));
+        (dir, store, gets)
     }
 
     fn context() -> (SessionState, servo_agent_sdk::SessionCtx) {
@@ -852,9 +904,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn session_start_and_unchanged_events_pass_through() {
-        let (_dir, store) = test_store();
-        let hook = RedactionHook::new(store, HookPoint::SessionStart);
+    async fn session_start_and_unchanged_events_do_not_read_the_keychain() {
+        let (_dir, store, gets) = indexed_store(&[("provider/openai", "alpha-lazy-value-12345")]);
+        let hook = RedactionHook::new(Arc::clone(&store), HookPoint::SessionStart);
         let state = SessionState::new();
         let ctx = state.ctx(&SessionId::from("sess_1"), "/work".as_ref(), "secrets");
         let info = servo_agent_sdk::SessionInfo {
@@ -872,14 +924,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(outcome, HookOutcome::Continue);
+        assert_eq!(gets.load(Ordering::SeqCst), 0);
 
-        let tool_hook = RedactionHook::new(
-            Arc::new(KeychainStore::new(
-                Arc::new(MemoryBackend::new()),
-                tempdir().unwrap().path().join("secrets-index.json"),
-            )),
-            HookPoint::ToolAfter,
-        );
+        let tool_hook = RedactionHook::new(store, HookPoint::ToolAfter);
         let mut output = BashOutput {
             call_id: CallId::from("call_1"),
             exit_code: Some(0),
@@ -904,10 +951,61 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(output.text, "nothing secret here");
+        assert_eq!(gets.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn exact_redaction_uses_only_values_resolved_in_this_process() {
+        let (_dir, store, gets) = indexed_store(&[
+            ("provider/a", "alpha-lazy-value-12345"),
+            ("provider/b", "beta-lazy-value-67890"),
+        ]);
+        let hook = RedactionHook::new(Arc::clone(&store), HookPoint::ToolAfter);
+        let (_state, ctx) = context();
+
+        let mut unresolved = output_with("values alpha-lazy-value-12345 and beta-lazy-value-67890");
+        hook.call(
+            &mut HookEvent::ToolAfter {
+                output: &mut unresolved,
+            },
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            unresolved.text,
+            "values alpha-lazy-value-12345 and beta-lazy-value-67890"
+        );
+        assert_eq!(gets.load(Ordering::SeqCst), 0);
+
+        assert_eq!(
+            store.get("provider/a").unwrap(),
+            Some(servo_agent_sdk::SecretValue::new("alpha-lazy-value-12345"))
+        );
+        assert_eq!(gets.load(Ordering::SeqCst), 1);
+
+        let mut one_resolved =
+            output_with("values alpha-lazy-value-12345 and beta-lazy-value-67890");
+        hook.call(
+            &mut HookEvent::ToolAfter {
+                output: &mut one_resolved,
+            },
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert!(one_resolved.text.contains(MARKER), "{}", one_resolved.text);
+        assert!(!one_resolved.text.contains("alpha-lazy-value-12345"));
+        assert!(one_resolved.text.contains("beta-lazy-value-67890"));
+        assert_eq!(
+            gets.load(Ordering::SeqCst),
+            1,
+            "redaction never fetches an unresolved indexed value"
+        );
     }
 
     #[test]
-    fn known_values_degrades_to_empty_when_the_index_is_unreadable() {
+    fn known_values_is_empty_without_resolved_values() {
         let (_dir, store) = test_store();
         let broken = Arc::new(KeychainStore::new(
             Arc::new(MemoryBackend::new()),
@@ -958,7 +1056,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stored_values_refresh_after_storage_changes() {
+    async fn stored_values_are_redacted_after_storage_changes() {
         let (_dir, store) = test_store();
         let hook = RedactionHook::new(Arc::clone(&store), HookPoint::ToolAfter);
         let (_state, ctx) = context();

@@ -1017,7 +1017,6 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.redaction.refresh().await;
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1173,7 +1172,6 @@ impl Session {
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
-        self.redaction.refresh().await;
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.messages(),
@@ -1553,7 +1551,6 @@ impl Session {
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
-        self.redaction.refresh().await;
         let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
             .map_err(|error| format!("invalid arguments: {error}"))
             .and_then(described);

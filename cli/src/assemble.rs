@@ -356,7 +356,6 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // `session.created` / `session.resumed`, and the bytes sent to the model all
     // agree and no secret from a contribution reaches the session log.
     let redaction = prepared.redaction();
-    redaction.refresh().await;
     let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
 

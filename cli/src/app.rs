@@ -181,7 +181,6 @@ async fn render_prompt_from(
         &plugins,
     );
     let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
-    redaction.refresh().await;
     let prompt = redaction.redact_prompt(&prompt);
     Ok(Rendered { prompt, plugins })
 }

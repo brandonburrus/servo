@@ -95,36 +95,28 @@ pub trait SecretStore: Send + Sync + 'static {
     /// Remove `name`, returning whether an entry existed.
     fn remove(&self, name: &str) -> Result<bool>;
 
-    /// Every logical entry this store holds, sorted by name.
+    /// Indexed logical entries, sorted by name.
+    ///
+    /// Listing must not read backend values; an entry removed outside the
+    /// store may remain listed until it is removed through the store or a
+    /// lookup reports it absent.
     fn list(&self) -> Result<Vec<SecretEntry>>;
 
-    /// Current values for exact-match redaction, fetched once each.
+    /// Values already resolved by this store, for exact-match redaction.
     ///
-    /// Stores that keep an index can override this to avoid the `list` and
-    /// per-entry `get` round trips the default makes.
+    /// This must not read a backend or enumerate entries. The default returns
+    /// none: a store that caches values it has actually fetched or stored can
+    /// override this to make them available for redaction.
     fn known_values(&self) -> Vec<String> {
-        let Ok(entries) = self.list() else {
-            return Vec::new();
-        };
-        entries
-            .into_iter()
-            .filter_map(|entry| self.get(&entry.name).ok().flatten())
-            .map(|value| value.expose_secret().to_owned())
-            .collect()
+        Vec::new()
     }
 
-    /// Refresh the cached values used by [`known_values`](Self::known_values)
-    /// for the next operation.
-    ///
-    /// Stores whose backend calls can block should override this to do the
-    /// reads off the async runtime. The default refreshes nothing because the
-    /// default `known_values` reads fresh on every call.
+    /// Compatibility no-op retained for stores written against the old
+    /// eager-refresh contract.
     async fn refresh_known_values(&self) {}
 
-    /// Values a hook should redact against right now.
-    ///
-    /// The host refreshes stores at operation boundaries; a hook invoked
-    /// directly can use this to load an uninitialized snapshot once.
+    /// Compatibility helper returning [`known_values`](Self::known_values)
+    /// without loading anything.
     async fn prepared_known_values(&self) -> Vec<String> {
         self.known_values()
     }
@@ -132,8 +124,9 @@ pub trait SecretStore: Send + Sync + 'static {
 
 /// A plugin that scrubs secrets from text before the model sees it.
 ///
-/// `known` is the values the host's store currently holds, for exact matching
-/// in addition to whatever formats the redactor recognizes on its own.
+/// `known` is the values the store or host has already resolved in this
+/// process, for exact matching in addition to whatever formats the redactor
+/// recognizes on its own.
 pub trait Redactor: Send + Sync + 'static {
     /// Stable identifier for this redactor, for diagnostics.
     fn id(&self) -> &str;
@@ -158,5 +151,78 @@ mod tests {
         let redaction = Redaction::unchanged("hello");
         assert_eq!(redaction.text, "hello");
         assert_eq!(redaction.count, 0);
+    }
+
+    struct NoProbeStore;
+
+    impl SecretStore for NoProbeStore {
+        fn id(&self) -> &str {
+            "no-probe"
+        }
+
+        fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+            panic!("the default contract must not read values");
+        }
+
+        fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+            panic!("the default contract must not write values");
+        }
+
+        fn remove(&self, _: &str) -> Result<bool> {
+            panic!("the default contract must not remove values");
+        }
+
+        fn list(&self) -> Result<Vec<SecretEntry>> {
+            panic!("the default contract must not enumerate entries");
+        }
+    }
+
+    #[tokio::test]
+    async fn known_values_defaults_to_empty_without_touching_the_store() {
+        assert!(NoProbeStore.known_values().is_empty());
+        NoProbeStore.refresh_known_values().await;
+        assert!(NoProbeStore.prepared_known_values().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn compatibility_helpers_expose_only_already_resolved_values() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct ResolvedStore(AtomicUsize);
+
+        impl SecretStore for ResolvedStore {
+            fn id(&self) -> &str {
+                "resolved"
+            }
+
+            fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+                panic!("known values must not read the backend");
+            }
+
+            fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+                panic!("known values must not write the backend");
+            }
+
+            fn remove(&self, _: &str) -> Result<bool> {
+                panic!("known values must not remove values");
+            }
+
+            fn list(&self) -> Result<Vec<SecretEntry>> {
+                panic!("known values must not enumerate entries");
+            }
+
+            fn known_values(&self) -> Vec<String> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                vec!["resolved-value".to_owned()]
+            }
+        }
+
+        let store = ResolvedStore(AtomicUsize::new(0));
+        store.refresh_known_values().await;
+        assert_eq!(
+            store.prepared_known_values().await,
+            vec!["resolved-value".to_owned()]
+        );
+        assert_eq!(store.0.load(Ordering::SeqCst), 1);
     }
 }

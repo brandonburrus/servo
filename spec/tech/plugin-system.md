@@ -238,15 +238,15 @@ pub trait SecretStore: Send + Sync + 'static {
     fn get(&self, name: &str) -> Result<Option<SecretValue>>;
     fn set(&self, name: &str, value: &SecretValue) -> Result<()>;
     fn remove(&self, name: &str) -> Result<bool>;
-    fn list(&self) -> Result<Vec<SecretEntry>>;        // sorted by name, never values
-    fn known_values(&self) -> Vec<String>;             // fetched once each for exact matching
-    async fn refresh_known_values(&self) {}            // refresh before the next operation
+    fn list(&self) -> Result<Vec<SecretEntry>>;        // index only, sorted by name, never values or keychain reads
+    fn known_values(&self) -> Vec<String> { Vec::new() } // values already resolved; never reads the backend
+    async fn refresh_known_values(&self) {}             // compatibility no-op
     async fn prepared_known_values(&self) -> Vec<String> { self.known_values() }
 }
 
 pub trait Redactor: Send + Sync + 'static {
     fn id(&self) -> &str;
-    /// Replace secret occurrences; `known` is the store's current values.
+    /// Replace secret occurrences; `known` is the values the store has already resolved.
     fn redact(&self, text: &str, known: &[String]) -> Redaction;  // text + count only
 }
 
