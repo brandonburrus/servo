@@ -6,11 +6,14 @@
 //! group guard and reap machinery comes from the SDK, so a confined command is
 //! stopped on timeout and reconciled on resume exactly like an unconfined one.
 
+mod denials;
+mod grant;
+
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -20,10 +23,14 @@ use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as URL
 #[cfg(unix)]
 use servo_agent_sdk::ProcessExecutor;
 use servo_agent_sdk::{
-    AuditSink, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory, ExecutorInfo,
-    HostPort, Manifest, NetworkDenial, NetworkMode, NetworkPolicy, Plugin, PluginConfig, Registry,
-    Result, SandboxPosture, SessionId, SpawnSpec, TextRedactor,
+    AuditSink, Capabilities, Denial, Error, ExecChild, Executor, ExecutorContext, ExecutorFactory,
+    ExecutorInfo, ExitStatus, Grant, HostPort, Manifest, NetworkDenial, NetworkGrant, NetworkMode,
+    NetworkPolicy, Plugin, PluginConfig, Registry, Result, SandboxPosture, SessionId, Signal,
+    SpawnSpec, TextRedactor,
 };
+
+use crate::denials::Watcher;
+use crate::grant::{DNS_SOCKET, PROXY_REFUSAL, Rules, narrow_grant};
 
 /// The manifest id.
 pub const PLUGIN_ID: &str = "sandbox";
@@ -344,10 +351,14 @@ impl ExecutorFactory for MacosExecutorFactory {
                 policy: context.policy.clone(),
                 broker_port: broker.as_ref().map(|broker| broker.port),
             };
+            let watcher = Arc::new(watcher(context.audit.clone())?);
             Ok(Arc::new(MacosExecutor {
                 inner: ProcessExecutor::new(EXECUTOR_ID, ExecutorInfo::new(true, SUMMARY)),
                 profile,
+                home: context.home.as_deref().map(normalized),
                 broker,
+                watcher,
+                grants: AtomicU32::new(0),
             }))
         }
     }
@@ -394,11 +405,126 @@ fn resolved_servo_home(context: &ExecutorContext) -> Option<PathBuf> {
         .or_else(|| context.home.as_ref().map(|home| home.join(".servo")))
 }
 
+/// The reader of this executor's refusals from the unified log.
+#[cfg(unix)]
+fn watcher(sink: Option<Arc<dyn AuditSink>>) -> Result<Watcher> {
+    let mut bytes = [0_u8; 9];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| Error::Process(format!("could not tag the sandbox: {error}")))?;
+    let nonce = URL64.encode(bytes);
+    let predicate = format!(
+        "sender == \"Sandbox\" AND eventMessage CONTAINS \"{}\"",
+        denials::tag_prefix(&nonce)
+    );
+    let stream = [
+        "/usr/bin/log",
+        "stream",
+        "--style",
+        "ndjson",
+        "--predicate",
+        &predicate,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    Ok(Watcher::new(
+        nonce,
+        stream,
+        Box::new(emit_canary),
+        Box::new(move |message| match &sink {
+            Some(sink) => sink.warning(message),
+            None => eprintln!("{message}"),
+        }),
+    ))
+}
+
+/// Cause one refusal carrying `tag`, by writing a file a profile denies.
+#[cfg(unix)]
+fn emit_canary(tag: &str) {
+    let path = format!("/private/tmp/{tag}");
+    let profile = format!(
+        "(version 1)(allow default)(deny file-write* (literal {}) (with message {}))",
+        quote(&path),
+        quote(tag)
+    );
+    // A failure shows up as the canary never arriving, which is reported.
+    let _ = std::process::Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", &profile, "/usr/bin/touch", &path])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
 struct MacosExecutor {
     #[cfg(unix)]
     inner: ProcessExecutor,
     profile: Profile,
+    home: Option<PathBuf>,
     broker: Option<Arc<Broker>>,
+    watcher: Arc<Watcher>,
+    /// Spawns given more than the policy allows.
+    grants: AtomicU32,
+}
+
+/// A confined child, which can say what it was refused.
+struct SandboxedChild {
+    inner: Box<dyn ExecChild>,
+    tag: String,
+    watcher: Arc<Watcher>,
+    broker: Option<Arc<Broker>>,
+    token: Option<String>,
+    granted: bool,
+}
+
+#[async_trait::async_trait]
+impl ExecChild for SandboxedChild {
+    fn stdin(&mut self) -> Option<Box<dyn tokio::io::AsyncWrite + Send + Unpin>> {
+        self.inner.stdin()
+    }
+
+    fn output(&mut self) -> Box<dyn tokio::io::AsyncRead + Send + Unpin> {
+        self.inner.output()
+    }
+
+    fn signal_group(&self, sig: Signal) -> Result<()> {
+        self.inner.signal_group(sig)
+    }
+
+    fn guard(&self, path: &Path) -> Result<()> {
+        self.inner.guard(path)
+    }
+
+    async fn wait(&mut self) -> Result<ExitStatus> {
+        self.inner.wait().await
+    }
+
+    async fn denials(&mut self) -> Vec<Denial> {
+        let mut denials = self
+            .broker
+            .as_ref()
+            .zip(self.token.as_deref())
+            .map(|(broker, token)| broker.refusals(token))
+            .unwrap_or_default();
+        let watcher = Arc::clone(&self.watcher);
+        let tag = self.tag.clone();
+        // Reading the log blocks until the canary arrives.
+        let logged = tokio::task::spawn_blocking(move || watcher.collect(&tag)).await;
+        denials.extend(logged.unwrap_or_default());
+        denials
+    }
+}
+
+impl Drop for SandboxedChild {
+    fn drop(&mut self) {
+        // A granted credential must not outlive its spawn: a child left in the
+        // background would keep the extra hosts.
+        if self.granted
+            && let Some(broker) = &self.broker
+            && let Some(token) = &self.token
+        {
+            broker.revoke(token);
+        }
+    }
 }
 
 impl std::fmt::Debug for MacosExecutor {
@@ -441,15 +567,51 @@ impl Executor for MacosExecutor {
                 .as_ref()
                 .map(|broker| format!("127.0.0.1:{}", broker.port)),
             hosted_boundary_outside_containment: true,
-            escalation_grants: 0,
+            escalation_grants: self.grants.load(Ordering::Relaxed),
         }
+    }
+
+    fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
+        narrow_grant(
+            &Rules {
+                writable: &self.profile.writable,
+                protected: &self.profile.protected,
+                write_denied: &self.profile.write_denied,
+                write_denied_entries: &self.profile.write_denied_entries,
+                home: self.home.as_deref(),
+                policy: &self.profile.policy,
+            },
+            denials,
+        )
     }
 
     #[cfg(unix)]
     fn spawn(&self, mut spec: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+        let capabilities = match spec.grant.take() {
+            None => None,
+            Some(Grant::Capabilities(capabilities)) => Some(capabilities),
+            Some(Grant::Unsandboxed) => {
+                let child = self.inner.spawn(spec)?;
+                self.grants.fetch_add(1, Ordering::Relaxed);
+                return Ok(child);
+            }
+            // A grant this executor does not know leaves the command confined.
+            Some(_) => None,
+        };
+        // Started before the command, so that none of its refusals are missed.
+        self.watcher.start();
+        let mut token = None;
         if let Some(broker) = &self.broker {
-            let token = broker.credential(spec.command_id.as_deref())?;
-            let address = format!("servo:{token}@127.0.0.1:{}", broker.port);
+            let hosts = match capabilities.as_ref().and_then(|c| c.network.as_ref()) {
+                Some(NetworkGrant::Hosts(hosts)) => hosts
+                    .iter()
+                    .filter_map(|host| HostPort::parse(host))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let minted = broker.credential(spec.command_id.as_deref(), hosts)?;
+            let address = format!("servo:{minted}@127.0.0.1:{}", broker.port);
+            token = Some(minted);
             for name in [
                 "HTTP_PROXY",
                 "HTTPS_PROXY",
@@ -474,31 +636,26 @@ impl Executor for MacosExecutor {
                     .map(|path| path.to_string_lossy().into_owned())
                     .unwrap_or_else(|_| value.clone())
             });
-        let profile = self.profile.render(socket.as_deref());
-        let original = SpawnSpec {
-            program: spec.program,
-            args: spec.args,
-            cwd: spec.cwd,
-            env: spec.env,
-            stdin: spec.stdin,
-            command_id: spec.command_id,
-            grant: spec.grant,
-        };
-        let wrapped = SpawnSpec {
-            program: "/usr/bin/sandbox-exec".to_owned(),
-            args: {
-                let mut args = vec!["-p".to_owned(), profile, "--".to_owned()];
-                args.push(original.program);
-                args.extend(original.args);
-                args
-            },
-            cwd: original.cwd,
-            env: original.env,
-            stdin: original.stdin,
-            command_id: original.command_id,
-            grant: None,
-        };
-        self.inner.spawn(wrapped)
+        let tag = self.watcher.tag();
+        let profile = self
+            .profile
+            .render(socket.as_deref(), &tag, capabilities.as_ref());
+        let mut args = vec!["-p".to_owned(), profile, "--".to_owned(), spec.program];
+        args.extend(spec.args);
+        spec.program = "/usr/bin/sandbox-exec".to_owned();
+        spec.args = args;
+        let child = self.inner.spawn(spec)?;
+        if capabilities.is_some() {
+            self.grants.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(Box::new(SandboxedChild {
+            inner: child,
+            tag,
+            watcher: Arc::clone(&self.watcher),
+            broker: self.broker.clone(),
+            token,
+            granted: capabilities.is_some(),
+        }))
     }
 
     #[cfg(unix)]
@@ -532,19 +689,26 @@ fn quote(value: &str) -> String {
 }
 
 impl Profile {
-    fn render(&self, socket: Option<&str>) -> String {
+    /// The profile of one spawn: every refusal is logged with `tag`, and
+    /// `grant` adds to what the policy allows without lifting a protection.
+    fn render(&self, socket: Option<&str>, tag: &str, grant: Option<&Capabilities>) -> String {
+        let tagged = format!("(with message {})", quote(tag));
+        let open = matches!(
+            grant.and_then(|grant| grant.network.as_ref()),
+            Some(NetworkGrant::Open)
+        ) && self.policy.deny.is_empty();
         debug_assert!(
             self.policy.mode != NetworkMode::Open || self.policy.deny.is_empty(),
             "open network mode cannot enforce deny rules"
         );
-        let mut out = String::from(
+        let mut out = format!(
             "(version 1)\n\
-             (deny default)\n\
+             (deny default {tagged})\n\
              (allow process*)\n\
              (allow signal (target same-sandbox))\n\
              (allow sysctl-read)\n\
              (allow mach-lookup)\n\
-             (allow file-read*)\n",
+             (allow file-read*)\n"
         );
         for path in &self.writable {
             if Some(path) == self.own_session.as_ref() {
@@ -554,10 +718,20 @@ impl Profile {
                 out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(text)));
             }
         }
+        // Before the protections, so that the later rule wins over a grant.
+        for path in grant.iter().flat_map(|grant| &grant.write) {
+            out.push_str(&format!("(allow file-write* (subpath {}))\n", quote(path)));
+        }
         for path in &self.protected {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!("(deny file-read* (subpath {}))\n", quote(text)));
-                out.push_str(&format!("(deny file-write* (subpath {}))\n", quote(text)));
+                out.push_str(&format!(
+                    "(deny file-read* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
+                out.push_str(&format!(
+                    "(deny file-write* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
             }
         }
         if let Some(path) = &self.own_session
@@ -568,16 +742,25 @@ impl Profile {
         }
         for path in &self.write_denied {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!("(deny file-write* (subpath {}))\n", quote(text)));
+                out.push_str(&format!(
+                    "(deny file-write* (subpath {}) {tagged})\n",
+                    quote(text)
+                ));
             }
         }
         for path in &self.write_denied_entries {
             if let Some(text) = path.to_str() {
-                out.push_str(&format!("(deny file-write* (literal {}))\n", quote(text)));
+                out.push_str(&format!(
+                    "(deny file-write* (literal {}) {tagged})\n",
+                    quote(text)
+                ));
             }
         }
         for pattern in &self.write_denied_patterns {
-            out.push_str(&format!("(deny file-write* (regex {}))\n", quote(pattern)));
+            out.push_str(&format!(
+                "(deny file-write* (regex {}) {tagged})\n",
+                quote(pattern)
+            ));
         }
         out.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\"))\n");
         out.push_str("(allow file-read* (literal \"/dev/random\") (literal \"/dev/urandom\"))\n");
@@ -588,12 +771,16 @@ impl Profile {
                 quote(path)
             ));
         }
-        match self.policy.mode {
-            NetworkMode::Open => out.push_str(
+        if open || self.policy.mode == NetworkMode::Open {
+            out.push_str(&format!(
                 "(allow network-outbound (remote ip))\n\
-                 (allow network-inbound (local ip))\n",
-            ),
-            NetworkMode::Off => {}
+                 (allow network-inbound (local ip))\n\
+                 (allow network-outbound (remote unix-socket (path-literal {})))\n",
+                quote(DNS_SOCKET)
+            ));
+        }
+        match self.policy.mode {
+            NetworkMode::Open | NetworkMode::Off => {}
             NetworkMode::Allowlist => {
                 if let Some(port) = self.broker_port {
                     out.push_str(&format!(
@@ -606,7 +793,22 @@ impl Profile {
     }
 }
 
-type Credentials = Arc<Mutex<HashMap<String, Option<String>>>>;
+/// What one spawn's proxy credential stands for.
+#[derive(Clone, Debug, Default)]
+struct Credential {
+    command_id: Option<String>,
+    /// Hosts granted to this spawn on top of the allowlist.
+    extra_allow: Vec<HostPort>,
+    /// Destinations refused to it, as `host:port`.
+    refused: Vec<String>,
+}
+
+type Credentials = Arc<Mutex<HashMap<String, Credential>>>;
+
+/// The `Proxy-Authorization` value a minted token is presented as.
+fn proxy_header(token: &str) -> String {
+    format!("Basic {}", BASE64.encode(format!("servo:{token}")))
+}
 
 /// A loopback HTTP/CONNECT proxy enforcing the allowlist.
 struct Broker {
@@ -699,18 +901,44 @@ impl Broker {
 
     /// Mint a proxy credential for one spawned command and remember the command
     /// it names, so a denial can be attributed without ever logging the secret.
-    fn credential(&self, command_id: Option<&str>) -> Result<String> {
+    fn credential(&self, command_id: Option<&str>, extra_allow: Vec<HostPort>) -> Result<String> {
         let mut bytes = [0_u8; 24];
         getrandom::fill(&mut bytes).map_err(|error| {
             Error::Process(format!("could not create broker credentials: {error}"))
         })?;
         let token = URL64.encode(bytes);
-        let header = format!("Basic {}", BASE64.encode(format!("servo:{token}")));
         self.credentials
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(header, command_id.map(str::to_owned));
+            .insert(
+                proxy_header(&token),
+                Credential {
+                    command_id: command_id.map(str::to_owned),
+                    extra_allow,
+                    refused: Vec::new(),
+                },
+            );
         Ok(token)
+    }
+
+    /// What the holder of `token` was refused since it was last asked.
+    fn refusals(&self, token: &str) -> Vec<Denial> {
+        self.credentials
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(&proxy_header(token))
+            .map(|credential| std::mem::take(&mut credential.refused))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|target| Denial::new(PROXY_REFUSAL, target))
+            .collect()
+    }
+
+    fn revoke(&self, token: &str) {
+        self.credentials
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&proxy_header(token));
     }
 
     fn stop(&self) {
@@ -1394,8 +1622,23 @@ fn handle_connection(
             .as_deref()
             .and_then(|value| guard.get(value).cloned())
     };
-    let Some(command_id) = authenticated else {
+    let Some(credential) = authenticated else {
         return reject_unauthorized(&mut client);
+    };
+    let command_id = credential.command_id.clone();
+    let remember = |host: &str, port: u16| {
+        let target = HostPort {
+            host: host.to_owned(),
+            port: Some(port),
+        };
+        if let Some(value) = proxy_auth.as_deref()
+            && let Some(credential) = credentials
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_mut(value)
+        {
+            credential.refused.push(target.to_string());
+        }
     };
 
     let is_connect = method.eq_ignore_ascii_case("CONNECT");
@@ -1435,11 +1678,20 @@ fn handle_connection(
         (rule.host, port, forward_target, Some(host_header))
     };
 
-    if let Some(reason) = policy.denial_reason(&host, port) {
+    let granted = credential
+        .extra_allow
+        .iter()
+        .any(|rule| rule.matches(&host, port));
+    if let Some(reason) = policy
+        .denial_reason(&host, port)
+        .filter(|reason| *reason == "deny rule" || !granted)
+    {
+        remember(&host, port);
         audit.record(&host, port, reason, command_id.as_deref());
         return reject(&mut client, 403, "Forbidden");
     }
     if is_connect && policy.has_hostname_deny() {
+        remember(&host, port);
         audit.record(
             &host,
             port,
@@ -1666,7 +1918,7 @@ mod tests {
             policy,
             broker_port,
         }
-        .render(Some("/home/me/.servo/sessions/s/socket"))
+        .render(Some("/home/me/.servo/sessions/s/socket"), "servo-t-0", None)
     }
 
     fn start(policy: NetworkPolicy, audit_path: Option<PathBuf>) -> Broker {
@@ -1674,7 +1926,9 @@ mod tests {
     }
 
     fn auth(broker: &Broker) -> String {
-        let token = broker.credential(Some("call-1")).expect("credential");
+        let token = broker
+            .credential(Some("call-1"), Vec::new())
+            .expect("credential");
         format!(
             "Proxy-Authorization: Basic {}",
             BASE64.encode(format!("servo:{token}"))
@@ -1687,16 +1941,53 @@ mod tests {
             policy(NetworkMode::Allowlist, &["example.com"], &[]),
             Some(4321),
         );
-        assert!(rendered.contains("(deny default)"));
+        assert!(rendered.contains("(deny default (with message \"servo-t-0\"))"));
         assert!(rendered.contains("(allow network-outbound (remote ip \"localhost:4321\"))"));
         assert!(!rendered.contains("127.0.0.1:4321"));
         assert!(
             rendered.contains("(remote unix-socket (path \"/home/me/.servo/sessions/s/socket\"))")
         );
         assert!(rendered.contains("(allow file-write* (subpath \"/work\"))"));
-        assert!(rendered.contains("(deny file-read* (subpath \"/home/me/.ssh\"))"));
+        assert!(rendered.contains(
+            "(deny file-read* (subpath \"/home/me/.ssh\") (with message \"servo-t-0\"))"
+        ));
         assert!(rendered.contains("(allow file-read* (subpath \"/home/me/.servo/sessions/s\"))"));
         assert!(rendered.starts_with("(version 1)"));
+    }
+
+    #[test]
+    fn a_granted_path_is_allowed_before_the_protections_that_override_it() {
+        let grant = Capabilities {
+            write: vec!["/home/me".to_owned()],
+            network: Some(NetworkGrant::Open),
+        };
+        let layout = Profile {
+            writable: vec![PathBuf::from("/work")],
+            protected: vec![PathBuf::from("/home/me/.ssh")],
+            own_session: None,
+            write_denied: Vec::new(),
+            write_denied_entries: Vec::new(),
+            write_denied_patterns: Vec::new(),
+            policy: policy(NetworkMode::Off, &[], &[]),
+            broker_port: None,
+        };
+
+        let rendered = layout.render(None, "servo-t-0", Some(&grant));
+
+        let allow = rendered
+            .find("(allow file-write* (subpath \"/home/me\"))")
+            .expect("granted path");
+        let deny = rendered
+            .find("(deny file-write* (subpath \"/home/me/.ssh\")")
+            .expect("protection");
+        assert!(allow < deny, "{rendered}");
+        assert!(rendered.contains("(allow network-outbound (remote ip))"));
+        assert!(rendered.contains("mDNSResponder"));
+        assert!(
+            !layout
+                .render(None, "servo-t-0", None)
+                .contains("mDNSResponder")
+        );
     }
 
     #[test]
@@ -1729,7 +2020,7 @@ mod tests {
             policy: NetworkPolicy::default(),
             broker_port: None,
         }
-        .render(None);
+        .render(None, "servo-t-0", None);
         assert!(rendered.contains("(subpath \"/tmp/a \\\"b\\\" \\\\ c\")"));
     }
 
@@ -1950,6 +2241,9 @@ mod tests {
                 broker_port: Some(port),
             },
             broker: Some(broker),
+            home: None,
+            watcher: Arc::new(watcher(None).expect("watcher")),
+            grants: AtomicU32::new(0),
         }
     }
 
@@ -2220,6 +2514,139 @@ mod tests {
             .expect("read output");
         let status = child.wait().await.expect("wait");
         (status, output)
+    }
+
+    #[cfg(target_os = "macos")]
+    async fn run_granted(
+        executor: &Arc<dyn Executor>,
+        cwd: &Path,
+        command: &str,
+        grant: Option<Grant>,
+    ) -> (servo_agent_sdk::ExitStatus, Vec<Denial>) {
+        use tokio::io::AsyncReadExt as _;
+        let mut spec = SpawnSpec::new("/bin/sh", cwd);
+        spec.args = vec!["-c".to_owned(), command.to_owned()];
+        spec.grant = grant;
+        let mut child = executor.spawn(spec).expect("spawn");
+        let mut output = String::new();
+        child
+            .output()
+            .read_to_string(&mut output)
+            .await
+            .expect("read output");
+        let status = child.wait().await.expect("wait");
+        let denials = child.denials().await;
+        (status, denials)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_grant_lifts_one_refusal_for_one_spawn_and_no_protection() {
+        // Under the home directory, so outside every writable root.
+        let root = scratch("grant");
+        let workspace = root.join("workspace");
+        let outside = root.join("outside");
+        let home = root.join("home");
+        let ssh = home.join(".ssh");
+        for dir in [&workspace, &outside, &ssh] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        std::fs::write(ssh.join("id_rsa"), "private key").expect("key");
+        let executor = MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: workspace.clone(),
+                session_dir: None,
+                session_id: None,
+                home: Some(home.clone()),
+                servo_home: Some(home.join(".servo")),
+                user_config: None,
+                temp_dir: workspace.clone(),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor");
+        let canonical = |path: &Path| std::fs::canonicalize(path).expect("canonical");
+        let target = canonical(&outside).join("a.txt");
+        let write = format!("echo yes > {}", target.display());
+
+        let (status, denials) = run_granted(&executor, &workspace, &write, None).await;
+        assert!(!status.success());
+        assert_eq!(
+            denials,
+            vec![Denial::new(
+                "file-write-create",
+                target.to_string_lossy().into_owned()
+            )]
+        );
+        let offered = executor.grant_for(&denials).expect("a narrow grant");
+        assert_eq!(
+            offered.write,
+            vec![canonical(&outside).to_string_lossy().into_owned()]
+        );
+        assert_eq!(executor.posture().escalation_grants, 0);
+
+        let grant = Some(Grant::Capabilities(offered.clone()));
+        let (status, _) = run_granted(&executor, &workspace, &write, grant.clone()).await;
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&target).expect("written"), "yes\n");
+        assert_eq!(executor.posture().escalation_grants, 1);
+
+        // The grant was for that spawn: the next one is confined again.
+        std::fs::remove_file(&target).expect("remove");
+        let (status, _) = run_granted(&executor, &workspace, &write, None).await;
+        assert!(!status.success());
+        assert!(!target.exists());
+
+        // A grant that names a protected folder does not lift the protection.
+        let key = canonical(&ssh).join("id_rsa");
+        let read = format!("cat {}", key.display());
+        let wide = Some(Grant::Capabilities(Capabilities {
+            write: vec![canonical(&home).to_string_lossy().into_owned()],
+            network: None,
+        }));
+        let (status, denials) = run_granted(&executor, &workspace, &read, wide).await;
+        assert!(!status.success());
+        assert_eq!(executor.grant_for(&denials), None);
+
+        let (status, _) = run_granted(&executor, &workspace, &read, Some(Grant::Unsandboxed)).await;
+        assert!(status.success());
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_open_network_can_reach_the_dns_socket() {
+        let root = scratch("open-dns");
+        let executor = MacosExecutorFactory
+            .create(&ExecutorContext {
+                workspace: root.clone(),
+                session_dir: None,
+                session_id: None,
+                home: None,
+                servo_home: None,
+                user_config: None,
+                temp_dir: std::env::temp_dir(),
+                policy: NetworkPolicy::default(),
+                audit_path: None,
+                audit: None,
+                redactor: None,
+            })
+            .expect("executor");
+        // curl exits 7 when it cannot connect; anything else means it did.
+        let lookup = "/usr/bin/curl -s -m 1 -o /dev/null \
+                      --unix-socket /private/var/run/mDNSResponder http://x/";
+
+        let (status, denials) = run_granted(&executor, &root, lookup, None).await;
+        assert_eq!(status.code, Some(7));
+        let offered = executor.grant_for(&denials).expect("a narrow grant");
+        assert_eq!(offered.network, Some(NetworkGrant::Open));
+
+        let grant = Some(Grant::Capabilities(offered));
+        let (status, _) = run_granted(&executor, &root, lookup, grant).await;
+        assert_ne!(status.code, Some(7));
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
     #[cfg(target_os = "macos")]
@@ -3289,7 +3716,7 @@ mod tests {
             policy: policy(NetworkMode::Allowlist, &["example.com"], &[]),
             broker_port: Some(1234),
         }
-        .render(None);
+        .render(None, "servo-t-0", None);
         let lines: Vec<&str> = rendered.lines().collect();
         let index = |line: &str| {
             lines
@@ -3298,7 +3725,10 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing rule {line}\n{rendered}"))
         };
         let mandatory = |path: &Path, verb: &str| {
-            format!("({verb} (subpath {}))", quote(path.to_str().expect("path")))
+            format!(
+                "({verb} (subpath {}) (with message \"servo-t-0\"))",
+                quote(path.to_str().expect("path"))
+            )
         };
         let home_write = index(&format!(
             "(allow file-write* (subpath {}))",
@@ -3312,20 +3742,29 @@ mod tests {
             &home.join(".servo/sessions"),
             "deny file-write*",
         ));
-        let own_read_allow = index(&mandatory(&own_session, "allow file-read*"));
-        let own_write_allow = index(&mandatory(&own_session, "allow file-write*"));
+        let allowed = |verb: &str| {
+            index(&format!(
+                "({verb} (subpath {}))",
+                quote(own_session.to_str().expect("session"))
+            ))
+        };
+        let own_read_allow = allowed("allow file-read*");
+        let own_write_allow = allowed("allow file-write*");
         let guard_deny = index(&mandatory(&own_session.join("run"), "deny file-write*"));
         let logs_read_deny = index(&mandatory(&logs, "deny file-read*"));
         let logs_write_deny = index(&mandatory(&logs, "deny file-write*"));
         let entry_deny = index(&format!(
-            "(deny file-write* (literal {}))",
+            "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
             quote(own_session.to_str().expect("session"))
         ));
         let events_deny = index(&format!(
-            "(deny file-write* (literal {}))",
+            "(deny file-write* (literal {}) (with message \"servo-t-0\"))",
             quote(events.to_str().expect("events"))
         ));
-        let pattern_deny = index(&format!("(deny file-write* (regex {}))", quote(pattern)));
+        let pattern_deny = index(&format!(
+            "(deny file-write* (regex {}) (with message \"servo-t-0\"))",
+            quote(pattern)
+        ));
         assert!(home_write < ssh_read_deny, "{rendered}");
         assert!(home_write < ssh_write_deny, "{rendered}");
         assert!(home_write < sessions_read_deny, "{rendered}");
@@ -3345,7 +3784,10 @@ mod tests {
         assert_eq!(
             lines
                 .iter()
-                .filter(|line| **line == mandatory(&own_session, "allow file-write*"))
+                .filter(|line| {
+                    line.starts_with("(allow file-write*")
+                        && line.contains(&quote(own_session.to_str().expect("session")))
+                })
                 .count(),
             1,
             "own session writable rule should not be duplicated\n{rendered}"

@@ -2877,9 +2877,12 @@ dependencies = [
 name = "servo-agent-plugin-sandbox"
 version = "0.3.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "serde_json",
  "servo-agent-sdk",
+ "tempfile",
  "tokio",
 ]
 
