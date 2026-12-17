@@ -10,6 +10,7 @@ export const pageIcons: Record<string, IconName> = {
   'concepts/plugins': 'toy-brick',
   'concepts/secrets': 'key-round',
   'concepts/configuration-and-trust': 'settings',
+  'concepts/sandboxing': 'scan-box',
   'architecture/agent-loop': 'bot',
   'architecture/session-events': 'square-asterisk',
   'architecture/session-storage': 'file-database',

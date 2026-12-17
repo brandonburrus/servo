@@ -2303,10 +2303,6 @@ svg {
   flex-direction: column;
 }
 
-.tui-mock-transcript:empty {
-  display: none;
-}
-
 .tui-mock .tui-mock-transcript :is(p, ul, ol, li) {
   margin: 0;
   color: inherit;
@@ -2344,7 +2340,11 @@ svg {
   color: var(--accent);
 }
 
-.tui-reply-body {
+.tui-output {
+  padding: 8px 12px 10px calc(6px + 3ch);
+}
+
+.tui-markdown-body {
   display: flex;
   flex-direction: column;
   gap: 1.58em;
@@ -2352,11 +2352,11 @@ svg {
   overflow-wrap: anywhere;
 }
 
-.tui-mock-screen .tui-reply-body > :is(blockquote, pre, hr, .table-scroll, .expressive-code) {
+.tui-mock-screen .tui-markdown-body > :is(blockquote, pre, hr, .table-scroll, .expressive-code) {
   margin: 0;
 }
 
-.tui-mock-screen :is(.tui-reply-body, .tui-command-output) :not(pre) > code {
+.tui-mock-screen :is(.tui-markdown-body, .tui-command-output) :not(pre) > code {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -2366,42 +2366,42 @@ svg {
   font-size: inherit;
 }
 
-.tui-mock-screen .tui-reply-body :is(strong, b) {
+.tui-mock-screen .tui-markdown-body :is(strong, b) {
   color: inherit;
   font-weight: 600;
 }
 
-.tui-mock-screen .tui-reply-body :is(em, i) {
+.tui-mock-screen .tui-markdown-body :is(em, i) {
   font-style: italic;
 }
 
-.tui-mock-screen .tui-reply-body :is(del, s) {
+.tui-mock-screen .tui-markdown-body :is(del, s) {
   text-decoration: line-through;
 }
 
-.tui-mock-screen .tui-reply-body a {
+.tui-mock-screen .tui-markdown-body a {
   color: inherit;
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.14em;
 }
 
-.tui-mock-screen .tui-reply-body a:hover,
-.tui-mock-screen .tui-reply-body a:focus-visible {
+.tui-mock-screen .tui-markdown-body a:hover,
+.tui-mock-screen .tui-markdown-body a:focus-visible {
   color: var(--steer);
 }
 
-.tui-mock-screen .tui-reply-body a::after {
+.tui-mock-screen .tui-markdown-body a::after {
   content: " (" attr(href) ")";
   color: var(--dim);
   text-decoration: none;
 }
 
-.tui-mock-screen .tui-reply-body .heading-anchor {
+.tui-mock-screen .tui-markdown-body .heading-anchor {
   display: none;
 }
 
-.tui-mock-screen .tui-reply-body :is(h1, h2, h3, h4, h5, h6) {
+.tui-mock-screen .tui-markdown-body :is(h1, h2, h3, h4, h5, h6) {
   margin: 0;
   color: var(--heading);
   font-family: inherit;
@@ -2412,33 +2412,33 @@ svg {
   text-wrap: wrap;
 }
 
-.tui-mock-screen .tui-reply-body :is(h1, h3, h5) {
+.tui-mock-screen .tui-markdown-body :is(h1, h3, h5) {
   color: var(--steer);
 }
 
-.tui-mock-screen .tui-reply-body h1 {
+.tui-mock-screen .tui-markdown-body h1 {
   text-decoration: underline;
   text-underline-offset: 0.14em;
 }
 
-.tui-mock-screen .tui-reply-body :is(ul, ol) {
+.tui-mock-screen .tui-markdown-body :is(ul, ol) {
   padding-left: 2ch;
 }
 
-.tui-mock-screen .tui-reply-body li {
+.tui-mock-screen .tui-markdown-body li {
   margin: 0;
   padding-left: 0;
 }
 
-.tui-mock-screen .tui-reply-body li::marker {
+.tui-mock-screen .tui-markdown-body li::marker {
   color: var(--dim);
 }
 
-.tui-mock-screen .tui-reply-body li > :is(ul, ol, p) {
+.tui-mock-screen .tui-markdown-body li > :is(ul, ol, p) {
   margin: 0;
 }
 
-.tui-mock-screen .tui-reply-body blockquote {
+.tui-mock-screen .tui-markdown-body blockquote {
   margin: 0;
   padding: 0 0 0 1ch;
   border-left: 1px solid var(--faint);
@@ -2446,16 +2446,16 @@ svg {
   font-style: italic;
 }
 
-.tui-mock-screen .tui-reply-body blockquote > * + * {
+.tui-mock-screen .tui-markdown-body blockquote > * + * {
   margin-top: 1.58em;
 }
 
-.tui-mock-screen .tui-reply-body blockquote :not(pre) > code,
-.tui-mock-screen .tui-reply-body blockquote a {
+.tui-mock-screen .tui-markdown-body blockquote :not(pre) > code,
+.tui-mock-screen .tui-markdown-body blockquote a {
   font-style: normal;
 }
 
-.tui-mock-screen .tui-reply-body pre {
+.tui-mock-screen .tui-markdown-body pre {
   margin: 0;
   padding: 0.3em 1ch;
   overflow-x: auto;
@@ -2468,7 +2468,7 @@ svg {
   line-height: inherit;
 }
 
-.tui-mock-screen .tui-reply-body pre code {
+.tui-mock-screen .tui-markdown-body pre code {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -2478,7 +2478,9 @@ svg {
   font-size: inherit;
 }
 
-.tui-mock-screen .tui-reply-body .table-scroll {
+.tui-mock-screen .tui-markdown-body .table-scroll {
+  width: fit-content;
+  max-width: 100%;
   margin: 0;
   overflow-x: auto;
   border: 1px solid var(--faint);
@@ -2486,7 +2488,7 @@ svg {
   background: transparent;
 }
 
-.tui-mock-screen .tui-reply-body table {
+.tui-mock-screen .tui-markdown-body table {
   width: auto;
   min-width: 0;
   border-collapse: collapse;
@@ -2495,9 +2497,13 @@ svg {
   line-height: inherit;
 }
 
-.tui-mock-screen .tui-reply-body :is(th, td) {
+.tui-mock-screen .tui-markdown-body thead:not(:has(th:not(:empty))) {
+  display: none;
+}
+
+.tui-mock-screen .tui-markdown-body :is(th, td) {
   padding: 0 1ch;
-  border-bottom: 1px solid color-mix(in srgb, var(--faint) 45%, transparent);
+  border: 0;
   background: transparent;
   color: inherit;
   font-size: inherit;
@@ -2506,11 +2512,16 @@ svg {
   white-space: normal;
 }
 
-.tui-mock-screen .tui-reply-body th {
+.tui-mock-screen .tui-markdown-body :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--faint);
+}
+
+.tui-mock-screen .tui-markdown-body thead :is(th, td) {
+  border-bottom: 1px solid var(--faint);
   font-weight: 600;
 }
 
-.tui-mock-screen .tui-reply-body hr {
+.tui-mock-screen .tui-markdown-body hr {
   margin: 0;
   border: 0;
   border-top: 1px solid var(--faint);
