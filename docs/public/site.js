@@ -507,6 +507,8 @@ function initPage() {
   };
 }
 
+let bootedInSwap = false;
+
 function bootPage() {
   pageCleanup?.();
   pageCleanup = initPage();
@@ -519,10 +521,18 @@ function bindLifecycle() {
   document.addEventListener('astro:before-swap', (event) => {
     const nextRoot = event.newDocument?.documentElement;
     if (nextRoot && root.dataset.theme) nextRoot.dataset.theme = root.dataset.theme;
+    bootedInSwap = false;
     pageCleanup?.();
     pageCleanup = null;
   });
-  document.addEventListener('astro:page-load', bootPage);
+  document.addEventListener('astro:after-swap', () => {
+    bootedInSwap = true;
+    bootPage();
+  });
+  document.addEventListener('astro:page-load', () => {
+    if (bootedInSwap) return;
+    bootPage();
+  });
 }
 
 bindLifecycle();
