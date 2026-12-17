@@ -277,6 +277,14 @@ pub enum EventPayload {
         system_prompt_blob: BlobRef,
         /// The enabled plugins after the reload.
         plugins: Vec<PluginRef>,
+        /// The encoder serving the session's provider from here on. A reload
+        /// keeps the provider and model names, and the config behind them may
+        /// have changed. Absent leaves the recorded one in place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api: Option<String>,
+        /// The executor commands run under from here on, on the same terms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        executor: Option<String>,
     },
     /// The effort the session asks its model for changed mid-run.
     #[serde(rename = "reasoning.changed")]

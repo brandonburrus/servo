@@ -140,7 +140,8 @@ Before a contribution runs, Servo validates the installed set:
 
 The enabled plugin ids and versions are written into `session.created`, so a
 stored session names the build that produced it. After a successful `/reload`,
-`session.reloaded` records the new prompt blob and enabled plugins.
+`session.reloaded` records the new prompt blob, enabled plugins, provider API, and
+executor.
 
 The `core` and `headless` plugins are required; disabling one fails startup
 because the build could not start a session or run headlessly without it. The

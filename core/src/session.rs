@@ -1181,6 +1181,8 @@ impl Session {
                 system_prompt_sha256: prompt_sha256.clone(),
                 system_prompt_blob: prompt_blob.clone(),
                 plugins: refresh.plugins.clone(),
+                api: Some(refresh.api.clone()),
+                executor: Some(refresh.executor.clone()),
             });
             if withdrawn {
                 self.emitter.commit(EventPayload::ReasoningChanged {
@@ -9047,5 +9049,33 @@ mod tests {
                 "{after:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_reload_records_the_api_and_executor_the_session_moved_to() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut session = session_with_settings(
+            cwd.path(),
+            &keeps,
+            settings(cwd.path()),
+            Arc::new(UnusedProvider),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            fresh.api = "other_api".to_owned();
+            fresh.executor = "other_executor".to_owned();
+            Ok(fresh)
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        let folded = crate::fold::fold(committed(&keeps))
+            .session
+            .expect("session info");
+        assert_eq!(folded.api, "other_api");
+        assert_eq!(folded.executor, "other_executor");
     }
 }

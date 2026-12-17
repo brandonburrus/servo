@@ -992,6 +992,10 @@ impl LogSink {
                 meta.api = api.clone();
                 meta.updated_at = now.clone();
             }),
+            EventPayload::SessionReloaded { api: Some(api), .. } => self.set(|meta| {
+                meta.api = api.clone();
+                meta.updated_at = now.clone();
+            }),
             EventPayload::UserMessage { content, .. } => {
                 let title = first_text(content);
                 self.set(|meta| {
@@ -3447,6 +3451,33 @@ mod tests {
             "the list shows the model the session is on, not the one it started on"
         );
         assert_eq!(open.meta().provider, "other");
+    }
+
+    #[test]
+    fn a_reload_reaches_the_index_with_the_api_it_moved_to() {
+        let (_home, store) = store();
+        let open = Arc::new(store.create(new_session("/work")).expect("create"));
+        let events = open.sink(Arc::new(DiscardEvents));
+        let reloaded = |seq, api: Option<&str>| {
+            Event::committed(
+                seq,
+                "2026-12-09T10:00:01.000Z",
+                EventPayload::SessionReloaded {
+                    system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+                    system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+                    plugins: Vec::new(),
+                    api: api.map(str::to_owned),
+                    executor: None,
+                },
+            )
+        };
+
+        events.write(reloaded(2, Some("other_api"))).expect("write");
+        assert_eq!(open.meta().api, "other_api");
+
+        // A record that names none leaves what the index holds.
+        events.write(reloaded(3, None)).expect("write");
+        assert_eq!(open.meta().api, "other_api");
     }
 
     /// A cache rebuilt from a log whose last turn was cut short reads the same way

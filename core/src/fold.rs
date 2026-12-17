@@ -123,10 +123,18 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
             }
             EventPayload::SessionReloaded {
                 system_prompt_sha256,
+                api,
+                executor,
                 ..
             } => {
                 if let Some(session) = snapshot.session.as_mut() {
                     session.system_prompt_sha256 = system_prompt_sha256;
+                    if let Some(api) = api {
+                        session.api = api;
+                    }
+                    if let Some(executor) = executor {
+                        session.executor = executor;
+                    }
                 }
             }
             EventPayload::ModelChanged {
