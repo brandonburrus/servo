@@ -184,7 +184,6 @@ The setting arrives with background jobs (`F33`).
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
 - **User-only keys:** a project `.servo.json` may not set:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (when added), or a provider model's `capabilities` / `default_reasoning_effort` (when added)
-  - anything under `sandbox`
   - `bash.env_strip`
   - anything under `telemetry`
   - anything under `logging`

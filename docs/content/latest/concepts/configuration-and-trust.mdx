@@ -51,7 +51,7 @@ Project files can set only:
 - `tui.bash_verbosity` and `tui.transcript_verbosity`.
 - `sandbox` only to **narrow** the effective policy: it cannot weaken the configured mode, widen `sandbox.network.mode`, add allowlist destinations outside the user allowlist, or drop a user deny rule. Project denials are appended to the user's.
 
-Everything else is user-only: `providers` (`base_url`, `api_key_env`, `api_key_secret`, `headers`, `api`, `extra_body`), `sandbox`, `telemetry`, `logging`, `experimental`, `bash.env_strip`, `secrets.disabled`, `tui.disabled`, `tui.hook_timeout_s`, and every plugin settings block.
+Everything else is user-only: `providers` (`base_url`, `api_key_env`, `api_key_secret`, `headers`, `api`, `extra_body`), `telemetry`, `logging`, `experimental`, `bash.env_strip`, `secrets.disabled`, `tui.disabled`, `tui.hook_timeout_s`, and every plugin settings block.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or setting the matching
