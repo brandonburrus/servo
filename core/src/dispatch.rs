@@ -39,7 +39,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
 use crate::events::Emitter;
+use crate::external_command::granted;
 use crate::id;
+use crate::shell::BASH_ENV;
 
 /// The token's length in bytes. 256 bits is not a password: it is a value nothing
 /// else can guess, and the socket's permissions are the other half of the gate.
@@ -452,7 +454,10 @@ impl Dispatcher {
         let reloading = Arc::new(AtomicBool::new(false));
         let active = Arc::new(Mutex::new(None));
         let closed = Arc::new(AtomicBool::new(false));
+        let mut host_env = wiring(&socket, &token, session_id.as_ref());
+        host_env.push((BASH_ENV.to_owned(), "1".to_owned()));
         let state = Arc::new(Server {
+            host_env,
             table: Arc::clone(&table),
             gate: Arc::clone(&gate),
             reloading: Arc::clone(&reloading),
@@ -685,15 +690,23 @@ impl Dispatcher {
             let inherited = std::env::var_os("PATH");
             env.push(("PATH".to_owned(), path_with(bin, inherited.as_deref())));
         }
-        env.extend([
-            ("SERVO_SOCKET".to_owned(), self.socket.display().to_string()),
-            ("SERVO_TOKEN".to_owned(), self.token.clone()),
-        ]);
-        if let Some(session_id) = &self.session_id {
-            env.push(("SERVO_SESSION_ID".to_owned(), session_id.to_string()));
-        }
+        env.extend(wiring(&self.socket, &self.token, self.session_id.as_ref()));
         env
     }
+}
+
+const SESSION_ID_ENV: &str = "SERVO_SESSION_ID";
+
+/// The variables that tell a command which session it belongs to.
+fn wiring(socket: &Path, token: &str, session_id: Option<&SessionId>) -> Vec<(String, String)> {
+    let mut env = vec![
+        ("SERVO_SOCKET".to_owned(), socket.display().to_string()),
+        ("SERVO_TOKEN".to_owned(), token.to_owned()),
+    ];
+    if let Some(session_id) = session_id {
+        env.push((SESSION_ID_ENV.to_owned(), session_id.to_string()));
+    }
+    env
 }
 
 /// Where a shell looks when the parent has no `PATH` of its own to pass on.
@@ -924,6 +937,8 @@ impl Drop for Tracked {
 
 /// Everything a connection handler needs, shared by every connection.
 struct Server {
+    /// What the host sets on every invocation, over whatever the caller sent.
+    host_env: Vec<(String, String)>,
     table: Arc<Mutex<CommandTable>>,
     gate: Arc<Mutex<()>>,
     reloading: Arc<AtomicBool>,
@@ -1306,14 +1321,15 @@ impl Server {
             emit(frames, Stream::Stdout, help_text(&spec.help));
             0
         } else {
-            let invocation = match invocation_for(params, stdin, self.session.clone(), &spec) {
-                Ok(invocation) => invocation,
-                Err(error) => {
-                    self.finish(&invocation_id, 1, started, tracked);
-                    reply(frames, refuse(id, Refusal::Failed, error));
-                    return Ok(());
-                }
-            };
+            let invocation =
+                match invocation_for(params, stdin, self.session.clone(), &spec, &self.host_env) {
+                    Ok(invocation) => invocation,
+                    Err(error) => {
+                        self.finish(&invocation_id, 1, started, tracked);
+                        reply(frames, refuse(id, Refusal::Failed, error));
+                        return Ok(());
+                    }
+                };
             let io = CommandIo::new(
                 Channel {
                     frames: frames.clone(),
@@ -1561,6 +1577,7 @@ fn invocation_for(
     stdin: Option<Vec<u8>>,
     session: Option<Arc<dyn SessionHandle>>,
     spec: &CommandSpec,
+    host_env: &[(String, String)],
 ) -> Result<Invocation, String> {
     // An empty `cwd` means the caller did not say, and the session's own directory
     // is the honest answer; a caller that cannot be given one is refused rather
@@ -1574,14 +1591,16 @@ fn invocation_for(
     // The host is authoritative about what a command may see: the shim forwards
     // the caller's environment, and only `SERVO_*` plus the command's allowlist
     // survives here. Values never reach a log or an error from this filter.
-    let env = params
+    //
+    // The session wiring is never the caller's to choose: an executor grants
+    // socket access to whatever `SERVO_SOCKET` names.
+    let mut env: BTreeMap<String, String> = params
         .env
         .iter()
-        .filter(|(key, _)| {
-            key.starts_with("SERVO_") || spec.env_allowlist.iter().any(|name| name == *key)
-        })
+        .filter(|(key, _)| granted(spec, key) && *key != SESSION_ID_ENV)
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
+    env.extend(host_env.iter().cloned());
     let mut invocation = Invocation::new(params.argv.clone(), cwd).with_env(env);
     if let Some(stdin) = stdin {
         invocation = invocation.with_stdin(stdin);
@@ -3443,7 +3462,6 @@ pub(crate) mod tests {
             &[
                 ("ALLOWED", "yes"),
                 ("SECRET", "no"),
-                ("SERVO_TOKEN", "tok"),
                 ("SERVO_EXTRA", "kept"),
             ],
         )
@@ -3451,7 +3469,84 @@ pub(crate) mod tests {
         assert_eq!(exit_of(&frames), 0, "{frames:?}");
         assert_eq!(
             outputs(&frames)[0].1,
-            "allowed=yes secret= token=tok",
+            format!("allowed=yes secret= token={}", dispatcher.token()),
+            "{frames:?}"
+        );
+    }
+
+    struct SessionEnvEcho;
+
+    #[async_trait::async_trait]
+    impl Command for SessionEnvEcho {
+        fn spec(&self) -> CommandSpec {
+            CommandSpec::new("session-env", "prints session wiring", "session-env")
+        }
+
+        async fn invoke(&self, invocation: Invocation, mut io: CommandIo) -> Result<i32> {
+            use tokio::io::AsyncWriteExt as _;
+            let line = [
+                "SERVO_SOCKET",
+                "SERVO_TOKEN",
+                "SERVO_SESSION_ID",
+                "SERVO_BASH",
+            ]
+            .map(|name| invocation.env.get(name).map_or("-", String::as_str))
+            .join("|");
+            io.stdout().write_all(line.as_bytes()).await.unwrap();
+            Ok(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_dispatcher_replaces_session_wiring_the_caller_supplies() {
+        let (_home, dispatcher) = dispatcher(vec![Arc::new(SessionEnvEcho)]);
+        let frames = call_env(
+            &dispatcher,
+            "session-env",
+            dispatcher.token(),
+            &[
+                ("SERVO_SOCKET", "/var/run/docker.sock"),
+                ("SERVO_TOKEN", "forged"),
+                ("SERVO_SESSION_ID", "another"),
+                ("SERVO_BASH", "0"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            outputs(&frames)[0].1,
+            format!(
+                "{}|{}|01J0000000000000000000000A|1",
+                dispatcher.socket().display(),
+                dispatcher.token()
+            ),
+            "{frames:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_dispatcher_without_a_session_drops_the_callers_session_id() {
+        let dispatcher = Dispatcher::start(
+            None,
+            None,
+            &registered(vec![Arc::new(SessionEnvEcho)]),
+            Emitter::new(Arc::new(DiscardEvents)),
+            None,
+        )
+        .expect("a dispatcher starts");
+        let frames = call_env(
+            &dispatcher,
+            "session-env",
+            dispatcher.token(),
+            &[("SERVO_SESSION_ID", "another")],
+        )
+        .await;
+        assert_eq!(
+            outputs(&frames)[0].1,
+            format!(
+                "{}|{}|-|1",
+                dispatcher.socket().display(),
+                dispatcher.token()
+            ),
             "{frames:?}"
         );
     }

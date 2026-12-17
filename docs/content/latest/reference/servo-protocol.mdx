@@ -45,6 +45,8 @@ the command spec's `env_allowlist`, and the external-command runner applies the
 same allowlist again. A plugin registers an allowlist with
 `CommandSpec::with_env_allowlist`; entries must be valid variable names, unique,
 and not start with `SERVO_`. Values never appear in filter errors or logs.
+The host sets `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
+`SERVO_BASH=1` itself on every invocation, over whatever the caller sent.
 `stdin_b64` is non-null only when
 the shim's stdin is neither a TTY nor `/dev/null`; the shim and server both cap
 it at 8 MiB, and the shim refuses larger input locally with exit `2`.

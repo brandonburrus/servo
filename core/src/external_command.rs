@@ -22,6 +22,11 @@ use crate::shell::DRAIN;
 
 const CHUNK: usize = 8 * 1024;
 
+/// Whether a command is granted the environment variable `name`.
+pub(crate) fn granted(spec: &CommandSpec, name: &str) -> bool {
+    name.starts_with("SERVO_") || spec.env_allowlist.iter().any(|allowed| allowed == name)
+}
+
 /// A plugin-contributed executable hosted on the session command path.
 pub struct ExternalCommand {
     spec: CommandSpec,
@@ -93,9 +98,7 @@ impl ExternalCommand {
 
     fn filtered_env(&self, env: &BTreeMap<String, String>) -> Vec<(String, String)> {
         env.iter()
-            .filter(|(key, _)| {
-                key.starts_with("SERVO_") || self.spec.env_allowlist.iter().any(|name| name == *key)
-            })
+            .filter(|(key, _)| granted(&self.spec, key))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect()
     }

@@ -26,7 +26,9 @@ plugin never sees them.
 `SERVO_*` variables plus only the names in that allowlist. Allowlist entries must
 match `^[A-Za-z_][A-Za-z0-9_]*$`, be unique, and never start with `SERVO_`.
 Shim env values are filtered on the host, so the model cannot grant itself an
-unlisted variable.
+unlisted variable. `SERVO_SOCKET`, `SERVO_TOKEN`, `SERVO_SESSION_ID`, and
+`SERVO_BASH=1` always come from the host, never from the caller, so in-process
+and external commands see the same session wiring as `bash`.
 
 `Invocation` carries `argv`, `cwd`, `env`, `stdin: Option<Vec<u8>>`, and
 `session: Option<Arc<dyn SessionHandle>>`. `env` is the filtered environment.
