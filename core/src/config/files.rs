@@ -601,7 +601,13 @@ fn remove_property(text: &str, prop: &ObjectProp<'_>) -> String {
         let only_whitespace_before_comma = text[end..after].trim().is_empty();
         if only_whitespace_before_comma {
             let remove_to = after + 1;
-            if alone_before && text[remove_to..line_end].trim().is_empty() {
+            // A comma on a later line is past `line_end`, so there is no whole
+            // line to take: only the property and its comma go.
+            if alone_before
+                && text
+                    .get(remove_to..line_end)
+                    .is_some_and(|rest| rest.trim().is_empty())
+            {
                 return format!("{}{}", &text[..line_start], &text[line_end..]);
             }
             return format!("{}{}", &text[..start], &text[remove_to..]);
@@ -1182,6 +1188,24 @@ mod tests {
         let after = edited(commented, "jobs", false);
         assert!(after.contains("// off for now"), "{after}");
         assert_eq!(parse_text(&after), json!({"jobs": {"hook_timeout_s": 4}}));
+    }
+
+    #[test]
+    fn enabling_removes_a_disabled_key_whose_comma_is_on_a_later_line() {
+        let later =
+            "{\n  \"jobs\": {\n    \"disabled\": true\n    ,\n    \"hook_timeout_s\": 4\n  }\n}\n";
+        let after = edited(later, "jobs", false);
+        assert_eq!(parse_text(&after), json!({"jobs": {"hook_timeout_s": 4}}));
+
+        // The comma leads the next property's own line, and CRLF ends each one.
+        let leading = "{\r\n  \"jobs\": {\r\n    \"disabled\": true\r\n    , \"hook_timeout_s\": 4\r\n  }\r\n}\r\n";
+        let after = edited(leading, "jobs", false);
+        assert_eq!(parse_text(&after), json!({"jobs": {"hook_timeout_s": 4}}));
+
+        // A trailing comma on a later line, with nothing after it.
+        let trailing = "{\n  \"jobs\": {\n    \"disabled\": true\n\n    ,\n  }\n}\n";
+        let after = edited(trailing, "jobs", false);
+        assert_eq!(parse_text(&after), json!({"jobs": {}}));
     }
 
     #[test]
