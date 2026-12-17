@@ -140,7 +140,8 @@ messages, or tools, the loop writes the rewritten content to a blob and cites
 it in the record. `servo session inspect request <session> <seq>` rebuilds the
 body from the recipe, re-encodes it with the named encoder version, and compares
 both `body_sha256` and `body_len`. It prints the body only when both match. An
-unverified body is never printed.
+unverified body is never printed. Replay covers only the built-in
+`chat_completions` encoder: a request a plugin's provider encoded is refused.
 
 For a reply, Servo writes the parsed reply to a blob before committing the
 `model.response` that cites it. The stored shape holds text, reasoning when
