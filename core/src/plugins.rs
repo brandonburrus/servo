@@ -427,10 +427,11 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
 /// commit, display, or send to the model.
 ///
 /// The host owns the boundaries; the enabled plugin owns the policy. The
-/// boundary reads the contributed [`SecretStore`] for exact-match values on
-/// each call so a changed or removed secret takes effect immediately, and
-/// degrades to whatever the [`Redactor`] can recognize alone when the store
-/// cannot be read. With no redactor, every operation is a no-op.
+/// boundary snapshots the store's already-resolved values for exact-match
+/// redaction on each call; it never asks a store to enumerate its index or read
+/// backend values. A store that has not resolved a value contributes nothing,
+/// so the boundary degrades to whatever the [`Redactor`] can recognize alone.
+/// With no redactor, every operation is a no-op.
 #[derive(Clone, Default)]
 pub struct RedactionBoundary {
     redactor: Option<Arc<dyn Redactor>>,
@@ -492,12 +493,19 @@ impl RedactionBoundary {
         guard.dedup();
     }
 
-    /// Refresh the store snapshot off the async runtime before an operation.
-    pub async fn refresh(&self) {
-        if let Some(store) = &self.store {
-            store.refresh_known_values().await;
-        }
+    /// Add the values another boundary has already seeded or resolved.
+    ///
+    /// A child session's boundary uses this to inherit its parent's resolved
+    /// credentials before storing a prompt, without reading any secret store
+    /// again.
+    pub fn add_known_values_from(&self, other: &Self) {
+        self.add_seeds(other.known_values());
     }
+
+    /// Compatibility no-op retained for callers that used to refresh the store
+    /// before an operation. Stores now expose only values they have already
+    /// resolved, without backend reads at host boundaries.
+    pub async fn refresh(&self) {}
 
     /// Whether a redactor is installed, so trivial boundaries can skip fetches.
     #[must_use]
@@ -534,7 +542,7 @@ impl RedactionBoundary {
         }
     }
 
-    /// Snapshot the redactor and the store's current known values for one
+    /// Snapshot the redactor and the store's lazily resolved values for one
     /// boundary crossing.
     pub(crate) fn pass(&self) -> Option<RedactionPass> {
         let redactor = Arc::clone(self.redactor.as_ref()?);
@@ -1313,6 +1321,10 @@ mod tests {
                 updated_at: None,
             }])
         }
+
+        fn known_values(&self) -> Vec<String> {
+            vec!["stored-secret".to_owned()]
+        }
     }
 
     struct TestRedactor;
@@ -2026,41 +2038,65 @@ mod tests {
         assert_eq!(boundary.redact_text("anything at all"), "anything at all");
     }
 
-    #[test]
-    fn the_boundary_reads_the_store_each_time_so_a_new_secret_is_seen() {
+    #[tokio::test]
+    async fn the_boundary_uses_only_already_resolved_store_values() {
         use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
-        struct MutableStore(Mutex<BTreeMap<String, String>>);
+        struct MutableStore {
+            values: Mutex<BTreeMap<String, String>>,
+            gets: AtomicUsize,
+            lists: AtomicUsize,
+            known_reads: AtomicUsize,
+        }
+
+        impl MutableStore {
+            fn new() -> Self {
+                Self {
+                    values: Mutex::new(BTreeMap::new()),
+                    gets: AtomicUsize::new(0),
+                    lists: AtomicUsize::new(0),
+                    known_reads: AtomicUsize::new(0),
+                }
+            }
+        }
+
         impl SecretStore for MutableStore {
             fn id(&self) -> &'static str {
                 "mutable"
             }
+
             fn get(&self, name: &str) -> Result<Option<SecretValue>> {
+                self.gets.fetch_add(1, Ordering::SeqCst);
                 Ok(self
-                    .0
+                    .values
                     .lock()
                     .expect("no test poisons the lock")
                     .get(name)
                     .map(|value| SecretValue::new(value.clone())))
             }
+
             fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
-                self.0
+                self.values
                     .lock()
                     .expect("no test poisons the lock")
                     .insert(name.to_owned(), value.expose_secret().to_owned());
                 Ok(())
             }
+
             fn remove(&self, name: &str) -> Result<bool> {
                 Ok(self
-                    .0
+                    .values
                     .lock()
                     .expect("no test poisons the lock")
                     .remove(name)
                     .is_some())
             }
+
             fn list(&self) -> Result<Vec<SecretEntry>> {
+                self.lists.fetch_add(1, Ordering::SeqCst);
                 Ok(self
-                    .0
+                    .values
                     .lock()
                     .expect("no test poisons the lock")
                     .keys()
@@ -2070,23 +2106,59 @@ mod tests {
                     })
                     .collect())
             }
+
+            fn known_values(&self) -> Vec<String> {
+                self.known_reads.fetch_add(1, Ordering::SeqCst);
+                self.values
+                    .lock()
+                    .expect("no test poisons the lock")
+                    .values()
+                    .cloned()
+                    .collect()
+            }
         }
 
-        let store = Arc::new(MutableStore(Mutex::new(BTreeMap::new())));
+        let store = Arc::new(MutableStore::new());
         let boundary = RedactionBoundary::new(
             Some(Arc::new(TestRedactor)),
-            Some(store.clone() as Arc<dyn SecretStore>),
+            Some(Arc::clone(&store) as Arc<dyn SecretStore>),
         );
         assert_eq!(boundary.redact_text("later-secret"), "later-secret");
+
         store
             .set("late", &SecretValue::new("later-secret"))
             .expect("the store accepts a value");
+        let known_reads = store.known_reads.load(Ordering::SeqCst);
+        boundary.refresh().await;
+        assert_eq!(
+            store.known_reads.load(Ordering::SeqCst),
+            known_reads,
+            "refresh is a compatibility no-op"
+        );
         assert_eq!(
             boundary.redact_text("later-secret"),
             "[redacted]\n[redacted 1 secret(s)]"
         );
+
         store.remove("late").expect("the store removes it");
         assert_eq!(boundary.redact_text("later-secret"), "later-secret");
+        assert_eq!(store.gets.load(Ordering::SeqCst), 0);
+        assert_eq!(store.lists.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn a_child_boundary_inherits_the_parent_resolved_values() {
+        let parent = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(Arc::new(TestStore) as Arc<dyn SecretStore>),
+        )
+        .with_seeds(["seed-secret"]);
+        let child = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        child.add_known_values_from(&parent);
+        assert_eq!(
+            child.redact_text("stored-secret and seed-secret"),
+            "[redacted] and [redacted]\n[redacted 2 secret(s)]"
+        );
     }
 
     #[test]

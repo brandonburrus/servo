@@ -7,8 +7,9 @@
 //! following `SERVO_HOME`: an index that moved with the home would hide
 //! entries that still authenticate providers in another home. It is mode 0600,
 //! atomically replaced, and every read-modify-write holds a cross-process lock.
-//! An entry deleted outside Servo stays in the index until the next `list`
-//! reconciles it against the keychain.
+//! An entry deleted outside Servo stays in the index until a `get` confirms it
+//! is absent and prunes it, or `rm` removes it; `list` reports the index
+//! without contacting the keychain.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -131,17 +132,10 @@ pub(crate) struct StoreInner {
     /// `None` resolves [`default_index_path`] on first use, so registering the
     /// plugin never touches the filesystem or the keychain.
     index_path: Option<PathBuf>,
-    /// Last values read from the keychain, refreshed at operation boundaries
-    /// off the async runtime. Invalidated by writes and list pruning.
-    snapshot: Mutex<Snapshot>,
-}
-
-#[derive(Default)]
-struct Snapshot {
-    values: Vec<String>,
-    /// Whether a lookup was already attempted since the last invalidation, so a
-    /// failed or successful refresh is shared by every boundary in one operation.
-    attempted: bool,
+    /// Values this process has actually resolved. Reads never enumerate the
+    /// keychain; successful `get` and `set` populate the entry and a successful
+    /// `remove` evicts it.
+    resolved: Mutex<BTreeMap<String, String>>,
 }
 
 pub(crate) struct KeychainStore {
@@ -166,11 +160,11 @@ impl KeychainStore {
                 backend: OnceLock::from(backend),
                 backend_factory: Arc::new(|| {
                     Err(Error::Invalid(
-                        "the eager secret backend is already set".to_owned(),
+                        "the secret backend is already set".to_owned(),
                     ))
                 }),
                 index_path: Some(index_path),
-                snapshot: Mutex::new(Snapshot::default()),
+                resolved: Mutex::new(BTreeMap::new()),
             }),
         }
     }
@@ -184,7 +178,7 @@ impl KeychainStore {
                 backend: OnceLock::new(),
                 backend_factory: Arc::new(factory),
                 index_path,
-                snapshot: Mutex::new(Snapshot::default()),
+                resolved: Mutex::new(BTreeMap::new()),
             }),
         }
     }
@@ -199,18 +193,27 @@ impl std::ops::Deref for KeychainStore {
 }
 
 impl StoreInner {
-    fn invalidate_snapshot(&self) {
-        *self
-            .snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Snapshot::default();
-    }
-
-    fn snapshot_attempted(&self) -> bool {
-        self.snapshot
+    fn remember_value(&self, logical: &str, value: &str) {
+        self.resolved
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .attempted
+            .insert(logical.to_owned(), value.to_owned());
+    }
+
+    fn forget_value(&self, logical: &str) {
+        self.resolved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(logical);
+    }
+
+    fn resolved_values(&self) -> Vec<String> {
+        self.resolved
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect()
     }
 
     fn backend(&self) -> Result<Arc<dyn SecretBackend>> {
@@ -336,57 +339,28 @@ impl StoreInner {
             ),
         }
     }
-
-    /// Read every indexed value under the index lock. Failure keeps the prior
-    /// snapshot so redaction still runs with format detection and the next
-    /// operation can retry.
-    fn refresh_snapshot(&self) {
-        let result = self.with_index_lock(|| {
-            let loaded = self.load_known_values_locked();
-            let mut snapshot = self
-                .snapshot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Ok(values) = loaded {
-                snapshot.values = values;
-            }
-            snapshot.attempted = true;
-            Ok(())
-        });
-        if result.is_err() {
-            let mut snapshot = self
-                .snapshot
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            snapshot.attempted = true;
-        }
-    }
-
-    fn load_known_values_locked(&self) -> Result<Vec<String>> {
-        let index = self.read_index()?;
-        if index.is_empty() {
-            return Ok(Vec::new());
-        }
-        let backend = self.backend()?;
-        let mut values = Vec::new();
-        for name in index.keys() {
-            match backend.get(&account_for(name)) {
-                Ok(Some(value)) => values.push(value),
-                Ok(None) => {}
-                Err(error) => return Err(map_keyring_error(error)),
-            }
-        }
-        Ok(values)
-    }
 }
 
 impl KeychainStore {
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
         let account = account_for(logical);
-        self.backend()?
-            .get(&account)
-            .map(|value| value.map(SecretValue::new))
-            .map_err(map_keyring_error)
+        self.with_index_lock(|| {
+            let value = self.backend()?.get(&account).map_err(map_keyring_error)?;
+            match value {
+                Some(value) => {
+                    self.remember_value(logical, &value);
+                    Ok(Some(SecretValue::new(value)))
+                }
+                None => {
+                    self.forget_value(logical);
+                    let mut index = self.read_index()?;
+                    if index.remove(logical).is_some() {
+                        self.write_index(&index)?;
+                    }
+                    Ok(None)
+                }
+            }
+        })
     }
 
     fn write_index(&self, index: &Index) -> Result<()> {
@@ -484,7 +458,7 @@ impl SecretStore for KeychainStore {
                 }
                 return Err(error);
             }
-            self.invalidate_snapshot();
+            self.remember_value(&logical, value.expose_secret());
             Ok(())
         })
     }
@@ -523,7 +497,7 @@ impl SecretStore for KeychainStore {
                         return Err(error);
                     }
                 };
-                self.invalidate_snapshot();
+                self.forget_value(&logical);
                 return Ok(existed);
             }
             let existed = backend.remove(&account).map_err(map_keyring_error)?;
@@ -535,7 +509,7 @@ impl SecretStore for KeychainStore {
                 }
                 return Err(error);
             }
-            self.invalidate_snapshot();
+            self.forget_value(&logical);
             Ok(existed)
         })
     }
@@ -543,59 +517,16 @@ impl SecretStore for KeychainStore {
     fn list(&self) -> Result<Vec<SecretEntry>> {
         self.with_index_lock(|| {
             let index = self.read_index()?;
-            let backend = self.backend()?;
-            let mut kept = Index::new();
-            for (name, updated_at) in &index {
-                match backend.get(&account_for(name)) {
-                    Ok(Some(_))
-                    | Err(KeyringError::BadEncoding(_) | KeyringError::BadDataFormat(..)) => {
-                        kept.insert(name.clone(), updated_at.clone());
-                    }
-                    Ok(None) => {}
-                    Err(error) => return Err(map_keyring_error(error)),
-                }
-            }
-            if kept != index {
-                self.write_index(&kept)?;
-                self.invalidate_snapshot();
-            }
-            Ok(kept
+            Ok(index
                 .into_iter()
                 .map(|(name, updated_at)| SecretEntry { name, updated_at })
                 .collect())
         })
     }
 
-    /// The last refreshed values, for exact-match redaction.
+    /// Values this process has actually resolved, for exact-match redaction.
     fn known_values(&self) -> Vec<String> {
-        self.inner
-            .snapshot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values
-            .clone()
-    }
-
-    /// Refresh the cached values off the async runtime. A failed read leaves
-    /// the prior cache in place and is shared by this operation; the next
-    /// operation boundary retries.
-    async fn refresh_known_values(&self) {
-        let inner = Arc::clone(&self.inner);
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => {
-                let _ = handle
-                    .spawn_blocking(move || inner.refresh_snapshot())
-                    .await;
-            }
-            Err(_) => self.inner.refresh_snapshot(),
-        }
-    }
-
-    async fn prepared_known_values(&self) -> Vec<String> {
-        if !self.inner.snapshot_attempted() {
-            self.refresh_known_values().await;
-        }
-        self.known_values()
+        self.inner.resolved_values()
     }
 }
 
@@ -744,13 +675,33 @@ mod tests {
     }
 
     #[test]
-    fn list_prunes_an_entry_deleted_outside_the_store() {
-        let (_dir, store) = store();
-        store.set("a", &SecretValue::new("one")).unwrap();
-        store.set("b", &SecretValue::new("two")).unwrap();
-        store.backend().unwrap().remove("servo-agent/b").unwrap();
+    fn list_trusts_the_index_and_a_get_prunes_an_absent_entry() {
+        let dir = tempdir().unwrap();
+        let backend = Arc::new(CountingBackend {
+            inner: MemoryBackend::new(),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let store = KeychainStore::new(
+            Arc::clone(&backend) as Arc<dyn SecretBackend>,
+            dir.path().join("secrets-index.json"),
+        );
+        let mut index = Index::new();
+        index.insert("a".to_owned(), None);
+        index.insert("b".to_owned(), None);
+        store.write_index(&index).unwrap();
+
+        assert_eq!(names(&store), vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(backend.gets.load(Ordering::SeqCst), 0);
+        assert_eq!(store.read_index().unwrap().len(), 2);
+
+        assert_eq!(store.get("b").unwrap(), None);
+        assert_eq!(backend.gets.load(Ordering::SeqCst), 1);
         assert_eq!(names(&store), vec!["a".to_owned()]);
-        assert_eq!(store.read_index().unwrap().len(), 1);
+        assert_eq!(
+            store.read_index().unwrap().len(),
+            1,
+            "a get that confirms absence prunes the entry it read"
+        );
     }
 
     #[test]
@@ -855,6 +806,11 @@ mod tests {
             Some(SecretValue::new("old"))
         );
         assert_eq!(store.get("provider/anthropic").unwrap(), None);
+        assert_eq!(
+            store.known_values(),
+            vec!["old".to_owned()],
+            "failed writes do not change the lazy cache"
+        );
     }
 
     #[test]
@@ -944,54 +900,45 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn refresh_keeps_prior_values_then_retries_at_the_next_boundary() {
+    #[test]
+    fn a_failed_get_neither_caches_a_new_value_nor_erases_a_cached_one() {
         let dir = tempdir().unwrap();
         let backend = Arc::new(FlakyBackend {
             inner: MemoryBackend::new(),
             fail: std::sync::atomic::AtomicBool::new(false),
             gets: std::sync::atomic::AtomicUsize::new(0),
         });
+        backend.inner.set("servo-agent/a", "value-a").unwrap();
+        backend.inner.set("servo-agent/b", "value-b").unwrap();
         let store = KeychainStore::new(
             Arc::clone(&backend) as Arc<dyn SecretBackend>,
             dir.path().join("secrets-index.json"),
         );
-        store.set("a", &SecretValue::new("value-a")).unwrap();
-        store.refresh_known_values().await;
+        let mut index = Index::new();
+        index.insert("a".to_owned(), None);
+        index.insert("b".to_owned(), None);
+        store.write_index(&index).unwrap();
+
+        assert_eq!(store.get("a").unwrap(), Some(SecretValue::new("value-a")));
         assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
 
         backend.fail.store(true, Ordering::SeqCst);
-        backend.gets.store(0, Ordering::SeqCst);
-        store.refresh_known_values().await;
+        assert!(store.get("a").is_err());
         assert_eq!(
             store.known_values(),
             vec!["value-a".to_owned()],
-            "a failed refresh keeps the prior snapshot"
+            "a failed read keeps an earlier resolved value"
         );
-        assert!(backend.gets.load(Ordering::SeqCst) > 0);
-
-        backend.gets.store(0, Ordering::SeqCst);
+        assert!(store.get("b").is_err());
         assert_eq!(
-            store.prepared_known_values().await,
-            vec!["value-a".to_owned()]
-        );
-        assert_eq!(
-            store.prepared_known_values().await,
-            vec!["value-a".to_owned()]
+            store.known_values(),
+            vec!["value-a".to_owned()],
+            "a failed read does not cache the unread value"
         );
         assert_eq!(
-            backend.gets.load(Ordering::SeqCst),
-            0,
-            "hooks in one operation share the failed attempt"
-        );
-
-        backend.fail.store(false, Ordering::SeqCst);
-        backend.gets.store(0, Ordering::SeqCst);
-        store.refresh_known_values().await;
-        assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
-        assert!(
-            backend.gets.load(Ordering::SeqCst) > 0,
-            "the next operation boundary retries"
+            store.read_index().unwrap().len(),
+            2,
+            "a failed read does not prune the index"
         );
     }
 
@@ -1052,33 +999,54 @@ mod tests {
         assert!(store.list().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn known_values_fetches_each_value_once_and_leaves_reconciliation_to_list() {
+    #[test]
+    fn known_values_contains_only_values_resolved_by_this_process() {
         let dir = tempdir().unwrap();
         let backend = Arc::new(CountingBackend {
             inner: MemoryBackend::new(),
             gets: std::sync::atomic::AtomicUsize::new(0),
         });
+        backend.inner.set("servo-agent/a", "value-a").unwrap();
+        backend.inner.set("servo-agent/b", "value-b").unwrap();
         let store = KeychainStore::new(
             Arc::clone(&backend) as Arc<dyn SecretBackend>,
             dir.path().join("secrets-index.json"),
         );
-        store.set("a", &SecretValue::new("value-a")).unwrap();
-        store.set("b", &SecretValue::new("value-b")).unwrap();
+        let mut index = Index::new();
+        index.insert("a".to_owned(), None);
+        index.insert("b".to_owned(), None);
+        store.write_index(&index).unwrap();
 
-        backend.gets.store(0, Ordering::SeqCst);
-        store.refresh_known_values().await;
-        let mut values = store.known_values();
-        values.sort();
-        assert_eq!(values, vec!["value-a".to_owned(), "value-b".to_owned()]);
-        assert_eq!(backend.gets.load(Ordering::SeqCst), 2);
+        assert!(store.known_values().is_empty());
+        assert_eq!(backend.gets.load(Ordering::SeqCst), 0);
 
-        backend.inner.remove("servo-agent/b").unwrap();
-        backend.gets.store(0, Ordering::SeqCst);
-        store.refresh_known_values().await;
+        assert_eq!(store.get("a").unwrap(), Some(SecretValue::new("value-a")));
         assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
+        assert_eq!(backend.gets.load(Ordering::SeqCst), 1);
+        assert_eq!(names(&store), vec!["a".to_owned(), "b".to_owned()]);
+        assert_eq!(
+            backend.gets.load(Ordering::SeqCst),
+            1,
+            "listing and redaction do not read the unread entry"
+        );
+
+        assert_eq!(store.get("b").unwrap(), Some(SecretValue::new("value-b")));
+        assert_eq!(
+            store.known_values(),
+            vec!["value-a".to_owned(), "value-b".to_owned()]
+        );
         assert_eq!(backend.gets.load(Ordering::SeqCst), 2);
-        assert!(store.read_index().unwrap().contains_key("b"));
+    }
+
+    #[test]
+    fn successful_writes_and_removes_update_the_lazy_cache() {
+        let (_dir, store) = store();
+        store.set("a", &SecretValue::new("one")).unwrap();
+        assert_eq!(store.known_values(), vec!["one".to_owned()]);
+        store.set("a", &SecretValue::new("two")).unwrap();
+        assert_eq!(store.known_values(), vec!["two".to_owned()]);
+        assert!(store.remove("a").unwrap());
+        assert!(store.known_values().is_empty());
     }
 
     #[test]
@@ -1107,15 +1075,21 @@ mod tests {
     }
 
     #[test]
-    fn known_values_does_not_open_the_backend_for_an_empty_index() {
+    fn known_values_and_list_do_not_open_the_backend_for_an_indexed_secret() {
         let dir = tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("secrets-index.json"),
+            r#"{"provider/openai":null}"#,
+        )
+        .unwrap();
         let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&opens);
         let store = KeychainStore::lazy(
             move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 Err(Error::Secret {
-                    problem: "the keychain must not be opened without indexed secrets".to_owned(),
+                    problem: "the keychain must not be opened by known values or listing"
+                        .to_owned(),
                     hint: "remove this test backend".to_owned(),
                 })
             },
@@ -1123,6 +1097,7 @@ mod tests {
         );
 
         assert!(store.known_values().is_empty());
+        assert_eq!(names(&store), vec!["provider/openai".to_owned()]);
         assert_eq!(opens.load(Ordering::SeqCst), 0);
     }
 }

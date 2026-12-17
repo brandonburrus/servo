@@ -79,6 +79,21 @@ pub trait Providers: Send + Sync + fmt::Debug {
     fn redaction_values(&self, _spec: &str) -> Vec<String> {
         Vec::new()
     }
+
+    /// Resolve `spec` and return the values to seed redaction with.
+    ///
+    /// The default calls [`resolve`](Self::resolve) and then
+    /// [`redaction_values`](Self::redaction_values). Implementations whose
+    /// resolution reads a secret store should override this so a model switch
+    /// resolves the key once.
+    fn resolve_with_redaction(
+        &self,
+        spec: &str,
+    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+        let (provider, choice) = self.resolve(spec)?;
+        let values = self.redaction_values(spec);
+        Ok((provider, choice, values))
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -616,11 +631,11 @@ impl Session {
         let providers = self.settings.providers.as_ref().ok_or_else(|| {
             Error::Other("this session cannot change model: it was started without one".to_owned())
         })?;
-        let (provider, choice) = providers.resolve(spec)?;
+        let (provider, choice, redaction) = providers.resolve_with_redaction(spec)?;
         if choice == self.model_choice() {
             return Ok(choice);
         }
-        self.redaction.add_seeds(providers.redaction_values(spec));
+        self.redaction.add_seeds(redaction);
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
         // nothing would say the session switched, so this waits for it and then
@@ -1017,7 +1032,6 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
-        self.redaction.refresh().await;
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1173,7 +1187,6 @@ impl Session {
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
-        self.redaction.refresh().await;
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.messages(),
@@ -1553,7 +1566,6 @@ impl Session {
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
-        self.redaction.refresh().await;
         let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
             .map_err(|error| format!("invalid arguments: {error}"))
             .and_then(described);
