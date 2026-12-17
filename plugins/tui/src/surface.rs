@@ -74,6 +74,19 @@ impl Shared {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// Take back the terminal and its screen so another surface can keep drawing
+    /// on the same alternate screen instead of leaving and re-entering it.
+    pub(crate) fn into_terminal(self) -> (Screen, Terminal<CrosstermBackend<io::Stdout>>) {
+        (
+            self.screen
+                .into_inner()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            self.terminal
+                .into_inner()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
+    }
+
     /// Show what the app now holds, taking the terminal back first if it was given
     /// away.
     ///

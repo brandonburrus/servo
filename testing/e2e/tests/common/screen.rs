@@ -22,6 +22,10 @@ pub struct Screen {
     col: usize,
     /// The tail of a control sequence whose write ended before its last byte.
     pending: String,
+    /// Whether the program is drawing on the alternate screen.
+    alternate: bool,
+    /// How many times the program switched the alternate screen on or off.
+    alternate_switches: usize,
 }
 
 impl Screen {
@@ -35,7 +39,21 @@ impl Screen {
             row: 0,
             col: 0,
             pending: String::new(),
+            alternate: false,
+            alternate_switches: 0,
         }
+    }
+
+    /// Whether the program is drawing on the alternate screen.
+    #[must_use]
+    pub fn alternate(&self) -> bool {
+        self.alternate
+    }
+
+    /// How many times the program switched the alternate screen on or off.
+    #[must_use]
+    pub fn alternate_switches(&self) -> usize {
+        self.alternate_switches
     }
 
     /// Apply some of what the program wrote.
@@ -104,7 +122,11 @@ impl Screen {
     /// One control sequence, whose parameters and final byte have been read.
     fn control(&mut self, params: &str, final_byte: char) {
         // `?1049h` and friends are modes, not positions.
-        if params.contains('?') {
+        if let Some(modes) = params.strip_prefix('?') {
+            if modes.split(';').any(|mode| mode == "1049") && matches!(final_byte, 'h' | 'l') {
+                self.alternate = final_byte == 'h';
+                self.alternate_switches += 1;
+            }
             return;
         }
         let numbers: Vec<usize> = params

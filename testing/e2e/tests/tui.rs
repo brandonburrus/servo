@@ -536,6 +536,42 @@ fn a_tui_prompt_asks_trust_for_an_untrusted_repository_with_safe_config() {
     assert_eq!(value["trusted_roots"][0], root.to_string_lossy().as_ref());
 }
 
+/// The startup question and the session share one alternate screen, so taking
+/// the trust answer does not flash the shell in between.
+#[test]
+fn trusting_a_project_does_not_leave_the_alternate_screen() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    assert!(
+        surface.screen.alternate(),
+        "the question is on the alternate screen"
+    );
+    let switches = surface.screen.alternate_switches();
+    assert!(switches > 0, "the alternate screen was entered");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    assert!(
+        surface.screen.alternate(),
+        "the session starts on the same alternate screen"
+    );
+    assert_eq!(
+        surface.screen.alternate_switches(),
+        switches,
+        "the surface left and re-entered the alternate screen between the question and the session"
+    );
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
 /// A repository with no `.servo.json` still gets an explicit trust decision
 /// before the surface opens.
 #[test]
