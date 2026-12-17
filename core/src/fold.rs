@@ -125,10 +125,14 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 system_prompt_sha256,
                 api,
                 executor,
+                reasoning_effort_cleared,
                 ..
             } => {
                 if let Some(session) = snapshot.session.as_mut() {
                     session.system_prompt_sha256 = system_prompt_sha256;
+                    if reasoning_effort_cleared {
+                        session.reasoning_effort = None;
+                    }
                     if let Some(api) = api {
                         session.api = api;
                     }

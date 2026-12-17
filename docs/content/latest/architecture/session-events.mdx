@@ -198,8 +198,8 @@ override, or from the level remembered for the model in use,
 does not declare is cleared with a following `reasoning.changed` that has no
 `reasoning_effort` field, and a model change with `-m` records the target model's
 remembered level with `reasoning.changed` when it differs from the stored
-override. A `/reload` whose model no longer declares the override clears it with
-`reasoning.changed` after `session.reloaded`. `command.reaped` records each process
+override. A `/reload` whose model no longer declares the override clears it on
+its own `session.reloaded` record. `command.reaped` records each process
 group a resume stopped or could not confirm stopped. Together these records
 make a resumed session a continuous log rather than a new file.
 

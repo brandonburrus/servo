@@ -845,6 +845,7 @@ fn touches_reasoning(item: &StreamItem) -> bool {
                     | EventPayload::ModelChanged { .. }
                     | EventPayload::SessionCreated { .. }
                     | EventPayload::SessionResumed { .. }
+                    | EventPayload::SessionReloaded { .. }
             )
     )
 }
@@ -1274,6 +1275,15 @@ mod tests {
             provider: "a".to_owned(),
             model: "b".to_owned(),
             api: "chat".to_owned(),
+        })));
+        // A reload can move the model's default level without any override.
+        assert!(touches_reasoning(&event(EventPayload::SessionReloaded {
+            system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
+            system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:abc"),
+            plugins: Vec::new(),
+            api: None,
+            executor: None,
+            reasoning_effort_cleared: false,
         })));
         assert!(!touches_reasoning(&closing("t1")));
     }

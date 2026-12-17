@@ -1183,12 +1183,8 @@ impl Session {
                 plugins: refresh.plugins.clone(),
                 api: Some(refresh.api.clone()),
                 executor: Some(refresh.executor.clone()),
+                reasoning_effort_cleared: withdrawn,
             });
-            if withdrawn {
-                self.emitter.commit(EventPayload::ReasoningChanged {
-                    reasoning_effort: None,
-                });
-            }
             if let Some(error) = self.emitter.failure() {
                 if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
                     dispatcher.abort_commands(prepared);
@@ -2562,6 +2558,14 @@ fn reasoning_memory(events: &[servo_agent_sdk::Event]) -> BTreeMap<ModelKey, Rea
                 provider, model, ..
             } => {
                 current = Some((provider.clone(), model.clone()));
+            }
+            EventPayload::SessionReloaded {
+                reasoning_effort_cleared: true,
+                ..
+            } => {
+                if let Some(key) = &current {
+                    memory.remove(key);
+                }
             }
             EventPayload::ReasoningChanged { reasoning_effort } => {
                 if let Some(key) = current.clone() {
@@ -8598,8 +8602,105 @@ mod tests {
         );
 
         assert_eq!(session.reasoning_info().effort.as_deref(), Some("high"));
-        assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned()), None]);
+        // The only `reasoning.changed` is the one `set_reasoning` wrote: the
+        // withdrawal is part of the reload's own record.
+        assert_eq!(reasoning_changes(&keeps), [Some("low".to_owned())]);
         assert!(session.reasoning_by_model.is_empty());
+        let events = committed(&keeps);
+        assert!(super::reasoning_memory(&events).is_empty());
+        let folded = crate::fold::fold(events).session.expect("session info");
+        assert_eq!(folded.reasoning_effort, None);
+    }
+
+    /// A sink that takes a record unless `refused` says otherwise.
+    struct Refusing {
+        keeps: Keeps,
+        refused: fn(&servo_agent_sdk::EventPayload) -> bool,
+    }
+
+    impl crate::EventSink for Refusing {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+            if (self.refused)(&event.payload) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::StorageFull,
+                    "the record could not be written",
+                ));
+            }
+            crate::EventSink::write(&self.keeps, event)
+        }
+    }
+
+    /// Reload a session on `low` to a model that only declares `high`, writing
+    /// to a log that refuses what `refused` names.
+    async fn reload_withdrawing(
+        refused: fn(&servo_agent_sdk::EventPayload) -> bool,
+    ) -> (super::Result<super::ReloadReport>, Session, Keeps) {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let mut set = settings(cwd.path());
+        set.reasoning = reasoning_profile(Some("high"), &["low", "high"]);
+        set.reasoning_effort = Some("low".parse().expect("a level"));
+        let mut session = Session::start(
+            set,
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Refusing {
+                keeps: keeps.clone(),
+                refused,
+            })),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+            fresh.reasoning = reasoning_profile(Some("high"), &["high"]);
+            Ok(fresh)
+        })));
+        (session.reload().await, session, keeps)
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_withdraws_the_effort_depends_on_one_write() {
+        let (reload, session, keeps) = reload_withdrawing(|payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::ReasoningChanged { .. }
+            )
+        })
+        .await;
+
+        reload.expect("there is no second record to fail");
+        assert_eq!(session.prompt().text(), "after");
+        let folded = crate::fold::fold(committed(&keeps))
+            .session
+            .expect("session info");
+        assert_eq!(folded.reasoning_effort, None);
+    }
+
+    #[tokio::test]
+    async fn a_reload_that_cannot_record_the_withdrawal_changes_nothing() {
+        let (reload, session, keeps) = reload_withdrawing(|payload| {
+            matches!(
+                payload,
+                servo_agent_sdk::EventPayload::SessionReloaded { .. }
+            )
+        })
+        .await;
+
+        reload.expect_err("the one record fails");
+        assert_eq!(session.prompt().text(), "before");
+        assert_eq!(session.reasoning_info().effort.as_deref(), Some("low"));
+        let folded = crate::fold::fold(committed(&keeps))
+            .session
+            .expect("session info");
+        assert_eq!(
+            folded.reasoning_effort,
+            Some("low".parse().expect("a level"))
+        );
     }
 
     #[tokio::test]

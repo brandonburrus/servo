@@ -3468,6 +3468,7 @@ mod tests {
                     plugins: Vec::new(),
                     api: api.map(str::to_owned),
                     executor: None,
+                    reasoning_effort_cleared: false,
                 },
             )
         };

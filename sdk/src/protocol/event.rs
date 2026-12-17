@@ -285,6 +285,12 @@ pub enum EventPayload {
         /// The executor commands run under from here on, on the same terms.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         executor: Option<String>,
+        /// The reload also withdrew the effort override, because the reloaded
+        /// model does not declare it. Part of this record rather than a
+        /// `reasoning.changed` after it, so a log never holds the reload
+        /// without the withdrawal.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reasoning_effort_cleared: bool,
     },
     /// The effort the session asks its model for changed mid-run.
     #[serde(rename = "reasoning.changed")]
