@@ -201,6 +201,32 @@ jobs:
       - name: Run end-to-end tests
         run: task test:e2e
 
+  # The sandbox plugin's native Seatbelt and broker tests are gated to macOS, so
+  # the Ubuntu jobs compile them but skip their bodies. This job runs them on the
+  # platform whose kernel actually enforces the profile.
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Task
+        uses: arduino/setup-task@v3
+        with:
+          version: 3.53.1
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          build-warnings: ""
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Run native sandbox tests
+        run: task test:native
+
   # Builds and verifies the public docs site. It is fast and needs no Rust
   # toolchain, so it runs beside the code gates rather than behind them.
   docs:

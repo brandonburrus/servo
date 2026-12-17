@@ -109,6 +109,11 @@ tasks:
       # rebuild one without the other, so it runs on its own.
       - cargo nextest run --workspace --no-fail-fast --no-tests=pass -E 'not package(servo-agent-e2e)'
 
+  test:native:
+    desc: Run the platform-gated native sandbox tests
+    cmds:
+      - cargo nextest run -p servo-agent-plugin-sandbox --no-fail-fast --no-tests=pass
+
   test:doctests:
     desc: Run doctests, when the workspace has any
     cmds:
