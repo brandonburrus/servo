@@ -43,11 +43,13 @@ servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.2.0" }
 async-trait = "0.1"
 # Keychain storage for the secrets plugin. `keyring-core` is the trait layer;
 # each platform links only its native store, and Linux uses the pure-Rust
-# Secret Service client so the binary needs no libdbus.
+# Secret Service client so the binary needs no libdbus. The async-io runtime
+# keeps zbus's blocking API out of Tokio's runtime context, where its nested
+# runtime would panic.
 keyring-core = "1"
 apple-native-keyring-store = { version = "1", features = ["keychain"] }
 windows-native-keyring-store = "1"
-zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-async-io-crypto-rust"] }
 axum = "0.8"
 # `command.output` carries arbitrary bytes, so each chunk is base64 and no output
 # the model asked for can break the JSON line it travels on.

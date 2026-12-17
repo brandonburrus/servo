@@ -456,6 +456,9 @@ impl SecretStore for KeychainStore {
         let Ok(index) = self.read_index() else {
             return Vec::new();
         };
+        if index.is_empty() {
+            return Vec::new();
+        }
         let Ok(backend) = self.backend() else {
             return Vec::new();
         };
@@ -812,5 +815,25 @@ mod tests {
         assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
         assert_eq!(backend.gets.load(Ordering::SeqCst), 2);
         assert!(store.read_index().unwrap().contains_key("b"));
+    }
+
+    #[test]
+    fn known_values_does_not_open_the_backend_for_an_empty_index() {
+        let dir = tempdir().unwrap();
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&opens);
+        let store = KeychainStore::lazy(
+            move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Err(Error::Secret {
+                    problem: "the keychain must not be opened without indexed secrets".to_owned(),
+                    hint: "remove this test backend".to_owned(),
+                })
+            },
+            Some(dir.path().join("secrets-index.json")),
+        );
+
+        assert!(store.known_values().is_empty());
+        assert_eq!(opens.load(Ordering::SeqCst), 0);
     }
 }

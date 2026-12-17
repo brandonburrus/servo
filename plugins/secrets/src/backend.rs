@@ -280,4 +280,16 @@ mod tests {
             other => panic!("unexpected error: {other}"),
         }
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn opening_secret_service_inside_a_tokio_runtime_does_not_panic() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let outcome = runtime.block_on(async { OsBackend::open().map(drop) });
+        if let Err(error) = outcome {
+            assert!(!error.to_string().is_empty());
+        }
+    }
 }
