@@ -527,14 +527,16 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         view.model.to_owned(),
         palette.style(Role::Prose),
     )]];
-    // The effort the next turn asks for, dimmed and right after the model: it
-    // qualifies whose words these are the way the model does, and is omitted when
-    // no level is in effect so the row does not spend cells saying none.
+    // The effort the next turn asks for, dimmed and right after the model,
+    // capitalized like the other bare labels on the surface: it qualifies whose
+    // words these are the way the model does, and is omitted when no level is in
+    // effect so the row does not spend cells saying none.
     if let Some(effort) = view.effort {
-        left.push(vec![Span::styled(
-            format!("effort {effort}"),
-            palette.style(Role::Dim),
-        )]);
+        let mut chars = effort.chars();
+        let label = chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        });
+        left.push(vec![Span::styled(label, palette.style(Role::Dim))]);
     }
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
@@ -4111,18 +4113,22 @@ mod tests {
             .map(|(_, rest)| rest)
             .unwrap_or_default();
         assert!(
-            after_model.contains("effort high"),
-            "the effort follows the model: {row:?}"
+            after_model.contains("High"),
+            "the capitalized effort follows the model: {row:?}"
         );
         assert!(
-            after_model.find("effort high") < after_model.find("Ctrl+"),
+            !row.contains("effort"),
+            "the segment does not spell out the word effort: {row:?}"
+        );
+        assert!(
+            after_model.find("High") < after_model.find("Ctrl+"),
             "the effort sits before the keys: {row:?}"
         );
 
         let plain = view(&[], &status);
         let drawn = drawn_at(&plain, 80, 10);
         let row = drawn.lines().last().unwrap_or_default();
-        assert!(!row.contains("effort"), "no effort is not drawn: {row:?}");
+        assert!(!row.contains("High"), "no effort is not drawn: {row:?}");
     }
 
     /// A narrow status row sheds the effort before it lets go of the model, the
@@ -4132,14 +4138,14 @@ mod tests {
         let status = Status::Idle;
         let mut shown = view(&[], &status);
         shown.effort = Some("high");
-        let drawn = drawn_at(&shown, 24, 10);
+        let drawn = drawn_at(&shown, 20, 10);
         let row = drawn.lines().last().unwrap_or_default();
-        assert!(row.chars().count() <= 24, "{row:?} is past the row");
+        assert!(row.chars().count() <= 20, "{row:?} is past the row");
         assert!(
             row.contains("claude-sonnet-5"),
             "the model survives: {row:?}"
         );
-        assert!(!row.contains("effort"), "the effort goes first: {row:?}");
+        assert!(!row.contains("High"), "the effort goes first: {row:?}");
     }
 
     /// The title row is drawn whatever else is on it, and the branch leaves
