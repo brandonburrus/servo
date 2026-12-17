@@ -1202,28 +1202,16 @@ impl Session {
             slash_commands: refresh.slash_commands.clone(),
             warnings: std::mem::take(&mut refresh.warnings),
         };
-        if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
-            dispatcher.apply_commands(prepared);
-        } else if let Some(dispatcher) = refresh.dispatcher.take() {
-            // A prepared first dispatcher was bound and shimmed, but not yet
-            // accepting. Start it only now that the event and all other state are
-            // committed; on failure above it drops and removes its socket/shims.
-            dispatcher.activate();
-            self.settings.dispatcher = Some(dispatcher);
+        let confinement = confinement_changes(&self.shell.posture(), &refresh.shell.posture());
+        // A prepared first dispatcher is bound and shimmed, but not yet
+        // accepting; a failed commit above drops it and removes its socket.
+        let fresh = refresh
+            .dispatcher
+            .take()
+            .filter(|_| self.settings.dispatcher.is_none());
+        if fresh.is_some() {
+            self.settings.dispatcher.clone_from(&fresh);
         }
-        if let Some(dispatcher) = &self.settings.dispatcher {
-            report.warnings.extend(dispatcher.warnings());
-        }
-        if let Some(effort) = chosen.filter(|_| withdrawn) {
-            report.warnings.push(format!(
-                "the reasoning effort `{effort}` was cleared: the reloaded model does not \
-                 declare it, so the model's configured default applies"
-            ));
-        }
-        report.warnings.extend(confinement_changes(
-            &self.shell.posture(),
-            &refresh.shell.posture(),
-        ));
         let before = self.info();
         self.prompt = refresh.prompt;
         self.prompt_sha256 = prompt_sha256;
@@ -1251,6 +1239,23 @@ impl Session {
         if let Some(on_commit) = refresh.on_commit {
             on_commit();
         }
+        // Commands are admitted again only now: one let in earlier would run
+        // against the old redaction boundary or hand a child the old wiring.
+        if let (Some(dispatcher), Some(prepared)) = (&existing, prepared) {
+            dispatcher.apply_commands(prepared);
+        } else if let Some(dispatcher) = &fresh {
+            dispatcher.activate();
+        }
+        if let Some(dispatcher) = &self.settings.dispatcher {
+            report.warnings.extend(dispatcher.warnings());
+        }
+        if let Some(effort) = chosen.filter(|_| withdrawn) {
+            report.warnings.push(format!(
+                "the reasoning effort `{effort}` was cleared: the reloaded model does not \
+                 declare it, so the model's configured default applies"
+            ));
+        }
+        report.warnings.extend(confinement);
         drop(settling);
         // Last, with the new wiring all in place. A session that has not started
         // owes nobody an end, and announces whatever it holds when it does.
@@ -8967,5 +8972,80 @@ mod tests {
         let socket = socket.lock().unwrap().clone().expect("socket recorded");
         assert!(!socket.exists(), "{}", socket.display());
         assert!(bin.join("reload-new").symlink_metadata().is_err());
+    }
+
+    /// A shim that connects while the reload's last pieces are being installed
+    /// must not run a command: the redaction boundary and what the host hands its
+    /// children may still be the old ones.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_reload_admits_no_command_until_everything_is_installed() {
+        for first_dispatcher in [false, true] {
+            let cwd = tempfile::tempdir().expect("temp dir");
+            let bin = cwd.path().join("bin");
+            let start = |prepare: bool| {
+                let commands = reload_new_command();
+                let emitter = Emitter::new(Arc::new(DiscardEvents));
+                let bin = Some(bin.clone());
+                Arc::new(
+                    if prepare {
+                        crate::dispatch::Dispatcher::prepare(None, bin, &commands, emitter, None)
+                    } else {
+                        crate::dispatch::Dispatcher::start(None, bin, &commands, emitter, None)
+                    }
+                    .expect("a dispatcher"),
+                )
+            };
+            let mut set = settings(cwd.path());
+            let existing = (!first_dispatcher).then(|| start(false));
+            set.dispatcher = existing.clone();
+            let fresh_dispatcher = first_dispatcher.then(|| start(true));
+            let dispatcher = existing.or_else(|| fresh_dispatcher.clone()).expect("one");
+            let mut session = Session::start(
+                set,
+                reload_prompt("before"),
+                Arc::new(UnusedProvider),
+                Shell::new(
+                    Arc::new(LocalExecutor::new()),
+                    ShellSettings::new(cwd.path()),
+                ),
+                Emitter::new(Arc::new(DiscardEvents)),
+            );
+            let during = Arc::new(Mutex::new(None));
+            let heard = Arc::clone(&during);
+            let socket = dispatcher.socket().to_path_buf();
+            let token = dispatcher.token().to_owned();
+            let cwd_path = cwd.path().to_path_buf();
+            session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+                let mut fresh = refresh(&cwd_path, reload_prompt("after"));
+                fresh.commands = reload_new_command();
+                fresh.dispatcher = fresh_dispatcher.clone();
+                let (socket, token, heard) = (socket.clone(), token.clone(), Arc::clone(&heard));
+                fresh.on_commit = Some(Box::new(move || {
+                    *heard.lock().expect("the lock") = crate::dispatch::tests::call_blocking(
+                        &socket,
+                        "reload-new",
+                        &token,
+                        std::time::Duration::from_millis(500),
+                    );
+                }));
+                Ok(fresh)
+            })));
+
+            session.reload().await.expect("the reload succeeds");
+
+            let during = during.lock().expect("the lock").take();
+            match during {
+                // A first dispatcher is not accepting yet, so nothing answers.
+                None => assert!(first_dispatcher, "a live dispatcher always answers"),
+                Some(reply) => assert!(reply.contains("reloading"), "{reply}"),
+            }
+            let after =
+                crate::dispatch::tests::call(&dispatcher, "reload-new", &[], dispatcher.token())
+                    .await;
+            assert!(
+                after.iter().any(|frame| frame["result"]["exit_code"] == 0),
+                "{after:?}"
+            );
+        }
     }
 }

@@ -2072,6 +2072,27 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// [`call`] from code that cannot await, such as a reload's commit callback:
+    /// what came back within `patience`, or `None` when nothing answered.
+    pub(crate) fn call_blocking(
+        socket: &Path,
+        name: &str,
+        token: &str,
+        patience: Duration,
+    ) -> Option<String> {
+        use std::io::{Read as _, Write as _};
+
+        let mut stream =
+            std::os::unix::net::UnixStream::connect(socket).expect("the socket is bound");
+        stream
+            .set_read_timeout(Some(patience))
+            .expect("a read timeout");
+        let line = request_line(invoke_params(name, token));
+        writeln!(stream, "{line}").expect("the request is written");
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).ok().map(|_| reply)
+    }
+
     fn invoke_params(name: &str, token: &str) -> InvokeParams {
         let mut params = InvokeParams::new(token, name);
         params.cwd = "/tmp".to_owned();
