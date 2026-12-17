@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use regex::Regex;
 use servo_agent_sdk::{
     ContentPart, Hook, HookEvent, HookOutcome, HookPoint, Message, Redaction, Redactor, Result,
-    SecretStore, SessionCtx,
+    SecretStore, SessionCtx, StreamRedaction,
 };
 
 use crate::store::KeychainStore;
@@ -157,10 +157,24 @@ impl Rule {
     }
 
     fn matches(&self, text: &str, ranges: &mut Vec<(usize, usize)>) {
+        self.collect(text, ranges, false);
+    }
+
+    /// The full span of every accepted match, including the context before a
+    /// captured value, so a stream boundary never splits a match or strips the
+    /// context redaction needs.
+    fn spans(&self, text: &str, spans: &mut Vec<(usize, usize)>) {
+        self.collect(text, spans, true);
+    }
+
+    fn collect(&self, text: &str, ranges: &mut Vec<(usize, usize)>, whole: bool) {
         for captures in self.regex.captures_iter(text) {
+            let Some(complete) = captures.get(0) else {
+                continue;
+            };
             let matched = match self.group {
                 Some(group) => captures.get(group),
-                None => captures.get(0),
+                None => Some(complete),
             };
             let Some(matched) = matched else { continue };
             let matched_text = matched.as_str();
@@ -173,7 +187,12 @@ impl Rule {
                 continue;
             }
             if matched.start() < matched.end() {
-                ranges.push((matched.start(), matched.end()));
+                let range = if whole {
+                    (complete.start(), complete.end())
+                } else {
+                    (matched.start(), matched.end())
+                };
+                ranges.push(range);
             }
         }
     }
@@ -183,10 +202,12 @@ fn is_quoted_named_credential_value(value: &str) -> bool {
     is_named_credential_value(strip_matching_quotes(value))
 }
 
+const NAMED_CREDENTIAL: &str = r#"["']?\b(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?key|token|secret|password|passwd)\b["']?"#;
+
 fn compiled_rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
-        let named = r#"["']?\b(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|secret[_-]?access[_-]?key|secret[_-]?key|access[_-]?key|token|secret|password|passwd)\b["']?"#;
+        let named = NAMED_CREDENTIAL;
         vec![
             // PEM private-key blocks, including a truncated block that never ends.
             Rule::new(
@@ -255,29 +276,53 @@ impl PatternRedactor {
         }
     }
 
-    fn redact_without_notice(&self, text: &str, known: &[String]) -> Option<(String, usize)> {
-        let mut ranges: Vec<(usize, usize)> = Vec::new();
-        for rule in self.rules {
-            rule.matches(text, &mut ranges);
-        }
-        let mut exact: Vec<&String> = known
+    fn exact_values<'a>(&self, known: &'a [String]) -> Vec<&'a str> {
+        let mut exact: Vec<&str> = known
             .iter()
             .filter(|value| {
                 value.chars().count() >= MIN_EXACT_LEN
                     && value.as_str() != MARKER
                     && !value.is_empty()
             })
+            .map(String::as_str)
             .collect();
         exact.sort_by_key(|value| std::cmp::Reverse(value.len()));
-        for value in exact {
-            for (start, _) in text.match_indices(value.as_str()) {
+        exact
+    }
+
+    fn ranges(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
+        let mut ranges = Vec::new();
+        for rule in self.rules {
+            rule.matches(text, &mut ranges);
+        }
+        for value in self.exact_values(known) {
+            for (start, _) in text.match_indices(value) {
                 ranges.push((start, start + value.len()));
             }
         }
+        ranges.sort_unstable();
+        ranges
+    }
+
+    fn spans(&self, text: &str, known: &[String]) -> Vec<(usize, usize)> {
+        let mut spans = Vec::new();
+        for rule in self.rules {
+            rule.spans(text, &mut spans);
+        }
+        for value in self.exact_values(known) {
+            for (start, _) in text.match_indices(value) {
+                spans.push((start, start + value.len()));
+            }
+        }
+        spans.sort_unstable();
+        spans
+    }
+
+    fn redact_without_notice(&self, text: &str, known: &[String]) -> Option<(String, usize)> {
+        let ranges = self.ranges(text, known);
         if ranges.is_empty() {
             return None;
         }
-        ranges.sort_unstable();
 
         let mut output = String::with_capacity(text.len() + 32);
         let mut cursor = 0;
@@ -294,6 +339,43 @@ impl PatternRedactor {
         }
         output.push_str(&text[cursor..]);
         Some((output, count))
+    }
+
+    /// The longest prefix of `text` that can be emitted while the rest may
+    /// still change a match.
+    fn stream_cut(&self, text: &str, known: &[String]) -> usize {
+        let mut cut = incomplete_token_start(text);
+        if let Some(start) = unresolved_context_start(text) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = partial_known_start(text, known) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = partial_pem_start(text) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = unclosed_credential_quote_start(text) {
+            cut = cut.min(start);
+        }
+        if let Some(start) = unclosed_url_userinfo_start(text) {
+            cut = cut.min(start);
+        }
+        let spans = self.spans(text, known);
+        loop {
+            let next = spans
+                .iter()
+                .filter(|&&(start, end)| start < cut && cut < end)
+                .map(|&(start, _)| start)
+                .min();
+            match next {
+                Some(start) if start < cut => cut = start,
+                _ => break,
+            }
+        }
+        while cut > 0 && !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        cut
     }
 
     fn redact_tool_call_arguments(&self, arguments_raw: &str, known: &[String]) -> Option<String> {
@@ -379,6 +461,311 @@ impl Redactor for PatternRedactor {
             count,
         }
     }
+
+    fn redact_stream(&self, text: &str, known: &[String]) -> StreamRedaction {
+        let cut = self.stream_cut(text, known);
+        if cut == 0 {
+            return StreamRedaction::default();
+        }
+        let prefix = &text[..cut];
+        let text = self
+            .redact_without_notice(prefix, known)
+            .map_or_else(|| prefix.to_owned(), |(redacted, _)| redacted);
+        StreamRedaction {
+            text,
+            consumed: cut,
+        }
+    }
+}
+
+/// Where the trailing token still being written starts, if more bytes could
+/// turn part of it into a credential token.
+///
+/// Ordinary prose is emitted at once rather than held back just for being the
+/// last word of a chunk: only token prefixes and partial URL userinfo can still
+/// grow into a match.
+fn incomplete_token_start(text: &str) -> usize {
+    if text.is_empty() || text.chars().last().is_some_and(char::is_whitespace) {
+        return text.len();
+    }
+    let token_start = text
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map_or(0, |(at, ch)| at + ch.len_utf8());
+    let token = &text[token_start..];
+    for (offset, ch) in token.char_indices() {
+        if !ch.is_ascii_alphabetic() {
+            continue;
+        }
+        if offset > 0 {
+            let previous = token[..offset].chars().next_back();
+            if previous.is_some_and(|ch| ch.is_alphanumeric() || ch == '_') {
+                continue;
+            }
+        }
+        if could_be_secret_token(&token[offset..]) {
+            return token_start + offset;
+        }
+    }
+    text.len()
+}
+
+fn could_be_secret_token(suffix: &str) -> bool {
+    type AllowedChar = fn(char) -> bool;
+    const TOKEN_PATTERNS: &[(&str, AllowedChar)] = &[
+        ("sk-", is_auth_token_char),
+        ("rk-", is_auth_token_char),
+        ("pk-", is_auth_token_char),
+        ("ghp_", |ch| ch.is_ascii_alphanumeric()),
+        ("gho_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghu_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghs_", |ch| ch.is_ascii_alphanumeric()),
+        ("ghr_", |ch| ch.is_ascii_alphanumeric()),
+        ("github_pat_", |ch| ch.is_ascii_alphanumeric() || ch == '_'),
+        ("xoxb-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxa-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxp-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxr-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("xoxs-", |ch| ch.is_ascii_alphanumeric() || ch == '-'),
+        ("AKIA", |ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()),
+        ("AIza", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("glpat-", |ch| {
+            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+        }),
+        ("npm_", |ch| ch.is_ascii_alphanumeric()),
+        ("pypi-", is_auth_token_char),
+        ("SG.", |ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')
+        }),
+    ];
+    for (literal, allowed) in TOKEN_PATTERNS {
+        if literal.starts_with(suffix) {
+            return true;
+        }
+        if let Some(rest) = suffix.strip_prefix(literal)
+            && rest.chars().all(allowed)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Where a URL that has not yet terminated its userinfo starts.
+fn unclosed_url_userinfo_start(text: &str) -> Option<usize> {
+    static SCHEME: OnceLock<Regex> = OnceLock::new();
+    let scheme = SCHEME.get_or_init(|| {
+        Regex::new(r"(?i)\b[a-z][a-z0-9+.-]*://").expect("URL scheme pattern is valid")
+    });
+    for found in scheme.find_iter(text) {
+        let rest = &text[found.end()..];
+        if rest.is_empty() {
+            return Some(found.start());
+        }
+        if let Some(end) = rest.find(|ch: char| ch == '@' || ch == '/' || ch.is_whitespace()) {
+            if rest[end..].starts_with('@') {
+                continue;
+            }
+            continue;
+        }
+        return Some(found.start());
+    }
+    None
+}
+
+fn is_named_value_delimiter(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '"' | '\'' | '&' | ';' | ',' | '}')
+}
+
+fn is_auth_token_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '~' | '+' | '/' | '=' | '-')
+}
+
+/// Where a credential context that still needs its value starts in the tail.
+///
+/// A named credential can be split between its keyword, separator, and value,
+/// and an authorization header between its scheme and token. Emitting any part
+/// of that context before the value ends would drop the context the later
+/// redaction needs to recognize the value.
+fn unresolved_context_start(text: &str) -> Option<usize> {
+    let mut start: Option<usize> = None;
+    let mut hold = |at: usize| {
+        start = Some(start.map_or(at, |held: usize| held.min(at)));
+    };
+
+    static NAMED_OPEN: OnceLock<Regex> = OnceLock::new();
+    let named_open = NAMED_OPEN.get_or_init(|| {
+        Regex::new(&format!(r#"(?i)({NAMED_CREDENTIAL})\s*([:=])\s*(["']?)"#))
+            .expect("named credential opener pattern is valid")
+    });
+    for captures in named_open.captures_iter(text) {
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        let quote = captures.get(3).map_or("", |matched| matched.as_str());
+        if !quote.is_empty() {
+            continue;
+        }
+        let rest = &text[full.end()..];
+        if rest.is_empty() || !rest.chars().any(is_named_value_delimiter) {
+            hold(full.start());
+        }
+    }
+
+    static NAMED_TRAILING: OnceLock<Regex> = OnceLock::new();
+    let named_trailing = NAMED_TRAILING.get_or_init(|| {
+        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*$"#))
+            .expect("named credential trailing pattern is valid")
+    });
+    if let Some(found) = named_trailing.find(text) {
+        hold(found.start());
+    }
+
+    static AUTH_OPEN: OnceLock<Regex> = OnceLock::new();
+    let auth_open = AUTH_OPEN.get_or_init(|| {
+        Regex::new(r#"(?i)\bauthorization\b["']?\s*[:=]\s*["']?"#)
+            .expect("authorization opener pattern is valid")
+    });
+    for found in auth_open.find_iter(text) {
+        let rest = &text[found.end()..];
+        let scheme_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let scheme = rest[..scheme_end].to_ascii_lowercase();
+        if !("bearer".starts_with(&scheme) || "basic".starts_with(&scheme)) {
+            continue;
+        }
+        if scheme_end == rest.len() {
+            hold(found.start());
+            continue;
+        }
+        let after = rest[scheme_end..].trim_start_matches(char::is_whitespace);
+        if after.is_empty() {
+            hold(found.start());
+            continue;
+        }
+        let mut chars = after.chars();
+        if chars.next().is_some_and(is_auth_token_char) && chars.all(is_auth_token_char) {
+            hold(found.start());
+        }
+    }
+
+    static BEARER_WORD: OnceLock<Regex> = OnceLock::new();
+    let bearer_word = BEARER_WORD
+        .get_or_init(|| Regex::new(r"(?i)\b(?:bearer|basic)\b").expect("bearer pattern is valid"));
+    for found in bearer_word.find_iter(text) {
+        let rest = &text[found.end()..];
+        match rest.chars().next() {
+            None => hold(found.start()),
+            Some(ch) if !ch.is_whitespace() => {}
+            Some(_) => {
+                let after = rest.trim_start_matches(char::is_whitespace);
+                if after.is_empty() {
+                    hold(found.start());
+                } else {
+                    let mut chars = after.chars();
+                    if chars.next().is_some_and(is_auth_token_char) && chars.all(is_auth_token_char)
+                    {
+                        hold(found.start());
+                    }
+                }
+            }
+        }
+    }
+
+    static AUTH_TRAILING: OnceLock<Regex> = OnceLock::new();
+    let auth_trailing = AUTH_TRAILING.get_or_init(|| {
+        Regex::new(r#"(?i)\bauthorization\b["']?\s*$"#)
+            .expect("authorization trailing pattern is valid")
+    });
+    if let Some(found) = auth_trailing.find(text) {
+        hold(found.start());
+    }
+
+    start
+}
+
+/// Where a stored value that is still arriving starts in the tail of `text`.
+fn partial_known_start(text: &str, known: &[String]) -> Option<usize> {
+    let mut best = None;
+    for value in known {
+        if value.is_empty() || value.chars().count() < MIN_EXACT_LEN || value.as_str() == MARKER {
+            continue;
+        }
+        let max = value.len().min(text.len());
+        for k in (1..=max).rev() {
+            if !value.is_char_boundary(k) || !text.is_char_boundary(text.len() - k) {
+                continue;
+            }
+            if text.ends_with(&value[..k]) {
+                let start = text.len() - k;
+                best = Some(best.map_or(start, |best: usize| best.min(start)));
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// Where a PEM header that has not finished arriving starts, when everything
+/// after it could still belong to a private-key block.
+fn partial_pem_start(text: &str) -> Option<usize> {
+    static PEM_END: OnceLock<Regex> = OnceLock::new();
+    let pem_end = PEM_END.get_or_init(|| {
+        Regex::new(r"-----END [A-Z0-9 ]*PRIVATE KEY-----").expect("PEM end pattern is valid")
+    });
+    let idx = text.rfind("-----BEGIN")?;
+    let rest = &text[idx + "-----BEGIN".len()..];
+    if let Some(marker) = rest.find("PRIVATE KEY-----") {
+        let after = &rest[marker + "PRIVATE KEY-----".len()..];
+        return (!pem_end.is_match(after)).then_some(idx);
+    }
+    if !rest.is_empty() && !rest.starts_with(' ') {
+        return None;
+    }
+    if rest
+        .chars()
+        .any(|ch| ch != '-' && ch != ' ' && !ch.is_ascii_uppercase() && !ch.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(idx)
+}
+
+/// Where a quoted credential value that has not closed yet starts, including
+/// the name and separator before it.
+fn unclosed_credential_quote_start(text: &str) -> Option<usize> {
+    static OPENER: OnceLock<Regex> = OnceLock::new();
+    let opener = OPENER.get_or_init(|| {
+        Regex::new(&format!(r#"(?i){NAMED_CREDENTIAL}\s*[:=]\s*(["'])"#))
+            .expect("quoted credential opener pattern is valid")
+    });
+    for captures in opener.captures_iter(text) {
+        let Some(open) = captures.get(1) else {
+            continue;
+        };
+        let Some(full) = captures.get(0) else {
+            continue;
+        };
+        let quote = open.as_str().chars().next()?;
+        let mut escaped = false;
+        let mut closed = false;
+        for ch in text[open.end()..].chars() {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == quote {
+                closed = true;
+                break;
+            }
+        }
+        if !closed {
+            return Some(full.start());
+        }
+    }
+    None
 }
 
 /// One hook point that scrubs secrets from what the model is about to see.
@@ -1183,5 +1570,335 @@ mod tests {
                 .contains("sk-abcdefghijklmnopqrstuvwxyz")
         );
         assert!(malformed.arguments_raw.contains(MARKER));
+    }
+
+    fn stream_chunks(redactor: &PatternRedactor, known: &[String], chunks: &[&str]) -> String {
+        let mut pending = String::new();
+        let mut output = String::new();
+        for chunk in chunks {
+            pending.push_str(chunk);
+            loop {
+                let redaction = redactor.redact_stream(&pending, known);
+                assert!(redaction.consumed <= pending.len());
+                if redaction.consumed == 0 {
+                    break;
+                }
+                output.push_str(&redaction.text);
+                let consumed = redaction.consumed.min(pending.len());
+                pending.drain(..consumed);
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let redaction = redactor.redact(&pending, known);
+            output.push_str(&redaction.text);
+        }
+        output
+    }
+
+    fn streamed_check(
+        chunks: &[&str],
+        known: &[String],
+        secrets: &[&str],
+        eventual: &str,
+    ) -> Vec<String> {
+        let redactor = PatternRedactor::new();
+        let mut pending = String::new();
+        let mut emitted = String::new();
+        let mut prefixes = Vec::new();
+        for chunk in chunks {
+            pending.push_str(chunk);
+            loop {
+                let redaction = redactor.redact_stream(&pending, known);
+                if redaction.consumed == 0 {
+                    break;
+                }
+                emitted.push_str(&redaction.text);
+                prefixes.push(emitted.clone());
+                pending.drain(..redaction.consumed.min(pending.len()));
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            let redaction = redactor.redact(&pending, known);
+            emitted.push_str(&redaction.text);
+            prefixes.push(emitted.clone());
+        }
+        for secret in secrets {
+            for prefix in &prefixes {
+                assert!(
+                    !prefix.contains(secret),
+                    "streamed `{prefix}` leaked `{secret}` before the stream ended"
+                );
+            }
+            assert!(
+                !emitted.contains(secret),
+                "finished stream `{emitted}` leaked `{secret}`"
+            );
+        }
+        assert!(emitted.contains(eventual), "{emitted}");
+        prefixes
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_split_token_until_it_is_complete() {
+        let prefixes = streamed_check(
+            &[
+                "Using key sk-secret",
+                "secretsecret123456",
+                " now done with this answer",
+            ],
+            &[],
+            &["sk-secret", "secretsecret123456"],
+            MARKER,
+        );
+        assert!(
+            prefixes
+                .iter()
+                .any(|prefix| prefix.starts_with("Using key ")),
+            "{prefixes:?}"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_authorization_context_until_the_token_ends() {
+        streamed_check(
+            &[
+                "Authorization: Bea",
+                "rer supersecrettok",
+                "en and then more words here",
+            ],
+            &[],
+            &["supersecrettok", "supersecrettoken"],
+            MARKER,
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_an_unclosed_quoted_credential_with_spaces() {
+        let known = vec!["hunter hunter2".to_owned()];
+        streamed_check(
+            &[
+                "please set password = \"hunter ",
+                "hunter2\" and ",
+                "continue with normal prose here",
+            ],
+            &known,
+            &["hunter"],
+            MARKER,
+        );
+        streamed_check(
+            &[
+                "it's fine. password = 'hunter ",
+                "hunter2' done and more words follow here",
+            ],
+            &known,
+            &["hunter"],
+            MARKER,
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_pem_block_until_it_ends() {
+        streamed_check(
+            &[
+                "-----BEGIN RSA PRIVATE",
+                " KEY-----\nMIIEow",
+                "==\n-----END RSA PRIVATE KEY----- trailing words here",
+            ],
+            &[],
+            &["MIIEow", "truncated"],
+            MARKER,
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_newline_aligned_private_key_header_and_body() {
+        let prefixes = streamed_check(
+            &[
+                "prefix -----BEGIN RSA PRIVATE KEY-----\n",
+                "MIIEowIBAAKCAQEA\n",
+                "-----END RSA PRIVATE KEY-----\n trailing words",
+            ],
+            &[],
+            &["-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA"],
+            MARKER,
+        );
+        assert!(
+            prefixes
+                .iter()
+                .all(|prefix| !prefix.contains("BEGIN RSA PRIVATE KEY")),
+            "{prefixes:?}"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_an_unclosed_url_until_its_userinfo_ends() {
+        let prefixes = streamed_check(
+            &["See https://alice", ":secret@host and more words"],
+            &[],
+            &["https://alice:secret@host"],
+            MARKER,
+        );
+        assert!(
+            prefixes.iter().any(|prefix| prefix == "See "),
+            "{prefixes:?}"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_whole_buffer_that_matches_a_stored_value_prefix() {
+        let redactor = PatternRedactor::new();
+        let known = vec!["hunter hunter2".to_owned()];
+        assert_eq!(
+            redactor.redact_stream("hunter ", &known),
+            StreamRedaction::default()
+        );
+        let mut pending = "hunter ".to_owned();
+        pending.push_str("hunter2 ");
+        let redaction = redactor.redact_stream(&pending, &known);
+        assert_eq!(redaction.consumed, pending.len());
+        assert!(redaction.text.contains(MARKER), "{:?}", redaction.text);
+        assert!(!redaction.text.contains("hunter"), "{:?}", redaction.text);
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_stored_value_arriving_in_parts() {
+        let known = vec!["ordinary-word-value".to_owned()];
+        streamed_check(
+            &[
+                "value ordinary-wor",
+                "d-value and this is more prose after it",
+            ],
+            &known,
+            &["ordinary-wor", "ordinary-word-value"],
+            MARKER,
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_emits_long_safe_prefixes_immediately() {
+        let redactor = PatternRedactor::new();
+        let text = "Hello there friend, this is a long enough sentence";
+        let redaction = redactor.redact_stream(text, &[]);
+        assert_eq!(redaction.consumed, text.len());
+        assert_eq!(redaction.text, text);
+    }
+
+    #[test]
+    fn streaming_redaction_emits_a_short_field_as_it_arrives() {
+        let redactor = PatternRedactor::new();
+        assert_eq!(
+            redactor.redact_stream("short answer", &[]),
+            StreamRedaction {
+                text: "short answer".into(),
+                consumed: "short answer".len(),
+            }
+        );
+        assert_eq!(
+            redactor.redact_stream("short answer ", &[]),
+            StreamRedaction {
+                text: "short answer ".into(),
+                consumed: "short answer ".len(),
+            }
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_token_literal_prefix_until_it_resolves() {
+        let redactor = PatternRedactor::new();
+        assert_eq!(
+            redactor.redact_stream("use sk", &[]),
+            StreamRedaction {
+                text: "use ".into(),
+                consumed: "use ".len(),
+            }
+        );
+        assert_eq!(
+            redactor.redact_stream("use sky", &[]),
+            StreamRedaction {
+                text: "use sky".into(),
+                consumed: "use sky".len(),
+            }
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_emits_whitespace_terminated_tokens_immediately() {
+        let redactor = PatternRedactor::new();
+        for chunk in ["STEP-ONE ", "STEP-TWO ", "STEP-THREE "] {
+            assert_eq!(
+                redactor.redact_stream(chunk, &[]),
+                StreamRedaction {
+                    text: chunk.into(),
+                    consumed: chunk.len(),
+                },
+                "{chunk:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_named_credential_until_its_value_ends() {
+        let redactor = PatternRedactor::new();
+        let mut pending = String::new();
+        for (chunk, should_emit) in [
+            ("password", false),
+            (" ", false),
+            ("=", false),
+            (" ", false),
+            ("hunter2", false),
+            (" ", true),
+        ] {
+            pending.push_str(chunk);
+            let redaction = redactor.redact_stream(&pending, &[]);
+            if should_emit {
+                assert_eq!(redaction.consumed, pending.len(), "{pending:?}");
+                assert!(redaction.text.contains(MARKER), "{:?}", redaction.text);
+                assert!(!redaction.text.contains("hunter2"), "{:?}", redaction.text);
+                pending.clear();
+            } else {
+                assert_eq!(redaction.consumed, 0, "{pending:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_redaction_holds_a_bare_bearer_until_its_token_ends() {
+        let prefixes = streamed_check(
+            &["use bearer supersecret12", "3 and then more words go here"],
+            &[],
+            &["supersecret12", "supersecret123"],
+            MARKER,
+        );
+        assert!(
+            prefixes
+                .iter()
+                .any(|prefix| prefix.starts_with("use bearer ")),
+            "{prefixes:?}"
+        );
+    }
+
+    #[test]
+    fn streaming_redaction_flushing_matches_a_whole_field() {
+        let redactor = PatternRedactor::new();
+        let chunks = [
+            "token: ",
+            "super",
+            "secret",
+            "value",
+            " and more prose after the secret here",
+        ];
+        for end in 1..=chunks.len() {
+            let text = stream_chunks(&redactor, &[], &chunks[..end]);
+            assert!(!text.contains("supersecretvalue"), "{end}: {text}");
+        }
+        let complete = stream_chunks(&redactor, &[], &chunks);
+        assert!(complete.contains(MARKER));
+        assert!(complete.contains("and more prose"));
     }
 }

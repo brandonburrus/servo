@@ -56,9 +56,9 @@ only the default role.
 `prompt.soft_budget_tokens` becomes `budgets.system_prompt_warn_limit` with a
 default of `4000`. It is a diagnostic warning threshold; it does not trim the
 prompt. `tui.commands` becomes `tui.bash_verbosity` (`description`, `command`,
-`output`, default `command`). Planned `tui.transcript_verbosity` and
-`tui.components.titleline`/`statusline` stay rejected with hints until their
-slices ship.
+`output`, default `command`). `tui.transcript_verbosity` is `full` or
+`condensed` (default). Planned `tui.components.titleline`/`statusline` stay
+rejected with hints until their slices ship.
 
 ### Dedicated user files
 
@@ -81,7 +81,7 @@ Project config may not set any plugin/built-in block, `experimental`, endpoint
 credentials/URLs/headers, sandbox, telemetry, logging, `bash.env_strip`, or
 `tui.submit_while_running`. Plugin registration waits for the project trust
 contract (`F37`), which is not a config boolean. TUI rendering preferences
-(`tui.bash_verbosity`, future components/transcript verbosity), model roles,
+(`tui.bash_verbosity`, `tui.transcript_verbosity`, future components), model roles,
 budgets, and bash limits remain project-settable. Secret values never live in
 config; config stores credential references only.
 

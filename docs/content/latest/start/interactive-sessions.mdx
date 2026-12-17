@@ -16,7 +16,7 @@ servo
 
 Type a task and press `Enter`. A good first prompt asks for a read-only overview of the project folder, such as where the tests live.
 
-As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting. The model's reply streams in until the turn finishes.
+As Servo works, completed commands and their output appear in the transcript according to your `tui.bash_verbosity` setting, and `tui.transcript_verbosity` controls whether consecutive thoughts and working commands fold into one summary row (the default `condensed`) or each draw as a block (`full`). The current action stays visible, and the model's reply streams in until the turn finishes.
 
 <TuiMock
   cwd="~/projects/todo-api"
@@ -48,6 +48,8 @@ As Servo works, completed commands and their output appear in the transcript acc
 ## While a turn runs
 
 You can keep typing while a turn runs. Pressing `Enter` queues your message above the input instead of interrupting the current turn. Queued messages wait until the turn ends.
+
+While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
 
 Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut.
 

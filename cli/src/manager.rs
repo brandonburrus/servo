@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use servo_agent_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
-    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Reaped, Result, ResumeOpts,
-    ResumeTarget, SessionHandle, SessionManager,
+    CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Presentation, Reaped, Result,
+    ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
 };
 
 use crate::app;
@@ -357,6 +357,13 @@ impl SessionManager for Sessions {
             .list(cwd.as_deref())
             .map_err(|error| failed(sessions::fail(error)))?;
         Ok(listing(&store, listed, filter.limit.unwrap_or(LIST_LIMIT)))
+    }
+
+    fn presentation(&self, cwd: &Path) -> Presentation {
+        Presentation {
+            commands: app::commands_at(Some(cwd)),
+            transcript: app::transcript_at(Some(cwd)),
+        }
     }
 
     fn models(&self) -> Vec<String> {

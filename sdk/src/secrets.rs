@@ -64,6 +64,20 @@ impl Redaction {
     }
 }
 
+/// A redacted prefix of streamed text that is safe to show while more chunks
+/// may still arrive.
+///
+/// `consumed` is the number of bytes of the input the prefix covers. The caller
+/// drops those bytes and hands the rest back with the next chunk, so a match
+/// split across chunks is never emitted before it can be recognized.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StreamRedaction {
+    /// The redacted prefix, empty when nothing is safe to emit yet.
+    pub text: String,
+    /// How many input bytes the prefix consumed.
+    pub consumed: usize,
+}
+
 /// A stored secret's logical name and when it was last written.
 ///
 /// The store returns these from [`SecretStore::list`]; values are never part of
@@ -141,6 +155,17 @@ pub trait Redactor: Send + Sync + 'static {
 
     /// Replace secret occurrences in `text`, reporting only the count.
     fn redact(&self, text: &str, known: &[String]) -> Redaction;
+
+    /// Redact and consume the longest prefix of `text` that is safe to stream
+    /// now, holding back a tail that may still complete a match.
+    ///
+    /// The default holds everything: a redactor that cannot identify a safe
+    /// boundary keeps text buffered until [`Redactor::redact`] sees the finished
+    /// field.
+    fn redact_stream(&self, text: &str, known: &[String]) -> StreamRedaction {
+        let _ = (text, known);
+        StreamRedaction::default()
+    }
 }
 
 #[cfg(test)]
@@ -232,5 +257,26 @@ mod tests {
             vec!["resolved-value".to_owned()]
         );
         assert_eq!(store.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_redactor_without_streaming_holds_every_fragment() {
+        struct Buffered;
+
+        impl Redactor for Buffered {
+            fn id(&self) -> &str {
+                "buffered"
+            }
+
+            fn redact(&self, text: &str, known: &[String]) -> Redaction {
+                let _ = known;
+                Redaction::unchanged(text)
+            }
+        }
+
+        let redaction = Buffered.redact_stream("hello", &[]);
+        assert_eq!(redaction, StreamRedaction::default());
+        assert!(redaction.text.is_empty());
+        assert_eq!(redaction.consumed, 0);
     }
 }

@@ -14,7 +14,7 @@ use servo_agent_core::{
     Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
     render_with, resolve_key, today,
 };
-use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 use servo_agent_sdk::{Error as SdkError, PromptEnv, SecretStore, SecretValue};
 
 use crate::args::Fail;
@@ -231,6 +231,28 @@ pub(crate) fn commands_at(cwd: Option<&Path>) -> CommandLevel {
 /// leaves the surface on.
 fn command_level(sources: &Sources) -> CommandLevel {
     load_tui_config(sources).map_or_else(|_| CommandLevel::default(), |tui| tui.bash_verbosity)
+}
+
+/// The transcript verbosity a surface starts on, read from a session's own
+/// workspace.
+///
+/// `cwd` and the fallback are [`commands_at`]'s for the same reason: a resumed
+/// session reads the project it was stored in, and a display setting that cannot
+/// be read is not a reason to refuse to open a surface.
+pub(crate) fn transcript_at(cwd: Option<&Path>) -> TranscriptVerbosity {
+    Sources::from_process().map_or_else(
+        |_| TranscriptVerbosity::default(),
+        |sources| transcript_verbosity(&with_cwd(sources, cwd)),
+    )
+}
+
+/// The transcript verbosity one set of layers names, or the one a config that
+/// will not load leaves the surface on.
+fn transcript_verbosity(sources: &Sources) -> TranscriptVerbosity {
+    load_tui_config(sources).map_or_else(
+        |_| TranscriptVerbosity::default(),
+        |tui| tui.transcript_verbosity,
+    )
 }
 
 /// Render the prompt for a workspace from what the plugins contributed.
@@ -503,6 +525,31 @@ mod tests {
         assert_eq!(
             command_level(&Sources::new(quiet.path())),
             CommandLevel::default()
+        );
+    }
+
+    #[test]
+    fn the_transcript_verbosity_comes_from_the_workspace_that_asked_for_it() {
+        let dir = tree(&[(
+            ".servo.json",
+            r#"{"tui": {"transcript_verbosity": "full"}}"#,
+        )]);
+        assert_eq!(
+            transcript_verbosity(&Sources::new(dir.path())),
+            TranscriptVerbosity::Full
+        );
+        let quiet = tree(&[]);
+        assert_eq!(
+            transcript_verbosity(&Sources::new(quiet.path())),
+            TranscriptVerbosity::Condensed
+        );
+        let broken = tree(&[(
+            ".servo.json",
+            r#"{"tui": {"transcript_verbosity": "nope"}}"#,
+        )]);
+        assert_eq!(
+            transcript_verbosity(&Sources::new(broken.path())),
+            TranscriptVerbosity::Condensed
         );
     }
 
