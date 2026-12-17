@@ -9,6 +9,8 @@ new session. It re-reads user and trusted project config, reloads the plugin set
 and re-renders the system prompt, then swaps in rebuilt hook chains, commands,
 provider, executor, context policy, slash commands, prompt, and redaction.
 Subsequent turns use the new wiring; the transcript and session ID stay the same.
+Logging and telemetry settings are not re-applied: changes to them take effect at
+the next session start or resume.
 
 It takes no arguments and is idle-only. While a turn or a hosted plugin command is
 running, `/reload` refuses rather than interrupting it. If any step fails, the

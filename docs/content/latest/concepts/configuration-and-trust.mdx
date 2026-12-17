@@ -157,9 +157,9 @@ credentials are never written. `SERVO_LOG_LEVEL` overrides the local level only.
 
 Trace export stays off until you configure `telemetry.otlp.endpoint`.
 `telemetry.otlp.include_content` defaults to false, and credentials are never
-exported even when it is true. Servo reloads config when a session starts or
-resumes, and when you run `/reload` for the current session, so these opt-ins
-follow the session's config.
+exported even when it is true. Changes to logging and telemetry settings apply
+at the next session start or resume; [`/reload`](/reference/slash-commands/reload/)
+does not re-apply them.
 
 ## Errors
 
