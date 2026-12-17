@@ -13,11 +13,12 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use futures::stream;
-use servo_agent_sdk::{Event, EventPayload, SessionId};
+use servo_agent_sdk::{Event, EventPayload, SessionId, SessionSnapshot};
 use servo_agent_sdk::{EventStream, StreamItem};
 use tokio::sync::{broadcast, watch};
 
 use crate::clock::utc_now;
+use crate::fold::{is_history, record};
 use crate::logging::{LOGGING_WARNING_CODE, LocalLogHandle};
 use crate::telemetry::{SessionTrace, TELEMETRY_WARNING_CODE, Telemetry};
 
@@ -118,6 +119,10 @@ struct EmitterInner {
     failed: Mutex<Option<SinkError>>,
     trace: Mutex<Option<TraceAttachment>>,
     logging: Mutex<Option<LogAttachment>>,
+    /// The history of what has been committed. Kept here because every writer
+    /// of the session's record goes through this emitter, and not every sink
+    /// keeps what it was given.
+    history: Mutex<SessionSnapshot>,
 }
 
 #[derive(Clone)]
@@ -167,6 +172,7 @@ impl Emitter {
                 failed: Mutex::new(None),
                 trace: Mutex::new(None),
                 logging: Mutex::new(None),
+                history: Mutex::new(SessionSnapshot::default()),
             }),
         }
     }
@@ -184,6 +190,34 @@ impl Emitter {
     /// earlier number can only be a mistake.
     pub fn adopt_seq(&self, last: u64) {
         self.inner.next_seq.fetch_max(last + 1, Ordering::Relaxed);
+    }
+
+    /// Take up the history of a resumed log, ahead of anything committed here.
+    pub(crate) fn adopt_history(&self, events: &[Event]) {
+        let mut earlier = SessionSnapshot::default();
+        for event in events {
+            record(&mut earlier, event.payload.clone());
+        }
+        let mut history = self.history_guard();
+        earlier.turns.append(&mut history.turns);
+        earlier.warnings.append(&mut history.warnings);
+        earlier.model_errors.append(&mut history.model_errors);
+        earlier.retries.append(&mut history.retries);
+        earlier.reaped.append(&mut history.reaped);
+        *history = earlier;
+    }
+
+    /// The turns, warnings, model errors, retries, and reaped commands committed
+    /// so far, in a snapshot that says nothing else.
+    pub(crate) fn history(&self) -> SessionSnapshot {
+        self.history_guard().clone()
+    }
+
+    fn history_guard(&self) -> std::sync::MutexGuard<'_, SessionSnapshot> {
+        self.inner
+            .history
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stamp a payload committed to the log and pass it on.
@@ -236,6 +270,7 @@ impl Emitter {
         let attachment = self.trace_attachment();
         let logging = self.log_attachment();
         let observed = (attachment.is_some() || logging.is_some()).then(|| payload.clone());
+        let history = is_history(&payload).then(|| payload.clone());
         let written = sink.map_or_else(
             || Err(io::Error::other("the session has ended")),
             |sink| sink.write(Event::committed(seq, (self.inner.clock)(), payload)),
@@ -243,6 +278,9 @@ impl Emitter {
         if let Err(error) = written {
             self.latch(SinkError::from(error));
             return false;
+        }
+        if let Some(payload) = history {
+            record(&mut self.history_guard(), payload);
         }
         if let Some(payload) = observed {
             if let Some(attachment) = attachment {

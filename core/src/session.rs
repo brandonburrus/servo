@@ -603,6 +603,7 @@ impl Session {
             crate::recover::recovery_with(&log.events, leftover_of(&left_behind, unsettled));
         let dropped_bytes = log.dropped_bytes;
         emitter.adopt_seq(recovery.last_seq);
+        emitter.adopt_history(&log.events);
         for payload in recovery.repair.iter().cloned() {
             emitter.commit(payload);
         }
@@ -1114,12 +1115,8 @@ impl Session {
             session: Some(self.info()),
             messages: self.messages(),
             ids,
-            turns: Vec::new(),
             last_message_id: self.logged.last().cloned(),
-            warnings: Vec::new(),
-            model_errors: Vec::new(),
-            retries: Vec::new(),
-            reaped: Vec::new(),
+            ..self.emitter.history()
         }
     }
 
@@ -9178,5 +9175,137 @@ mod tests {
             .expect("session info");
         assert_eq!(folded.api, "other_api");
         assert_eq!(folded.executor, "other_executor");
+    }
+
+    /// One of everything a snapshot keeps besides the transcript, as the loop,
+    /// the dispatcher, and a resume commit it.
+    fn commit_history(emitter: &Emitter) {
+        let turn = servo_agent_sdk::TurnId::from("turn_past");
+        let req = servo_agent_sdk::ReqId::from("req_past");
+        let kind = servo_agent_sdk::ErrorKind::new(servo_agent_sdk::ErrorKind::CONNECT);
+        emitter.commit(servo_agent_sdk::EventPayload::TurnStarted {
+            turn_id: turn.clone(),
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::ModelRetry {
+            req_id: req.clone(),
+            attempt: 1,
+            error_kind: kind.clone(),
+            status: None,
+            retry_in_ms: 1,
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::ModelError {
+            req_id: req,
+            error_kind: kind,
+            status: None,
+            message: "no route".to_owned(),
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::Warning {
+            code: "test".to_owned(),
+            message: "something to know".to_owned(),
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::CommandReaped {
+            pid: 7,
+            outcome: servo_agent_sdk::ReapOutcome::Stopped,
+            reason: None,
+        });
+        emitter.commit(servo_agent_sdk::EventPayload::TurnFinished {
+            turn_id: turn,
+            reason: servo_agent_sdk::TurnReason::Error,
+            stopped_by: None,
+        });
+    }
+
+    fn assert_history_matches(
+        seen: &servo_agent_sdk::SessionSnapshot,
+        events: Vec<servo_agent_sdk::Event>,
+    ) {
+        let folded = crate::fold::fold(events);
+        assert!(!folded.turns.is_empty());
+        assert_eq!(seen.turns, folded.turns);
+        assert_eq!(seen.warnings, folded.warnings);
+        assert_eq!(seen.model_errors, folded.model_errors);
+        assert_eq!(seen.retries, folded.retries);
+        assert_eq!(seen.reaped, folded.reaped);
+    }
+
+    #[tokio::test]
+    async fn a_context_policy_sees_the_history_the_log_folds_to() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let session = session_with_settings(
+            cwd.path(),
+            &keeps,
+            settings(cwd.path()),
+            Arc::new(UnusedProvider),
+        );
+        assert!(session.identity().ensure_created(session.emitter()));
+        commit_history(session.emitter());
+
+        let seen = session.context_snapshot();
+
+        assert_history_matches(&seen, committed(&keeps));
+        assert_eq!(seen.messages, session.messages());
+        assert_eq!(seen.ids.len(), seen.messages.len());
+    }
+
+    #[tokio::test]
+    async fn a_resumed_session_shows_its_context_policy_the_earlier_history() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let first = session_with_settings(
+            cwd.path(),
+            &keeps,
+            settings(cwd.path()),
+            Arc::new(UnusedProvider),
+        );
+        assert!(first.identity().ensure_created(first.emitter()));
+        commit_history(first.emitter());
+        let earlier = committed(&keeps);
+        drop(first);
+
+        let resumed_log = Keeps::default();
+        let resumed = Session::resume(
+            settings(cwd.path()),
+            reload_prompt("resumed"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(resumed_log.clone())),
+            &crate::recover::StoredLog::new(earlier.clone()),
+            Vec::new(),
+            false,
+        );
+        commit_history(resumed.emitter());
+
+        let all = earlier.into_iter().chain(committed(&resumed_log)).collect();
+        assert_history_matches(&resumed.context_snapshot(), all);
+    }
+
+    #[tokio::test]
+    async fn history_the_log_refused_is_not_shown_to_a_context_policy() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let session = Session::start(
+            settings(cwd.path()),
+            reload_prompt("before"),
+            Arc::new(UnusedProvider),
+            Shell::new(
+                Arc::new(LocalExecutor::new()),
+                ShellSettings::new(cwd.path()),
+            ),
+            Emitter::new(Arc::new(Refusing {
+                keeps: keeps.clone(),
+                refused: |payload| matches!(payload, servo_agent_sdk::EventPayload::Warning { .. }),
+            })),
+        );
+
+        commit_history(session.emitter());
+
+        let seen = session.context_snapshot();
+        assert!(seen.warnings.is_empty(), "{:?}", seen.warnings);
+        // What landed before the failure is still there.
+        assert_eq!(seen.model_errors, ["connect: no route"]);
     }
 }
