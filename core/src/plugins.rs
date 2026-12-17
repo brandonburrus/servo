@@ -808,7 +808,9 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
 /// With no redactor, every operation is a no-op.
 #[derive(Clone, Default)]
 pub struct RedactionBoundary {
-    redactor: Option<Arc<dyn Redactor>>,
+    /// Shared between clones, so a redactor inherited from an earlier boundary
+    /// reaches the executor and child handles already built over this one.
+    redactor: Arc<RwLock<Option<Arc<dyn Redactor>>>>,
     store: Option<Arc<dyn SecretStore>>,
     seeds: Arc<RwLock<Vec<String>>>,
 }
@@ -818,7 +820,7 @@ impl fmt::Debug for RedactionBoundary {
         f.debug_struct("RedactionBoundary")
             .field(
                 "redactor",
-                &self.redactor.as_ref().map(|redactor| redactor.id()),
+                &self.redactor().as_ref().map(|redactor| redactor.id()),
             )
             .field("store", &self.store.as_ref().map(|store| store.id()))
             .finish()
@@ -831,7 +833,7 @@ impl RedactionBoundary {
     #[must_use]
     pub fn new(redactor: Option<Arc<dyn Redactor>>, store: Option<Arc<dyn SecretStore>>) -> Self {
         Self {
-            redactor,
+            redactor: Arc::new(RwLock::new(redactor)),
             store,
             seeds: Arc::new(RwLock::new(Vec::new())),
         }
@@ -876,6 +878,29 @@ impl RedactionBoundary {
         self.add_seeds(other.known_values());
     }
 
+    /// Carry `earlier`'s protection into this boundary: every value it knew, and
+    /// its redactor when this one has none.
+    ///
+    /// A reload or a child session may be built from a plugin set without a
+    /// redactor, while what the earlier boundary redacted is still in the
+    /// transcript and the environment. Known values alone would protect nothing:
+    /// without a redactor every operation is a no-op.
+    pub fn inherit_from(&self, earlier: &Self) {
+        self.add_known_values_from(earlier);
+        let inherited = earlier.redactor();
+        let mut own = self.redactor.write().unwrap_or_else(|e| e.into_inner());
+        if own.is_none() {
+            *own = inherited;
+        }
+    }
+
+    fn redactor(&self) -> Option<Arc<dyn Redactor>> {
+        self.redactor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Compatibility no-op retained for callers that used to refresh the store
     /// before an operation. Stores now expose only values they have already
     /// resolved, without backend reads at host boundaries.
@@ -884,7 +909,7 @@ impl RedactionBoundary {
     /// Whether a redactor is installed, so trivial boundaries can skip fetches.
     #[must_use]
     pub fn is_active(&self) -> bool {
-        self.redactor.is_some()
+        self.redactor().is_some()
     }
 
     /// Redact one piece of text that is about to be persisted or displayed.
@@ -919,7 +944,7 @@ impl RedactionBoundary {
     /// Snapshot the redactor and the store's lazily resolved values for one
     /// boundary crossing.
     pub(crate) fn pass(&self) -> Option<RedactionPass> {
-        let redactor = Arc::clone(self.redactor.as_ref()?);
+        let redactor = self.redactor()?;
         let known = self.known_values();
         Some(RedactionPass { redactor, known })
     }

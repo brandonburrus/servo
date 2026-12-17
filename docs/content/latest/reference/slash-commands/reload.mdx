@@ -9,6 +9,9 @@ new session. It re-reads user and trusted project config, reloads the plugin set
 and re-renders the system prompt, then swaps in rebuilt hook chains, commands,
 provider, executor, context policy, slash commands, prompt, and redaction.
 Subsequent turns use the new wiring; the transcript and session ID stay the same.
+A reload never takes redaction away: if the reloaded plugin set has no redactor,
+as after disabling `secrets`, the session and the children it spawns afterwards
+keep the one it had until the session ends.
 The level set with [`/effort`](/reference/slash-commands/effort/) stays in force
 while the reloaded model still declares it. A level it no longer declares is
 cleared, so the model's configured default applies, and a reload whose provider

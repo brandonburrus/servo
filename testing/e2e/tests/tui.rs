@@ -998,3 +998,63 @@ fn changing_the_reasoning_level_is_refused_during_a_turn() {
     surface.type_at("\u{3}");
     assert_eq!(surface.wait_for_exit(), 3);
 }
+
+/// Disabling `secrets` and reloading does not take away the protection the
+/// session already gave: the provider key stays out of the request, the log, and
+/// the log of a child spawned afterwards.
+#[test]
+fn a_reload_without_the_redactor_keeps_the_key_out_of_the_session_and_its_children() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::write(scratch.path().join("key.txt"), "scenario-key").expect("a key file");
+    let scrubbed = || Assert {
+        body_not: Some("scenario-key".to_owned()),
+        ..Assert::default()
+    };
+    let reply = |text: &str, tool_calls| Reply {
+        assert: scrubbed(),
+        text: Some(text.to_owned()),
+        tool_calls,
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let delegate = common::scenario::ToolCall {
+        name: "bash".to_owned(),
+        arguments: serde_json::json!({
+            "command": "delegate \"$(cat key.txt)\"",
+            "description": "Ask a child session",
+        }),
+    };
+    let mock = Mock::start(vec![
+        reply("", vec![delegate]),
+        reply("the child looked", Vec::new()),
+        reply("the parent answered", Vec::new()),
+    ]);
+
+    let mut surface = Surface::start_fixture(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.type_at("/plugin disable secrets\r");
+    surface.wait_for("— disabled");
+    surface.wait_for(SETTLED);
+    surface.type_at("/reload\r");
+    surface.wait_for("Reloaded");
+    surface.wait_for(SETTLED);
+    surface.type_at("remember scenario-key\r");
+    surface.wait_for("the parent answered");
+    surface.wait_for(SETTLED);
+    surface.type_at("/quit\r");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    let sessions = scratch.path().join(".servo/sessions");
+    let logs: Vec<String> = std::fs::read_dir(&sessions)
+        .expect("the session store")
+        .map(|entry| entry.expect("an entry").path().join("events.jsonl"))
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).expect("a log"))
+        .collect();
+    assert_eq!(logs.len(), 2, "the parent and its child");
+    for log in &logs {
+        assert!(!log.contains("scenario-key"), "{log}");
+    }
+}

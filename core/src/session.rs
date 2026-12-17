@@ -1140,8 +1140,9 @@ impl Session {
         let mut refresh = refresher.refresh(&self.settings)?;
         // A key resolved for a model since switched away from is still in the
         // transcript, so the new boundary has to know it before it redacts
-        // anything, the rebuilt prompt included.
-        refresh.redaction.add_known_values_from(&self.redaction);
+        // anything, the rebuilt prompt included. It keeps this session's
+        // redactor when the reloaded set brought none.
+        refresh.redaction.inherit_from(&self.redaction);
         refresh.prompt = refresh.redaction.redact_prompt(&refresh.prompt);
         let prompt_sha256 = sha256_hex(refresh.prompt.text().as_bytes());
         let stored = match &self.settings.blobs {
@@ -8329,6 +8330,35 @@ mod tests {
             report.system_prompt_sha256,
             crate::hash::sha256_hex(b"use [redacted]")
         );
+    }
+
+    #[tokio::test]
+    async fn a_reload_to_a_set_with_no_redactor_keeps_redacting_what_the_session_knew() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let (mut session, _) = knowing_a_key(cwd.path(), "unused");
+        // What the host builds its executor and child hosting from, before the
+        // session ever sees the refresh.
+        let handed = Arc::new(Mutex::new(crate::plugins::RedactionBoundary::default()));
+        let kept = Arc::clone(&handed);
+        let cwd_path = cwd.path().to_path_buf();
+        session.set_refresher(Arc::new(ClosureRefresher(move |_: &SessionSettings| {
+            let mut fresh = refresh(&cwd_path, reload_prompt("use resolved-key"));
+            // The redactor's plugin was disabled, so nothing came with one.
+            fresh.redaction =
+                crate::plugins::RedactionBoundary::default().with_seeds(["configured-key"]);
+            *kept.lock().expect("the lock") = fresh.redaction.clone();
+            Ok(fresh)
+        })));
+
+        session.reload().await.expect("the reload succeeds");
+
+        assert_eq!(session.prompt().text(), "use [redacted]");
+        for boundary in [&session.redaction, &*handed.lock().expect("the lock")] {
+            assert_eq!(
+                boundary.redact_text("resolved-key configured-key"),
+                "[redacted] [redacted]"
+            );
+        }
     }
 
     /// A session on `low` and `high`, defaulting to `high`, whose reload
