@@ -7,8 +7,8 @@
 //! purpose rather than guessed.
 
 use servo_agent_sdk::{
-    Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot, TurnRecord,
-    answered_calls,
+    ApprovalRecord, Event, EventPayload, Message, ReapedRecord, SessionInfo, SessionSnapshot,
+    TurnRecord, answered_calls,
 };
 
 use crate::shell::result_header;
@@ -223,6 +223,31 @@ pub fn fold(events: impl IntoIterator<Item = Event>) -> SessionSnapshot {
                 reason,
             }),
             EventPayload::Warning { message, .. } => snapshot.warnings.push(message),
+            EventPayload::ApprovalRequested {
+                approval_id,
+                call_id,
+                detail,
+                ..
+            } => snapshot.approvals.push(ApprovalRecord {
+                approval_id,
+                call_id,
+                detail,
+                resolution: None,
+            }),
+            EventPayload::ApprovalResolved {
+                approval_id,
+                decision,
+                by,
+            } => {
+                if let Some(record) = snapshot
+                    .approvals
+                    .iter_mut()
+                    .rev()
+                    .find(|record| record.approval_id == approval_id)
+                {
+                    record.resolution = Some((decision, by));
+                }
+            }
             EventPayload::ModelError {
                 error_kind: kind,
                 message,

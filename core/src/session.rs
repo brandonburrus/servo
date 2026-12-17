@@ -13,15 +13,20 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use servo_agent_sdk::{
+    ApprovalReport, BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped,
+    RegisteredHook, Result,
+};
+use servo_agent_sdk::{
     BASH_TOOL_NAME, BashArgs, BlobRef, CallId, ContentPart, EventPayload, FinishReason, HookPoint,
     Message, ModelDelta, ModelReply, ModelRequest, MsgId, PluginRef, ReapOutcome, ReasoningEffort,
     ReasoningInfo, ReqId, SessionId, SessionInfo, Sha256Hex, StoppedBy, ToolCall, ToolCallDelta,
     ToolDefinition, TurnId, TurnReason, Usage,
 };
-use servo_agent_sdk::{
-    BashCall, BashOutput, EndReason, Error, HookEvent, Provider, Reaped, RegisteredHook, Result,
-};
 use tokio_util::sync::CancellationToken;
+
+mod escalation;
+
+pub(crate) use escalation::Approvals;
 
 use crate::child::{ModelSelector, ReasoningSelector};
 use crate::config::ReasoningProfile;
@@ -357,6 +362,8 @@ impl Identity {
 /// the `transcript` here is the same log folded forward, kept so a round does not
 /// re-read it.
 pub struct Session {
+    /// Who answers when a refused command asks to run again.
+    approvals: Arc<Approvals>,
     settings: SessionSettings,
     prompt: Prompt,
     prompt_sha256: Sha256Hex,
@@ -453,6 +460,7 @@ impl Session {
         }
         Self {
             hooks: chain_for(&settings, emitter.clone()),
+            approvals: Arc::default(),
             redaction: RedactionBoundary::default(),
             settings,
             prompt,
@@ -605,6 +613,7 @@ impl Session {
         let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
+            approvals: Arc::default(),
             redaction: RedactionBoundary::default(),
             settings,
             prompt,
@@ -946,6 +955,16 @@ impl Session {
     pub fn share_model(&mut self, selector: &ModelSelector) {
         selector.set(self.model_selector());
         self.selector = Some(selector.clone());
+    }
+
+    /// Say who answers this session's approval requests. Until then nobody is
+    /// asked and every request is refused.
+    pub fn set_approvals(&mut self, report: ApprovalReport) {
+        self.approvals = Arc::new(Approvals::new(report));
+    }
+
+    pub(crate) fn approvals(&self) -> Arc<Approvals> {
+        Arc::clone(&self.approvals)
     }
 
     /// Install the host's redaction boundary.
@@ -1984,22 +2003,27 @@ impl Session {
             emitter: &self.emitter,
             call_id: call_id.clone(),
         };
-        let outcome = self
-            .shell
-            .run_with(
-                ShellCall {
-                    call_id: call_id.as_str(),
-                    command: &args.command,
-                    dir: args.dir.as_deref(),
-                    timeout_s: args.timeout,
-                },
-                cancel,
-                Some(&tap),
-            )
-            .await;
+        let call = ShellCall {
+            call_id: call_id.as_str(),
+            command: &args.command,
+            dir: args.dir.as_deref(),
+            timeout_s: args.timeout,
+            grant: None,
+        };
+        let mut outcome = self.shell.run_with(call, cancel, Some(&tap)).await;
+        let mut note = None;
+        if let Ok(refused) = &outcome
+            && !refused.denials.is_empty()
+            && !cancel.is_cancelled()
+        {
+            let refused = refused.clone();
+            let escalated = self.escalate(&call_id, call, refused, cancel, &tap).await;
+            outcome = escalated.outcome;
+            note = Some(escalated.note);
+        }
 
         let (payload, content) = match outcome {
-            Ok(outcome) => self.ran(&call_id, outcome, cancel).await,
+            Ok(outcome) => self.ran(&call_id, outcome, note.as_deref(), cancel).await,
             Err(error) => {
                 let mut note = error.to_string();
                 if let Some(pass) = self.redaction.pass() {
@@ -2040,9 +2064,15 @@ impl Session {
         &self,
         call_id: &CallId,
         outcome: Outcome,
+        note: Option<&str>,
         cancel: &CancellationToken,
     ) -> (EventPayload, String) {
         let mut output = self.after_hooks(call_id, &outcome, cancel).await;
+        // Ahead of the output, and before redaction, which covers it too. The
+        // byte and line counts stay the command's own.
+        if let Some(note) = note {
+            output.text = format!("{note}\n{}", output.text);
+        }
         // Mandatory host redaction runs after the hooks and independently of turn
         // cancellation: a cancelled turn skips `ToolAfter`, but the command's
         // output is still committed to `tool.finished` and the transcript.
@@ -2881,6 +2911,7 @@ mod tests {
                     command: "for i in $(seq 1 100); do echo line $i; done",
                     dir: None,
                     timeout_s: Some(30),
+                    grant: None,
                 },
                 &CancellationToken::new(),
             )
@@ -4746,6 +4777,7 @@ mod tests {
                 command: "printf 'a\\nb\\n'",
                 dir: None,
                 timeout_s: Some(30),
+                grant: None,
             },
             &CancellationToken::new(),
             Some(&tap),
