@@ -89,6 +89,14 @@ pub trait SessionHandle: Send + Sync {
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
+    fn reasoning(&self) -> ReasoningInfo {
+        ReasoningInfo::default()
+    }
+    async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo> {
+        Err(Error::Invalid(
+            "this session handle cannot change reasoning effort".to_owned(),
+        ))
+    }
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
 }
 ```
@@ -102,6 +110,22 @@ replays committed events after that sequence number first. `EventStream` yields
 `SessionSnapshot` carries `session`, `messages`, `ids`, `turns`,
 `last_message_id`, `warnings`, `model_errors`, `retries`, and `reaped`, plus
 `last_assistant_text()`.
+
+`ReasoningInfo` carries `effort: Option<String>` (the effective effort the next
+request will carry, from the stored override or the model's configured default)
+and `supported: Vec<String>` (the levels the model declares). The default
+`SessionHandle::reasoning` reports no effort and no supported levels for a stub or
+log-only handle. `set_reasoning(Some(level))` validates the level against the
+model and encoder before committing `reasoning.changed`; a refusal leaves the
+session unchanged. `set_reasoning(None)` clears the stored override. The handle
+for the session a command runs inside refuses changes with `Error::Reentrant`,
+and a child handle refuses because a plugin-driven child is driven by the `ask`
+that started it.
+
+A child session uses its own model profile and configured default reasoning
+effort; it never inherits the parent's explicit override. Switching models with
+`set_model` clears a stored override the new model does not declare, and the new
+model's configured default applies.
 
 `ChildSpec::new(task)` carries optional `system_prompt`, `model`, `commands`
 (`CommandFilter::Only` or `All`), `cwd`, and `max_depth`. `DEFAULT_MAX_DEPTH` is

@@ -6,7 +6,7 @@ order: 30
 
 With no argument, `/model` reports the model the session will ask: the configured default until the session has run a turn, then the session's own choice. Pass a `provider/model` name to switch models between turns. A name that does not resolve leaves the current model unchanged and reports the error.
 
-A model switch applies between turns. To change models while a turn is running, interrupt the turn with `Esc` first, then run `/model`.
+A model switch applies between turns. To change models while a turn is running, interrupt the turn with `Esc` first, then run `/model`. A switch also clears a stored reasoning-effort override when the new model does not declare that level.
 
 ## See also
 
