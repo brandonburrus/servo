@@ -78,6 +78,20 @@ static PROVIDER: Node = Node::Object(&[
     ("api_key_secret", Node::String),
     ("extra_body", Node::OpenObject(&[])),
     ("headers", Node::Map(&Node::String)),
+    (
+        "capabilities",
+        Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+    ),
+    (
+        "models",
+        Node::Map(&Node::Object(&[
+            (
+                "capabilities",
+                Node::Object(&[("reasoning", Node::Object(&[("efforts", Node::Strings)]))]),
+            ),
+            ("default_reasoning_effort", Node::String),
+        ])),
+    ),
 ]);
 
 /// Top-level plugin/built-in entry: host-reserved keys are typed here, the rest
@@ -660,15 +674,10 @@ fn removed_hint(path: &str) -> Option<&'static str> {
              string with SI/IEC units such as \"32GiB\", \"10MB\", or \"100KiB\" (S443), and \
              bare byte numbers are rejected",
         ),
-        "providers" if segments.contains(&"default_reasoning_effort") => Some(
-            "per-model default reasoning effort is planned for F87 / S277 / S278 / S301 \
-             (and proposed user-only pending F94): it sets the model's default for new \
-             sessions and is overridden by --effort/--thinking and /effort",
-        ),
         "providers" if segments.contains(&"capabilities") => Some(
-            "provider/model capabilities are planned for F112 / S421 / S424 / S425: roles, \
-             parts, request params, and reasoning echo/efforts; explicit declarations win and \
-             omitted endpoint capabilities are sniffed and cached per endpoint",
+            "provider/model capabilities beyond reasoning are planned for F112 / S421 / S424 / \
+             S425: roles, parts, request params, and reasoning echo; F87 reads only explicitly \
+             declared capabilities.reasoning.efforts and never sniffs the endpoint",
         ),
         "providers" if last == "credential" => Some(
             "credential references are planned for F13 / S362; use api_key_env or \
@@ -739,6 +748,48 @@ mod tests {
             "telemetry": { "otlp": { "endpoint": "http://localhost:4317", "protocol": "grpc", "include_content": false } }
         }))
         .expect("a complete config");
+    }
+
+    #[test]
+    fn reasoning_capabilities_and_model_defaults_are_user_layer_only() {
+        user(json!({
+            "providers": {
+                "openai": {
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {
+                        "gpt-5": {
+                            "capabilities": {"reasoning": {"efforts": []}},
+                            "default_reasoning_effort": "low"
+                        }
+                    }
+                }
+            }
+        }))
+        .expect("F87 reasoning keys are accepted in user config");
+
+        let error = user(json!({
+            "providers": {"openai": {"capabilities": {"reasoning": {"echo": true}}}}
+        }))
+        .expect_err("other capability keys stay deferred");
+        assert!(error.hint().contains("F112"), "{}", error.hint());
+
+        let error = check(json!({
+            "providers": {"openai": {"capabilities": {"reasoning": {"efforts": ["low"]}}}}
+        }))
+        .expect_err("project provider capabilities are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.capabilities, which only user config may set"
+        );
+
+        let error = check(json!({
+            "providers": {"openai": {"models": {"gpt-5": {"capabilities": {"reasoning": {"efforts": ["low"]}}}}}}
+        }))
+        .expect_err("project model capabilities are forbidden");
+        assert_eq!(
+            error.problem(),
+            "sets providers.openai.models.gpt-5.capabilities, which only user config may set"
+        );
     }
 
     #[test]

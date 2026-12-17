@@ -299,6 +299,7 @@ impl FakeSession {
                 plugins: Vec::<PluginRef>::new(),
                 system_prompt_sha256: Sha256Hex::new("0".repeat(64)),
                 system_prompt_blob: BlobRef::new(""),
+                reasoning_effort: None,
             },
         );
         events.push(event.clone());

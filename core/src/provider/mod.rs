@@ -6,10 +6,10 @@ mod chat_completions;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use servo_agent_sdk::{Error, Provider, Result, SecretStore, SecretValue};
+use servo_agent_sdk::{Error, Result, SecretStore, SecretValue};
 
 use crate::config::{Config, Endpoint, KeySource};
-use crate::session::{ModelChoice, Providers};
+use crate::session::{ModelChoice, Providers, ResolvedProvider, ResolvedProviderWithRedaction};
 
 pub use chat_completions::ChatCompletions;
 pub(crate) use chat_completions::{ENCODER_VERSION, encode_body};
@@ -97,10 +97,7 @@ pub fn resolve_key(
 }
 
 impl ConfiguredProviders {
-    fn resolve_with_values(
-        &self,
-        spec: &str,
-    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+    fn resolve_with_values(&self, spec: &str) -> Result<ResolvedProviderWithRedaction> {
         let (model, endpoint) = self
             .config
             .resolve_again(spec, &self.env, "the model you asked for")
@@ -110,6 +107,7 @@ impl ConfiguredProviders {
         let provider =
             ChatCompletions::with_key(&endpoint, &model.id, key.expose_secret().to_owned())
                 .map_err(|error| Error::Invalid(error.to_string()))?;
+        let reasoning = self.config.reasoning_profile(&model);
         Ok((
             Arc::new(provider),
             ModelChoice {
@@ -117,6 +115,7 @@ impl ConfiguredProviders {
                 model: model.id,
                 api: endpoint.api,
             },
+            reasoning,
             values,
         ))
     }
@@ -143,9 +142,9 @@ fn redaction_values_for(
 }
 
 impl Providers for ConfiguredProviders {
-    fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)> {
-        let (provider, choice, _) = self.resolve_with_values(spec)?;
-        Ok((provider, choice))
+    fn resolve(&self, spec: &str) -> Result<ResolvedProvider> {
+        let (provider, choice, reasoning, _) = self.resolve_with_values(spec)?;
+        Ok((provider, choice, reasoning))
     }
 
     fn redaction_values(&self, spec: &str) -> Vec<String> {
@@ -158,14 +157,10 @@ impl Providers for ConfiguredProviders {
         redaction_values_for(&endpoint, &self.env, key.as_deref())
     }
 
-    fn resolve_with_redaction(
-        &self,
-        spec: &str,
-    ) -> Result<(Arc<dyn Provider>, ModelChoice, Vec<String>)> {
+    fn resolve_with_redaction(&self, spec: &str) -> Result<ResolvedProviderWithRedaction> {
         self.resolve_with_values(spec)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -284,7 +279,7 @@ mod tests {
         let config = load(&sources, Some("local/qwen3")).expect("loads");
         let store: Arc<dyn SecretStore> = Arc::new(MemoryStore::with("provider/local", "k"));
         let providers = ConfiguredProviders::new(config, sources.env, Some(store));
-        let (_, choice) = providers
+        let (_, choice, _) = providers
             .resolve("local/qwen3")
             .expect("the stored key is found");
         assert_eq!(choice.model, "qwen3");
@@ -328,7 +323,7 @@ mod tests {
             (KEY_VAR, "from-the-snapshot"),
         ]);
 
-        let (_, choice) = providers
+        let (_, choice, _) = providers
             .resolve("local/qwen3")
             .expect("the snapshot's key is enough, though the process has none");
 
@@ -373,7 +368,7 @@ mod tests {
             Some(Arc::clone(&store) as Arc<dyn SecretStore>),
         );
 
-        let (_, choice, values) = providers
+        let (_, choice, _, values) = providers
             .resolve_with_redaction("local/qwen3")
             .expect("the stored key is found");
 
