@@ -331,6 +331,13 @@ prompt mark, `◆` is the turn mark, and a streaming reply has no mark of its ow
   and the unseen count. Returning to the bottom of the frozen snapshot — by
   scrolling down, paging down, or `Ctrl+End` — follows the live transcript again
   in the same frame.
+- **Following only moves up.** While following, the view keeps the highest top
+  row the transcript has reached. A block streaming taller lifts the rows above
+  it, and when it settles or folds those rows stay where they rose rather than
+  dropping back down. A shrink leaves blank rows below the anchored view unless
+  the transcript no longer reaches the anchor, in which case the top is clamped
+  so the newest row stays visible. Because a live block is clamped to the lower
+  half, the anchor normally leaves room for the compact result.
 - **New rows are counted, not shown.** While frozen, rows that arrive below the
   snapshot are counted on the transcript's bottom edge over the row already
   there: `↓ 7 new rows · Ctrl+End to follow` in `DIM` with the arrow in `ACCENT`.

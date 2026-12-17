@@ -49,6 +49,8 @@ As Servo works, completed commands and their output appear in the transcript acc
 
 You can keep typing while a turn runs. Pressing `Enter` queues your message above the input instead of interrupting the current turn. Queued messages wait until the turn ends.
 
+While the transcript follows the newest output, a streaming block that grows lifts the transcript and leaves the rows above it in place when it folds, so the screen does not bounce. Scroll up to freeze earlier output; scrolling back to the bottom or pressing `Ctrl+End` follows the newest output again.
+
 Press `Esc` or `Ctrl+C` to interrupt the running turn. The [keybinds reference](/reference/keybinds/) lists every terminal shortcut.
 
 Lines that start with `/` control the terminal interface itself instead of reaching the model. Use `/help` to list commands, `/new` or `/resume` to change sessions, and `/model` to switch models between turns. The [slash commands reference](/reference/slash-commands/) covers every built-in command and how each one behaves.

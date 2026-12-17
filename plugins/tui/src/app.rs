@@ -810,6 +810,8 @@ impl App {
         self.frozen = None;
         self.frozen_high = 0;
         self.unseen = 0;
+        // Ctrl+End is a fresh follow, not the anchor left by the last draw.
+        self.scroll = 0;
     }
 
     /// Move the transcript by `rows`, up when `up` is set.
@@ -818,7 +820,7 @@ impl App {
     /// transcript's height: asking for a row past the end lands on the end, and
     /// landing there is what starts the view following again.
     fn scroll_by(&mut self, up: bool, rows: usize) {
-        if rows == 0 {
+        if rows == 0 || (!up && self.follow) {
             return;
         }
         if up {
@@ -4350,6 +4352,15 @@ last line\n",
         assert!(!app.follow, "the top is not a row to follow");
         app.key(KeyEvent::new(KeyCode::End, KeyModifiers::CONTROL));
         assert!(app.follow, "ctrl-end follows it again");
+        assert_eq!(
+            app.scroll, 0,
+            "following starts from the live end rather than the old anchor"
+        );
+        key(&mut app, KeyCode::PageDown);
+        assert_eq!(
+            app.scroll, 0,
+            "paging down while following does not scroll past the newest row"
+        );
     }
 
     /// An interrupt means three things, and which one depends on what is

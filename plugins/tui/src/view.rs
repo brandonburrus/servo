@@ -73,6 +73,9 @@ pub(crate) struct View<'a> {
     pub(crate) usage: Option<Usage>,
     pub(crate) status: &'a Status,
     /// The first row of the transcript to show, once it is scrolled up.
+    /// While following, it is also the highest row the view has reached, so a
+    /// streaming block that grows and then folds does not move the rows above it
+    /// back down.
     pub(crate) scroll: usize,
     /// Whether the transcript follows its newest row.
     pub(crate) follow: bool,
@@ -655,6 +658,9 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
         (false, _) => 0,
     };
     let live_bottom = bottom_of(live_total);
+    // Following keeps the highest row the transcript has reached, so a live
+    // block that grows and then folds leaves the rows above it where they rose.
+    let follow_top = live_bottom.max(view.scroll.min(live_total.saturating_sub(1)));
 
     let mut freeze = None;
     let mut unseen = 0usize;
@@ -683,7 +689,7 @@ fn draw_transcript(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) -> Settle
                 (live_blocks, live_total, live_bottom, true, None)
             }
         }
-        _ if view.follow => (live_blocks, live_total, live_bottom, true, None),
+        _ if view.follow => (live_blocks, live_total, follow_top, true, None),
         _ => {
             let top = view.scroll.min(live_bottom);
             if top >= live_bottom {
@@ -3445,6 +3451,71 @@ mod tests {
             .draw(|frame| again = draw(frame, &view))
             .expect("the frame renders");
         assert_eq!(again, settled, "a settled row is already where it belongs");
+    }
+
+    /// A block streaming in lifts the transcript as it grows; when it settles
+    /// and folds, the rows above it stay where they reached rather than dropping
+    /// back down. The live block is bounded to the lower half, so the anchor
+    /// stays on the transcript and the folded view has room left below it.
+    #[test]
+    fn a_settled_stream_does_not_move_rows_above_it_back_down() {
+        let mut blocks: Vec<Block> = (1..=12).map(|n| turn(&format!("question {n}"))).collect();
+        let idle = Status::Idle;
+        let thinking = Status::Thinking;
+        let mut screen = view(&blocks, &idle);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        let (_, settled) = drawn_settled(&screen, 60, 30);
+
+        blocks.push(Block::Reply {
+            reasoning: "thinking row 1\n\n".to_owned(),
+            text: String::new(),
+            running: true,
+            thought: None,
+            thinking: true,
+        });
+        screen = view(&blocks, &thinking);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.scroll = settled.top;
+        let (_, started) = drawn_settled(&screen, 60, 30);
+        assert!(started.follow);
+
+        let long = (1..=30)
+            .map(|n| format!("thinking row {n}\n\n"))
+            .collect::<String>();
+        if let Some(Block::Reply { reasoning, .. }) = blocks.last_mut() {
+            *reasoning = long;
+        }
+        screen = view(&blocks, &thinking);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.scroll = started.top;
+        let (growing, tall) = drawn_settled(&screen, 60, 30);
+        assert!(tall.follow);
+        assert!(
+            tall.top > started.top,
+            "the streaming block has lifted the transcript"
+        );
+
+        *blocks.last_mut().expect("a streamed block") = pure_thought(4_200, "thinking row 1");
+        screen = view(&blocks, &idle);
+        screen.transcript = TranscriptVerbosity::Condensed;
+        screen.scroll = tall.top;
+        let (folded, done) = drawn_settled(&screen, 60, 30);
+        assert!(done.follow, "the view is still following");
+        assert_eq!(
+            done.top, tall.top,
+            "the row the transcript reached is kept when the stream folds"
+        );
+        let row = |frame: &str, text: &str| {
+            frame
+                .lines()
+                .position(|line| line.contains(text))
+                .unwrap_or_else(|| panic!("{text} is on screen:\n{frame}"))
+        };
+        assert_eq!(
+            row(&growing, "question 12"),
+            row(&folded, "question 12"),
+            "the row above the stream stays put:\n{growing}\n---\n{folded}"
+        );
     }
 
     /// A thought that folds when the answer starts must not make the frozen
