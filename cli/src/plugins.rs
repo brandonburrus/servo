@@ -277,7 +277,10 @@ impl From<PluginListing> for Row {
 /// missing command is looking for, and leaving the row out would read as "this
 /// build has no jobs".
 pub(crate) fn ls(json: bool) -> Result<u8, Fail> {
-    let set = crate::app::load_plugins()?;
+    let set = crate::app::load_plugins_to_list(
+        None,
+        servo_agent_core::ProjectConfigPolicy::RequireTrust,
+    )?;
     let rows = rows(&set);
     if json {
         for row in &rows {
@@ -316,7 +319,7 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
         },
         || validate_candidate(&setup, name, enabled),
         || {
-            let (_, set) = load_validated(&reload_sources)?;
+            let (_, set) = load_validated(&reload_sources, enabled)?;
             Ok(set)
         },
     )
@@ -337,19 +340,31 @@ pub(crate) fn set(name: &str, enabled: bool, json: bool) -> Result<u8, Fail> {
 pub(crate) fn load_unvalidated(
     setup: &servo_agent_core::PromptSetup,
 ) -> Result<PluginSet, PluginError> {
-    PluginSet::load(&builtins(), &setup.plugins, REQUIRED, program())
+    PluginSet::load_for_administration(&builtins(), &setup.plugins, REQUIRED, program())
 }
 
 /// Load and validate the plugin set for a config read without a model.
-pub(crate) fn load_set(setup: &servo_agent_core::PromptSetup) -> Result<PluginSet, PluginError> {
-    load_settings(&setup.plugins, &setup.runtime)
+pub(crate) fn load_set(
+    setup: &servo_agent_core::PromptSetup,
+    enabling: bool,
+) -> Result<PluginSet, PluginError> {
+    load_settings(&setup.plugins, &setup.runtime, enabling)
 }
 
+/// The set a toggle produces, validated. Turning a plugin off has to work while
+/// an external program is missing, so only turning one on insists that every
+/// program can run.
 fn load_settings(
     settings: &servo_agent_core::PluginSettings,
     runtime: &servo_agent_core::RuntimeSelection,
+    enabling: bool,
 ) -> Result<PluginSet, PluginError> {
-    let set = PluginSet::load(&builtins(), settings, REQUIRED, program())?;
+    let load = if enabling {
+        PluginSet::load
+    } else {
+        PluginSet::load_for_administration
+    };
+    let set = load(&builtins(), settings, REQUIRED, program())?;
     set.validate_runtime(runtime)?;
     Ok(set)
 }
@@ -358,10 +373,11 @@ fn load_settings(
 /// executor selections.
 pub(crate) fn load_validated(
     sources: &Sources,
+    enabling: bool,
 ) -> Result<(servo_agent_core::PromptSetup, PluginSet), PluginError> {
     let setup = servo_agent_core::load_prompt_config(sources)
         .map_err(|error| PluginError::new(error.problem(), error.hint()))?;
-    let set = load_set(&setup)?;
+    let set = load_set(&setup, enabling)?;
     Ok((setup, set))
 }
 
@@ -382,7 +398,7 @@ pub(crate) fn validate_candidate(
             .or_default()
             .insert("disabled".to_owned(), serde_json::Value::Bool(true));
     }
-    load_settings(&settings, &setup.runtime).map(|_| ())
+    load_settings(&settings, &setup.runtime, enabled).map(|_| ())
 }
 
 fn toggle_json(toggle: &PluginToggle) -> String {
@@ -1041,7 +1057,7 @@ mod tests {
                 .iter()
                 .any(|row| row.id == "core")
         );
-        let error = load_set(&setup).expect_err("unknown provider api is rejected");
+        let error = load_set(&setup, true).expect_err("unknown provider api is rejected");
         assert!(error.problem().contains("unknown_api"), "{error}");
         let error = validate_candidate(&setup, "tui", false).expect_err("candidate is invalid too");
         assert!(error.problem().contains("unknown_api"), "{error}");
@@ -1052,7 +1068,7 @@ mod tests {
         )
         .expect("write");
         let setup = servo_agent_core::load_prompt_config(&sources).expect("loads");
-        load_set(&setup).expect("registered ids validate");
+        load_set(&setup, true).expect("registered ids validate");
         validate_candidate(&setup, "tui", false).expect("disabling tui keeps the build valid");
         validate_candidate(&setup, "tui", true).expect("enabling tui is valid");
     }

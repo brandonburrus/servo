@@ -112,8 +112,15 @@ impl Plugin for Fixture {
     }
 }
 
+/// Names another program for the external command, so a test can register one
+/// that cannot run.
+pub const EXTERNAL_PROGRAM_ENV: &str = "FIXTURE_EXTERNAL_PROGRAM";
+
 /// An absolute environment-printing executable, when this platform has one.
 fn external_program() -> Option<std::path::PathBuf> {
+    if let Some(program) = std::env::var_os(EXTERNAL_PROGRAM_ENV) {
+        return Some(program.into());
+    }
     ["/usr/bin/env", "/bin/env"]
         .into_iter()
         .map(std::path::PathBuf::from)

@@ -287,6 +287,16 @@ pub(crate) fn load_plugins_at_policy(
     .map_err(fail_plugin)
 }
 
+/// [`load_plugins_at_policy`] for a listing, which has to name a plugin whose
+/// program is missing so that it can be turned off.
+pub(crate) fn load_plugins_to_list(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> Result<PluginSet, Fail> {
+    let setup = load_prompt_config(&sources_at(cwd, policy)?).map_err(fail_from)?;
+    plugins::load_unvalidated(&setup).map_err(fail_plugin)
+}
+
 /// The command level a surface starts on, read from a session's own workspace.
 ///
 /// `cwd` is the same override [`load_plugins_at`] takes and for the same reason:

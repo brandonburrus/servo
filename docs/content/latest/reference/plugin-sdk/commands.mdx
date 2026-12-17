@@ -52,7 +52,9 @@ registry.external_command(
 ```
 
 The path must be absolute and point to an existing executable file; the host
-validates this when the plugin set freezes. Collisions with commands, other
+validates this when the plugin set freezes. A session does not start without it,
+but `servo plugin ls` and `servo plugin disable` still work, so the plugin can be
+turned off. Collisions with commands, other
 external commands, reserved names (`servo`, `bash`, and the binary's own name),
 and invalid allowlists are rejected naming both plugins. On invocation the host
 runs the executable directly through the session's selected executor — no shell,

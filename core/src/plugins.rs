@@ -117,6 +117,29 @@ impl PluginSet {
         required: &[&str],
         program: &str,
     ) -> std::result::Result<Self, PluginError> {
+        Self::load_checking(plugins, settings, required, program, true)
+    }
+
+    /// [`load`](Self::load) for the commands that repair a config.
+    ///
+    /// An external program that cannot run is not refused, so the plugin naming it
+    /// can still be listed and turned off. Nothing loaded this way hosts commands.
+    pub fn load_for_administration(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+        program: &str,
+    ) -> std::result::Result<Self, PluginError> {
+        Self::load_checking(plugins, settings, required, program, false)
+    }
+
+    fn load_checking(
+        plugins: &[Arc<dyn Plugin>],
+        settings: &PluginSettings,
+        required: &[&str],
+        program: &str,
+        runnable: bool,
+    ) -> std::result::Result<Self, PluginError> {
         let manifests = collect(plugins)?;
         check_configured_ids(&manifests, settings)?;
 
@@ -165,7 +188,7 @@ impl PluginSet {
         check_redactors(&contributions)?;
         check_providers(&contributions)?;
         check_context_policies(&contributions)?;
-        check_external_commands(&contributions, program)?;
+        check_external_commands(&contributions, program, runnable)?;
         let mut warnings = summary_warnings(&contributions);
         warnings.extend(builtin_warnings(&contributions));
 
@@ -495,6 +518,7 @@ fn check_context_policies(contributions: &Contributions) -> std::result::Result<
 fn check_external_commands(
     contributions: &Contributions,
     program: &str,
+    runnable: bool,
 ) -> std::result::Result<(), PluginError> {
     let mut seen: Vec<(&str, &str)> = Vec::new();
     for registered in contributions.external_commands() {
@@ -589,7 +613,7 @@ fn check_external_commands(
         let executable = std::fs::metadata(path)
             .map(|meta| meta.is_file() && is_executable(&meta))
             .unwrap_or(false);
-        if !executable {
+        if runnable && !executable {
             return Err(PluginError::new(
                 format!(
                     "the `{}` plugin's external command `{}` points at `{}`, which is not an \
@@ -598,7 +622,11 @@ fn check_external_commands(
                     spec.name,
                     path.display()
                 ),
-                "register an absolute path to an existing executable file",
+                format!(
+                    "install an executable there, or turn the plugin off with `{program} plugin \
+                     disable {0}` (`{0}.disabled` in the config)",
+                    registered.plugin
+                ),
             ));
         }
         seen.push((spec.name.as_str(), &registered.plugin));
@@ -3229,6 +3257,34 @@ mod tests {
         assert!(
             not_executable.problem().contains("not an executable file"),
             "{not_executable}"
+        );
+    }
+
+    #[test]
+    fn administration_loads_a_set_whose_program_cannot_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let absent = dir.path().join("absent");
+        let load = |specs, program: std::path::PathBuf| {
+            PluginSet::load_for_administration(
+                &ext_plugins("ext", specs, program),
+                &settings("{}"),
+                &[],
+                "servo",
+            )
+        };
+        let set = load(vec![spec("probe-ext")], absent).expect("a missing program loads");
+        assert_eq!(set.external_commands().len(), 1);
+
+        // Only the program's presence is forgiven.
+        let relative = load(vec![spec("probe-ext")], "probe".into()).unwrap_err();
+        assert!(
+            relative.problem().contains("relative program path"),
+            "{relative}"
+        );
+        let reserved = load(vec![spec("bash")], dir.path().join("absent")).unwrap_err();
+        assert!(
+            reserved.problem().contains("harness answers to itself"),
+            "{reserved}"
         );
     }
 

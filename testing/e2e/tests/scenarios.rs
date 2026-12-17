@@ -124,6 +124,11 @@ fn a_configured_sandbox_mode_runs_commands_through_a_plugin_executor() {
 }
 
 #[test]
+fn a_plugin_whose_program_is_missing_can_still_be_listed_and_disabled() {
+    common::run("plugin-missing-program");
+}
+
+#[test]
 fn a_headless_run_works_with_the_tui_plugin_disabled() {
     common::run("tui-disabled");
 }

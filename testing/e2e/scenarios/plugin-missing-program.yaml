@@ -1,0 +1,37 @@
+# A plugin whose external program is missing stops a session, and the commands
+# that repair the config still work: listing, then disabling that plugin.
+# Enabling it again stays refused while the program is missing.
+reply:
+  - text: "it runs again"
+actions:
+  - bin: servo-fixture
+    run: ["run", "say hello"]
+    env: { FIXTURE_EXTERNAL_PROGRAM: "/nonexistent/fixture-ext" }
+  - bin: servo-fixture
+    run: ["plugin", "ls", "--json"]
+    env: { FIXTURE_EXTERNAL_PROGRAM: "/nonexistent/fixture-ext" }
+  - bin: servo-fixture
+    run: ["plugin", "disable", "hello", "--json"]
+    env: { FIXTURE_EXTERNAL_PROGRAM: "/nonexistent/fixture-ext" }
+  - bin: servo-fixture
+    run: ["run", "say hello"]
+    env: { FIXTURE_EXTERNAL_PROGRAM: "/nonexistent/fixture-ext" }
+  - bin: servo-fixture
+    run: ["plugin", "enable", "hello"]
+    env: { FIXTURE_EXTERNAL_PROGRAM: "/nonexistent/fixture-ext" }
+expect:
+  requests: 1
+  processes:
+    - exit: 2
+      stderr_contains:
+        - "is not an executable file"
+        - "servo-fixture plugin disable hello"
+        - "hello.disabled"
+    - exit: 0
+      stdout_contains: ['"id":"hello"']
+    - exit: 0
+      stdout_contains: ['"enabled":false', '"changed":true']
+    - exit: 0
+      stdout_contains: ["it runs again"]
+    - exit: 2
+      stderr_contains: ["is not an executable file"]

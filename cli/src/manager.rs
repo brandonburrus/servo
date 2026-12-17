@@ -351,7 +351,7 @@ impl Sessions {
             },
             || plugins::validate_candidate(&setup, name, enabled),
             || {
-                let (_, set) = plugins::load_validated(&reload_sources)?;
+                let (_, set) = plugins::load_validated(&reload_sources, enabled)?;
                 Ok(set)
             },
         )
@@ -472,8 +472,7 @@ impl SessionManager for Sessions {
     }
 
     fn plugins(&self) -> Result<Vec<servo_agent_sdk::PluginListing>> {
-        let set =
-            app::load_plugins_at_policy(self.cwd.as_deref(), self.policy()).map_err(failed)?;
+        let set = app::load_plugins_to_list(self.cwd.as_deref(), self.policy()).map_err(failed)?;
         Ok(servo_agent_core::admin::listing(&set, plugins::REQUIRED))
     }
 
