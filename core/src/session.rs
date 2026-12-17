@@ -5611,6 +5611,7 @@ mod tests {
                 env: Vec::new(),
                 stdin: servo_agent_sdk::Stdin::Null,
                 command_id: None,
+                grant: None,
             })
             .expect("the command starts");
         let record = records

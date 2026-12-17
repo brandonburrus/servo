@@ -429,6 +429,7 @@ impl Shell {
                 env: self.env.clone(),
                 stdin: Stdin::Null,
                 command_id: Some(call.call_id.to_owned()),
+                grant: None,
             })
             .map_err(ShellError::Executor)?;
         // The record is written as the very first thing after `spawn` returns:

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use async_trait::async_trait;
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::Result;
+use crate::{Capabilities, Denial, Grant, Result};
 
 /// How a child's standard input is wired at spawn time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,6 +37,9 @@ pub struct SpawnSpec {
     pub stdin: Stdin,
     /// The `bash` call this spawn belongs to, when it is a session command.
     pub command_id: Option<String>,
+    /// What this one spawn is allowed beyond the executor's policy, once it has
+    /// been approved. An executor that cannot honor it stays confined.
+    pub grant: Option<Grant>,
 }
 
 impl SpawnSpec {
@@ -50,6 +53,7 @@ impl SpawnSpec {
             env: Vec::new(),
             stdin: Stdin::Null,
             command_id: None,
+            grant: None,
         }
     }
 }
@@ -224,6 +228,16 @@ pub trait Executor: Send + Sync {
         let _ = guard;
         Ok(Reaped::Gone)
     }
+
+    /// The narrowest grant that would get past all of `denials` while every
+    /// protection stays in force, or `None` when no such grant exists.
+    ///
+    /// The default offers nothing, which matches an executor that denies
+    /// nothing.
+    fn grant_for(&self, denials: &[Denial]) -> Option<Capabilities> {
+        let _ = denials;
+        None
+    }
 }
 
 /// A running child, as seen by the shell manager.
@@ -266,6 +280,14 @@ pub trait ExecChild: Send {
 
     /// Wait for the child to exit.
     async fn wait(&mut self) -> Result<ExitStatus>;
+
+    /// What the sandbox refused this child. Asked once, after a failed
+    /// [`wait`](ExecChild::wait).
+    ///
+    /// The default reports nothing, which matches an unconfined child.
+    async fn denials(&mut self) -> Vec<Denial> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]

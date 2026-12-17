@@ -482,6 +482,7 @@ impl Executor for MacosExecutor {
             env: spec.env,
             stdin: spec.stdin,
             command_id: spec.command_id,
+            grant: spec.grant,
         };
         let wrapped = SpawnSpec {
             program: "/usr/bin/sandbox-exec".to_owned(),
@@ -495,6 +496,7 @@ impl Executor for MacosExecutor {
             env: original.env,
             stdin: original.stdin,
             command_id: original.command_id,
+            grant: None,
         };
         self.inner.spawn(wrapped)
     }

@@ -74,6 +74,6 @@ pub use sandbox::{
 };
 pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{
-    ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, ReasoningInfo,
-    SessionHandle, Spawned, StreamItem, TurnOutcome,
+    ApprovalReport, ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo,
+    ReasoningInfo, SessionHandle, Spawned, StreamItem, TurnOutcome,
 };
