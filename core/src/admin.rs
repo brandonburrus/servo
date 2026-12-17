@@ -28,6 +28,7 @@ pub fn listing(set: &PluginSet, required: &[&str]) -> Vec<PluginListing> {
             description: installed.manifest.description.to_owned(),
             enabled: installed.enabled,
             required: required.contains(&installed.manifest.id),
+            owns_frontend: set.owns_frontend(installed.manifest.id),
             contributions: PluginContributionsListing::default(),
         })
         .collect();
@@ -653,6 +654,88 @@ mod tests {
             servo_agent_sdk::PluginContributionsListing::default()
         );
         assert_eq!(alpha.apply(), PluginApply::Reload);
+    }
+
+    /// Counts registrations, and refuses to register when `broken`.
+    struct Counted {
+        registered: Arc<std::sync::atomic::AtomicUsize>,
+        broken: bool,
+    }
+
+    impl Plugin for Counted {
+        fn manifest(&self) -> Manifest {
+            Manifest::new("counted", "0.1.0", "counts its registrations")
+        }
+        fn register(&self, registry: &mut Registry, _: &PluginConfig) -> Result<()> {
+            self.registered
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.broken {
+                return Err(Error::Invalid("cannot register".to_owned()));
+            }
+            registry.frontend(Arc::new(FrontendOne));
+            Ok(())
+        }
+    }
+
+    fn disabled(ids: &[&str]) -> PluginSettings {
+        ids.iter()
+            .map(|id| {
+                let off = serde_json::json!({"disabled": true});
+                (
+                    (*id).to_owned(),
+                    off.as_object().expect("an object").clone(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_disabled_frontend_plugin_still_applies_in_the_next_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let plugins = plugin_list(executable(dir.path()));
+        let set = PluginSet::load_for_administration(
+            &plugins,
+            &disabled(&["alpha", "plain"]),
+            &["core"],
+            "servo",
+        )
+        .expect("loads");
+
+        let alpha = row(&set, &["core"], "alpha").unwrap();
+        assert!(!alpha.enabled);
+        assert_eq!(
+            alpha.contributions,
+            servo_agent_sdk::PluginContributionsListing::default(),
+            "what it owns is not listed as something it contributes"
+        );
+        assert_eq!(alpha.apply(), PluginApply::NextSession);
+        let plain = row(&set, &["core"], "plain").unwrap();
+        assert_eq!(plain.apply(), PluginApply::Reload);
+    }
+
+    #[test]
+    fn a_disabled_plugin_that_cannot_register_is_still_listed() {
+        let registered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Counted {
+            registered: Arc::clone(&registered),
+            broken: true,
+        })];
+        let set =
+            PluginSet::load_for_administration(&plugins, &disabled(&["counted"]), &[], "servo")
+                .expect("a plugin that is off cannot stop a listing");
+        let counted = row(&set, &[], "counted").unwrap();
+        assert_eq!(counted.apply(), PluginApply::Reload);
+    }
+
+    #[test]
+    fn a_startup_load_never_asks_a_disabled_plugin_to_register() {
+        let registered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let plugins: Vec<Arc<dyn Plugin>> = vec![Arc::new(Counted {
+            registered: Arc::clone(&registered),
+            broken: false,
+        })];
+        PluginSet::load(&plugins, &disabled(&["counted"]), &[], "servo").expect("loads");
+        assert_eq!(registered.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]

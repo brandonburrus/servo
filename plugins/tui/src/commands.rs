@@ -2381,6 +2381,7 @@ mod tests {
             description: "a test plugin".to_owned(),
             enabled,
             required: false,
+            owns_frontend: false,
             contributions,
         }
     }

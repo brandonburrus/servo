@@ -945,6 +945,7 @@ mod tests {
             description: "test plugin".to_owned(),
             enabled: true,
             required: false,
+            owns_frontend: false,
             contributions: servo_agent_sdk::PluginContributionsListing {
                 commands: vec!["run".to_owned()],
                 hooks: vec![servo_agent_sdk::HookListing {
@@ -997,6 +998,7 @@ mod tests {
             description: "test".to_owned(),
             enabled: false,
             required: false,
+            owns_frontend: false,
             contributions: servo_agent_sdk::PluginContributionsListing::default(),
         };
         let toggle = PluginToggle {

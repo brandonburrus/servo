@@ -62,6 +62,9 @@ pub struct PluginListing {
     pub enabled: bool,
     /// Whether the build cannot run without it.
     pub required: bool,
+    /// Whether it supplies a frontend, which stays true while it is disabled and
+    /// contributes nothing.
+    pub owns_frontend: bool,
     /// Every contribution it made while enabled; empty when disabled.
     pub contributions: PluginContributionsListing,
 }
@@ -71,7 +74,7 @@ impl PluginListing {
     /// starting a new surface.
     #[must_use]
     pub fn needs_new_surface(&self) -> bool {
-        !self.contributions.frontends.is_empty()
+        self.owns_frontend || !self.contributions.frontends.is_empty()
     }
 
     /// How a successful toggle of this plugin reaches the running session.

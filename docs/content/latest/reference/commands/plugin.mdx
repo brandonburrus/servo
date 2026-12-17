@@ -49,7 +49,9 @@ cannot run without; `off` means user settings disabled it.
 | `context_policies` | Context-policy ids. |
 | `external_commands` | External executable command names. |
 
-A disabled plugin still appears, with empty contribution lists.
+A disabled plugin still appears, with empty contribution lists. Listing asks it
+to register, discarding what it contributes, only to learn whether it supplies a
+frontend and so takes a new session to turn on.
 
 ## `servo plugin enable <name>` and `servo plugin disable <name>`
 

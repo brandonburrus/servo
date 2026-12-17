@@ -87,6 +87,9 @@ pub struct PluginSet {
     installed: Vec<Installed>,
     contributions: Contributions,
     warnings: Vec<String>,
+    /// The disabled plugins that own a frontend, learned only by the loads that
+    /// administer a config.
+    dormant_frontends: Vec<&'static str>,
 }
 
 /// One plugin the build links, and whether the settings left it on.
@@ -152,9 +155,13 @@ impl PluginSet {
         }
 
         let mut installed = Vec::with_capacity(manifests.len());
+        let mut dormant_frontends = Vec::new();
         let mut contributions = Contributions::default();
         for ((plugin, manifest), on) in plugins.iter().zip(&manifests).zip(decided) {
             if !on {
+                if !runnable && owns_frontend(plugin.as_ref(), manifest) {
+                    dormant_frontends.push(manifest.id);
+                }
                 installed.push(Installed {
                     manifest: *manifest,
                     enabled: false,
@@ -194,6 +201,7 @@ impl PluginSet {
 
         Ok(Self {
             installed,
+            dormant_frontends,
             contributions,
             warnings,
         })
@@ -214,6 +222,21 @@ impl PluginSet {
             .iter()
             .filter(|installed| installed.enabled)
             .map(|installed| &installed.manifest)
+    }
+
+    /// Whether `id` supplies a frontend, so turning it on or off takes a new
+    /// surface.
+    ///
+    /// A disabled plugin is only known to when this set was loaded with
+    /// [`load_for_administration`](Self::load_for_administration).
+    #[must_use]
+    pub fn owns_frontend(&self, id: &str) -> bool {
+        self.dormant_frontends.contains(&id)
+            || self
+                .contributions
+                .frontends()
+                .iter()
+                .any(|frontend| frontend.plugin() == id)
     }
 
     /// Every command the enabled plugins install, in registration order.
@@ -655,6 +678,19 @@ fn check_env_allowlist(
         "allowlist entries are unique environment variable names matching \
          [A-Za-z_][A-Za-z0-9_]* and cannot start with SERVO_",
     ))
+}
+
+/// Whether a plugin the settings turned off would supply a frontend.
+///
+/// It is asked to register into a registry that is thrown away, with no
+/// settings, and nothing else it says is kept. One that cannot register that way
+/// is taken to own none.
+fn owns_frontend(plugin: &dyn Plugin, manifest: &Manifest) -> bool {
+    let mut registry = Registry::new(manifest.id);
+    plugin
+        .register(&mut registry, &PluginConfig::new(Map::new()))
+        .is_ok()
+        && !registry.into_contributions().frontends().is_empty()
 }
 
 fn check_command_names(
