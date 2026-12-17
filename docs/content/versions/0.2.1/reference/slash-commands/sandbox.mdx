@@ -1,0 +1,26 @@
+---
+title: /sandbox
+description: "Show what confines this session's commands, including network policy and protected paths."
+order: 40
+---
+
+`/sandbox` prints what confines the current session's commands: the executor,
+whether commands are sandboxed, the network policy and effective allowlist, the
+writable and protected paths, the egress broker when one is running, and whether
+hosted plugin commands run outside containment.
+
+It is read-only, takes no arguments, and does not interrupt a running turn. It
+reports the posture of the session's own executor, so it matches what commands
+in that session actually run under. If the session was opened without a
+sandbox posture, it says so instead of inventing a table.
+
+For a check that does not need an open session, use
+[`servo sandbox status`](/reference/commands/sandbox/). That command resolves
+configuration alone and can be run in a shell.
+
+## See also
+
+- [Sandboxing](/docs/concepts/sandboxing/)
+- [Slash commands](/reference/slash-commands/)
+- [servo sandbox](/reference/commands/sandbox/)
+- [Sandbox plugin](/reference/built-in-plugins/sandbox/)

@@ -1,0 +1,56 @@
+---
+title: Built-in Plugins
+description: "The plugins compiled into the default Servo binary, their load order, and their configuration blocks."
+order: 70
+---
+
+Servo ships its core behavior as plugins. The default build links five: `core`, `headless`, `secrets`, `tui`, and `sandbox`. A build can leave out the terminal interface, and another surface can link its own frontend in its place.
+
+## Load order
+
+Plugins register in this fixed order, so contributions that do not set an explicit priority arrive predictably:
+
+1. `core`
+2. `headless`
+3. `secrets`
+4. `tui` (when the `tui` feature is enabled; default builds enable it)
+5. `sandbox` (linked in every build; its `macos` executor is available only on macOS)
+
+Test builds can also link the `fixtures` plugin. It is not part of a released binary.
+
+## Required and optional plugins
+
+`core` and `headless` are required. Setting `core.disabled` or `headless.disabled` is an error, because a build without the agent loop or a surface cannot start a session.
+
+`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes keychain storage and lookup, `servo secret` operations, and redaction. Providers that need a keychain key then fail at startup with an error naming the plugin.
+
+`tui` is optional. A build compiled without the `tui` feature still starts and still runs `servo run`; it has no interactive terminal surface. When `tui` is linked, setting `tui.disabled` to `true` turns off the terminal frontend and its slash commands. `servo run` continues to work because `headless` is a separate plugin.
+
+`sandbox` is optional too, and is linked on every platform. Its `macos` executor is available only on macOS with `/usr/bin/sandbox-exec`. On macOS `sandbox.mode` defaults to `macos`, so disabling the plugin while leaving that default makes startup fail with no executor for that mode; set `sandbox.mode` to `none` to opt out.
+
+## Configuration blocks
+
+Each built-in plugin has a top-level block keyed by its id. `tui` and `sandbox` are shared blocks: the host owns their domain settings, and the plugin reads only the host-owned `disabled` and `hook_timeout_s` keys. `core`, `headless`, and `secrets` reject unknown keys. See [Configuration](/reference/configuration/) for host-owned keys.
+
+```jsonc
+{
+  "tui": { "disabled": true, "hook_timeout_s": 5 }
+}
+```
+
+## Built-in plugin pages
+
+| Plugin | Role |
+|---|---|
+| [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, provider, `none` executor factory, prompt blocks |
+| [Headless](/reference/built-in-plugins/headless/) | Non-interactive frontend behind `servo run` |
+| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
+| [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
+| [Sandbox](/reference/built-in-plugins/sandbox/) | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker, denial audit, `/sandbox` |
+
+## Related
+
+- [Secrets concept](/docs/concepts/secrets/)
+- [Plugins concept](/docs/concepts/plugins/)
+- [Plugin SDK](/reference/plugin-sdk/)
+- [Configuration](/reference/configuration/)

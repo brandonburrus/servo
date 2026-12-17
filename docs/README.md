@@ -84,7 +84,7 @@ When starting the next release cycle:
    release is a valid, shippable state: until the next step names its successor,
    the current docs stay at `/docs/` and the snapshot is not yet routed.
 
-2. Author `content/changelog/<version-with-dashes>.md` for the new release and add the matching section to the repository root `CHANGELOG.md`, following [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+2. Author `content/changelog/<version-with-dashes>.md` for the new release and add the matching section to the repository root `CHANGELOG.md`, following [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Write strictly user-facing notes: capabilities, configuration, commands, behavior changes, and observable fixes, omitting internal refactors, implementation details, and developer API or SDK symbol inventories.
 3. Declare the new current version and its release metadata:
 
    ```sh
