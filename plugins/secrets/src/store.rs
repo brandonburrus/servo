@@ -818,6 +818,31 @@ mod tests {
     }
 
     #[test]
+    fn known_values_degrades_when_the_backend_denies_access() {
+        let dir = tempdir().unwrap();
+        let store = KeychainStore::new(
+            Arc::new(crate::backend::DeniedBackend),
+            dir.path().join("secrets-index.json"),
+        );
+        // Index a name without requiring the backend to be reachable, then
+        // confirm exact-value redaction degrades instead of failing the turn.
+        let mut index = Index::new();
+        index.insert("provider/openai".to_owned(), None);
+        store.write_index(&index).unwrap();
+
+        assert!(store.known_values().is_empty());
+        let error = store
+            .get("provider/openai")
+            .expect_err("a direct read reports the denied keychain");
+        assert!(
+            error
+                .to_string()
+                .contains("locked or access was not allowed"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn known_values_does_not_open_the_backend_for_an_empty_index() {
         let dir = tempdir().unwrap();
         let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));

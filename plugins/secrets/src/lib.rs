@@ -26,18 +26,33 @@ use store::KeychainStore;
 pub fn plugin() -> Arc<dyn Plugin> {
     Arc::new(Secrets {
         backend: Backend::Os,
+        index_path: None,
     })
 }
 
 /// The plugin handle backed by a plaintext JSON file for real-binary E2E tests.
 ///
-/// This is the only way to select the fixture backend; production code calls
-/// [`plugin`] and never reads an environment variable to choose a backend.
+/// Production code calls [`plugin`] and never reads an environment variable to
+/// choose a backend.
 #[cfg(feature = "fixtures")]
 #[must_use]
 pub fn fixture_plugin(path: impl Into<std::path::PathBuf>) -> Arc<dyn Plugin> {
     Arc::new(Secrets {
         backend: Backend::Fixture(path.into()),
+        index_path: None,
+    })
+}
+
+/// The plugin handle backed by an in-memory store and an explicit index path.
+///
+/// CLI unit tests use this so no test opens the real OS keychain or reads the
+/// developer's real secrets index.
+#[cfg(feature = "fixtures")]
+#[must_use]
+pub fn fixture_memory_plugin(index_path: impl Into<std::path::PathBuf>) -> Arc<dyn Plugin> {
+    Arc::new(Secrets {
+        backend: Backend::Memory(Arc::new(backend::MemoryBackend::new())),
+        index_path: Some(index_path.into()),
     })
 }
 
@@ -46,6 +61,8 @@ enum Backend {
     Os,
     #[cfg(feature = "fixtures")]
     Fixture(std::path::PathBuf),
+    #[cfg(feature = "fixtures")]
+    Memory(Arc<backend::MemoryBackend>),
 }
 
 impl Backend {
@@ -54,6 +71,8 @@ impl Backend {
             Self::Os => Ok(Arc::new(OsBackend::open()?)),
             #[cfg(feature = "fixtures")]
             Self::Fixture(path) => Ok(Arc::new(backend::FixtureBackend::new(path.clone()))),
+            #[cfg(feature = "fixtures")]
+            Self::Memory(backend) => Ok(Arc::clone(backend) as Arc<dyn backend::SecretBackend>),
         }
     }
 }
@@ -61,6 +80,7 @@ impl Backend {
 #[derive(Clone, Debug)]
 struct Secrets {
     backend: Backend,
+    index_path: Option<std::path::PathBuf>,
 }
 
 impl Plugin for Secrets {
@@ -76,7 +96,10 @@ impl Plugin for Secrets {
         config.expect_no_settings()?;
 
         let backend = self.backend.clone();
-        let store = Arc::new(KeychainStore::lazy(move || backend.open(), None));
+        let store = Arc::new(KeychainStore::lazy(
+            move || backend.open(),
+            self.index_path.clone(),
+        ));
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         registry.secret_store(secret_store);
         registry.redactor(Arc::new(PatternRedactor::new()));
@@ -116,6 +139,7 @@ mod tests {
     fn manifest_identifies_the_secrets_plugin() {
         let manifest = Secrets {
             backend: Backend::Os,
+            index_path: None,
         }
         .manifest();
         assert_eq!(manifest.id, "secrets");

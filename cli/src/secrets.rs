@@ -767,6 +767,19 @@ mod tests {
         .expect("loads");
         let store = store_of(&set).expect("the default build has the secrets plugin");
         assert_eq!(store.id(), "keychain");
+        // Unit tests compose an isolated in-memory store, so round-tripping a
+        // secret cannot read the developer's real index or open the OS keychain.
+        store
+            .set("provider/test", &SecretValue::new("fixture-secret-value"))
+            .expect("the test build stores secrets in memory");
+        assert_eq!(
+            store
+                .get("provider/test")
+                .expect("the test build reads secrets from memory")
+                .expect("the stored value")
+                .expose_secret(),
+            "fixture-secret-value"
+        );
     }
 
     #[test]

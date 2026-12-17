@@ -5,11 +5,11 @@
 //! backend compiled only under the `fixtures` feature. There is no production
 //! plaintext fallback.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fixtures"))]
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-#[cfg(test)]
+#[cfg(any(test, feature = "fixtures"))]
 use std::sync::Mutex;
 
 use keyring_core::{CredentialStore, Entry, Error as KeyringError, Result as KeyringResult};
@@ -140,21 +140,21 @@ impl SecretBackend for OsBackend {
     }
 }
 
-/// An in-memory backend for unit tests.
-#[cfg(test)]
+/// An in-memory backend for unit and fixture-memory tests.
+#[cfg(any(test, feature = "fixtures"))]
 #[derive(Debug, Default)]
 pub(crate) struct MemoryBackend {
     entries: Mutex<BTreeMap<String, String>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fixtures"))]
 impl MemoryBackend {
     pub(crate) fn new() -> Self {
         Self::default()
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "fixtures"))]
 impl SecretBackend for MemoryBackend {
     fn get(&self, account: &str) -> KeyringResult<Option<String>> {
         Ok(self
@@ -180,6 +180,32 @@ impl SecretBackend for MemoryBackend {
             .expect("memory backend lock")
             .remove(account)
             .is_some())
+    }
+}
+
+/// A backend that always reports denied access, for fallback tests.
+#[cfg(test)]
+#[derive(Debug)]
+pub(crate) struct DeniedBackend;
+
+#[cfg(test)]
+impl SecretBackend for DeniedBackend {
+    fn get(&self, _account: &str) -> KeyringResult<Option<String>> {
+        Err(KeyringError::NoStorageAccess(Box::new(
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+        )))
+    }
+
+    fn set(&self, _account: &str, _value: &str) -> KeyringResult<()> {
+        Err(KeyringError::NoStorageAccess(Box::new(
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+        )))
+    }
+
+    fn remove(&self, _account: &str) -> KeyringResult<bool> {
+        Err(KeyringError::NoStorageAccess(Box::new(
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
+        )))
     }
 }
 
@@ -288,8 +314,13 @@ mod tests {
             .build()
             .expect("runtime");
         let outcome = runtime.block_on(async { OsBackend::open().map(drop) });
-        if let Err(error) = outcome {
-            assert!(!error.to_string().is_empty());
+        match outcome {
+            Ok(()) => {}
+            Err(Error::Secret { problem, hint }) => {
+                assert!(!problem.is_empty(), "a failure names what happened");
+                assert!(!hint.is_empty(), "a failure says how to fix it");
+            }
+            Err(other) => panic!("a keychain failure must be a two-line secret error: {other}"),
         }
     }
 }

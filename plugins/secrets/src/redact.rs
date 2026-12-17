@@ -486,7 +486,7 @@ mod tests {
     };
     use tempfile::tempdir;
 
-    use crate::backend::MemoryBackend;
+    use crate::backend::{DeniedBackend, MemoryBackend};
 
     fn test_store() -> (tempfile::TempDir, Arc<KeychainStore>) {
         let dir = tempdir().expect("tempdir");
@@ -902,16 +902,37 @@ mod tests {
     }
 
     #[test]
-    fn known_values_degrades_to_empty_when_the_store_fails() {
+    fn known_values_degrades_to_empty_when_the_index_is_unreadable() {
         let (_dir, store) = test_store();
-        // The store handles a broken index path without panicking and yields no
-        // exact values.
         let broken = Arc::new(KeychainStore::new(
             Arc::new(MemoryBackend::new()),
             std::path::PathBuf::from("/dev/null/nope/index.json"),
         ));
         assert!(broken.known_values().is_empty());
         assert!(store.known_values().is_empty());
+    }
+
+    #[tokio::test]
+    async fn denied_keychain_falls_back_to_pattern_redaction() {
+        let dir = tempdir().unwrap();
+        let index = dir.path().join("secrets-index.json");
+        std::fs::write(&index, r#"{"provider/openai":null}"#).unwrap();
+        let store = Arc::new(KeychainStore::new(Arc::new(DeniedBackend), index));
+        assert!(store.known_values().is_empty());
+
+        let hook = RedactionHook::new(store, HookPoint::ToolAfter);
+        let (_state, ctx) = context();
+        let mut output = output_with("Authorization: Bearer supersecrettoken");
+        hook.call(
+            &mut HookEvent::ToolAfter {
+                output: &mut output,
+            },
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert!(!output.text.contains("supersecrettoken"), "{}", output.text);
+        assert!(output.text.contains(MARKER), "{}", output.text);
     }
 
     fn output_with(text: &str) -> BashOutput {

@@ -9,6 +9,8 @@
 //! The order is the load order, so contributions that do not care about
 //! `Manifest::priority` still arrive in one predictable order.
 
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use serde_json::Map;
@@ -50,13 +52,35 @@ pub(crate) fn program() -> &'static str {
     PROGRAM.get().map_or("servo", String::as_str)
 }
 
+/// The secrets plugin for this build: the OS keychain in production and an
+/// isolated in-memory store under `cfg(test)`.
+fn secrets_plugin() -> Arc<dyn Plugin> {
+    #[cfg(not(test))]
+    {
+        servo_agent_plugin_secrets::plugin()
+    }
+    #[cfg(test)]
+    {
+        static NEXT_INDEX: AtomicU64 = AtomicU64::new(0);
+        static TEST_DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+        let dir = TEST_DIR.get_or_init(|| {
+            tempfile::Builder::new()
+                .prefix("servo-agent-test-secrets-")
+                .tempdir()
+                .expect("a temporary directory for the in-memory secret index")
+        });
+        let path = dir.path().join(format!(
+            "secrets-{}.json",
+            NEXT_INDEX.fetch_add(1, Ordering::Relaxed)
+        ));
+        servo_agent_plugin_secrets::fixture_memory_plugin(path)
+    }
+}
+
 /// The plugins this build installs, in load order.
 pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
-    let mut plugins: Vec<Arc<dyn Plugin>> = vec![
-        Arc::new(CorePlugin),
-        Arc::new(Headless),
-        servo_agent_plugin_secrets::plugin(),
-    ];
+    let mut plugins: Vec<Arc<dyn Plugin>> =
+        vec![Arc::new(CorePlugin), Arc::new(Headless), secrets_plugin()];
     plugins.extend(tui());
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {

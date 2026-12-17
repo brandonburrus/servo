@@ -44,6 +44,7 @@ tokio-util = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 insta.workspace = true
+servo-agent-plugin-secrets = { workspace = true, features = ["fixtures"] }
 tempfile.workspace = true
 
 [lints]
