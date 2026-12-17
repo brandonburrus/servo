@@ -1030,10 +1030,13 @@ impl RuntimeSelection {
             .iter()
             .chain(&self.default_provider)
             .filter(|_| !self.env_key);
+        // A role on the default provider is covered by the check above only
+        // while that provider is the selected one.
+        let default_selected = selected == self.default_provider;
         let roles = self
             .role_providers
             .iter()
-            .filter(|role| Some(*role) != self.default_provider.as_ref());
+            .filter(|role| !default_selected || Some(*role) != self.default_provider.as_ref());
         overridable.chain(roles).find_map(|name| {
             let secret = match self.providers.get(name) {
                 Some(provider) if provider.api_key_env.is_some() => return None,
@@ -3515,6 +3518,15 @@ mod tests {
         let config = format!(r#"{KEYS},"model":{{"default":"env/m"}}}}"#);
         assert_eq!(
             selection(&config, &[]).stored_key(Some("kept/m")),
+            stored("kept", "provider/kept")
+        );
+        // The override follows the configured default only while it is selected:
+        // after a switch, a role on that provider reads the store again.
+        let config = format!(r#"{KEYS},"model":{{"default":"kept/m","summarizer":"kept/s"}}}}"#);
+        let overridden = selection(&config, &[("SERVO_API_KEY_ENV", "K")]);
+        assert_eq!(overridden.stored_key(None), None);
+        assert_eq!(
+            overridden.stored_key(Some("env/m")),
             stored("kept", "provider/kept")
         );
     }
