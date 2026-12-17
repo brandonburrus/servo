@@ -74,7 +74,8 @@ Public documentation for the current release and archived versions lives at
 ## Secrets
 
 Provider keys can live in the OS keychain through the removable `secrets`
-plugin. Values never go in config, session logs, or diagnostics.
+plugin. Values never go in config, session logs, or diagnostics; only a
+user-scoped names-and-timestamps index lives at `~/.servo/secrets-index.json`.
 
 ```sh
 servo secret set provider/openai   # reads the value from stdin, without echo on a terminal
@@ -89,14 +90,19 @@ logical name. Keychain entries use the `servo-agent/` prefix internally.
 `api_key_secret` is user config only; `api_key_env` remains the alternative
 source, and `SERVO_API_KEY_ENV` overrides either source at the endpoint level.
 
-The plugin also redacts common secret formats, authorization tokens, named
-credentials, URL userinfo, PEM private keys, and exact stored values from bash
-output before the model sees it, and from user messages and model requests.
-Redaction reports only `[redacted]` and the count.
+The plugin contributes a redactor and redaction hooks; the host also enforces
+that redactor at its own boundaries (prompts before storage/hashing, user input
+and tool metadata/errors before commit, model requests and streamed deltas,
+replies before persistence/display, tool results on cancellation, and child
+spawn specs). It covers common secret formats, authorization tokens, named
+credentials, URL userinfo, PEM private keys, and exact stored values of at least
+eight characters. Stored values shorter than eight characters are not matched
+exactly and can pass through unless another pattern catches them. Redaction
+reports only `[redacted]` and the count.
 
 Setting `secrets.disabled: true` removes keychain storage and lookup,
 `servo secret` operations (the command reports the disabled plugin), and
-redaction hooks; providers that need a keychain key then fail at startup with an
+redaction; providers that need a keychain key then fail at startup with an
 error naming the plugin. Telemetry keeps its
 independent credential sanitizer. `SERVO_BASH` hiding and refusal of `servo
 secret` is an implicit guardrail, not a security boundary: the real boundary is

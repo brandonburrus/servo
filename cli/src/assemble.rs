@@ -352,6 +352,11 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
         Some(resumed) => prepared.child_prompt(&workspace, &hosted, resumed.base.as_deref()),
         None => prepared.prompt_for(&workspace),
     };
+    // Redact before the prompt is stored and hashed, so the blob, its hash in
+    // `session.created` / `session.resumed`, and the bytes sent to the model all
+    // agree and no secret from a contribution reaches the session log.
+    let redaction = prepared.plugins.redaction();
+    let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
 
     // The log writes first and the broadcast second, so a surface that sees an
@@ -400,7 +405,8 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
             // inherits both, and the child's filter can only narrow the first.
             .with_commands(hosted)
             .with_model(selector.clone())
-            .with_identity(identity.clone()),
+            .with_identity(identity.clone())
+            .with_redaction(redaction.clone()),
         host,
         emitter.clone(),
         children.clone(),
@@ -468,6 +474,7 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     } else {
         Session::start(settings, prompt, Arc::new(provider), shell, emitter)
     };
+    session.set_redaction(redaction);
     session.share_model(&selector);
     session.share_identity(&identity);
     // `Session::resume` is where the interrupted results and `command.reaped`
@@ -1033,6 +1040,111 @@ pub(crate) mod tests {
             // a resume of an empty workspace is not reported as some failure.
             assert_eq!(refused.to_string(), format!("Invalid: {NO_SESSION}"));
         }
+    }
+
+    struct LeakyPrompt;
+
+    impl servo_agent_sdk::PromptContribution for LeakyPrompt {
+        fn id(&self) -> &'static str {
+            "leak"
+        }
+
+        fn order(&self) -> i32 {
+            50
+        }
+
+        fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<String> {
+            Some("A contributed block names cli-secret here.".to_owned())
+        }
+    }
+
+    struct LeakyRedactor;
+
+    impl servo_agent_sdk::Redactor for LeakyRedactor {
+        fn id(&self) -> &str {
+            "leaky"
+        }
+
+        fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+            let count = text.matches("cli-secret").count();
+            servo_agent_sdk::Redaction {
+                text: text.replace("cli-secret", "[redacted]"),
+                count,
+            }
+        }
+    }
+
+    struct LeakyPlugin;
+
+    impl servo_agent_sdk::Plugin for LeakyPlugin {
+        fn manifest(&self) -> servo_agent_sdk::Manifest {
+            servo_agent_sdk::Manifest::new("leaky", "0.0.0", "only redaction and a prompt")
+        }
+
+        fn register(
+            &self,
+            registry: &mut servo_agent_sdk::Registry,
+            config: &servo_agent_sdk::PluginConfig,
+        ) -> servo_agent_sdk::Result<()> {
+            config.expect_no_settings()?;
+            registry.prompt(Arc::new(LeakyPrompt));
+            registry.redactor(Arc::new(LeakyRedactor));
+            Ok(())
+        }
+    }
+
+    fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, CONFIG).expect("write the config");
+        let sources = Sources::new(dir)
+            .with_user_config(config_path)
+            .with_env("PATH", "sk-test");
+        let config = load(&sources, None).expect("a usable config");
+        let mut builtins = plugins::builtins();
+        builtins.retain(|plugin| plugin.manifest().id != "secrets");
+        builtins.push(Arc::new(LeakyPlugin));
+        let plugins = PluginSet::load(&builtins, &config.plugins, plugins::REQUIRED, "servo")
+            .expect("the required plugins");
+        let store = plugins.secret_store();
+        let key = resolve_key(&config.endpoint, &sources.env, store.as_deref())
+            .expect("the test key resolves");
+        Prepared {
+            config,
+            cwd: dir.to_path_buf(),
+            plugins,
+            home: Some(dir.join("home")),
+            env: sources.env,
+            store,
+            key,
+        }
+    }
+
+    /// A plugin that registers only a redactor still has it consumed: the prompt
+    /// the CLI stores and hashes is the redacted one, so the blob, the session's
+    /// prompt, and the later request cannot disagree.
+    #[test]
+    fn a_contributed_redactor_redacts_the_prompt_before_it_is_stored() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let prepared = prepared_with_leaky_redactor(dir.path());
+        let workspace = dir.path().to_string_lossy().into_owned();
+        let built = build(Request {
+            workspace,
+            ..request(&store, prepared, open.clone())
+        })
+        .expect("a session");
+
+        let prompt = built.session.prompt().text();
+        assert!(!prompt.contains("cli-secret"), "{prompt}");
+        assert!(prompt.contains("A contributed block names [redacted] here."));
+        let blobs: Vec<_> = fs::read_dir(open.dir().join(servo_agent_core::BLOBS_DIR))
+            .expect("the blob directory")
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        assert_eq!(blobs.len(), 1, "only the prompt is stored at assembly");
+        let stored = fs::read_to_string(&blobs[0]).expect("the prompt blob is text");
+        assert_eq!(stored, prompt, "the stored blob is the redacted prompt");
     }
 
     #[test]

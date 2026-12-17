@@ -1,17 +1,23 @@
 //! The keychain-backed [`SecretStore`].
 //!
-//! Values live only in the OS keychain. The one file this module writes is an
-//! index of logical names and when each was last written, so `list` works on
-//! platforms without keychain enumeration; it is mode 0600 and atomically
-//! replaced. An entry deleted outside Servo stays in the index until the next
-//! `list` reconciles it against the keychain.
+//! Values live only in the OS keychain, which is shared across the whole OS
+//! user. The one file this module writes is an index of logical names and when
+//! each was last written, so `list` works on platforms without keychain
+//! enumeration. The index shares the keychain's user scope rather than
+//! following `SERVO_HOME`: an index that moved with the home would hide
+//! entries that still authenticate providers in another home. It is mode 0600,
+//! atomically replaced, and every read-modify-write holds a cross-process lock.
+//! An entry deleted outside Servo stays in the index until the next `list`
+//! reconciles it against the keychain.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use servo_agent_sdk::{Error, Result, SecretEntry, SecretStore, SecretValue};
 
@@ -72,21 +78,41 @@ fn validate_value(value: &SecretValue) -> Result<()> {
     Ok(())
 }
 
-/// The Servo home directory the names index lives in.
+/// The user-scoped path the names index lives at.
+///
+/// `SERVO_HOME` deliberately does not move it: the keychain service and
+/// accounts do not change with `SERVO_HOME`, so keeping the index in the same
+/// user scope is what keeps listing and exact-value redaction in step with
+/// authentication.
 pub(crate) fn default_index_path() -> Result<PathBuf> {
-    if let Some(home) = std::env::var_os("SERVO_HOME").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(home).join(INDEX_FILE));
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+    index_path_for_home(home.as_deref())
+}
+
+fn index_path_for_home(home: Option<&OsStr>) -> Result<PathBuf> {
+    match home {
+        Some(home) => Ok(PathBuf::from(home).join(".servo").join(INDEX_FILE)),
+        None => Err(Error::Secret {
+            problem: "the user home directory is not set".to_owned(),
+            hint: "set HOME so the secret names index has a place to live".to_owned(),
+        }),
     }
-    if let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) {
-        return Ok(PathBuf::from(home).join(".servo").join(INDEX_FILE));
-    }
-    Err(Error::Secret {
-        problem: "the Servo home directory is not set".to_owned(),
-        hint: "set SERVO_HOME or HOME so the secret names index has a place to live".to_owned(),
-    })
 }
 
 type BackendFactory = Box<dyn Fn() -> Result<Arc<dyn SecretBackend>> + Send + Sync>;
+
+/// Serializes index transactions among threads in this process, while the lock
+/// file serializes them across processes.
+static INDEX_MUTEX: Mutex<()> = Mutex::new(());
+
+/// Makes every temporary index filename unique within the process as well as
+/// across processes.
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct IndexLock {
+    _file: fs::File,
+    _guard: MutexGuard<'static, ()>,
+}
 
 /// Logical name to the RFC 3339 timestamp of its last write. A legacy index is
 /// a plain name array, which reads as names with no recorded write time.
@@ -156,6 +182,40 @@ impl KeychainStore {
             Some(path) => Ok(path.clone()),
             None => default_index_path(),
         }
+    }
+
+    fn lock_index(&self) -> Result<IndexLock> {
+        let guard = INDEX_MUTEX
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let index_path = self.index_path()?;
+        if let Some(parent) = index_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| {
+                self.index_error_at(&index_path, "directory could not be created", &error)
+            })?;
+        }
+        let lock_path = index_path.with_extension("lock");
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&lock_path)
+            .map_err(|error| self.index_error_at(&index_path, "could not be locked", &error))?;
+        file.lock()
+            .map_err(|error| self.index_error_at(&index_path, "could not be locked", &error))?;
+        Ok(IndexLock {
+            _file: file,
+            _guard: guard,
+        })
+    }
+
+    fn with_index_lock<T>(&self, action: impl FnOnce() -> Result<T>) -> Result<T> {
+        let _lock = self.lock_index()?;
+        action()
     }
 
     fn get_inner(&self, logical: &str) -> Result<Option<SecretValue>> {
@@ -237,7 +297,8 @@ impl KeychainStore {
         }
         let body = serde_json::to_string(index)
             .map_err(|error| self.index_error_at(&index_path, "could not be serialized", &error))?;
-        let temp = index_path.with_extension(format!("tmp-{}", std::process::id()));
+        let unique = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = index_path.with_extension(format!("tmp-{}-{unique}", std::process::id()));
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -248,11 +309,18 @@ impl KeychainStore {
         let mut file = options
             .open(&temp)
             .map_err(|error| self.index_error_at(&index_path, "could not be written", &error))?;
-        file.write_all(body.as_bytes())
-            .and_then(|()| file.sync_all())
-            .map_err(|error| self.index_error_at(&index_path, "could not be written", &error))?;
-        fs::rename(&temp, &index_path)
-            .map_err(|error| self.index_error_at(&index_path, "could not be replaced", &error))?;
+        let written = file
+            .write_all(body.as_bytes())
+            .and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = written {
+            let _ = fs::remove_file(&temp);
+            return Err(self.index_error_at(&index_path, "could not be written", &error));
+        }
+        if let Err(error) = fs::rename(&temp, &index_path) {
+            let _ = fs::remove_file(&temp);
+            return Err(self.index_error_at(&index_path, "could not be replaced", &error));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -272,20 +340,29 @@ impl KeychainStore {
             ),
         }
     }
+}
 
-    /// The stored values, for exact-match redaction. A read failure degrades to
-    /// an empty list so redaction still runs with format detection.
-    pub(crate) fn known_values(&self) -> Vec<String> {
-        let Ok(entries) = self.list() else {
-            return Vec::new();
-        };
-        let mut values = Vec::new();
-        for entry in entries {
-            if let Ok(Some(value)) = self.get_inner(&entry.name) {
-                values.push(value.expose_secret().to_owned());
-            }
-        }
-        values
+fn restore_value(
+    backend: &dyn SecretBackend,
+    account: &str,
+    previous: Option<String>,
+) -> Result<()> {
+    let outcome = match previous {
+        Some(value) => backend.set(account, &value),
+        None => backend.remove(account).map(|_| ()),
+    };
+    outcome.map_err(map_keyring_error)
+}
+
+fn rollback_error(index_error: Error, rollback: Error) -> Error {
+    match index_error {
+        Error::Secret { problem, .. } => Error::Secret {
+            problem: format!("{problem}; the keychain change could not be rolled back"),
+            hint: format!(
+                "remove the stored secret and try again, or check the keychain access ({rollback})"
+            ),
+        },
+        other => other,
     }
 }
 
@@ -302,48 +379,93 @@ impl SecretStore for KeychainStore {
     fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
         let logical = normalize_name(name)?;
         validate_value(value)?;
-        self.backend()?
-            .set(&account_for(&logical), value.expose_secret())
-            .map_err(map_keyring_error)?;
-        let mut index = self.read_index()?;
-        index.insert(logical, Some(now_rfc3339()));
-        self.write_index(&index)?;
-        Ok(())
+        self.with_index_lock(|| {
+            let mut index = self.read_index()?;
+            let backend = self.backend()?;
+            let account = account_for(&logical);
+            let previous = backend.get(&account).map_err(map_keyring_error)?;
+            backend
+                .set(&account, value.expose_secret())
+                .map_err(map_keyring_error)?;
+            index.insert(logical.clone(), Some(now_rfc3339()));
+            if let Err(error) = self.write_index(&index) {
+                if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
+                    return Err(rollback_error(error, rollback));
+                }
+                return Err(error);
+            }
+            Ok(())
+        })
     }
 
     fn remove(&self, name: &str) -> Result<bool> {
         let logical = normalize_name(name)?;
-        let existed = self
-            .backend()?
-            .remove(&account_for(&logical))
-            .map_err(map_keyring_error)?;
-        let mut index = self.read_index()?;
-        if index.remove(&logical).is_some() {
-            self.write_index(&index)?;
-        }
-        Ok(existed)
+        self.with_index_lock(|| {
+            let mut index = self.read_index()?;
+            let backend = self.backend()?;
+            let account = account_for(&logical);
+            let indexed = index.contains_key(&logical);
+            let previous = if indexed {
+                backend.get(&account).map_err(map_keyring_error)?
+            } else {
+                None
+            };
+            let existed = backend.remove(&account).map_err(map_keyring_error)?;
+            if index.remove(&logical).is_some()
+                && let Err(error) = self.write_index(&index)
+            {
+                if let Err(rollback) = restore_value(backend.as_ref(), &account, previous) {
+                    return Err(rollback_error(error, rollback));
+                }
+                return Err(error);
+            }
+            Ok(existed)
+        })
     }
 
     fn list(&self) -> Result<Vec<SecretEntry>> {
-        let index = self.read_index()?;
-        let mut kept = Index::new();
-        for (name, updated_at) in &index {
-            if self
-                .backend()?
-                .get(&account_for(name))
-                .map_err(map_keyring_error)?
-                .is_some()
-            {
-                kept.insert(name.clone(), updated_at.clone());
+        self.with_index_lock(|| {
+            let index = self.read_index()?;
+            let backend = self.backend()?;
+            let mut kept = Index::new();
+            for (name, updated_at) in &index {
+                if backend
+                    .get(&account_for(name))
+                    .map_err(map_keyring_error)?
+                    .is_some()
+                {
+                    kept.insert(name.clone(), updated_at.clone());
+                }
+            }
+            if kept != index {
+                self.write_index(&kept)?;
+            }
+            Ok(kept
+                .into_iter()
+                .map(|(name, updated_at)| SecretEntry { name, updated_at })
+                .collect())
+        })
+    }
+
+    /// The stored values, for exact-match redaction. A read failure degrades to
+    /// an empty list so redaction still runs with format detection.
+    ///
+    /// This reads the index directly and fetches each value once; reconciliation
+    /// against the keychain belongs to [`Self::list`].
+    fn known_values(&self) -> Vec<String> {
+        let Ok(index) = self.read_index() else {
+            return Vec::new();
+        };
+        let Ok(backend) = self.backend() else {
+            return Vec::new();
+        };
+        let mut values = Vec::new();
+        for name in index.keys() {
+            if let Ok(Some(value)) = backend.get(&account_for(name)) {
+                values.push(value);
             }
         }
-        if kept != index {
-            self.write_index(&kept)?;
-        }
-        Ok(kept
-            .into_iter()
-            .map(|(name, updated_at)| SecretEntry { name, updated_at })
-            .collect())
+        values
     }
 }
 
@@ -525,5 +647,170 @@ mod tests {
         let text = fs::read_to_string(dir.path().join("secrets-index.json")).unwrap();
         assert!(text.contains("\"provider/openai\":\""));
         assert!(!text.contains("sk-index-must-not-hold-me"));
+    }
+
+    #[test]
+    fn index_path_is_user_scoped_not_servo_home_scoped() {
+        let home = Path::new("/home/u");
+        assert_eq!(
+            index_path_for_home(Some(home.as_os_str())).unwrap(),
+            home.join(".servo").join(INDEX_FILE)
+        );
+        let error = index_path_for_home(None).unwrap_err().to_string();
+        assert!(error.contains("user home directory is not set"), "{error}");
+        assert!(!error.contains("SERVO_HOME"), "{error}");
+    }
+
+    #[test]
+    fn invalid_index_is_rejected_before_the_keychain_changes() {
+        let (dir, store) = store();
+        store
+            .set("provider/openai", &SecretValue::new("old"))
+            .unwrap();
+        fs::write(dir.path().join("secrets-index.json"), "not json").unwrap();
+
+        let error = store
+            .set("provider/anthropic", &SecretValue::new("new"))
+            .unwrap_err();
+        assert!(error.to_string().contains("not valid JSON"), "{error}");
+        assert!(
+            store
+                .backend()
+                .unwrap()
+                .get("servo-agent/provider/anthropic")
+                .unwrap()
+                .is_none()
+        );
+
+        let error = store.remove("provider/openai").unwrap_err();
+        assert!(error.to_string().contains("not valid JSON"), "{error}");
+        assert!(
+            store
+                .backend()
+                .unwrap()
+                .get("servo-agent/provider/openai")
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_rolls_back_the_keychain_when_the_index_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().unwrap();
+        let backend: Arc<dyn SecretBackend> = Arc::new(MemoryBackend::new());
+        let store = KeychainStore::new(Arc::clone(&backend), dir.path().join("secrets-index.json"));
+        store
+            .set("provider/openai", &SecretValue::new("old"))
+            .unwrap();
+        let original = fs::metadata(dir.path()).unwrap().permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+        assert!(
+            store
+                .set("provider/openai", &SecretValue::new("new"))
+                .is_err()
+        );
+        assert!(
+            store
+                .set("provider/anthropic", &SecretValue::new("new"))
+                .is_err()
+        );
+
+        fs::set_permissions(dir.path(), original).unwrap();
+        assert_eq!(
+            store.get("provider/openai").unwrap(),
+            Some(SecretValue::new("old"))
+        );
+        assert_eq!(store.get("provider/anthropic").unwrap(), None);
+    }
+
+    #[test]
+    fn concurrent_sets_keep_every_name_in_the_index() {
+        use std::sync::Barrier;
+
+        let dir = tempdir().unwrap();
+        let index_path = dir.path().join("secrets-index.json");
+        let backend: Arc<dyn SecretBackend> = Arc::new(MemoryBackend::new());
+        let barrier = Arc::new(Barrier::new(8));
+        let mut workers = Vec::new();
+        for worker in 0..8 {
+            let store = KeychainStore::new(Arc::clone(&backend), index_path.clone());
+            let barrier = Arc::clone(&barrier);
+            workers.push(std::thread::spawn(move || {
+                barrier.wait();
+                for item in 0..5 {
+                    store
+                        .set(
+                            &format!("provider/k{worker}-{item}"),
+                            &SecretValue::new("value"),
+                        )
+                        .unwrap();
+                }
+            }));
+        }
+        for worker in workers {
+            worker.join().unwrap();
+        }
+
+        let store = KeychainStore::new(Arc::clone(&backend), index_path);
+        assert_eq!(store.read_index().unwrap().len(), 40);
+        assert_eq!(store.list().unwrap().len(), 40);
+        let leftovers: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    #[derive(Debug)]
+    struct CountingBackend {
+        inner: MemoryBackend,
+        gets: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SecretBackend for CountingBackend {
+        fn get(&self, account: &str) -> keyring_core::Result<Option<String>> {
+            self.gets.fetch_add(1, Ordering::SeqCst);
+            self.inner.get(account)
+        }
+
+        fn set(&self, account: &str, value: &str) -> keyring_core::Result<()> {
+            self.inner.set(account, value)
+        }
+
+        fn remove(&self, account: &str) -> keyring_core::Result<bool> {
+            self.inner.remove(account)
+        }
+    }
+
+    #[test]
+    fn known_values_fetches_each_value_once_and_leaves_reconciliation_to_list() {
+        let dir = tempdir().unwrap();
+        let backend = Arc::new(CountingBackend {
+            inner: MemoryBackend::new(),
+            gets: std::sync::atomic::AtomicUsize::new(0),
+        });
+        let store = KeychainStore::new(
+            Arc::clone(&backend) as Arc<dyn SecretBackend>,
+            dir.path().join("secrets-index.json"),
+        );
+        store.set("a", &SecretValue::new("value-a")).unwrap();
+        store.set("b", &SecretValue::new("value-b")).unwrap();
+
+        backend.gets.store(0, Ordering::SeqCst);
+        let mut values = store.known_values();
+        values.sort();
+        assert_eq!(values, vec!["value-a".to_owned(), "value-b".to_owned()]);
+        assert_eq!(backend.gets.load(Ordering::SeqCst), 2);
+
+        backend.inner.remove("servo-agent/b").unwrap();
+        backend.gets.store(0, Ordering::SeqCst);
+        assert_eq!(store.known_values(), vec!["value-a".to_owned()]);
+        assert_eq!(backend.gets.load(Ordering::SeqCst), 2);
+        assert!(store.read_index().unwrap().contains_key("b"));
     }
 }

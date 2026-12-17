@@ -106,6 +106,19 @@ fn prepare_from(
     .map_err(fail_plugin)?;
     let store = plugins.secret_store();
     let key = resolve_key(&config.endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
+    // Explicit secondary roles can name another provider, whose key must also
+    // resolve now. The default-only environment overrides do not reach them.
+    let mut resolved = Vec::new();
+    for role in [&config.model_roles.summarizer, &config.model_roles.decision] {
+        if role.provider == config.model.provider || resolved.contains(&role.provider) {
+            continue;
+        }
+        let endpoint = config
+            .endpoint_for_role(role, &sources.env)
+            .map_err(fail_from)?;
+        resolve_key(&endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
+        resolved.push(role.provider.clone());
+    }
     let home = sources
         .servo_home()
         .map(|home| crate::sessions::absolute_home(&home))
@@ -610,6 +623,65 @@ mod tests {
                 .contains("`headless` plugin cannot be disabled"),
             "{fail}"
         );
+    }
+
+    #[test]
+    fn a_distinct_role_keychain_secret_fails_startup_even_with_a_default_env_override() {
+        for role in ["summarizer", "decision"] {
+            let config = format!(
+                r#"{{
+                    "model": {{"default": "openai/gpt-5", "{role}": "other/gpt-5"}},
+                    "providers": {{
+                        "openai": {{
+                            "base_url": "https://api.openai.com/v1",
+                            "api_key_env": "K"
+                        }},
+                        "other": {{
+                            "base_url": "https://other.test/v1",
+                            "api_key_secret": "provider/other"
+                        }}
+                    }},
+                    "secrets": {{"disabled": true}}
+                }}"#
+            );
+            let dir = tree(&[("home/config.json", &config)]);
+            let mut sources = sources_in(dir.path(), ".");
+            sources
+                .env
+                .insert("SERVO_API_KEY_ENV".into(), "OVERRIDE_KEY".into());
+            sources
+                .env
+                .insert("OVERRIDE_KEY".into(), "sk-override".into());
+            let fail = prepare_from(sources, Some("openai/gpt-5"), None)
+                .expect_err("a role key that cannot be resolved must fail before the session");
+            let message = fail.to_string();
+            assert!(message.contains("provider/other"), "{role}: {message}");
+            assert!(message.contains("no secret store"), "{role}: {message}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_role_providers_env_key_resolves_at_startup() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{
+                "model": {"default": "openai/gpt-5", "decision": "other/gpt-5"},
+                "providers": {
+                    "openai": {
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key_env": "K"
+                    },
+                    "other": {
+                        "base_url": "https://other.test/v1",
+                        "api_key_env": "OTHER_KEY"
+                    }
+                }
+            }"#,
+        )]);
+        let mut sources = sources_in(dir.path(), ".");
+        sources.env.insert("OTHER_KEY".into(), "sk-other".into());
+        let prepared = prepare_from(sources, Some("openai/gpt-5"), None).expect("loads");
+        assert_eq!(prepared.config.model_roles.decision.provider, "other");
     }
 
     #[test]

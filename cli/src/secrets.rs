@@ -7,6 +7,10 @@
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::process::Command as Process;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::Mutex;
+#[cfg(unix)]
+use std::thread::JoinHandle;
 
 use servo_agent_core::PluginSet;
 use servo_agent_sdk::{Error as SdkError, SecretStore, SecretValue};
@@ -85,7 +89,7 @@ fn ls_at(
                     "this is a bug in servo",
                 )
             })?;
-            writeln!(out, "{}", style::stdout(&line)).map_err(write_error)?;
+            writeln!(out, "{line}").map_err(write_error)?;
         }
     } else {
         let rows = entries
@@ -172,13 +176,13 @@ fn write_error(error: io::Error) -> Fail {
     )
 }
 
-/// Read the value from stdin, trimming one trailing newline and rejecting an
-/// empty result. On a terminal the prompt goes to stderr and echo is off.
+/// Read the value from stdin. On a terminal the prompt goes to stderr and echo
+/// is off. The raw input reaches `set`, which normalizes it once.
 fn read_value(name: &str) -> Result<String, Fail> {
     let tty = io::stdin().is_terminal();
     let _echo = EchoGuard::quiet(tty);
     let mut stdin = io::stdin().lock();
-    let mut stderr = io::stderr().lock();
+    let mut stderr = io::stderr();
     let result = read_value_from(name, &mut stdin, tty, &mut stderr);
     drop(_echo);
     result
@@ -215,7 +219,7 @@ fn read_value_from(
         writeln!(prompt).map_err(write_error)?;
         prompt.flush().map_err(write_error)?;
     }
-    trim_value(raw)
+    Ok(raw)
 }
 
 /// Remove one trailing line ending and refuse an empty value.
@@ -232,34 +236,165 @@ fn trim_value(mut raw: String) -> Result<String, Fail> {
     Ok(raw)
 }
 
-/// Turn terminal echo back on however the read ends.
+/// Restore terminal settings however the read ends, including on Ctrl-C.
 struct EchoGuard {
-    active: bool,
+    #[cfg(unix)]
+    active: Option<ActiveEcho>,
 }
 
 impl EchoGuard {
+    #[cfg(unix)]
     fn quiet(tty: bool) -> Self {
-        #[cfg(unix)]
-        {
-            if tty {
-                let quiet = Process::new("stty")
-                    .arg("-echo")
-                    .status()
-                    .is_ok_and(|status| status.success());
-                return Self { active: quiet };
-            }
+        Self {
+            active: if tty { ActiveEcho::start() } else { None },
         }
+    }
+
+    #[cfg(not(unix))]
+    fn quiet(tty: bool) -> Self {
         let _ = tty;
-        Self { active: false }
+        Self {}
     }
 }
 
 impl Drop for EchoGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if self.active {
-            let _ = Process::new("stty").arg("echo").status();
+        drop(self.active.take());
+    }
+}
+
+#[cfg(unix)]
+struct ActiveEcho {
+    restore: TerminalRestore,
+    watcher: InterruptWatcher,
+}
+
+#[cfg(unix)]
+impl ActiveEcho {
+    fn start() -> Option<Self> {
+        let restore = TerminalRestore::save()?;
+        let watcher = InterruptWatcher::install(restore.clone())?;
+        let quiet = Process::new("stty")
+            .arg("-echo")
+            .status()
+            .is_ok_and(|status| status.success());
+        if !quiet {
+            restore.restore();
+            return None;
         }
+        Some(Self { restore, watcher })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ActiveEcho {
+    fn drop(&mut self) {
+        self.watcher.stop();
+        self.restore.restore();
+    }
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+struct TerminalRestore {
+    saved: Arc<Mutex<Option<String>>>,
+}
+
+#[cfg(unix)]
+impl TerminalRestore {
+    fn save() -> Option<Self> {
+        let output = Process::new("stty")
+            .arg("-g")
+            .stdin(std::process::Stdio::inherit())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let saved = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if saved.is_empty() {
+            return None;
+        }
+        Some(Self {
+            saved: Arc::new(Mutex::new(Some(saved))),
+        })
+    }
+
+    fn take(&self) -> Option<String> {
+        self.saved.lock().ok().and_then(|mut saved| saved.take())
+    }
+
+    fn restore(&self) {
+        if let Some(saved) = self.take() {
+            let _ = Process::new("stty").arg(saved).status();
+        }
+    }
+}
+
+#[cfg(unix)]
+struct InterruptWatcher {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+impl InterruptWatcher {
+    fn install(restore: TerminalRestore) -> Option<Self> {
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        let (ready, ready_rx) = std::sync::mpsc::channel::<()>();
+        let handle = std::thread::Builder::new()
+            .name("servo-secret-prompt".to_owned())
+            .spawn(move || {
+                let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                else {
+                    return;
+                };
+                runtime.block_on(async move {
+                    let Ok(mut interrupt) =
+                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+                    else {
+                        return;
+                    };
+                    let _ = ready.send(());
+                    tokio::select! {
+                        _ = interrupt.recv() => {
+                            restore.restore();
+                            let mut stderr = io::stderr();
+                            let _ = writeln!(stderr);
+                            std::process::exit(130);
+                        }
+                        _ = &mut stopped => {}
+                    }
+                });
+            })
+            .ok()?;
+        if ready_rx.recv().is_err() {
+            let _ = handle.join();
+            return None;
+        }
+        Some(Self {
+            stop: Some(stop),
+            handle: Some(handle),
+        })
+    }
+
+    fn stop(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for InterruptWatcher {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -309,6 +444,12 @@ mod tests {
         }
 
         fn set(&self, name: &str, value: &SecretValue) -> SdkResult<()> {
+            if value.expose_secret().chars().any(char::is_control) {
+                return Err(SdkError::Secret {
+                    problem: "the secret value contains a control character".to_owned(),
+                    hint: "store plain text without newlines or control characters".to_owned(),
+                });
+            }
             self.entries
                 .lock()
                 .expect("store lock")
@@ -409,11 +550,17 @@ mod tests {
     }
 
     #[test]
-    fn tty_reading_prompts_on_the_error_writer_and_returns_the_value() {
+    fn tty_reading_prompts_on_the_error_writer_and_stores_the_first_line() {
         let mut input = Cursor::new("sk-live\nsecond line\n");
         let mut prompt = Vec::new();
-        let value = read_value_from("provider/openai", &mut input, true, &mut prompt).unwrap();
-        assert_eq!(value, "sk-live");
+        let raw = read_value_from("provider/openai", &mut input, true, &mut prompt).unwrap();
+        let store = MemoryStore::default();
+        let mut out = Vec::new();
+        assert_eq!(set(&store, "provider/openai", raw, &mut out).unwrap(), 0);
+        assert_eq!(
+            store.get("provider/openai").unwrap(),
+            Some(SecretValue::new("sk-live"))
+        );
         let prompt = String::from_utf8(prompt).unwrap();
         assert!(prompt.contains("provider/openai"), "{prompt}");
         assert!(!prompt.contains('`'), "{prompt}");
@@ -421,12 +568,30 @@ mod tests {
     }
 
     #[test]
-    fn piped_reading_writes_no_prompt() {
-        let mut input = Cursor::new("sk-live");
+    fn piped_reading_writes_no_prompt_and_normalizes_once() {
+        let mut input = Cursor::new("sk-live\n");
         let mut prompt = Vec::new();
-        let value = read_value_from("provider/openai", &mut input, false, &mut prompt).unwrap();
-        assert_eq!(value, "sk-live");
+        let raw = read_value_from("provider/openai", &mut input, false, &mut prompt).unwrap();
         assert!(prompt.is_empty());
+        let store = MemoryStore::default();
+        let mut out = Vec::new();
+        assert_eq!(set(&store, "provider/openai", raw, &mut out).unwrap(), 0);
+        assert_eq!(
+            store.get("provider/openai").unwrap(),
+            Some(SecretValue::new("sk-live"))
+        );
+    }
+
+    #[test]
+    fn piped_input_that_keeps_a_control_character_is_rejected_on_the_read_and_store_path() {
+        let mut input = Cursor::new("value\n\n");
+        let mut prompt = Vec::new();
+        let raw = read_value_from("provider/openai", &mut input, false, &mut prompt).unwrap();
+        let store = MemoryStore::default();
+        let mut out = Vec::new();
+        let fail = set(&store, "provider/openai", raw, &mut out).unwrap_err();
+        assert!(fail.message().contains("control character"), "{fail}");
+        assert_eq!(store.get("provider/openai").unwrap(), None);
     }
 
     #[test]
@@ -470,11 +635,37 @@ mod tests {
     }
 
     #[test]
+    fn json_listing_writes_store_strings_without_style_markup() {
+        let store = MemoryStore::with_updated(
+            "provider/`tick`",
+            "sk-value",
+            Some("2026-12-14T12:00:00.000Z"),
+        );
+        let now = "2026-12-14T16:34:00.000Z".parse().unwrap();
+        let mut out = Vec::new();
+        assert_eq!(ls_at(&store, true, &mut out, now).unwrap(), 0);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "{\"name\":\"provider/`tick`\",\"updated_at\":\"2026-12-14T12:00:00.000Z\"}\n"
+        );
+    }
+
+    #[test]
     fn an_empty_listing_still_shows_the_table_header() {
         let store = MemoryStore::default();
         let mut out = Vec::new();
         assert_eq!(ls(&store, false, &mut out).unwrap(), 0);
         assert_eq!(String::from_utf8(out).unwrap(), "LAST UPDATED  NAME\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restoring_terminal_settings_consumes_the_saved_state_once() {
+        let restore = TerminalRestore {
+            saved: Arc::new(Mutex::new(Some("500:5:bf:8a3b".to_owned()))),
+        };
+        assert_eq!(restore.take().as_deref(), Some("500:5:bf:8a3b"));
+        assert!(restore.take().is_none());
     }
 
     #[test]

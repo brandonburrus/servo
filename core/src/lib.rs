@@ -60,7 +60,8 @@ pub use logging::{
     LOGGING_WARNING_CODE, LOGGING_WARNING_MESSAGE, LocalLog, LocalLogHandle, LogStatus,
 };
 pub use plugins::{
-    CorePlugin, Installed, PluginError, PluginSet, PluginSettings, SUMMARY_MAX_WORDS,
+    CorePlugin, Installed, PluginError, PluginSet, PluginSettings, RedactionBoundary,
+    SUMMARY_MAX_WORDS,
 };
 pub use prompt::{
     BASE_PROMPT_MAX_TOKENS, CORE_BASE, CORE_INDEX, INDEX_ORDER, IndexEntry, Prompt,

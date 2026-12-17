@@ -17,8 +17,9 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    API_VERSION, CommandSpec, Contributions, Manifest, Plugin, PluginConfig, Redactor,
-    RegisteredCommand, RegisteredHook, Registry, Result, SecretStore,
+    API_VERSION, CommandSpec, ContentPart, Contributions, Manifest, Message, ModelRequest, Plugin,
+    PluginConfig, Redactor, RegisteredCommand, RegisteredHook, Registry, Result, SecretStore,
+    ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -232,6 +233,16 @@ impl PluginSet {
             .map(|registered| Arc::clone(&registered.redactor_arc()))
     }
 
+    /// The host boundary that applies the contributed redactor and secret store
+    /// to text before it is persisted, displayed, or sent to the model.
+    ///
+    /// With no contributed redactor this is inert: the secret store is never
+    /// read and every text passes through unchanged.
+    #[must_use]
+    pub fn redaction(&self) -> RedactionBoundary {
+        RedactionBoundary::new(self.redactor(), self.secret_store())
+    }
+
     /// Things that are worth saying but not worth refusing to start over.
     ///
     /// Startup prints them, and `session inspect` prints them with the prompt, so
@@ -410,6 +421,299 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
         }
     }
     Ok(())
+}
+
+/// Where the host applies the contributed redactor to text it is about to
+/// commit, display, or send to the model.
+///
+/// The host owns the boundaries; the enabled plugin owns the policy. The
+/// boundary reads the contributed [`SecretStore`] for exact-match values on
+/// each call so a changed or removed secret takes effect immediately, and
+/// degrades to whatever the [`Redactor`] can recognize alone when the store
+/// cannot be read. With no redactor, every operation is a no-op.
+#[derive(Clone, Default)]
+pub struct RedactionBoundary {
+    redactor: Option<Arc<dyn Redactor>>,
+    store: Option<Arc<dyn SecretStore>>,
+}
+
+impl fmt::Debug for RedactionBoundary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedactionBoundary")
+            .field(
+                "redactor",
+                &self.redactor.as_ref().map(|redactor| redactor.id()),
+            )
+            .field("store", &self.store.as_ref().map(|store| store.id()))
+            .finish()
+    }
+}
+
+impl RedactionBoundary {
+    /// Build a boundary from a contributed redactor and the store whose values
+    /// are matched exactly alongside its own patterns.
+    #[must_use]
+    pub fn new(redactor: Option<Arc<dyn Redactor>>, store: Option<Arc<dyn SecretStore>>) -> Self {
+        Self { redactor, store }
+    }
+
+    /// Whether a redactor is installed, so trivial boundaries can skip fetches.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.redactor.is_some()
+    }
+
+    /// Redact one piece of text that is about to be persisted or displayed.
+    #[must_use]
+    pub fn redact_text(&self, text: &str) -> String {
+        let Some(pass) = self.pass() else {
+            return text.to_owned();
+        };
+        let mut redacted = text.to_owned();
+        pass.text(&mut redacted);
+        redacted
+    }
+
+    /// Redact a rendered system prompt before it is stored, hashed, or cited.
+    ///
+    /// Returning a prompt with the redacted text keeps the stored blob, the
+    /// `system_prompt_sha256` in the session record, and the bytes sent to the
+    /// model equal.
+    #[must_use]
+    pub fn redact_prompt(&self, prompt: &crate::prompt::Prompt) -> crate::prompt::Prompt {
+        if !self.is_active() {
+            return prompt.clone();
+        }
+        let redacted = self.redact_text(prompt.text());
+        if redacted == prompt.text() {
+            prompt.clone()
+        } else {
+            prompt.with_text(redacted)
+        }
+    }
+
+    /// Snapshot the redactor and the store's current known values for one
+    /// boundary crossing.
+    pub(crate) fn pass(&self) -> Option<RedactionPass> {
+        let redactor = Arc::clone(self.redactor.as_ref()?);
+        let known = self.known_values();
+        Some(RedactionPass { redactor, known })
+    }
+
+    fn known_values(&self) -> Vec<String> {
+        self.store
+            .as_ref()
+            .map_or_else(Vec::new, |store| store.known_values())
+    }
+}
+
+/// One redaction pass with the known values read when the boundary was crossed.
+#[derive(Clone)]
+pub(crate) struct RedactionPass {
+    redactor: Arc<dyn Redactor>,
+    known: Vec<String>,
+}
+
+impl fmt::Debug for RedactionPass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedactionPass")
+            .field("redactor", &self.redactor.id())
+            .field("known", &self.known.len())
+            .finish()
+    }
+}
+
+impl RedactionPass {
+    /// Redact a plain string in place, returning whether anything matched.
+    pub(crate) fn text(&self, text: &mut String) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        let redaction = self.redactor.redact(text, &self.known);
+        if redaction.count == 0 {
+            return false;
+        }
+        *text = redaction.text;
+        true
+    }
+
+    /// Redact an optional string in place.
+    pub(crate) fn optional(&self, text: &mut Option<String>) -> bool {
+        text.as_mut().is_some_and(|text| self.text(text))
+    }
+
+    /// Redact a JSON arguments document without changing keys, key order,
+    /// formatting, or non-string values when the redactor can name exactly what
+    /// changed. Malformed arguments fall back to plain text redaction.
+    pub(crate) fn arguments(&self, raw: &mut String) -> bool {
+        if raw.is_empty() {
+            return false;
+        }
+        let original = raw.clone();
+        if serde_json::from_str::<serde_json::Value>(&original).is_ok() {
+            if let Some((redacted, changed)) = self.redact_json_tokens(&original)
+                && changed > 0
+                && redacted != original
+            {
+                *raw = redacted;
+                return true;
+            }
+            let full = self.redactor.redact(&original, &self.known);
+            if full.count > 0
+                && let Some(prefix) = json_value_prefix(&full.text)
+                && prefix != original
+            {
+                *raw = prefix.to_owned();
+                return true;
+            }
+            if full.count > 0 && full.text != original {
+                *raw = full.text;
+                return true;
+            }
+            return false;
+        }
+        self.text(raw)
+    }
+
+    /// Redact a tool call's name and JSON arguments in place.
+    pub(crate) fn tool_call(&self, call: &mut ToolCall) -> bool {
+        let name = self.text(&mut call.name);
+        let arguments = self.arguments(&mut call.arguments_raw);
+        name || arguments
+    }
+
+    /// Redact a transcript message in place, returning whether anything changed.
+    pub(crate) fn message(&self, message: &mut Message) -> bool {
+        match message {
+            Message::User { content } => {
+                let mut changed = false;
+                for part in content {
+                    if let ContentPart::Text { text } = part {
+                        changed |= self.text(text);
+                    }
+                }
+                changed
+            }
+            Message::Assistant {
+                content,
+                reasoning,
+                tool_calls,
+            } => {
+                let mut changed = self.text(content);
+                changed |= self.optional(reasoning);
+                for call in tool_calls {
+                    changed |= self.tool_call(call);
+                }
+                changed
+            }
+            Message::Tool { content, .. } => self.text(content),
+        }
+    }
+
+    /// Redact the model-visible request in place: the system prompt, every
+    /// message, and every tool call's arguments.
+    pub(crate) fn request(&self, request: &mut ModelRequest) -> bool {
+        let mut changed = self.text(&mut request.system_prompt);
+        for message in &mut request.messages {
+            changed |= self.message(message);
+        }
+        changed
+    }
+
+    fn redact_json_tokens(&self, raw: &str) -> Option<(String, usize)> {
+        let bytes = raw.as_bytes();
+        let mut output = String::with_capacity(raw.len());
+        let mut changed = 0;
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            if bytes[cursor] != b'"' {
+                let next = raw[cursor..]
+                    .find('"')
+                    .map_or(bytes.len(), |offset| cursor + offset);
+                output.push_str(&raw[cursor..next]);
+                cursor = next;
+                continue;
+            }
+            let start = cursor;
+            cursor += 1;
+            let mut escaped = false;
+            let mut end = None;
+            while cursor < bytes.len() {
+                match bytes[cursor] {
+                    b'\\' if !escaped => escaped = true,
+                    b'"' if !escaped => {
+                        end = Some(cursor);
+                        cursor += 1;
+                        break;
+                    }
+                    _ => escaped = false,
+                }
+                cursor += 1;
+            }
+            let Some(end) = end else {
+                output.push_str(&raw[start..]);
+                break;
+            };
+            let token = &raw[start..=end];
+            let is_key = raw[end + 1..].trim_start().starts_with(':');
+            if is_key {
+                output.push_str(token);
+                continue;
+            }
+            if let Some(redacted) = self.redact_json_string_token(token)
+                && redacted != token
+            {
+                output.push_str(&redacted);
+                changed += 1;
+                continue;
+            }
+            output.push_str(token);
+        }
+        (changed > 0).then_some((output, changed))
+    }
+
+    fn redact_json_string_token(&self, token: &str) -> Option<String> {
+        let redaction = self.redactor.redact(token, &self.known);
+        if redaction.count > 0 {
+            if let Some(prefix) = json_value_prefix(&redaction.text) {
+                return Some(prefix.to_owned());
+            }
+            if let Ok(encoded) = serde_json::to_string(&redaction.text) {
+                return Some(encoded);
+            }
+        }
+        // Escapes inside a JSON string can split a pattern the redactor only
+        // matches on the decoded value; retry on that value when the token
+        // contains escapes.
+        let inner = &token[1..token.len().saturating_sub(1)];
+        if !inner.contains('\\') {
+            return None;
+        }
+        let decoded = serde_json::from_str::<String>(token).ok()?;
+        let redaction = self.redactor.redact(&decoded, &self.known);
+        if redaction.count == 0 {
+            return None;
+        }
+        serde_json::to_string(&without_notice(redaction.text, redaction.count)).ok()
+    }
+}
+
+/// Drop the trailing count notice the secrets redactor appends when placing a
+/// redaction inside a JSON string, where the notice is not part of the value.
+fn without_notice(text: String, count: usize) -> String {
+    let notice = format!("\n[redacted {count} secret(s)]");
+    match text.strip_suffix(&notice) {
+        Some(trimmed) => trimmed.to_owned(),
+        None => text,
+    }
+}
+
+/// The first complete JSON value at the start of `text`, without any suffix a
+/// redactor appended after it.
+fn json_value_prefix(text: &str) -> Option<&str> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<serde_json::Value>();
+    values.next()?.ok()?;
+    Some(&text[..values.byte_offset()])
 }
 
 /// Two plugins cannot contribute one secret store.
@@ -866,8 +1170,8 @@ mod tests {
             "test-store"
         }
 
-        fn get(&self, _: &str) -> Result<Option<SecretValue>> {
-            Ok(None)
+        fn get(&self, name: &str) -> Result<Option<SecretValue>> {
+            Ok((name == "known").then(|| SecretValue::new("stored-secret")))
         }
 
         fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
@@ -879,7 +1183,10 @@ mod tests {
         }
 
         fn list(&self) -> Result<Vec<SecretEntry>> {
-            Ok(Vec::new())
+            Ok(vec![SecretEntry {
+                name: "known".to_owned(),
+                updated_at: None,
+            }])
         }
     }
 
@@ -890,8 +1197,26 @@ mod tests {
             "test-redactor"
         }
 
-        fn redact(&self, text: &str, _: &[String]) -> Redaction {
-            Redaction::unchanged(text)
+        fn redact(&self, text: &str, known: &[String]) -> Redaction {
+            let mut output = text.to_owned();
+            let mut count = 0;
+            for needle in known.iter().map(String::as_str).chain(["pattern-secret"]) {
+                if needle.is_empty() {
+                    continue;
+                }
+                let hits = output.matches(needle).count();
+                if hits > 0 {
+                    count += hits;
+                    output = output.replace(needle, "[redacted]");
+                }
+            }
+            if count > 0 {
+                output.push_str(&format!("\n[redacted {count} secret(s)]"));
+            }
+            Redaction {
+                text: output,
+                count,
+            }
         }
     }
 
@@ -1553,6 +1878,134 @@ mod tests {
         let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
         assert_eq!(set.secret_store().expect("store").id(), "test-store");
         assert_eq!(set.redactor().expect("redactor").id(), "test-redactor");
+    }
+
+    #[test]
+    fn the_host_boundary_consumes_a_contributed_redactor_and_store() {
+        let plugins = arced(vec![TestPlugin::new("core").with_store().with_redactor()]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+        let boundary = set.redaction();
+        assert!(boundary.is_active());
+        assert_eq!(
+            boundary.redact_text("stored-secret and pattern-secret"),
+            "[redacted] and [redacted]\n[redacted 2 secret(s)]"
+        );
+    }
+
+    #[test]
+    fn a_boundary_with_no_contributed_redactor_is_inert() {
+        let plugins = arced(vec![TestPlugin::new("core")]);
+        let set = PluginSet::load(&plugins, &settings("{}"), &[], "servo").expect("loads");
+        let boundary = set.redaction();
+        assert!(!boundary.is_active());
+        assert_eq!(boundary.redact_text("anything at all"), "anything at all");
+    }
+
+    #[test]
+    fn the_boundary_reads_the_store_each_time_so_a_new_secret_is_seen() {
+        use std::sync::Mutex;
+
+        struct MutableStore(Mutex<BTreeMap<String, String>>);
+        impl SecretStore for MutableStore {
+            fn id(&self) -> &'static str {
+                "mutable"
+            }
+            fn get(&self, name: &str) -> Result<Option<SecretValue>> {
+                Ok(self
+                    .0
+                    .lock()
+                    .expect("no test poisons the lock")
+                    .get(name)
+                    .map(|value| SecretValue::new(value.clone())))
+            }
+            fn set(&self, name: &str, value: &SecretValue) -> Result<()> {
+                self.0
+                    .lock()
+                    .expect("no test poisons the lock")
+                    .insert(name.to_owned(), value.expose_secret().to_owned());
+                Ok(())
+            }
+            fn remove(&self, name: &str) -> Result<bool> {
+                Ok(self
+                    .0
+                    .lock()
+                    .expect("no test poisons the lock")
+                    .remove(name)
+                    .is_some())
+            }
+            fn list(&self) -> Result<Vec<SecretEntry>> {
+                Ok(self
+                    .0
+                    .lock()
+                    .expect("no test poisons the lock")
+                    .keys()
+                    .map(|name| SecretEntry {
+                        name: name.clone(),
+                        updated_at: None,
+                    })
+                    .collect())
+            }
+        }
+
+        let store = Arc::new(MutableStore(Mutex::new(BTreeMap::new())));
+        let boundary = RedactionBoundary::new(
+            Some(Arc::new(TestRedactor)),
+            Some(store.clone() as Arc<dyn SecretStore>),
+        );
+        assert_eq!(boundary.redact_text("later-secret"), "later-secret");
+        store
+            .set("late", &SecretValue::new("later-secret"))
+            .expect("the store accepts a value");
+        assert_eq!(
+            boundary.redact_text("later-secret"),
+            "[redacted]\n[redacted 1 secret(s)]"
+        );
+        store.remove("late").expect("the store removes it");
+        assert_eq!(boundary.redact_text("later-secret"), "later-secret");
+    }
+
+    #[test]
+    fn a_store_failure_falls_back_to_the_redactor_patterns() {
+        struct FailingStore;
+        impl SecretStore for FailingStore {
+            fn id(&self) -> &'static str {
+                "failing"
+            }
+            fn get(&self, _: &str) -> Result<Option<SecretValue>> {
+                Err(Error::Other("store unavailable".to_owned()))
+            }
+            fn set(&self, _: &str, _: &SecretValue) -> Result<()> {
+                Err(Error::Other("store unavailable".to_owned()))
+            }
+            fn remove(&self, _: &str) -> Result<bool> {
+                Err(Error::Other("store unavailable".to_owned()))
+            }
+            fn list(&self) -> Result<Vec<SecretEntry>> {
+                Err(Error::Other("store unavailable".to_owned()))
+            }
+        }
+
+        let boundary =
+            RedactionBoundary::new(Some(Arc::new(TestRedactor)), Some(Arc::new(FailingStore)));
+        assert_eq!(
+            boundary.redact_text("pattern-secret"),
+            "[redacted]\n[redacted 1 secret(s)]"
+        );
+    }
+
+    #[test]
+    fn json_arguments_are_redacted_without_touching_keys_or_invalidating_the_document() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        let pass = boundary.pass().expect("a redactor is installed");
+        let mut arguments = r#"{"command":"echo pattern-secret","description":"keep"}"#.to_owned();
+        assert!(pass.arguments(&mut arguments));
+        assert_eq!(
+            arguments,
+            r#"{"command":"echo [redacted]","description":"keep"}"#
+        );
+        let mut malformed = r#"{"command":"pattern-secret""#.to_owned();
+        assert!(pass.arguments(&mut malformed));
+        assert!(!malformed.contains("pattern-secret"));
     }
 
     #[test]

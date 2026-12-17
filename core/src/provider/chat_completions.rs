@@ -27,6 +27,7 @@ use servo_agent_sdk::{Error, Provider, Result};
 use tokio_util::sync::CancellationToken;
 
 use crate::config::{DEFAULT_API, Endpoint, KeySource};
+use crate::redact::Redactions;
 
 /// Bumped whenever the bytes `encode` produces would change.
 pub(crate) const ENCODER_VERSION: u32 = 3;
@@ -228,9 +229,11 @@ impl Provider for ChatCompletions {
             let body = read_body(response, &cancel).await?;
             // A status alone does not say which URL earned it, and a 404 is
             // almost always the URL. Name it here, where it is known.
+            let url = redact_secret_value(&self.api_key, &url);
+            let detail = redact_error_text(&self.api_key, excerpt(&body).trim());
             return Err(Error::Status {
                 status: status.as_u16(),
-                message: match excerpt(&body).trim() {
+                message: match detail.as_str() {
                     "" => url,
                     detail => format!("{url}: {detail}"),
                 },
@@ -239,12 +242,12 @@ impl Provider for ChatCompletions {
         }
         if !stream {
             let body = read_body(response, &cancel).await?;
-            let deltas = decode_body(&body)?;
+            let deltas = decode_body(&body).map_err(|error| redact_decode(error, &self.api_key))?;
             return Ok(Box::pin(futures::stream::iter(deltas.into_iter().map(Ok)))
                 as BoxStream<'static, Result<ModelDelta>>);
         }
         Ok(Box::pin(futures::stream::unfold(
-            Events::new(response, cancel),
+            Events::new(response, cancel, self.api_key.clone()),
             |mut events| async move {
                 let item = events.next().await;
                 item.map(|item| (item, events))
@@ -294,6 +297,7 @@ enum CallShape {
 struct Events {
     body: reqwest::Response,
     cancel: CancellationToken,
+    api_key: String,
     buffer: Vec<u8>,
     ready: std::collections::VecDeque<Result<ModelDelta>>,
     ending: Ending,
@@ -330,10 +334,11 @@ struct Ending {
 }
 
 impl Events {
-    fn new(response: reqwest::Response, cancel: CancellationToken) -> Self {
+    fn new(response: reqwest::Response, cancel: CancellationToken, api_key: String) -> Self {
         Self {
             body: response,
             cancel,
+            api_key,
             buffer: Vec::new(),
             ready: std::collections::VecDeque::new(),
             ending: Ending::default(),
@@ -590,7 +595,7 @@ impl Events {
     /// Hand the reader one failure, and remember that it has been told.
     fn fail(&mut self, error: Error) {
         self.failed = true;
-        let error = self.failure(error);
+        let error = self.failure(redact_decode(error, &self.api_key));
         self.ready.push_back(Err(error));
     }
 
@@ -704,6 +709,32 @@ fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
         .parse::<u64>()
         .ok()
         .map(|seconds| seconds.saturating_mul(1_000))
+}
+
+/// Remove the resolved key and credential patterns from text an endpoint sent
+/// back, before it reaches the transcript or a terminal.
+fn redact_error_text(api_key: &str, text: &str) -> String {
+    if api_key.is_empty() {
+        return text.to_owned();
+    }
+    Redactions::from_values(vec![api_key.to_owned()]).sanitize(text)
+}
+
+/// Remove only the resolved key from text whose shape must be kept, such as the
+/// endpoint URL a status error names.
+fn redact_secret_value(api_key: &str, text: &str) -> String {
+    if api_key.is_empty() {
+        return text.to_owned();
+    }
+    text.replace(api_key, crate::redact::REDACTED)
+}
+
+/// Redact a decode failure's message, which may quote an endpoint's error body.
+fn redact_decode(error: Error, api_key: &str) -> Error {
+    match error {
+        Error::Decode(message) => Error::Decode(redact_error_text(api_key, &message)),
+        other => other,
+    }
 }
 
 fn excerpt(body: &[u8]) -> String {
@@ -2275,6 +2306,64 @@ mod tests {
             shown.contains(&format!("{base_url}/chat/completions")),
             "{shown}"
         );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_status_failure_does_not_echo_the_key_back() {
+        let body = r#"{"error":{"message":"invalid api key sk-test"}}"#;
+        let (base_url, server) = serve_once(format!(
+            "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let shown = format!("{error}");
+        assert_eq!(error.status(), Some(401));
+        assert!(!shown.contains("sk-test"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
+        assert!(
+            shown.contains(&format!("{base_url}/chat/completions")),
+            "{shown}"
+        );
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_streamed_endpoint_error_does_not_echo_the_key_back() {
+        let (base_url, server) =
+            serve_once(sse(&[r#"{"error":{"message":"invalid api key sk-test"}}"#])).await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let mut stream = provider
+            .send(wire, CancellationToken::new())
+            .await
+            .expect("sends");
+        let error = futures::StreamExt::next(&mut stream)
+            .await
+            .expect("an error")
+            .expect_err("the endpoint reported an error");
+        let shown = format!("{error}");
+        assert!(!shown.contains("sk-test"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
+        server.await.expect("the server finishes");
+    }
+
+    #[tokio::test]
+    async fn a_whole_reply_error_body_does_not_echo_the_key_back() {
+        let (base_url, server) =
+            serve_once(post(r#"{"error":{"message":"invalid api key sk-test"}}"#)).await;
+        let provider = served(&base_url);
+        let mut request = request();
+        request.params.insert("stream".to_owned(), json!(false));
+        let wire = provider.encode(&request).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let shown = format!("{error}");
+        assert!(matches!(error, Error::Decode(_)), "{shown}");
+        assert!(!shown.contains("sk-test"), "{shown}");
+        assert!(shown.contains("[redacted]"), "{shown}");
         server.await.expect("the server finishes");
     }
 

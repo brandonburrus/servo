@@ -21,7 +21,7 @@ Test builds can also link the `fixtures` plugin. It is not part of a released bi
 
 `core` and `headless` are required. Setting `core.disabled` or `headless.disabled` is an error, because a build without the agent loop or a surface cannot start a session.
 
-`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes keychain storage and lookup, `servo secret` operations, and redaction hooks. Providers that need a keychain key then fail at startup with an error naming the plugin.
+`secrets` is optional as a setting: setting `secrets.disabled` to `true` removes keychain storage and lookup, `servo secret` operations, and redaction. Providers that need a keychain key then fail at startup with an error naming the plugin.
 
 `tui` is optional. A build compiled without the `tui` feature still starts and still runs `servo run`; it has no interactive terminal surface. When `tui` is linked, setting `tui.disabled` to `true` turns off the terminal frontend and its slash commands. `servo run` continues to work because `headless` is a separate plugin.
 
@@ -41,7 +41,7 @@ Each built-in plugin has a top-level block keyed by its id. Only `tui` currently
 |---|---|
 | [Core](/reference/built-in-plugins/core/) | Agent loop, built-in `bash` tool, provider and executor, prompt blocks |
 | [Headless](/reference/built-in-plugins/headless/) | Non-interactive frontend behind `servo run` |
-| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction hooks |
+| [Secrets](/reference/built-in-plugins/secrets/) | Keychain secret store, provider key resolution, and redaction |
 | [TUI](/reference/built-in-plugins/tui/) | Interactive terminal frontend, slash commands, display settings |
 
 ## Related

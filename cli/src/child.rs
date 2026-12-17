@@ -169,6 +169,10 @@ impl ChildSessions {
             .map(|registered| registered.spec().name.clone())
             .collect();
         let prompt = prepared.child_prompt(&cwd, &hosted, spec.system_prompt.as_deref());
+        // Redact before storing and hashing, the same way the top-level session
+        // does, so a secret in the spawned prompt never reaches the child log.
+        let redaction = prepared.plugins.redaction();
+        let prompt = redaction.redact_prompt(&prompt);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.
         let emitter = Emitter::new(open.sink(Arc::new(DiscardEvents)));
@@ -201,7 +205,8 @@ impl ChildSessions {
                 Hosting::new(id.clone(), request.depth, &dir)
                     .with_commands(hosted)
                     .with_model(selector.clone())
-                    .with_identity(identity.clone()),
+                    .with_identity(identity.clone())
+                    .with_redaction(redaction.clone()),
                 host,
                 emitter.clone(),
                 self.children.clone(),
@@ -244,6 +249,7 @@ impl ChildSessions {
             hook_timeouts: hook_timeouts(&prepared.config.plugins),
         };
         let mut session = Session::start(settings, prompt, Arc::new(provider), shell, emitter);
+        session.set_redaction(redaction);
         session.share_model(&selector);
         session.share_identity(&identity);
         Ok(session)

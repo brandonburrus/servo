@@ -115,6 +115,21 @@ impl Prompt {
         &self.sizes
     }
 
+    /// A copy carrying different text, for a caller that must scrub secrets
+    /// before the prompt is stored and hashed.
+    ///
+    /// The per-contribution breakdown stays as rendered, because a rewrite of
+    /// the whole text cannot attribute its change to one contribution; the
+    /// total and budget checks derive from the new text.
+    #[must_use]
+    pub fn with_text(&self, text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            sizes: self.sizes.clone(),
+            system_prompt_warn_limit: self.system_prompt_warn_limit,
+        }
+    }
+
     /// The estimated size of the whole prompt.
     pub fn total_tokens(&self) -> u64 {
         estimate_tokens(self.text.len())

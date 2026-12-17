@@ -195,7 +195,8 @@ mod fixture_backend {
     use super::SecretBackend;
 
     /// A test-only file-backed backend for real-binary e2e scenarios. It is
-    /// compiled only with the `fixtures` feature and never used by production.
+    /// compiled only with the `fixtures` feature and constructed only through
+    /// the explicit `fixture_plugin` entry point, never by production.
     #[derive(Debug)]
     pub(crate) struct FixtureBackend {
         path: PathBuf,

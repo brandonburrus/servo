@@ -29,6 +29,7 @@ use crate::events::{Emitter, SinkError};
 use crate::fold::{fold, tool_result_text};
 use crate::hash::sha256_hex;
 use crate::hooks::{HookChain, Verdict};
+use crate::plugins::{RedactionBoundary, RedactionPass};
 use crate::prompt::Prompt;
 use crate::retry::{RetryPolicy, attempt_with_retry, error_kind};
 use crate::shell::{Outcome, OutputTap, Shell, ShellCall, Stop};
@@ -326,6 +327,9 @@ pub struct Session {
     logged: Vec<MsgId>,
     /// The session's hooks, in run order, with the session they run in.
     hooks: HookChain,
+    /// The host boundary that scrubs secrets before anything is stored, shown,
+    /// or sent to the model. Inert until a caller installs one.
+    redaction: RedactionBoundary,
     /// The record that names this session, and the latch that says it is written.
     ///
     /// Shared with the handle a command spawns children through, because a child
@@ -390,6 +394,7 @@ impl Session {
         let identity = Identity::of(identity_of(&settings, &prompt_sha256), false);
         Self {
             hooks: chain_for(&settings, emitter.clone()),
+            redaction: RedactionBoundary::default(),
             settings,
             prompt,
             prompt_sha256,
@@ -497,6 +502,7 @@ impl Session {
         let identity = Identity::of(identity_of(&settings, &prompt_sha256), true);
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
+            redaction: RedactionBoundary::default(),
             settings,
             prompt,
             prompt_sha256,
@@ -647,6 +653,16 @@ impl Session {
     pub fn share_model(&mut self, selector: &ModelSelector) {
         selector.set(self.model_selector());
         self.selector = Some(selector.clone());
+    }
+
+    /// Install the host's redaction boundary.
+    ///
+    /// The callers that compose plugins apply [`RedactionBoundary::redact_prompt`]
+    /// to the prompt before [`Session::start`] or [`Session::resume`], so the
+    /// stored prompt blob and its hash already match what the model sees; this
+    /// wires the same boundary into every runtime commit and display boundary.
+    pub fn set_redaction(&mut self, redaction: RedactionBoundary) {
+        self.redaction = redaction;
     }
 
     /// The selector this session asks now, for another handle on the same model.
@@ -1023,6 +1039,10 @@ impl Session {
             }
         }
 
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut text);
+        }
+
         let msg_id = MsgId::from(self.mint("msg"));
         self.emitter.commit(EventPayload::UserMessage {
             msg_id: msg_id.clone(),
@@ -1046,10 +1066,11 @@ impl Session {
                     // A cancelled round that produced nothing is not a reply: the
                     // log records that the model was asked and nothing came back,
                     // not an empty message the transcript would have to carry.
-                    let calls = reply.calls();
-                    if !reply.text.is_empty() || !calls.is_empty() {
-                        self.record_response(reply, true, &turn_id, cancel).await?;
-                    }
+                    let calls = if !reply.text.is_empty() || !reply.calls().is_empty() {
+                        self.record_response(reply, true, &turn_id, cancel).await?
+                    } else {
+                        Vec::new()
+                    };
                     // A call that arrived in full but never ran still needs a
                     // result, or the next request would be an invalid conversation.
                     self.answer_unrun_calls(&calls, false);
@@ -1091,9 +1112,8 @@ impl Session {
                 }
             };
 
-            let calls = reply.calls();
             let finish = finish_of(&reply);
-            self.record_response(reply, false, &turn_id, cancel).await?;
+            let calls = self.record_response(reply, false, &turn_id, cancel).await?;
 
             // A cancel that arrived while the reply was being recorded — a
             // `model.response` hook is where one does — ends the turn here. A reply
@@ -1165,6 +1185,9 @@ impl Session {
                 return Round::Stopped(verdict);
             }
         }
+        if let Some(pass) = self.redaction.pass() {
+            pass.request(&mut request);
+        }
         // The record names the hash of the text about to be sent, so a hook that
         // replaced the prompt leaves a hash whose bytes were never written: the
         // session stored the prompt it started with, not this one. A store that
@@ -1197,6 +1220,7 @@ impl Session {
             }
         };
         let provider = Arc::clone(&self.provider);
+        let stream_redaction = self.redaction.pass();
         let partial: Mutex<Reply> = Mutex::new(Reply::default());
         let last: Mutex<Option<ReqId>> = Mutex::new(None);
         let attempts = AtomicU32::new(0);
@@ -1212,6 +1236,7 @@ impl Session {
             let tools_blob = tools_blob.clone();
             let provider = Arc::clone(&provider);
             let cancel = cancel.clone();
+            let stream_redaction = stream_redaction.clone();
             let partial = &partial;
             async move {
                 let wire = provider.encode(&request)?;
@@ -1249,7 +1274,7 @@ impl Session {
                 let mut stream = provider.send(wire, cancel).await?;
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
                     let delta = delta?;
-                    if let Some(event) = delta_event(&req_id, &delta) {
+                    if let Some(event) = delta_event(&req_id, &delta, stream_redaction.as_ref()) {
                         emitter.transient(event);
                     }
                     // Measured as the window the model spent reasoning, not as the
@@ -1352,7 +1377,20 @@ impl Session {
         interrupted: bool,
         turn_id: &TurnId,
         cancel: &CancellationToken,
-    ) -> Result<()> {
+    ) -> Result<Vec<ToolCall>> {
+        // Redact before anything about the reply is written or shown: the parsed
+        // reply blob, the event, the transcript, and the hooks all have to see
+        // the same scrubbed reply, and the calls handed back to run are already
+        // scrubbed.
+        let mut reply = reply;
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut reply.text);
+            pass.text(&mut reply.reasoning);
+            for call in reply.calls.values_mut() {
+                pass.optional(&mut call.name);
+                pass.arguments(&mut call.arguments);
+            }
+        }
         let finish = finish_of(&reply);
         let blob = match self.parsed_reply_blob_for(&reply, &finish) {
             Ok(blob) => blob,
@@ -1400,13 +1438,13 @@ impl Session {
             msg_id,
             Message::Assistant {
                 content: reply.text,
-                tool_calls: calls,
+                tool_calls: calls.clone(),
                 reasoning: (!reply.reasoning.is_empty()).then_some(reply.reasoning),
             },
         ));
         self.announcing = None;
         self.just_announcing = false;
-        Ok(())
+        Ok(calls)
     }
 
     /// The blobs a rewritten request's message list and tool list are stored in,
@@ -1423,12 +1461,9 @@ impl Session {
         let Some(store) = &self.settings.blobs else {
             return Ok((None, None));
         };
-        // With no hook at the point the request is the one the round built, so
-        // there is nothing to compare and the transcript is not copied a second
-        // time on the common path.
-        if !self.hooks.has(HookPoint::ModelRequest) {
-            return Ok((None, None));
-        }
+        // Comparing unconditionally also covers a request the host redacted at
+        // its own boundary without a hook: what was sent is stored and cited, or
+        // the request could never be re-encoded on replay.
         let mut messages = None;
         if request.messages != self.messages() {
             let bytes = listed(&request.messages, "messages")?;
@@ -1478,6 +1513,10 @@ impl Session {
         let args = match parsed {
             Ok(args) => args,
             Err(note) => {
+                let mut note = note;
+                if let Some(pass) = self.redaction.pass() {
+                    pass.text(&mut note);
+                }
                 // The model's copy goes through the same rule a command's output
                 // does, because a resumed transcript is built by folding what was
                 // recorded: a note kept verbatim here and stripped there would
@@ -1520,6 +1559,12 @@ impl Session {
                 .run(HookEvent::ToolBefore { call: &mut call }, Some(cancel))
                 .await
         {
+            let mut plugin = plugin;
+            let mut reason = reason;
+            if let Some(pass) = self.redaction.pass() {
+                pass.text(&mut plugin);
+                pass.text(&mut reason);
+            }
             // A refused call never ran, so it gets no `tool.started`: what it
             // would have run is in the reply that asked for it, and the model is
             // told who refused and why.
@@ -1535,7 +1580,11 @@ impl Session {
             );
             return;
         }
-        let args = call.args;
+        let mut args = call.args;
+        if let Some(pass) = self.redaction.pass() {
+            pass.text(&mut args.description);
+            pass.text(&mut args.command);
+        }
 
         // A turn can be interrupted while a hook has the call, and the shell runs
         // what it is given even with a token that is already cancelled. The hooks
@@ -1592,7 +1641,10 @@ impl Session {
         let (payload, content) = match outcome {
             Ok(outcome) => self.ran(&call_id, outcome, cancel).await,
             Err(error) => {
-                let note = error.to_string();
+                let mut note = error.to_string();
+                if let Some(pass) = self.redaction.pass() {
+                    pass.text(&mut note);
+                }
                 let payload = EventPayload::ToolFinished {
                     call_id: call_id.clone(),
                     exit_code: None,
@@ -1630,7 +1682,16 @@ impl Session {
         outcome: Outcome,
         cancel: &CancellationToken,
     ) -> (EventPayload, String) {
-        let output = self.after_hooks(call_id, &outcome, cancel).await;
+        let mut output = self.after_hooks(call_id, &outcome, cancel).await;
+        // Mandatory host redaction runs after the hooks and independently of turn
+        // cancellation: a cancelled turn skips `ToolAfter`, but the command's
+        // output is still committed to `tool.finished` and the transcript.
+        if let Some(pass) = self.redaction.pass() {
+            let mut text = output.text.clone();
+            if pass.text(&mut text) {
+                output.set_text(text);
+            }
+        }
         let content = tool_result_text(
             output.exit_code,
             output.signal,
@@ -1973,7 +2034,11 @@ impl OutputTap for LiveTap<'_> {
     }
 }
 
-fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
+fn delta_event(
+    req_id: &ReqId,
+    delta: &ModelDelta,
+    redaction: Option<&RedactionPass>,
+) -> Option<EventPayload> {
     let (reasoning, text, tool_call_delta) = match delta {
         ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
         ModelDelta::Text { text } => (None, Some(text.clone()), None),
@@ -1994,10 +2059,23 @@ fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
         ),
         ModelDelta::Finish { .. } => return None,
     };
+    let mut event_reasoning = reasoning;
+    let mut event_text = text;
+    let mut tool_call_delta = tool_call_delta;
+    if let Some(pass) = redaction {
+        pass.optional(&mut event_reasoning);
+        pass.optional(&mut event_text);
+        if let Some(delta) = tool_call_delta.as_mut() {
+            pass.optional(&mut delta.name);
+            if let Some(arguments) = delta.arguments.as_mut() {
+                pass.arguments(arguments);
+            }
+        }
+    }
     Some(EventPayload::ModelDelta {
         req_id: req_id.clone(),
-        reasoning,
-        text,
+        reasoning: event_reasoning,
+        text: event_text,
         tool_call_delta,
     })
 }
@@ -5276,5 +5354,270 @@ mod tests {
             "turn_1",
             "a counter with no start begins where the first id is"
         );
+    }
+    struct TestRedactor;
+
+    impl servo_agent_sdk::Redactor for TestRedactor {
+        fn id(&self) -> &str {
+            "session-test-redactor"
+        }
+
+        fn redact(&self, text: &str, known: &[String]) -> servo_agent_sdk::Redaction {
+            let mut output = text.to_owned();
+            let mut count = 0;
+            for needle in known.iter().map(String::as_str).chain(["session-secret"]) {
+                if needle.is_empty() {
+                    continue;
+                }
+                let hits = output.matches(needle).count();
+                if hits > 0 {
+                    count += hits;
+                    output = output.replace(needle, "[redacted]");
+                }
+            }
+            servo_agent_sdk::Redaction {
+                text: output,
+                count,
+            }
+        }
+    }
+
+    fn test_redaction() -> crate::plugins::RedactionBoundary {
+        crate::plugins::RedactionBoundary::new(Some(Arc::new(TestRedactor)), None)
+    }
+
+    #[derive(Debug, Default)]
+    struct Captures(Mutex<std::collections::BTreeMap<String, Vec<u8>>>);
+
+    impl Captures {
+        fn bytes(&self, blob: &servo_agent_sdk::BlobRef) -> Vec<u8> {
+            let hex = blob
+                .as_str()
+                .strip_prefix("sha256:")
+                .expect("a sha256 blob reference");
+            self.0
+                .lock()
+                .expect("no test poisons the lock")
+                .get(hex)
+                .cloned()
+                .expect("the blob was captured")
+        }
+    }
+
+    impl super::BlobStore for Captures {
+        fn write(&self, bytes: &[u8]) -> super::Result<servo_agent_sdk::BlobRef> {
+            let hash = crate::hash::sha256_hex(bytes);
+            let hex = hash.as_str().to_owned();
+            self.0
+                .lock()
+                .expect("no test poisons the lock")
+                .insert(hex.clone(), bytes.to_vec());
+            Ok(servo_agent_sdk::BlobRef::new(format!("sha256:{hex}")))
+        }
+    }
+
+    /// A cancelled command skips `ToolAfter`, but the output still reaches the
+    /// log and the transcript: the host's redaction runs after the hooks and
+    /// before either record is built, so an interrupt cannot smuggle a secret in.
+    #[tokio::test]
+    async fn an_interrupted_command_is_redacted_before_the_log_keeps_it() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let cancel = CancellationToken::new();
+        let trigger = cancel.clone();
+        let hooks = vec![pointed(
+            "canceller",
+            servo_agent_sdk::HookPoint::ToolBefore,
+            move |_: &mut servo_agent_sdk::HookEvent<'_>| {
+                let trigger = trigger.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    trigger.cancel();
+                });
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let provider = Plays::new([
+            running("printf 'session-secret\\n'; sleep 5"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = session_watched(&cwd, &keeps, provider, hooks);
+        session.set_redaction(test_redaction());
+        let turn = session
+            .send("run it", &cancel)
+            .await
+            .expect("an interrupted turn is not a failure");
+
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Interrupted);
+        let results = committed_of(&keeps, on_result);
+        let [
+            servo_agent_sdk::EventPayload::ToolFinished {
+                output_inline,
+                interrupted,
+                ..
+            },
+        ] = &results[..]
+        else {
+            panic!("one result: {results:?}");
+        };
+        assert!(interrupted, "the command was stopped by the turn");
+        assert!(
+            output_inline.contains("[redacted]"),
+            "the host redaction ran even though ToolAfter was skipped: {output_inline}"
+        );
+        assert!(!output_inline.contains("session-secret"), "{output_inline}");
+        let transcript = serde_json::to_string(
+            &session
+                .transcript
+                .iter()
+                .map(|(_, message)| message.clone())
+                .collect::<Vec<_>>(),
+        )
+        .expect("the transcript serializes");
+        assert!(!transcript.contains("session-secret"), "{transcript}");
+    }
+
+    /// The reply is persisted in its parsed blob and announced before the
+    /// `model.response` hook sees it, and a final reply never reaches a request
+    /// hook: the host redacts the reply before writing either record, so the
+    /// blob, event, transcript, replay request, and streamed deltas all agree.
+    #[tokio::test]
+    async fn a_reply_is_redacted_before_it_is_stored_or_delivered() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let mut config = settings(&cwd);
+        config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+        let provider = Plays::new([
+            vec![
+                Ok(ModelDelta::Reasoning {
+                    text: "session-secret thought".to_owned(),
+                }),
+                Ok(ModelDelta::Text {
+                    text: "session-secret answer".to_owned(),
+                }),
+                Ok(ModelDelta::ToolCall {
+                    index: 0,
+                    id: Some(CallId::from("call_1")),
+                    name: Some("bash".to_owned()),
+                    arguments: Some(
+                        serde_json::json!({
+                            "command": "printf 'ok'",
+                            "description": "session-secret description",
+                        })
+                        .to_string(),
+                    ),
+                }),
+                finishing(FinishReason::TOOL_CALLS),
+            ],
+            saying("done", FinishReason::STOP),
+        ]);
+        let mut session = Session::start(
+            config,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            ),
+            provider.clone(),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(test_redaction());
+        let turn = session
+            .send("please repeat session-secret", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+        assert_eq!(turn.reason, servo_agent_sdk::TurnReason::Completed);
+
+        let all_events = keeps
+            .events()
+            .iter()
+            .map(|event| serde_json::to_string(event).expect("an event serializes"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+        assert!(all_events.contains("[redacted] answer"), "{all_events}");
+        assert!(all_events.contains("[redacted] thought"), "{all_events}");
+        assert!(
+            all_events.contains("[redacted] description"),
+            "{all_events}"
+        );
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse {
+            text,
+            reasoning,
+            tool_calls,
+            raw_blob,
+            ..
+        } = &replies[0]
+        else {
+            panic!("one reply: {replies:?}");
+        };
+        assert_eq!(text, "[redacted] answer");
+        assert_eq!(reasoning.as_deref(), Some("[redacted] thought"));
+        assert_eq!(
+            tool_calls[0].arguments_raw,
+            r#"{"command":"printf 'ok'","description":"[redacted] description"}"#
+        );
+        let stored = String::from_utf8(captures.bytes(raw_blob)).expect("the reply blob is UTF-8");
+        assert!(!stored.contains("session-secret"), "{stored}");
+        assert!(stored.contains("[redacted] answer"), "{stored}");
+        assert!(stored.contains("[redacted] thought"), "{stored}");
+        let asked = provider.asked();
+        let second = serde_json::to_string(&asked[1]).expect("the request serializes");
+        assert!(!second.contains("session-secret"), "{second}");
+        assert!(second.contains("[redacted] answer"), "{second}");
+        assert!(second.contains("[redacted] thought"), "{second}");
+    }
+
+    /// A session started with raw prompt text still sends and stores only the
+    /// redacted prompt: the request cites the hash of the bytes it wrote, so a
+    /// replay resolves the same text even without a `ModelRequest` hook.
+    #[tokio::test]
+    async fn a_host_redacted_prompt_is_stored_and_hashed_with_the_request() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let captures = Arc::new(Captures::default());
+        let mut config = settings(&cwd);
+        config.blobs = Some(captures.clone() as Arc<dyn super::BlobStore>);
+        let prompt = crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        )
+        .with_text("base prompt session-secret");
+        let provider = Plays::new([saying("done", FinishReason::STOP)]);
+        let mut session = Session::start(
+            config,
+            prompt,
+            provider.clone(),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(test_redaction());
+        session
+            .send("go", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        assert_eq!(provider.asked()[0].system_prompt, "base prompt [redacted]");
+        let requests = committed_of(&keeps, on_request);
+        let servo_agent_sdk::EventPayload::ModelRequest {
+            system_prompt_sha256,
+            ..
+        } = &requests[0]
+        else {
+            panic!("one request: {requests:?}");
+        };
+        let expected = crate::hash::sha256_hex(b"base prompt [redacted]");
+        assert_eq!(system_prompt_sha256, &expected);
+        let stored = String::from_utf8(captures.bytes(&servo_agent_sdk::BlobRef::new(format!(
+            "sha256:{system_prompt_sha256}"
+        ))))
+        .expect("the prompt blob is UTF-8");
+        assert_eq!(stored, "base prompt [redacted]");
     }
 }

@@ -19,25 +19,49 @@ use redact::{PatternRedactor, RedactionHook};
 use store::KeychainStore;
 
 /// The plugin handle for the composition root.
+///
+/// Always opens the OS keychain, even when the `fixtures` feature is compiled in
+/// through Cargo feature unification.
 #[must_use]
 pub fn plugin() -> Arc<dyn Plugin> {
-    Arc::new(Secrets)
+    Arc::new(Secrets {
+        backend: Backend::Os,
+    })
 }
 
-fn open_backend() -> Result<Arc<dyn backend::SecretBackend>> {
+/// The plugin handle backed by a plaintext JSON file for real-binary E2E tests.
+///
+/// This is the only way to select the fixture backend; production code calls
+/// [`plugin`] and never reads an environment variable to choose a backend.
+#[cfg(feature = "fixtures")]
+#[must_use]
+pub fn fixture_plugin(path: impl Into<std::path::PathBuf>) -> Arc<dyn Plugin> {
+    Arc::new(Secrets {
+        backend: Backend::Fixture(path.into()),
+    })
+}
+
+#[derive(Clone, Debug)]
+enum Backend {
+    Os,
     #[cfg(feature = "fixtures")]
-    if let Some(path) =
-        std::env::var_os("SERVO_SECRETS_TEST_BACKEND").filter(|path| !path.is_empty())
-    {
-        return Ok(Arc::new(backend::FixtureBackend::new(
-            std::path::PathBuf::from(path),
-        )));
-    }
-    Ok(Arc::new(OsBackend::open()?))
+    Fixture(std::path::PathBuf),
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-struct Secrets;
+impl Backend {
+    fn open(&self) -> Result<Arc<dyn backend::SecretBackend>> {
+        match self {
+            Self::Os => Ok(Arc::new(OsBackend::open()?)),
+            #[cfg(feature = "fixtures")]
+            Self::Fixture(path) => Ok(Arc::new(backend::FixtureBackend::new(path.clone()))),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Secrets {
+    backend: Backend,
+}
 
 impl Plugin for Secrets {
     fn manifest(&self) -> Manifest {
@@ -51,7 +75,8 @@ impl Plugin for Secrets {
     fn register(&self, registry: &mut Registry, config: &PluginConfig) -> Result<()> {
         config.expect_no_settings()?;
 
-        let store = Arc::new(KeychainStore::lazy(open_backend, None));
+        let backend = self.backend.clone();
+        let store = Arc::new(KeychainStore::lazy(move || backend.open(), None));
         let secret_store: Arc<dyn SecretStore> = Arc::clone(&store) as Arc<dyn SecretStore>;
         registry.secret_store(secret_store);
         registry.redactor(Arc::new(PatternRedactor::new()));
@@ -89,7 +114,10 @@ mod tests {
 
     #[test]
     fn manifest_identifies_the_secrets_plugin() {
-        let manifest = Secrets.manifest();
+        let manifest = Secrets {
+            backend: Backend::Os,
+        }
+        .manifest();
         assert_eq!(manifest.id, "secrets");
         assert!(!manifest.description.is_empty());
     }

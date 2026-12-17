@@ -458,10 +458,24 @@ impl Config {
         Ok((model, endpoint))
     }
 
-    /// Every environment variable a provider named as its key, sorted and deduped.
+    /// Resolve another role's provider endpoint without applying the
+    /// default-only `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` overrides.
+    pub fn endpoint_for_role(
+        &self,
+        role: &ResolvedModel,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Endpoint, ConfigError> {
+        let mut providers = self.providers.clone();
+        extract::endpoint_for(&role.provider, &mut providers, env, false)
+    }
+
+    /// Every environment variable a provider named as its key, plus the resolved
+    /// endpoint's key variable, sorted and deduped.
     ///
     /// The shell manager withholds these from every command: a key servo was given
-    /// is not the model's to read.
+    /// is not the model's to read. The resolved endpoint's variable is included so
+    /// an environment-only provider or a `SERVO_API_KEY_ENV` override is withheld
+    /// even when no provider config names it.
     #[must_use]
     pub fn secret_env_names(&self) -> Vec<String> {
         let mut names: Vec<String> = self
@@ -469,6 +483,9 @@ impl Config {
             .values()
             .filter_map(|provider| provider.api_key_env.clone())
             .collect();
+        if let Some(name) = self.endpoint.key.env_var() {
+            names.push(name.to_owned());
+        }
         names.sort();
         names.dedup();
         names
@@ -504,13 +521,7 @@ impl Config {
                 push(&mut values, value);
             }
         }
-        let mut names = self.secret_env_names();
-        if let Some(name) = self.endpoint.key.env_var() {
-            names.push(name.to_owned());
-        }
-        names.sort();
-        names.dedup();
-        for name in names {
+        for name in self.secret_env_names() {
             if let Some(value) = env.get(&name) {
                 push(&mut values, value);
             }
@@ -1201,6 +1212,7 @@ mod tests {
         let config = load(&sources, None).expect("loads");
         assert_eq!(config.endpoint.base_url, "https://x.test/v1");
         assert_eq!(config.endpoint.key.env_var(), Some("MY_KEY"));
+        assert_eq!(config.secret_env_names(), ["MY_KEY"]);
         assert_eq!(config.model.id, "gpt-5");
     }
 
@@ -1288,7 +1300,7 @@ mod tests {
     fn servo_api_key_env_overrides_a_provider_secret() {
         let dir = tree(&[(
             "home/config.json",
-            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_secret": "provider/openai"}}}"#,
+            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_secret": "provider/openai"}, "other": {"base_url": "https://other.test", "api_key_env": "OTHER_KEY"}}}"#,
         )]);
         let sources = Sources::new(dir.path())
             .with_user_config(dir.path().join("home/config.json"))
@@ -1299,6 +1311,35 @@ mod tests {
             config.endpoint.key,
             KeySource::Env("OVERRIDE_KEY".to_owned())
         );
+        assert_eq!(config.secret_env_names(), ["OTHER_KEY", "OVERRIDE_KEY"]);
+    }
+
+    #[test]
+    fn env_overrides_do_not_reach_an_explicit_role_provider() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "https://x.test", "api_key_env": "K"}, "other": {"base_url": "https://other.test", "api_key_secret": "provider/other"}}}"#,
+            ),
+            (".servo.json", r#"{"model": {"decision": "other/gpt-5"}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env("SERVO_BASE_URL", "https://proxy.test/v1")
+            .with_env("SERVO_API_KEY_ENV", "OVERRIDE_KEY")
+            .with_env("OVERRIDE_KEY", "v");
+        let config = load(&sources, None).expect("loads");
+        assert_eq!(config.endpoint.base_url, "https://proxy.test/v1");
+        assert_eq!(
+            config.endpoint.key,
+            KeySource::Env("OVERRIDE_KEY".to_owned())
+        );
+        let endpoint = config
+            .endpoint_for_role(&config.model_roles.decision, &sources.env)
+            .expect("the role endpoint resolves");
+        assert_eq!(endpoint.base_url, "https://other.test");
+        assert_eq!(endpoint.key, KeySource::Secret("provider/other".to_owned()));
     }
 
     #[test]

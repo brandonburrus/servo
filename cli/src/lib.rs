@@ -34,7 +34,8 @@ use args::{Command, Fail, InspectArgs, PluginArgs, SessionArgs};
 /// Parse the arguments, assemble the plugin set, and run the requested surface.
 ///
 /// `program` is the binary's own name, which distinguishes an ordinary start from
-/// a plugin command shim. `plugins` are appended after the shipped plugins. This is
+/// a plugin command shim. A plugin in `plugins` whose id matches a shipped plugin
+/// replaces it in place; the rest are appended after the shipped plugins. This is
 /// a process entry point and installs its plugin list once per process.
 pub fn run(program: &str, plugins: Vec<Arc<dyn Plugin>>) -> ExitCode {
     plugins::install(program, plugins);

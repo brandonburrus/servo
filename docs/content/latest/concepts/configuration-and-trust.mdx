@@ -79,9 +79,11 @@ servo secret ls
 
 Stored values are never written to config, session logs, or diagnostics. The
 secrets plugin also redacts common credential patterns, authorization tokens,
-URL userinfo, PEM private keys, and exact stored values from bash output before
-the model sees it, as well as from user messages and model requests. Setting
-`secrets.disabled: true` removes keychain storage, lookup, and redaction hooks.
+URL userinfo, PEM private keys, and exact stored values of at least eight
+characters from bash output before the model sees it, as well as from user
+messages and model requests; shorter stored values are not matched exactly.
+Setting `secrets.disabled: true` removes keychain storage, lookup, and redaction
+hooks.
 
 Servo removes the credential variables named by `api_key_env` from the
 environment of every shell command it runs, in addition to any names in

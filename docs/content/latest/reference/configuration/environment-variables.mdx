@@ -37,9 +37,10 @@ inherited values:
 | `PATH` | Session `bin/` prepended. |
 | `SERVO_BASH` | `1`; injected after the strip list, so configuration cannot remove it. |
 
-The `servo-agent-plugin-secrets` `fixtures` feature (test builds only, not
-release binaries) also reads `SERVO_SECRETS_TEST_BACKEND`, a file path selecting
-its file-backed test store instead of the OS keychain.
+The test-only `servo-fixture` binary (not release binaries) reads
+`SERVO_SECRETS_TEST_BACKEND`, a file path selecting the file-backed test secret
+store instead of the OS keychain. The production `servo` binary does not read
+it.
 
 SERVO_TARGET is a build-time Cargo variable, not runtime config; `SERVO_BIN`
 selects the binary in the benchmark harness.

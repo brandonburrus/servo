@@ -95,6 +95,21 @@ pub trait SecretStore: Send + Sync + 'static {
 
     /// Every logical entry this store holds, sorted by name.
     fn list(&self) -> Result<Vec<SecretEntry>>;
+
+    /// Current values for exact-match redaction, fetched once each.
+    ///
+    /// Stores that keep an index can override this to avoid the `list` and
+    /// per-entry `get` round trips the default makes.
+    fn known_values(&self) -> Vec<String> {
+        let Ok(entries) = self.list() else {
+            return Vec::new();
+        };
+        entries
+            .into_iter()
+            .filter_map(|entry| self.get(&entry.name).ok().flatten())
+            .map(|value| value.expose_secret().to_owned())
+            .collect()
+    }
 }
 
 /// A plugin that scrubs secrets from text before the model sees it.

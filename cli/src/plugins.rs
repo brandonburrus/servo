@@ -32,7 +32,8 @@ pub(crate) const REQUIRED: &[&str] = &["core", "headless"];
 /// The name the binary was started under, for reserving a command name it answers to.
 static PROGRAM: OnceLock<String> = OnceLock::new();
 
-/// Plugins supplied by a library caller, appended after the shipped plugins.
+/// Plugins supplied by a library caller. One whose id matches a shipped plugin
+/// replaces that plugin in place; the rest are appended after the shipped ones.
 static EXTRA: OnceLock<Vec<Arc<dyn Plugin>>> = OnceLock::new();
 
 /// Record the library caller's program name and add its plugins to the built-in set.
@@ -57,8 +58,18 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
         servo_agent_plugin_secrets::plugin(),
     ];
     plugins.extend(tui());
+    let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
-        plugins.extend(extra.iter().cloned());
+        for plugin in extra {
+            let id = plugin.manifest().id;
+            match plugins[..shipped]
+                .iter_mut()
+                .find(|builtin| builtin.manifest().id == id)
+            {
+                Some(slot) => *slot = Arc::clone(plugin),
+                None => plugins.push(Arc::clone(plugin)),
+            }
+        }
     }
     plugins
 }

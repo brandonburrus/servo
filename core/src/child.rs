@@ -26,6 +26,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::events::Emitter;
+use crate::plugins::RedactionBoundary;
 use crate::session::{Identity, Session};
 
 /// What a host needs to know to build a session for a plugin.
@@ -301,6 +302,9 @@ pub struct Hosting {
     /// child spawned before the first turn writes it rather than leaving a log
     /// whose first record is `child.spawned`.
     identity: Identity,
+    /// The parent's redaction boundary, used to scrub the spec it logs for a
+    /// child and inherited by that child's own handle.
+    redaction: RedactionBoundary,
 }
 
 /// Where a handle sits: what it is, the host that builds its children, and the log
@@ -377,6 +381,7 @@ impl Hosting {
             commands: Vec::new(),
             model: ModelSelector::new(""),
             identity: Identity::pending(),
+            redaction: RedactionBoundary::default(),
         }
     }
 
@@ -405,6 +410,13 @@ impl Hosting {
     #[must_use]
     pub fn with_identity(mut self, identity: Identity) -> Self {
         self.identity = identity;
+        self
+    }
+
+    /// The same session, redacting child specs through `redaction`.
+    #[must_use]
+    pub fn with_redaction(mut self, redaction: RedactionBoundary) -> Self {
+        self.redaction = redaction;
         self
     }
 }
@@ -651,7 +663,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
     lineage.emitter.commit(EventPayload::ChildSpawned {
         child_id: id.clone(),
         kind: ChildKind::Child,
-        spec: spec_json(&spec, &commands),
+        spec: spec_json(&spec, &commands, &lineage.hosting.redaction),
     });
     if let Some(error) = lineage.emitter.failure() {
         let _ = session.end(EndReason::Interrupted).await;
@@ -702,6 +714,7 @@ async fn spawn_child(lineage: &Lineage, spec: ChildSpec) -> Result<Spawned> {
                     commands,
                     model,
                     identity,
+                    redaction: lineage.hosting.redaction.clone(),
                 },
                 host,
                 emitter,
@@ -836,9 +849,10 @@ pub(crate) fn answer_since(messages: &[Message], before: usize) -> Option<String
 /// what a spawner hosts depends on its own workspace config. A resume that read
 /// only the filter would apply it to a config that may load more, so the grant is
 /// written down where the child can read it back.
-fn spec_json(spec: &ChildSpec, granted: &[String]) -> Value {
+fn spec_json(spec: &ChildSpec, granted: &[String], redaction: &RedactionBoundary) -> Value {
     let mut map = Map::new();
-    map.insert("task".to_owned(), Value::String(spec.task.clone()));
+    let task = redaction.redact_text(&spec.task);
+    map.insert("task".to_owned(), Value::String(task));
     map.insert("commands".to_owned(), commands_json(&spec.commands));
     map.insert(
         "granted".to_owned(),
@@ -859,7 +873,7 @@ fn spec_json(spec: &ChildSpec, granted: &[String]) -> Value {
     if let Some(system_prompt) = &spec.system_prompt {
         map.insert(
             "system_prompt".to_owned(),
-            Value::String(system_prompt.clone()),
+            Value::String(redaction.redact_text(system_prompt)),
         );
     }
     map.insert("max_depth".to_owned(), Value::from(spec.max_depth));
@@ -956,6 +970,7 @@ mod tests {
         Lineage, ModelSelector, SessionHandle, answer_since, answered, commands_from,
         commands_json, end_reason, granted_from, spec_json, turn,
     };
+    use crate::plugins::RedactionBoundary;
     use crate::{
         DiscardEvents, Emitter, EventSink, Identity, LocalExecutor, RetryPolicy,
         SYSTEM_PROMPT_WARN_LIMIT, Session, Shell, ShellSettings,
@@ -1815,6 +1830,39 @@ mod tests {
         );
     }
 
+    struct GivenRedactor;
+
+    impl servo_agent_sdk::Redactor for GivenRedactor {
+        fn id(&self) -> &str {
+            "given"
+        }
+
+        fn redact(&self, text: &str, _: &[String]) -> servo_agent_sdk::Redaction {
+            if text.contains("sk-secret") {
+                servo_agent_sdk::Redaction {
+                    text: text.replace("sk-secret", "[redacted]"),
+                    count: 1,
+                }
+            } else {
+                servo_agent_sdk::Redaction::unchanged(text)
+            }
+        }
+    }
+
+    #[test]
+    fn a_child_spec_is_logged_redacted() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(GivenRedactor)), None);
+        let spec = servo_agent_sdk::ChildSpec::new("use sk-secret please")
+            .with_system_prompt("also sk-secret")
+            .with_commands(servo_agent_sdk::CommandFilter::Only(vec![
+                "hello".to_owned(),
+            ]));
+        let logged = spec_json(&spec, &["hello".to_owned()], &boundary);
+        assert_eq!(logged["task"], "use [redacted] please");
+        assert_eq!(logged["system_prompt"], "also [redacted]");
+        assert_eq!(logged["commands"], serde_json::json!({"only": ["hello"]}));
+    }
+
     #[test]
     fn a_child_spec_is_logged_in_the_shape_a_reader_can_use() {
         let spec = servo_agent_sdk::ChildSpec::new("look")
@@ -1824,7 +1872,7 @@ mod tests {
             ]))
             .with_cwd("./sub")
             .with_max_depth(3);
-        let logged = spec_json(&spec, &["hello".to_owned()]);
+        let logged = spec_json(&spec, &["hello".to_owned()], &RedactionBoundary::default());
         assert_eq!(
             logged,
             serde_json::json!({
@@ -1862,7 +1910,10 @@ mod tests {
             servo_agent_sdk::CommandFilter::Only(Vec::new()),
         ] {
             let spec = servo_agent_sdk::ChildSpec::new("go").with_commands(filter.clone());
-            assert_eq!(commands_from(&spec_json(&spec, &[])), Some(filter));
+            assert_eq!(
+                commands_from(&spec_json(&spec, &[], &RedactionBoundary::default())),
+                Some(filter)
+            );
         }
 
         // A spec that says nothing this build reads is not read as `all`: the
@@ -1885,7 +1936,11 @@ mod tests {
     #[test]
     fn a_logged_grant_reads_back_as_the_set_the_child_was_given() {
         let spec = servo_agent_sdk::ChildSpec::new("go");
-        let logged = spec_json(&spec, &["hello".to_owned(), "delegate".to_owned()]);
+        let logged = spec_json(
+            &spec,
+            &["hello".to_owned(), "delegate".to_owned()],
+            &RedactionBoundary::default(),
+        );
         assert_eq!(
             granted_from(&logged),
             Some(vec!["hello".to_owned(), "delegate".to_owned()]),
@@ -2222,12 +2277,16 @@ mod tests {
         let spec = servo_agent_sdk::ChildSpec::new("go")
             .with_model("local/qwen3")
             .with_cwd("/tmp/child");
-        let logged = spec_json(&spec, &[]);
+        let logged = spec_json(&spec, &[], &RedactionBoundary::default());
         assert_eq!(logged["task"], "go");
         assert_eq!(logged["model"], "local/qwen3");
         assert_eq!(logged["cwd"], "/tmp/child");
 
-        let bare = spec_json(&servo_agent_sdk::ChildSpec::new("go"), &[]);
+        let bare = spec_json(
+            &servo_agent_sdk::ChildSpec::new("go"),
+            &[],
+            &RedactionBoundary::default(),
+        );
         assert_eq!(
             bare.get("model"),
             None,
