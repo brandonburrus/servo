@@ -438,6 +438,8 @@ fn render_table(rows: &[Row]) -> String {
         "PROMPTS",
         "SLASH",
         "FRONTENDS",
+        "STORES",
+        "REDACTORS",
         "PROVIDERS",
         "EXECUTORS",
         "POLICIES",
@@ -468,6 +470,8 @@ fn render_table(rows: &[Row]) -> String {
                 ),
                 column(&row.slash_commands),
                 column(&row.frontends),
+                column(&row.secret_stores),
+                column(&row.redactors),
                 column(&row.providers),
                 column(&row.executors),
                 column(&row.context_policies),
@@ -682,6 +686,8 @@ mod tests {
                 "PROMPTS",
                 "SLASH",
                 "FRONTENDS",
+                "STORES",
+                "REDACTORS",
                 "PROVIDERS",
                 "EXECUTORS",
                 "POLICIES",
@@ -706,6 +712,56 @@ mod tests {
             ],
             "a column with nothing in it reads as `-`"
         );
+    }
+
+    /// The cells of `id`'s line under the STORES and REDACTORS headers.
+    fn store_cells(rows: &[Row], id: &str) -> (String, String) {
+        let text = render_table(rows);
+        let header = text.lines().next().expect("a header");
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(id))
+            .expect("the plugin is listed");
+        let cell = |name: &str| {
+            let at = header
+                .find(name)
+                .unwrap_or_else(|| panic!("no {name}: {header}"));
+            line[at..]
+                .split("  ")
+                .next()
+                .expect("a cell")
+                .trim()
+                .to_owned()
+        };
+        (cell("STORES"), cell("REDACTORS"))
+    }
+
+    #[test]
+    fn the_table_shows_the_secret_store_and_redactor_a_plugin_contributes() {
+        let rows = rows_of(&PluginSettings::default());
+        let secrets = row(&rows, "secrets");
+        assert!(!secrets.secret_stores.is_empty() && !secrets.redactors.is_empty());
+        assert_eq!(
+            store_cells(&rows, "secrets"),
+            (
+                secrets.secret_stores.join(", "),
+                secrets.redactors.join(", ")
+            )
+        );
+    }
+
+    #[test]
+    fn the_table_shows_no_store_or_redactor_for_a_plugin_without_one() {
+        let none = ("-".to_owned(), "-".to_owned());
+        assert_eq!(
+            store_cells(&rows_of(&PluginSettings::default()), "core"),
+            none
+        );
+        let off = PluginSettings::from([(
+            "secrets".to_owned(),
+            serde_json::from_str(r#"{"disabled": true}"#).expect("a settings object"),
+        )]);
+        assert_eq!(store_cells(&rows_of(&off), "secrets"), none);
     }
 
     #[test]
