@@ -8,6 +8,7 @@ use std::str::FromStr;
 use jsonc_parser::ast::{ObjectProp, Value as AstValue};
 use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, JsonValue, ParseOptions, parse_to_ast, parse_to_value};
+use nix::fcntl::{Flock, FlockArg};
 use serde_json::{Map, Number, Value};
 
 use super::error::ConfigError;
@@ -265,11 +266,42 @@ pub struct ConfigEdit {
 
 /// Set or clear `<id>.disabled` in the user config file, preserving everything
 /// else in it. Missing files and directories are created privately.
+///
+/// Concurrent edits take turns on a lock beside the file, as trust store writes
+/// do, so neither rewrites the file from a copy the other has since replaced.
 pub(super) fn set_plugin_disabled(
     path: &Path,
     id: &str,
     disabled: bool,
 ) -> Result<ConfigEdit, ConfigError> {
+    let unchanged = || ConfigEdit {
+        path: path.to_path_buf(),
+        changed: false,
+    };
+    // Asked before locking so that an edit with nothing to do creates nothing.
+    if plugin_edit(path, id, disabled)?.is_none() {
+        return Ok(unchanged());
+    }
+    let target = link_target(path).map_err(|error| {
+        ConfigError::file(
+            path,
+            format!("could not be written: its link could not be followed: {error}"),
+            "check where the link points",
+        )
+    })?;
+    let _lock = lock_config(&target)?;
+    let Some(updated) = plugin_edit(path, id, disabled)? else {
+        return Ok(unchanged());
+    };
+    write_atomic(&target, &updated)?;
+    Ok(ConfigEdit {
+        path: path.to_path_buf(),
+        changed: true,
+    })
+}
+
+/// What the file should hold, or `None` when the edit changes nothing.
+fn plugin_edit(path: &Path, id: &str, disabled: bool) -> Result<Option<String>, ConfigError> {
     let existing = match std::fs::read_to_string(path) {
         Ok(text) => Some(text),
         Err(error) if error.kind() == ErrorKind::NotFound => None,
@@ -284,32 +316,35 @@ pub(super) fn set_plugin_disabled(
     let text = existing.clone().unwrap_or_else(|| "{}".to_owned());
     let updated = edit_plugin_disabled(&text, id, disabled)
         .map_err(|(problem, hint)| ConfigError::file(path, problem, hint))?;
-    if updated == text {
-        return Ok(ConfigEdit {
-            path: path.to_path_buf(),
-            changed: false,
-        });
-    }
     // A file that did not exist stays absent when the edit only removed a key
     // that was already absent.
-    if existing.is_none() && !disabled {
-        return Ok(ConfigEdit {
-            path: path.to_path_buf(),
-            changed: false,
-        });
-    }
-    let target = link_target(path).map_err(|error| {
+    let changed = updated != text && (existing.is_some() || disabled);
+    Ok(changed.then_some(updated))
+}
+
+/// Hold the exclusive lock beside `target` until the returned guard drops.
+fn lock_config(target: &Path) -> Result<Flock<std::fs::File>, ConfigError> {
+    let failed = |error: std::io::Error| {
         ConfigError::file(
-            path,
-            format!("could not be written: its link could not be followed: {error}"),
-            "check where the link points",
+            target,
+            format!("could not be written: its lock could not be taken: {error}"),
+            "check that its directory is writable by you",
         )
-    })?;
-    write_atomic(&target, &updated)?;
-    Ok(ConfigEdit {
-        path: path.to_path_buf(),
-        changed: true,
-    })
+    };
+    let mut name = target.file_name().unwrap_or_default().to_owned();
+    name.push(".lock");
+    if let Some(parent) = target.parent() {
+        create_private_dirs(parent).map_err(failed)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(target.with_file_name(name)).map_err(failed)?;
+    Flock::lock(file, FlockArg::LockExclusive).map_err(|(_, errno)| failed(errno.into()))
 }
 
 /// The file a write to `path` has to replace.
@@ -1290,6 +1325,51 @@ mod tests {
         );
         assert!(fs::read_link(&path).is_ok(), "the link survives");
         assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_plugin_disabled_waits_for_the_other_writer_and_keeps_its_edit() {
+        use nix::fcntl::{Flock, FlockArg};
+        let dir = tree(&[("config.json", "{}")]);
+        let path = dir.path().join("config.json");
+        let lock = fs::File::create(dir.path().join("config.json.lock")).expect("lock file");
+        let lock = Flock::lock(lock, FlockArg::LockExclusive).expect("locked");
+
+        let edited = path.clone();
+        let edit = std::thread::spawn(move || super::set_plugin_disabled(&edited, "jobs", true));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(!edit.is_finished(), "the edit did not wait for the lock");
+        fs::write(&path, r#"{"tui": {"disabled": true}}"#).expect("the other writer");
+        drop(lock);
+
+        assert!(edit.join().expect("joins").expect("edits").changed);
+        let written = parse_jsonc(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            written,
+            Some(json!({"jobs": {"disabled": true}, "tui": {"disabled": true}}))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn set_plugin_disabled_refuses_to_write_when_it_cannot_lock() {
+        let dir = tree(&[("config.json", "{}")]);
+        let path = dir.path().join("config.json");
+        fs::create_dir(dir.path().join("config.json.lock")).expect("a directory in the way");
+
+        let error = super::set_plugin_disabled(&path, "jobs", true).expect_err("no lock");
+        assert!(error.problem().contains("lock"), "{}", error.problem());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
+    }
+
+    #[test]
+    fn set_plugin_disabled_leaves_no_lock_behind_when_nothing_changes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("home/config.json");
+        let edit = super::set_plugin_disabled(&path, "jobs", false).expect("a no-op");
+        assert!(!edit.changed);
+        assert!(!dir.path().join("home").exists(), "nothing is created");
     }
 
     #[test]

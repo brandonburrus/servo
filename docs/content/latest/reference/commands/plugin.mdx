@@ -58,7 +58,8 @@ A disabled plugin still appears, with empty contribution lists.
 and unrelated settings are preserved. A symlinked config stays a link: its target
 is what gets written. It writes atomically through a temporary
 file and rename, creates missing directories and files with private modes, and
-preserves an existing file's mode. Enabling a plugin that is not mentioned in the
+preserves an existing file's mode. Concurrent edits take turns on a `.lock` file
+beside the config, so neither drops the other's change. Enabling a plugin that is not mentioned in the
 file leaves the file absent rather than creating one.
 
 Both are hidden from agent help and refused inside bash tool calls
