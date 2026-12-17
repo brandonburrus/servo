@@ -17,6 +17,7 @@ import {
   SECTION_ORDER,
   SECTION_TONES,
   sectionHref,
+  sectionLandingHref,
   sectionOfKey,
   switchVersionTarget,
   type DocGroup,
@@ -149,14 +150,19 @@ export interface AreaLink {
 }
 
 export async function docsAreaLinks(version: string = manifest.current): Promise<AreaLink[]> {
-  const sections: AreaLink[] = SECTION_ORDER.map((section) => ({
-    key: section,
-    label: SECTION_LABELS[section],
-    icon: SECTION_ICONS[section],
-    description: SECTION_DESCRIPTIONS[section],
-    href: sectionHref(version, section, manifest.current),
-    tone: SECTION_TONES[section],
-  }));
+  const entries = await latestEntries();
+  const sections: AreaLink[] = SECTION_ORDER.map((section) => {
+    const groups = sectionNavGroups(entries, version, section);
+    const href = groups.length > 0 ? sectionLandingHref(groups) : sectionHref(version, section, manifest.current);
+    return {
+      key: section,
+      label: SECTION_LABELS[section],
+      icon: SECTION_ICONS[section],
+      description: SECTION_DESCRIPTIONS[section],
+      href,
+      tone: SECTION_TONES[section],
+    };
+  });
   return [...sections, { ...CHANGELOG_AREA, href: '/changelog/' }];
 }
 

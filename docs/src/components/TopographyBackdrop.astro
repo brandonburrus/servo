@@ -33,8 +33,15 @@
 <script>
   import { createTopography } from '../lib/topography';
 
-  const root = document.querySelector<HTMLElement>('[data-topography]');
-  if (root) {
+  let cleanup: (() => void) | null = null;
+
+  function initTopography() {
+    cleanup?.();
+    cleanup = null;
+
+    const root = document.querySelector<HTMLElement>('[data-topography]');
+    if (!root) return;
+
     const paths = createTopography();
     for (const weight of ['minor', 'major'] as const) {
       root.querySelector(`[data-topography-${weight}]`)?.setAttribute('d', paths[weight]);
@@ -44,9 +51,13 @@
     }
 
     const sweep = root.querySelector('[data-topography-sweep]');
+    let reduced: MediaQueryList | null = null;
+    let motion: SVGElement | null = null;
+    let updateMotion: (() => void) | null = null;
+
     if (sweep) {
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-      const motion = document.createElementNS('http://www.w3.org/2000/svg', 'animateTransform');
+      reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+      motion = document.createElementNS('http://www.w3.org/2000/svg', 'animateTransform');
       motion.setAttribute('attributeName', 'gradientTransform');
       motion.setAttribute('type', 'translate');
       motion.setAttribute('from', '-1600 -700');
@@ -56,14 +67,30 @@
       motion.setAttribute('keyTimes', '0;1');
       motion.setAttribute('keySplines', '0.45 0 0.55 1');
       motion.setAttribute('repeatCount', 'indefinite');
-      const updateMotion = () => {
-        if (reduced.matches) motion.remove();
-        else sweep.append(motion);
+      updateMotion = () => {
+        if (reduced?.matches) motion?.remove();
+        else if (motion && !motion.isConnected) sweep.append(motion);
       };
       reduced.addEventListener('change', updateMotion);
       updateMotion();
     }
 
     root.dataset.ready = 'true';
+
+    cleanup = () => {
+      if (reduced && updateMotion) reduced.removeEventListener('change', updateMotion);
+      motion?.remove();
+      delete root.dataset.ready;
+    };
+  }
+
+  const lifecycle = window as Window & { __servoTopographyLifecycle?: boolean };
+  if (!lifecycle.__servoTopographyLifecycle) {
+    lifecycle.__servoTopographyLifecycle = true;
+    document.addEventListener('astro:before-swap', () => {
+      cleanup?.();
+      cleanup = null;
+    });
+    document.addEventListener('astro:page-load', initTopography);
   }
 </script>
