@@ -23,9 +23,11 @@ and policy.
 
 On success `/reload` reports the new prompt hash, the enabled plugins, and the
 slash commands now routable by the surface. The prompt body and secrets are not
-printed. A reload is a full prompt-prefix invalidation: the next request starts a
-new cache prefix. A plugin that owns a frontend takes effect only in the next
-session; use `/plugin` to change enablement and see when each change applies.
+printed. The prompt hash changes only when the rendered prompt does: a reload that
+changes it starts a new cached prefix on the next request, and one that does not
+leaves the prefix as it was. A plugin that owns a frontend takes effect only in
+the next session; use `/plugin` to change enablement and see when each change
+applies.
 
 ## See also
 

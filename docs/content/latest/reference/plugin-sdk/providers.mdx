@@ -155,7 +155,7 @@ impl Provider for EchoProvider {
 }
 ```
 
-Register the provider through a `ProviderFactory` returned by `ProviderFactory::create`, or use `EchoProvider` as a factory target:
+Register it through a `ProviderFactory`, whose `create` returns the provider:
 
 ```rust
 struct EchoFactory;
