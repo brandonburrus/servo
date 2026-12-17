@@ -1613,7 +1613,6 @@ mod tests {
     fn factory_reports_off_macos() {
         assert!(MacosExecutorFactory.availability().is_err());
     }
-    #[cfg(target_os = "macos")]
     fn scratch(name: &str) -> PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
