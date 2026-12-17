@@ -82,12 +82,13 @@ impl ChildHost for ChildSessions {
         // session, so there is nothing per-child to carry but the child itself.
         let host = self.clone();
         self.build_inner(request, host)
+            .await
             .map_err(|fail| Error::Other(fail.message()))
     }
 }
 
 impl ChildSessions {
-    fn build_inner(
+    async fn build_inner(
         &self,
         request: ChildRequest<'_>,
         host: Arc<dyn ChildHost>,
@@ -171,7 +172,8 @@ impl ChildSessions {
         let prompt = prepared.child_prompt(&cwd, &hosted, spec.system_prompt.as_deref());
         // Redact before storing and hashing, the same way the top-level session
         // does, so a secret in the spawned prompt never reaches the child log.
-        let redaction = prepared.plugins.redaction();
+        let redaction = prepared.redaction();
+        redaction.refresh().await;
         let prompt = redaction.redact_prompt(&prompt);
         // A child's events are written to its own log and nowhere else: what a
         // plugin sees of a child is the reply it asked for.

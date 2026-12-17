@@ -230,10 +230,13 @@ impl Provider for ChatCompletions {
             // A status alone does not say which URL earned it, and a 404 is
             // almost always the URL. Name it here, where it is known.
             let url = redact_secret_value(&self.api_key, &url);
-            let detail = redact_error_text(&self.api_key, excerpt(&body).trim());
+            let raw = String::from_utf8_lossy(&body);
+            let sanitized = redact_error_text(&self.api_key, &raw);
+            let detail = excerpt(sanitized.as_bytes());
+            let detail = detail.trim();
             return Err(Error::Status {
                 status: status.as_u16(),
-                message: match detail.as_str() {
+                message: match detail {
                     "" => url,
                     detail => format!("{url}: {detail}"),
                 },
@@ -714,9 +717,6 @@ fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
 /// Remove the resolved key and credential patterns from text an endpoint sent
 /// back, before it reaches the transcript or a terminal.
 fn redact_error_text(api_key: &str, text: &str) -> String {
-    if api_key.is_empty() {
-        return text.to_owned();
-    }
     Redactions::from_values(vec![api_key.to_owned()]).sanitize(text)
 }
 
@@ -2569,6 +2569,24 @@ mod tests {
             .expect("an error")
             .expect_err("the event is too long");
         assert!(format!("{error}").contains("grew past"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_key_straddling_the_failure_body_limit_does_not_leak_its_prefix() {
+        let mut body = "a".repeat(ERROR_BODY_BYTES - 5);
+        body.push_str("sk-test");
+        body.push_str("tail");
+        let (base_url, _server) = serve_once(format!(
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
+        .await;
+        let provider = served(&base_url);
+        let wire = provider.encode(&request()).expect("encodes");
+        let error = expect_error(provider.send(wire, CancellationToken::new()).await);
+        let quoted = format!("{error}");
+        assert!(!quoted.contains("sk-"), "{quoted}");
+        assert!(quoted.contains("[red"), "{quoted}");
     }
 
     /// A failure body quoted back to the caller is cut at the limit on a character

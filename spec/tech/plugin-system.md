@@ -127,7 +127,7 @@ pub struct CommandIo { /* stdout(), stderr(): AsyncWrite streaming back over the
 - A name `bash` answers itself — `echo`, `printf`, `test`, and the rest of its builtins, or a word it parses as syntax such as `if`, `for`, or `time` — is a startup warning, not an error. The shim is installed and unreachable: the shell answers the name itself, so the command looks hosted and never runs. A command that shadows an ordinary binary (`cat`, `git`) is allowed and does shadow it, which is the point of being able to install one.
 - A summary over 60 words is a warning, not a failure: the session starts and says so on stderr. The command still works; only the index line is over its budget. A summary with no words at all also warns, since the index then lists the name with nothing about when to reach for it.
 - Hosted invocations run on a separate runtime. A command can use `session.spawn(...)` but cannot drive its **own** session while its turn is waiting for that command. A reentrant `ask` returns `Error::Reentrant`.
-- Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span.
+- Each invocation emits a `command.invoked`/`command.finished` event pair nested under the active `tool.started`. That gives the log and traces a `servo.command` span. The recorded `name` and `argv` are redacted before the event is committed while the command still runs the original arguments.
 - A shim holds its connection open until the answer arrives. If it disconnects first — killed, or the pipeline it was in ended — the invocation is aborted and its `command.finished` records exit code 1: the answer has nowhere to go, so the command must not keep running for a session that is not watching.
 - A resume closes an invocation a dead process left open: `command.finished` with exit code 1 is written before the `tool.finished` of the call that hosted it, so a repaired log never keeps an invocation open. Closing invocations does not depend on repairing the turn: a command started in the background outlives the call that started it, so a turn can be finished while its invocation is not.
 - Output is streamed, not collected: each write becomes a `command.output` notification as the command makes it. A command that outruns its reader waits, the way a process writing to a full pipe waits. The wait is bounded in two currencies — payload bytes (4 MiB) and notifications (4096) — because bytes alone do not bound the work: a command writing one byte at a time would otherwise queue four million notifications for the shim to parse.
@@ -232,6 +232,7 @@ pub struct SecretEntry {
     pub updated_at: Option<String>,      // RFC 3339 UTC of the last write
 }
 
+#[async_trait]
 pub trait SecretStore: Send + Sync + 'static {
     fn id(&self) -> &str;
     fn get(&self, name: &str) -> Result<Option<SecretValue>>;
@@ -239,6 +240,8 @@ pub trait SecretStore: Send + Sync + 'static {
     fn remove(&self, name: &str) -> Result<bool>;
     fn list(&self) -> Result<Vec<SecretEntry>>;        // sorted by name, never values
     fn known_values(&self) -> Vec<String>;             // fetched once each for exact matching
+    async fn refresh_known_values(&self) {}            // refresh before the next operation
+    async fn prepared_known_values(&self) -> Vec<String> { self.known_values() }
 }
 
 pub trait Redactor: Send + Sync + 'static {

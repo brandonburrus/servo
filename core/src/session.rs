@@ -73,6 +73,12 @@ pub struct ModelChoice {
 pub trait Providers: Send + Sync + fmt::Debug {
     /// Resolve `spec` — `provider/model` or a bare id — and build what serves it.
     fn resolve(&self, spec: &str) -> Result<(Arc<dyn Provider>, ModelChoice)>;
+
+    /// Endpoint URLs, header values, and resolved keys `spec` would use, so the
+    /// host's redaction boundary can scrub them too.
+    fn redaction_values(&self, _spec: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// What a session is configured with once, when it is created.
@@ -614,6 +620,7 @@ impl Session {
         if choice == self.model_choice() {
             return Ok(choice);
         }
+        self.redaction.add_seeds(providers.redaction_values(spec));
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
         // nothing would say the session switched, so this waits for it and then
@@ -662,6 +669,9 @@ impl Session {
     /// stored prompt blob and its hash already match what the model sees; this
     /// wires the same boundary into every runtime commit and display boundary.
     pub fn set_redaction(&mut self, redaction: RedactionBoundary) {
+        if let Some(dispatcher) = self.settings.dispatcher.as_ref() {
+            dispatcher.set_redaction(redaction.clone());
+        }
         self.redaction = redaction;
     }
 
@@ -1007,6 +1017,7 @@ impl Session {
         input: &str,
         cancel: &CancellationToken,
     ) -> Result<Turn> {
+        self.redaction.refresh().await;
         // A turn can be stopped before it begins. Stopping it before its input is
         // committed is what keeps the log a valid conversation: an input with no
         // reply is one the next request would have to explain, and a plugin that
@@ -1079,7 +1090,10 @@ impl Session {
                         reason: TurnReason::Interrupted,
                     });
                 }
-                Round::Failed { error, said } => {
+                Round::Failed {
+                    error: redacted,
+                    said,
+                } => {
                     // The text that did arrive is what the model said, so it is
                     // recorded before the turn fails: a resume showing a turn
                     // that produced nothing would describe a turn that never
@@ -1099,7 +1113,7 @@ impl Session {
                             .await?;
                     }
                     self.turn_finished(&turn_id, TurnReason::Error, None);
-                    return Err(error);
+                    return Err(redacted);
                 }
                 Round::Stopped(verdict) => {
                     // The input is already in the log, so the turn ends with a
@@ -1159,6 +1173,7 @@ impl Session {
     /// One model round: encode, send with retries, and fold the stream back into
     /// a reply. The events it commits are the whole record of the attempt.
     async fn round(&self, turn_id: &TurnId, cancel: &CancellationToken) -> Round {
+        self.redaction.refresh().await;
         let mut request = ModelRequest {
             system_prompt: self.prompt.text().to_owned(),
             messages: self.messages(),
@@ -1272,9 +1287,21 @@ impl Session {
                 let mut thinking: Option<Instant> = None;
                 let mut thought_ms = None;
                 let mut stream = provider.send(wire, cancel).await?;
+                let mut stream_error = None;
                 while let Some(delta) = futures::StreamExt::next(&mut stream).await {
-                    let delta = delta?;
-                    if let Some(event) = delta_event(&req_id, &delta, stream_redaction.as_ref()) {
+                    let delta = match delta {
+                        Ok(delta) => delta,
+                        Err(error) => {
+                            stream_error = Some(error);
+                            break;
+                        }
+                    };
+                    // With redaction active, fragments are buffered across delta
+                    // boundaries and published once the attempt ends: redacting
+                    // each fragment alone misses a secret split across two.
+                    if stream_redaction.is_none()
+                        && let Some(event) = delta_event(&req_id, &delta)
+                    {
                         emitter.transient(event);
                     }
                     // Measured as the window the model spent reasoning, not as the
@@ -1295,6 +1322,18 @@ impl Session {
                     // is interrupted or fails still has a thought that was measured,
                     // and the surface has already drawn it counting.
                     shared.thought_ms = thought_ms;
+                }
+                if let Some(pass) = &stream_redaction {
+                    let snapshot = partial
+                        .lock()
+                        .expect("the reply slot is only locked here")
+                        .clone();
+                    for event in redacted_delta_events(&req_id, &snapshot, pass) {
+                        emitter.transient(event);
+                    }
+                }
+                if let Some(error) = stream_error {
+                    return Err(error);
                 }
                 // A reply that streamed nothing but thoughts never left the window,
                 // so the window is closed here instead, and on the shared reply as
@@ -1348,11 +1387,14 @@ impl Session {
                 })
             }
             Err(error) => {
+                // Provider errors can echo the key or a URL credential, so they
+                // cross the same boundary as model text before being recorded.
+                let redacted = self.redaction.redact_error(error);
                 emitter.commit(EventPayload::ModelError {
                     req_id: last_req(&last),
-                    error_kind: error_kind(&error),
-                    status: error.status(),
-                    message: error.to_string(),
+                    error_kind: error_kind(&redacted),
+                    status: redacted.status(),
+                    message: redacted.to_string(),
                 });
                 let said = Reply {
                     req_id: last_req(&last),
@@ -1361,7 +1403,10 @@ impl Session {
                         .expect("the reply slot is only locked here")
                         .clone()
                 };
-                Round::Failed { error, said }
+                Round::Failed {
+                    error: redacted,
+                    said,
+                }
             }
         }
     }
@@ -1379,10 +1424,11 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<Vec<ToolCall>> {
         // Redact before anything about the reply is written or shown: the parsed
-        // reply blob, the event, the transcript, and the hooks all have to see
-        // the same scrubbed reply, and the calls handed back to run are already
-        // scrubbed.
+        // reply blob, the event, the transcript, and the hooks all see the same
+        // scrubbed reply, while the calls handed back to run keep their original
+        // arguments so a command that needs a credential can still use it.
         let mut reply = reply;
+        let original_calls = reply.calls();
         if let Some(pass) = self.redaction.pass() {
             pass.text(&mut reply.text);
             pass.text(&mut reply.reasoning);
@@ -1444,7 +1490,7 @@ impl Session {
         ));
         self.announcing = None;
         self.just_announcing = false;
-        Ok(calls)
+        Ok(original_calls)
     }
 
     /// The blobs a rewritten request's message list and tool list are stored in,
@@ -1507,6 +1553,7 @@ impl Session {
     /// Run one `bash` call and commit its record. A call whose arguments will not
     /// parse still gets exactly one result: the parse failure, verbatim.
     async fn run_call(&mut self, call: &ToolCall, cancel: &CancellationToken) {
+        self.redaction.refresh().await;
         let parsed = serde_json::from_str::<BashArgs>(&call.arguments_raw)
             .map_err(|error| format!("invalid arguments: {error}"))
             .and_then(described);
@@ -1580,10 +1627,14 @@ impl Session {
             );
             return;
         }
-        let mut args = call.args;
+        // The hooks and the shell see the executable arguments; only the
+        // recorded copy goes through redaction, so a command that needs a
+        // credential can still use it while the log keeps the scrubbed text.
+        let args = call.args;
+        let mut recorded = args.clone();
         if let Some(pass) = self.redaction.pass() {
-            pass.text(&mut args.description);
-            pass.text(&mut args.command);
+            pass.text(&mut recorded.description);
+            pass.text(&mut recorded.command);
         }
 
         // A turn can be interrupted while a hook has the call, and the shell runs
@@ -1596,8 +1647,8 @@ impl Session {
 
         self.emitter.commit(EventPayload::ToolStarted {
             call_id: call_id.clone(),
-            description: args.description.clone(),
-            command: args.command.clone(),
+            description: recorded.description,
+            command: recorded.command,
             timeout_s: self.shell.applied_timeout_s(args.timeout),
             shell: None,
         });
@@ -2034,11 +2085,46 @@ impl OutputTap for LiveTap<'_> {
     }
 }
 
-fn delta_event(
-    req_id: &ReqId,
-    delta: &ModelDelta,
-    redaction: Option<&RedactionPass>,
-) -> Option<EventPayload> {
+/// The transient deltas for a buffered reply, redacted as whole fields so a
+/// secret split across provider chunks is matched before the frontend sees it.
+fn redacted_delta_events(req_id: &ReqId, reply: &Reply, pass: &RedactionPass) -> Vec<EventPayload> {
+    let mut events = Vec::new();
+    if !reply.reasoning.is_empty() {
+        let mut text = reply.reasoning.clone();
+        pass.text(&mut text);
+        if let Some(event) = delta_event(req_id, &ModelDelta::Reasoning { text }) {
+            events.push(event);
+        }
+    }
+    if !reply.text.is_empty() {
+        let mut text = reply.text.clone();
+        pass.text(&mut text);
+        if let Some(event) = delta_event(req_id, &ModelDelta::Text { text }) {
+            events.push(event);
+        }
+    }
+    for (index, call) in &reply.calls {
+        let mut name = call.name.clone();
+        pass.optional(&mut name);
+        let mut arguments = call.arguments.clone();
+        pass.arguments(&mut arguments);
+        if name.is_none() && arguments.is_empty() {
+            continue;
+        }
+        let delta = ModelDelta::ToolCall {
+            index: *index,
+            id: call.call_id.clone(),
+            name,
+            arguments: (!arguments.is_empty()).then_some(arguments),
+        };
+        if let Some(event) = delta_event(req_id, &delta) {
+            events.push(event);
+        }
+    }
+    events
+}
+
+fn delta_event(req_id: &ReqId, delta: &ModelDelta) -> Option<EventPayload> {
     let (reasoning, text, tool_call_delta) = match delta {
         ModelDelta::Reasoning { text } => (Some(text.clone()), None, None),
         ModelDelta::Text { text } => (None, Some(text.clone()), None),
@@ -2059,23 +2145,10 @@ fn delta_event(
         ),
         ModelDelta::Finish { .. } => return None,
     };
-    let mut event_reasoning = reasoning;
-    let mut event_text = text;
-    let mut tool_call_delta = tool_call_delta;
-    if let Some(pass) = redaction {
-        pass.optional(&mut event_reasoning);
-        pass.optional(&mut event_text);
-        if let Some(delta) = tool_call_delta.as_mut() {
-            pass.optional(&mut delta.name);
-            if let Some(arguments) = delta.arguments.as_mut() {
-                pass.arguments(arguments);
-            }
-        }
-    }
     Some(EventPayload::ModelDelta {
         req_id: req_id.clone(),
-        reasoning: event_reasoning,
-        text: event_text,
+        reasoning,
+        text,
         tool_call_delta,
     })
 }
@@ -2818,9 +2891,17 @@ mod tests {
     #[derive(Debug, Default)]
     struct Answers {
         asked: Mutex<Vec<ModelRequest>>,
+        reply: Option<String>,
     }
 
     impl Answers {
+        fn replying(reply: &str) -> Self {
+            Self {
+                asked: Mutex::new(Vec::new()),
+                reply: Some(reply.to_owned()),
+            }
+        }
+
         fn asked(&self) -> Vec<ModelRequest> {
             self.asked
                 .lock()
@@ -2854,10 +2935,9 @@ mod tests {
             _wire: WireRequest,
             _cancel: CancellationToken,
         ) -> super::Result<BoxStream<'static, super::Result<ModelDelta>>> {
+            let text = self.reply.clone().unwrap_or_else(|| "ok".to_owned());
             Ok(Box::pin(futures::stream::iter(vec![
-                Ok(ModelDelta::Text {
-                    text: "ok".to_owned(),
-                }),
+                Ok(ModelDelta::Text { text }),
                 Ok(ModelDelta::Finish {
                     finish_reason: FinishReason::new(FinishReason::STOP),
                     usage: Usage::default(),
@@ -2895,6 +2975,14 @@ mod tests {
                     api: "chat_completions".to_owned(),
                 },
             ))
+        }
+
+        fn redaction_values(&self, spec: &str) -> Vec<String> {
+            if spec.starts_with("beta/") {
+                vec!["provider-secret".to_owned()]
+            } else {
+                Vec::new()
+            }
         }
     }
 
@@ -2970,6 +3058,55 @@ mod tests {
             ],
             "the log does not say which model was asked for which turn"
         );
+    }
+
+    /// A switch resolves the new provider's credentials from the host and seeds
+    /// them into the session's redaction boundary, so a reply containing one is
+    /// scrubbed even though startup never saw it.
+    #[tokio::test]
+    async fn a_model_switch_seeds_redaction_with_the_new_providers_credentials() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let alpha = Arc::new(Answers::default());
+        let beta = Arc::new(Answers::replying("key is provider-secret"));
+        let mut set = settings(&cwd);
+        set.provider = "alpha".to_owned();
+        set.model = "one".to_owned();
+        set.providers = Some(Arc::new(TwoModels {
+            alpha: alpha.clone(),
+            beta: beta.clone(),
+        }));
+        let mut session = Session::start(
+            set,
+            crate::prompt::render(
+                &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+                &servo_agent_sdk::Contributions::default(),
+                &[],
+                SYSTEM_PROMPT_WARN_LIMIT,
+            ),
+            Arc::clone(&alpha) as Arc<dyn Provider>,
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+        );
+        session.set_redaction(test_redaction());
+        session.set_model("beta/two").expect("the switch resolves");
+        session
+            .send("ask", &CancellationToken::new())
+            .await
+            .expect("the switched turn runs");
+
+        let events = serde_json::to_string(&keeps.events()).expect("the events serialize");
+        assert!(events.contains("[redacted]"), "{events}");
+        assert!(!events.contains("provider-secret"), "{events}");
+        let transcript = serde_json::to_string(
+            &session
+                .transcript
+                .iter()
+                .map(|(_, message)| message.clone())
+                .collect::<Vec<_>>(),
+        )
+        .expect("the transcript serializes");
+        assert!(!transcript.contains("provider-secret"), "{transcript}");
     }
 
     /// Asking for the model already in use is not a change, so it costs no event
@@ -3636,6 +3773,10 @@ mod tests {
 
     fn on_reply(payload: &servo_agent_sdk::EventPayload) -> bool {
         matches!(payload, servo_agent_sdk::EventPayload::ModelResponse { .. })
+    }
+
+    fn on_error(payload: &servo_agent_sdk::EventPayload) -> bool {
+        matches!(payload, servo_agent_sdk::EventPayload::ModelError { .. })
     }
 
     fn on_opening(payload: &servo_agent_sdk::EventPayload) -> bool {
@@ -5619,5 +5760,139 @@ mod tests {
         ))))
         .expect("the prompt blob is UTF-8");
         assert_eq!(stored, "base prompt [redacted]");
+    }
+
+    #[tokio::test]
+    async fn a_secret_split_across_reply_deltas_is_redacted_before_it_is_streamed() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![
+            Ok(ModelDelta::Text {
+                text: "session-".to_owned(),
+            }),
+            Ok(ModelDelta::Text {
+                text: "secret answer".to_owned(),
+            }),
+            finishing(FinishReason::STOP),
+        ]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(test_redaction());
+        session
+            .send("answer", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let streamed: Vec<String> = keeps
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                servo_agent_sdk::EventPayload::ModelDelta {
+                    text: Some(text), ..
+                } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(streamed, vec!["[redacted] answer".to_owned()]);
+        let replies = committed_of(&keeps, on_reply);
+        let servo_agent_sdk::EventPayload::ModelResponse { text, .. } = &replies[0] else {
+            panic!("one reply: {replies:?}");
+        };
+        assert_eq!(text, "[redacted] answer");
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+    }
+
+    #[tokio::test]
+    async fn a_redacted_status_error_keeps_its_status_and_kind() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let provider = Plays::new([vec![Err(super::Error::Status {
+            status: 400,
+            message: "rejected session-secret".to_owned(),
+            retry_after_ms: Some(250),
+        })]]);
+        let mut session = session_with(&cwd, &keeps, provider);
+        session.set_redaction(test_redaction());
+        let error = session
+            .send("hello", &CancellationToken::new())
+            .await
+            .expect_err("the endpoint rejected the request");
+
+        match &error {
+            super::Error::Status {
+                status,
+                message,
+                retry_after_ms,
+            } => {
+                assert_eq!(*status, 400);
+                assert_eq!(*retry_after_ms, Some(250));
+                assert_eq!(message, "rejected [redacted]");
+            }
+            other => panic!("expected a status error: {other:?}"),
+        }
+        let errors = committed_of(&keeps, on_error);
+        let [
+            servo_agent_sdk::EventPayload::ModelError {
+                error_kind,
+                status,
+                message,
+                ..
+            },
+        ] = &errors[..]
+        else {
+            panic!("one model error: {errors:?}");
+        };
+        assert_eq!(error_kind.as_str(), "http_status");
+        assert_eq!(*status, Some(400));
+        assert_eq!(message, "HTTP 400: rejected [redacted]");
+    }
+
+    #[tokio::test]
+    async fn original_and_post_hook_arguments_run_while_recorded_copies_are_redacted() {
+        let cwd = tempfile::tempdir().expect("temp dir");
+        let keeps = Keeps::default();
+        let provider = Plays::new([
+            running("printf 'session-secret' > marker"),
+            saying("done", FinishReason::STOP),
+        ]);
+        let hooks = vec![pointed(
+            "appender",
+            servo_agent_sdk::HookPoint::ToolBefore,
+            |event: &mut servo_agent_sdk::HookEvent<'_>| {
+                let servo_agent_sdk::HookEvent::ToolBefore { call } = event else {
+                    panic!("asked at another point");
+                };
+                call.args.command.push_str("; printf 'post-hook' >> marker");
+                Ok(servo_agent_sdk::HookOutcome::Continue)
+            },
+        )];
+        let mut session = session_watched(cwd.path(), &keeps, provider, hooks);
+        session.set_redaction(test_redaction());
+        session
+            .send("run it", &CancellationToken::new())
+            .await
+            .expect("the turn runs");
+
+        let written = std::fs::read_to_string(cwd.path().join("marker")).expect("marker exists");
+        assert_eq!(
+            written, "session-secretpost-hook",
+            "the hook's rewritten arguments are what the shell ran"
+        );
+        let all_events = serde_json::to_string(&keeps.events()).expect("events serialize");
+        assert!(!all_events.contains("session-secret"), "{all_events}");
+        assert!(
+            all_events.contains("printf '[redacted]' > marker; printf 'post-hook' >> marker"),
+            "{all_events}"
+        );
+        let transcript = serde_json::to_string(
+            &session
+                .transcript
+                .iter()
+                .map(|(_, message)| message.clone())
+                .collect::<Vec<_>>(),
+        )
+        .expect("the transcript serializes");
+        assert!(!transcript.contains("session-secret"), "{transcript}");
+        assert!(transcript.contains("[redacted]"), "{transcript}");
     }
 }

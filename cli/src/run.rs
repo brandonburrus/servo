@@ -155,7 +155,8 @@ pub(crate) async fn run(args: RunArgs) -> Result<u8, Fail> {
         forward: sink.clone(),
         telemetry: TelemetryCell::new(),
         logging: LoggingCell::new(),
-    })?;
+    })
+    .await?;
     for warning in &built.warnings {
         eprintln!("{}", style::stderr(format_args!("warning: {warning}")));
     }

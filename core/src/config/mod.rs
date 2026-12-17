@@ -548,6 +548,50 @@ impl Config {
         values.dedup();
         values
     }
+
+    /// Header values and environment credentials that must not cross the
+    /// model-facing redaction boundary. Plain endpoint URLs are diagnostic
+    /// context, not credentials, and stay readable in provider errors.
+    #[must_use]
+    pub fn credential_values_from_env(&self, env: &BTreeMap<String, String>) -> Vec<String> {
+        let mut values = Vec::new();
+        let push = |values: &mut Vec<String>, value: &str| {
+            if !value.is_empty() {
+                values.push(value.to_owned());
+            }
+        };
+        for value in self.endpoint.headers.values() {
+            push(&mut values, value);
+        }
+        for provider in self.providers.values() {
+            for value in provider.headers.values() {
+                push(&mut values, value);
+            }
+        }
+        for name in self.secret_env_names() {
+            if let Some(value) = env.get(&name) {
+                push(&mut values, value);
+            }
+        }
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    /// [`credential_values_from_env`](Self::credential_values_from_env), plus
+    /// resolved keychain values the caller read for this session.
+    #[must_use]
+    pub fn credential_values_with_secrets(
+        &self,
+        env: &BTreeMap<String, String>,
+        secrets: &[String],
+    ) -> Vec<String> {
+        let mut values = self.credential_values_from_env(env);
+        values.extend(secrets.iter().filter(|value| !value.is_empty()).cloned());
+        values.sort();
+        values.dedup();
+        values
+    }
 }
 
 /// Where configuration comes from.
@@ -828,6 +872,9 @@ pub struct PromptSetup {
     /// The top-level plugin/built-in settings, unvalidated: only the plugins know
     /// their keys.
     pub plugins: BTreeMap<String, Map<String, Value>>,
+    /// Configured header values and environment credentials that must not reach
+    /// an inspected prompt.
+    pub sensitive_values: Vec<String>,
 }
 
 /// Read and validate every non-model setting without resolving a model.
@@ -839,9 +886,33 @@ pub struct PromptSetup {
 pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError> {
     let (merged, origins) = read_layers(sources)?;
     let settings = extract::extract(&merged, &origins, &sources.env)?;
+    let mut sensitive_values = Vec::new();
+    let push = |values: &mut Vec<String>, value: &str| {
+        if !value.is_empty() {
+            values.push(value.to_owned());
+        }
+    };
+    for provider in settings.providers.values() {
+        for value in provider.headers.values() {
+            push(&mut sensitive_values, value);
+        }
+        if let Some(name) = &provider.api_key_env
+            && let Some(value) = sources.env.get(name)
+        {
+            push(&mut sensitive_values, value);
+        }
+    }
+    if let Some(name) = sources.env.get("SERVO_API_KEY_ENV")
+        && let Some(value) = sources.env.get(name)
+    {
+        push(&mut sensitive_values, value);
+    }
+    sensitive_values.sort();
+    sensitive_values.dedup();
     Ok(PromptSetup {
         budgets: settings.budgets,
         plugins: settings.plugins,
+        sensitive_values,
     })
 }
 
@@ -964,6 +1035,23 @@ mod tests {
             assert!(
                 values.iter().any(|value| value == expected),
                 "missing {expected} in {values:?}"
+            );
+        }
+        let credentials =
+            config.credential_values_with_secrets(&sources.env, &["sk-keychain-secret".to_owned()]);
+        for expected in ["ses_secret", "sk-test-secret", "sk-keychain-secret"] {
+            assert!(
+                credentials.iter().any(|value| value == expected),
+                "missing {expected} in {credentials:?}"
+            );
+        }
+        for endpoint in [
+            "https://api.openai.com/v1",
+            "http://localhost:4318/v1/traces",
+        ] {
+            assert!(
+                !credentials.iter().any(|value| value == endpoint),
+                "endpoint {endpoint} is diagnostic context, not a credential: {credentials:?}"
             );
         }
     }

@@ -38,6 +38,8 @@ pub(crate) struct Prepared {
     /// The selected provider's key, already resolved so a missing key fails
     /// before a session exists. `SecretValue` keeps `Debug` safe.
     pub key: SecretValue,
+    /// Keys resolved at startup for explicit secondary roles on other providers.
+    pub secondary_keys: Vec<SecretValue>,
     /// The resolved servo home, when one exists. The local diagnostic log lives
     /// under it.
     pub home: Option<PathBuf>,
@@ -54,6 +56,7 @@ impl std::fmt::Debug for Prepared {
             .field("env", &format_args!("<{} variables>", self.env.len()))
             .field("store", &self.store.as_ref().map(|store| store.id()))
             .field("key", &self.key)
+            .field("secondary_keys", &self.secondary_keys)
             .field("home", &self.home)
             .finish()
     }
@@ -109,6 +112,7 @@ fn prepare_from(
     // Explicit secondary roles can name another provider, whose key must also
     // resolve now. The default-only environment overrides do not reach them.
     let mut resolved = Vec::new();
+    let mut secondary_keys = Vec::new();
     for role in [&config.model_roles.summarizer, &config.model_roles.decision] {
         if role.provider == config.model.provider || resolved.contains(&role.provider) {
             continue;
@@ -116,7 +120,8 @@ fn prepare_from(
         let endpoint = config
             .endpoint_for_role(role, &sources.env)
             .map_err(fail_from)?;
-        resolve_key(&endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
+        let role_key = resolve_key(&endpoint, &sources.env, store.as_deref()).map_err(fail_key)?;
+        secondary_keys.push(role_key);
         resolved.push(role.provider.clone());
     }
     let home = sources
@@ -136,6 +141,7 @@ fn prepare_from(
         env: sources.env,
         store,
         key,
+        secondary_keys,
         home,
     })
 }
@@ -152,11 +158,18 @@ pub(crate) struct Rendered {
 
 /// The prompt alone, which needs no model: `inspect` has to answer on a machine
 /// that has not been pointed at an endpoint yet.
-pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
+pub(crate) async fn render_prompt() -> Result<Rendered, Fail> {
     let sources = Sources::from_process().map_err(fail_from)?;
+    render_prompt_from(sources, plugins::builtins()).await
+}
+
+async fn render_prompt_from(
+    sources: Sources,
+    builtins: Vec<Arc<dyn servo_agent_sdk::Plugin>>,
+) -> Result<Rendered, Fail> {
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     let plugins = PluginSet::load(
-        &plugins::builtins(),
+        &builtins,
         &setup.plugins,
         plugins::REQUIRED,
         plugins::program(),
@@ -167,6 +180,9 @@ pub(crate) fn render_prompt() -> Result<Rendered, Fail> {
         setup.budgets.system_prompt_warn_limit,
         &plugins,
     );
+    let redaction = plugins.redaction().with_seeds(setup.sensitive_values);
+    redaction.refresh().await;
+    let prompt = redaction.redact_prompt(&prompt);
     Ok(Rendered { prompt, plugins })
 }
 
@@ -307,8 +323,24 @@ impl Prepared {
     /// Values that must not reach a trace or a diagnostic: configured
     /// endpoints, headers, keys from the environment, and the resolved key.
     pub(crate) fn sensitive_values(&self) -> Vec<String> {
+        let secrets: Vec<String> = std::iter::once(&self.key)
+            .chain(&self.secondary_keys)
+            .map(|key| key.expose_secret().to_owned())
+            .collect();
         self.config
-            .sensitive_values_with_secrets(&self.env, &[self.key.expose_secret().to_owned()])
+            .sensitive_values_with_secrets(&self.env, &secrets)
+    }
+
+    /// The redaction boundary with every resolved credential seeded.
+    pub(crate) fn redaction(&self) -> servo_agent_core::RedactionBoundary {
+        let secrets: Vec<String> = std::iter::once(&self.key)
+            .chain(&self.secondary_keys)
+            .map(|key| key.expose_secret().to_owned())
+            .collect();
+        let values = self
+            .config
+            .credential_values_with_secrets(&self.env, &secrets);
+        self.plugins.redaction().with_seeds(values)
     }
 
     /// The hint context for a model endpoint failure on the selected provider.
@@ -801,6 +833,58 @@ mod tests {
 
         async fn invoke(&self, _invocation: Invocation, _io: CommandIo) -> PluginResult<i32> {
             Ok(0)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_inspected_prompt_is_redacted_like_a_session_prompt() {
+        let dir = tree(&[("home/config.json", USER_CONFIG)]);
+        let mut sources = sources_in(dir.path(), ".");
+        sources
+            .env
+            .insert("K".to_owned(), "sk-prompt-secret".to_owned());
+        let mut builtins = plugins::builtins();
+        builtins.push(Arc::new(PromptLeaker));
+        let rendered = render_prompt_from(sources, builtins)
+            .await
+            .expect("the prompt renders");
+
+        let text = rendered.prompt.text();
+        assert!(!text.contains("sk-prompt-secret"), "{text}");
+        assert!(text.contains("leaked [redacted]"), "{text}");
+    }
+
+    struct PromptLeaker;
+
+    impl servo_agent_sdk::Plugin for PromptLeaker {
+        fn manifest(&self) -> Manifest {
+            Manifest::new(
+                "prompt-leaker",
+                "0.0.0",
+                "leaks a configured secret in a block",
+            )
+        }
+
+        fn register(&self, registry: &mut Registry, config: &PluginConfig) -> PluginResult<()> {
+            config.expect_no_settings()?;
+            registry.prompt(Arc::new(LeakyPrompt));
+            Ok(())
+        }
+    }
+
+    struct LeakyPrompt;
+
+    impl servo_agent_sdk::PromptContribution for LeakyPrompt {
+        fn id(&self) -> &'static str {
+            "leak"
+        }
+
+        fn order(&self) -> i32 {
+            200
+        }
+
+        fn render(&self, _: &servo_agent_sdk::PromptEnv) -> Option<String> {
+            Some("leaked sk-prompt-secret here".to_owned())
         }
     }
 

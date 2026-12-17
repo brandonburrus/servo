@@ -128,7 +128,7 @@ impl Sessions {
     }
 
     /// Build the session `open` and `settled` describe, then drive it in a task.
-    fn build(
+    async fn build(
         &self,
         settled: Settled,
         prepared: app::Prepared,
@@ -160,6 +160,7 @@ impl Sessions {
             telemetry: self.telemetry.clone(),
             logging: self.logging.clone(),
         })
+        .await
         .map_err(failed)?;
         self.drive(built, warnings)
     }
@@ -297,6 +298,7 @@ impl SessionManager for Sessions {
             warnings: Vec::new(),
         };
         self.build(settled, prepared, Arc::new(open), workspace, false)
+            .await
     }
 
     async fn resume(&self, opts: ResumeOpts) -> Result<Opened> {
@@ -345,6 +347,7 @@ impl SessionManager for Sessions {
             warnings,
         };
         self.build(settled, prepared, Arc::new(stored), workspace, true)
+            .await
     }
 
     async fn list(&self, filter: ListFilter) -> Result<Listing> {
@@ -664,6 +667,7 @@ mod tests {
                 dir.path().to_string_lossy().into_owned(),
                 false,
             )
+            .await
             .expect("a session");
 
         assert_eq!(opened.session.id(), id);

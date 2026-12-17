@@ -179,6 +179,10 @@ impl Rule {
     }
 }
 
+fn is_quoted_named_credential_value(value: &str) -> bool {
+    is_named_credential_value(strip_matching_quotes(value))
+}
+
 fn compiled_rules() -> &'static [Rule] {
     static RULES: OnceLock<Vec<Rule>> = OnceLock::new();
     RULES.get_or_init(|| {
@@ -211,9 +215,10 @@ fn compiled_rules() -> &'static [Rule] {
                 is_credential_like_token,
             ),
             // Named credentials in text, env-style assignments, JSON, and query strings.
-            Rule::new(
+            Rule::with_accept(
                 &format!(r#"(?i){named}\s*[:=]\s*("[^"]+"|'[^']+')"#),
                 Some(1),
+                is_quoted_named_credential_value,
             ),
             Rule::with_accept(
                 &format!(r#"(?i){named}\s*=\s*([^\s"'&;,}}]+)"#),
@@ -405,24 +410,22 @@ impl Hook for RedactionHook {
 
     async fn call(&self, event: &mut HookEvent<'_>, _ctx: &SessionCtx) -> Result<HookOutcome> {
         let redactor = &self.redactor;
+        let known = self.store.prepared_known_values().await;
         match event {
             HookEvent::SessionStart { .. } => {}
             HookEvent::ToolAfter { output } => {
-                let known = self.store.known_values();
                 let redaction = redactor.redact(&output.text, &known);
                 if redaction.count > 0 {
                     output.set_text(redaction.text);
                 }
             }
             HookEvent::UserMessage { input } => {
-                let known = self.store.known_values();
                 let redaction = redactor.redact(input, &known);
                 if redaction.count > 0 {
                     **input = redaction.text;
                 }
             }
             HookEvent::ModelRequest { request } => {
-                let known = self.store.known_values();
                 for message in &mut request.messages {
                     match message {
                         Message::User { content } => {
@@ -533,6 +536,7 @@ mod tests {
             "Authorization: Bearer supersecrettoken",
             "Basic dXNlcjpwYXNzd29yZA==",
             "API_KEY=supersecretvalue",
+            r#"token = "supersecretvalue""#,
             r#"{"password": "hunterhunter2"}"#,
             "https://user:pass@example.com/path",
             "-----BEGIN PRIVATE KEY-----\nMIIEow==\n-----END PRIVATE KEY-----",
@@ -648,6 +652,7 @@ mod tests {
             r#"let api_key = std::env::var("OPENAI_API_KEY")"#,
             "token == expected_value",
             "token = request_token",
+            r#"let token = "plus";"#,
         ] {
             let result = redact(text);
             assert_eq!(result.count, 0, "{text}: {}", result.text);

@@ -110,7 +110,10 @@ A `model.delta` carries exactly one kind — `text`, `reasoning`, or
 an answer. `thought_ms` is the measured wait from the request to the first
 `reasoning` delta, and both it and `reasoning` are absent when the reply carried
 none rather than present and empty, so a provider that never reasons encodes and
-logs exactly as it did before.
+logs exactly as it did before. While host redaction is active, a reply's
+deltas are buffered until the attempt ends and then emitted as one redacted
+delta per non-empty field, so a secret split across chunks cannot leak; the
+redacted `model.response` remains the committed record.
 
 ### Fold to messages
 

@@ -8,6 +8,7 @@
 
 use std::fmt;
 
+use async_trait::async_trait;
 use serde::Serialize;
 
 use crate::Result;
@@ -80,6 +81,7 @@ pub struct SecretEntry {
 /// A plugin contributes one through [`Registry::secret_store`](crate::Registry::secret_store).
 /// Names are logical names without a storage-specific prefix; the store owns
 /// how they map to its backend. The host treats values as opaque.
+#[async_trait]
 pub trait SecretStore: Send + Sync + 'static {
     /// Stable identifier for this store, for diagnostics and listings.
     fn id(&self) -> &str;
@@ -109,6 +111,22 @@ pub trait SecretStore: Send + Sync + 'static {
             .filter_map(|entry| self.get(&entry.name).ok().flatten())
             .map(|value| value.expose_secret().to_owned())
             .collect()
+    }
+
+    /// Refresh the cached values used by [`known_values`](Self::known_values)
+    /// for the next operation.
+    ///
+    /// Stores whose backend calls can block should override this to do the
+    /// reads off the async runtime. The default refreshes nothing because the
+    /// default `known_values` reads fresh on every call.
+    async fn refresh_known_values(&self) {}
+
+    /// Values a hook should redact against right now.
+    ///
+    /// The host refreshes stores at operation boundaries; a hook invoked
+    /// directly can use this to load an uninitialized snapshot once.
+    async fn prepared_known_values(&self) -> Vec<String> {
+        self.known_values()
     }
 }
 

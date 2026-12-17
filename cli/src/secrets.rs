@@ -28,8 +28,10 @@ pub(crate) fn run(args: SecretArgs) -> Result<u8, Fail> {
     match args {
         SecretArgs::Ls { json } => ls(store.as_ref(), json, &mut stdout),
         SecretArgs::Set { name } => {
-            let raw = read_value(&name)?;
-            set(store.as_ref(), &name, raw, &mut stdout)
+            let (raw, echo) = read_value(&name)?;
+            let code = set(store.as_ref(), &name, raw, &mut stdout);
+            drop(echo);
+            code
         }
         SecretArgs::Get { name } => get(store.as_ref(), &name, &mut stdout),
         SecretArgs::Rm { name } => rm(store.as_ref(), &name, &mut stdout),
@@ -178,14 +180,14 @@ fn write_error(error: io::Error) -> Fail {
 
 /// Read the value from stdin. On a terminal the prompt goes to stderr and echo
 /// is off. The raw input reaches `set`, which normalizes it once.
-fn read_value(name: &str) -> Result<String, Fail> {
+fn read_value(name: &str) -> Result<(String, EchoGuard), Fail> {
     let tty = io::stdin().is_terminal();
-    let _echo = EchoGuard::quiet(tty);
+    let mut echo = EchoGuard::quiet(tty);
     let mut stdin = io::stdin().lock();
     let mut stderr = io::stderr();
-    let result = read_value_from(name, &mut stdin, tty, &mut stderr);
-    drop(_echo);
-    result
+    let result = read_value_from(name, &mut stdin, tty, &mut stderr)?;
+    echo.restore_echo();
+    Ok((result, echo))
 }
 
 fn read_value_from(
@@ -254,6 +256,15 @@ impl EchoGuard {
     fn quiet(tty: bool) -> Self {
         let _ = tty;
         Self {}
+    }
+}
+
+impl EchoGuard {
+    fn restore_echo(&mut self) {
+        #[cfg(unix)]
+        if let Some(active) = self.active.as_mut() {
+            active.restore.restore();
+        }
     }
 }
 

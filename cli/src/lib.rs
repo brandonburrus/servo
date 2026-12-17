@@ -152,7 +152,11 @@ fn as_command(name: &str, argv: &[String]) -> ExitCode {
 }
 
 fn inspect_prompt(json: bool) -> ExitCode {
-    let rendered = match app::render_prompt() {
+    let runtime = match runtime() {
+        Ok(runtime) => runtime,
+        Err(fail) => return usage(fail),
+    };
+    let rendered = match runtime.block_on(app::render_prompt()) {
         Ok(rendered) => rendered,
         Err(fail) => return usage(fail),
     };

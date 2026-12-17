@@ -303,7 +303,7 @@ pub(crate) struct Built {
 ///
 /// Every warning is returned rather than printed: the frontend that asked owns
 /// the screen, and a surface that printed here would draw over itself.
-pub(crate) fn build(request: Request) -> Result<Built, Fail> {
+pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let Request {
         store,
         open,
@@ -355,7 +355,8 @@ pub(crate) fn build(request: Request) -> Result<Built, Fail> {
     // Redact before the prompt is stored and hashed, so the blob, its hash in
     // `session.created` / `session.resumed`, and the bytes sent to the model all
     // agree and no secret from a contribution reaches the session log.
-    let redaction = prepared.plugins.redaction();
+    let redaction = prepared.redaction();
+    redaction.refresh().await;
     let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
 
@@ -627,6 +628,7 @@ pub(crate) mod tests {
             env: sources.env,
             store,
             key,
+            secondary_keys: Vec::new(),
         }
     }
 
@@ -683,11 +685,13 @@ pub(crate) mod tests {
     /// `session.created`: a session is only named on disk once it holds a
     /// message, so the record the resume reads is written here the way the first
     /// turn writes it.
-    fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
+    async fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
         let store = SessionStore::new(dir.join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
         let log = Arc::clone(&open);
-        let built = build(request(&store, prepared(dir), open)).expect("a session");
+        let built = build(request(&store, prepared(dir), open))
+            .await
+            .expect("a session");
         let id = built.session.id().clone();
         drop(built);
         servo_agent_core::Emitter::new(log.sink(Arc::new(DiscardEvents))).commit(created(&id));
@@ -699,8 +703,8 @@ pub(crate) mod tests {
     /// said anything yet is not on disk, so nothing lists it and nothing resume
     /// finds it, and the `session.created` its first message commits is what
     /// brings it into being.
-    #[test]
-    fn a_fresh_session_is_built_with_its_prompt_stored() {
+    #[tokio::test]
+    async fn a_fresh_session_is_built_with_its_prompt_stored() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path().join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
@@ -710,6 +714,7 @@ pub(crate) mod tests {
             workspace: workspace.clone(),
             ..request(&store, prepared, open.clone())
         })
+        .await
         .expect("a session");
 
         assert_eq!(built.session.id(), &open.meta().id);
@@ -732,8 +737,8 @@ pub(crate) mod tests {
 
     /// The warning from a failed log initialization survives a build that fails
     /// after resolving it, so shutdown can still print it.
-    #[test]
-    fn a_failed_build_keeps_the_logging_warning_for_shutdown() {
+    #[tokio::test]
+    async fn a_failed_build_keeps_the_logging_warning_for_shutdown() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path().join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
@@ -748,6 +753,7 @@ pub(crate) mod tests {
             logging: logging.clone(),
             ..request(&store, prepared, open)
         })
+        .await
         .err()
         .expect("this build has no next sandbox");
         assert!(failed.message().contains("no executor"), "{failed}");
@@ -761,8 +767,8 @@ pub(crate) mod tests {
 
     /// A successful build hands the missing-home warning to its frontend and
     /// stops later resolves or shutdown from repeating it.
-    #[test]
-    fn a_successful_build_acknowledges_the_missing_home_warning() {
+    #[tokio::test]
+    async fn a_successful_build_acknowledges_the_missing_home_warning() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path().join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
@@ -774,6 +780,7 @@ pub(crate) mod tests {
             logging: logging.clone(),
             ..request(&store, prepared, open)
         })
+        .await
         .expect("a session");
         assert_eq!(
             built.warnings,
@@ -784,10 +791,10 @@ pub(crate) mod tests {
 
     /// A resume reads the log it locked through `scan`, and the events it commits
     /// continue from where the stored ones stopped.
-    #[test]
-    fn a_resumed_session_is_built_from_the_log_it_locked() {
+    #[tokio::test]
+    async fn a_resumed_session_is_built_from_the_log_it_locked() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (store, id) = stored(dir.path());
+        let (store, id) = stored(dir.path()).await;
         let prepared = prepared(dir.path());
         let locked = store.lock_only(&id).expect("the lock");
         let (open, torn) = match scan(locked) {
@@ -801,6 +808,7 @@ pub(crate) mod tests {
             resuming: true,
             ..request(&store, prepared, Arc::new(open))
         })
+        .await
         .expect("a resumed session");
 
         assert_eq!(built.session.id(), &id);
@@ -815,10 +823,10 @@ pub(crate) mod tests {
     /// `--resume` with no id means the newest session in the directory the
     /// command was typed in, and an id is resolved to the one it names before
     /// anything is locked.
-    #[test]
-    fn a_resume_resolves_the_session_it_names_before_locking_it() {
+    #[tokio::test]
+    async fn a_resume_resolves_the_session_it_names_before_locking_it() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (store, id) = stored(dir.path());
+        let (store, id) = stored(dir.path()).await;
         let mut skipped = Vec::new();
 
         let latest = match lock(&store, &Resume::Latest, "/work", &mut skipped) {
@@ -854,10 +862,10 @@ pub(crate) mod tests {
     /// what it had to bypass arrives as a warning rather than as a refusal: one
     /// directory whose log cannot be read must not cost the person the session the
     /// resume was actually after.
-    #[test]
-    fn a_resume_with_no_id_takes_the_newest_session_and_reports_what_it_bypassed() {
+    #[tokio::test]
+    async fn a_resume_with_no_id_takes_the_newest_session_and_reports_what_it_bypassed() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (store, id) = stored(dir.path());
+        let (store, id) = stored(dir.path()).await;
         let broken = store.root().join("20260101-115900-dead");
         fs::create_dir_all(&broken).expect("a session directory");
         fs::write(broken.join("events.jsonl"), [0xff, 0xfe, b'\n'])
@@ -879,10 +887,10 @@ pub(crate) mod tests {
     /// A resume that names a session the store does not have is an absence, and a
     /// session another process holds is a lock: a frontend says different things
     /// about them, so the two cannot arrive as the same failure.
-    #[test]
-    fn a_session_that_is_not_there_is_not_a_session_that_is_locked() {
+    #[tokio::test]
+    async fn a_session_that_is_not_there_is_not_a_session_that_is_locked() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let (store, id) = stored(dir.path());
+        let (store, id) = stored(dir.path()).await;
         let mut skipped = Vec::new();
 
         let absent = lock(
@@ -1116,14 +1124,15 @@ pub(crate) mod tests {
             env: sources.env,
             store,
             key,
+            secondary_keys: Vec::new(),
         }
     }
 
     /// A plugin that registers only a redactor still has it consumed: the prompt
     /// the CLI stores and hashes is the redacted one, so the blob, the session's
     /// prompt, and the later request cannot disagree.
-    #[test]
-    fn a_contributed_redactor_redacts_the_prompt_before_it_is_stored() {
+    #[tokio::test]
+    async fn a_contributed_redactor_redacts_the_prompt_before_it_is_stored() {
         let dir = tempfile::tempdir().expect("temp dir");
         let store = SessionStore::new(dir.path().join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
@@ -1133,6 +1142,7 @@ pub(crate) mod tests {
             workspace,
             ..request(&store, prepared, open.clone())
         })
+        .await
         .expect("a session");
 
         let prompt = built.session.prompt().text();

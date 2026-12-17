@@ -115,6 +115,25 @@ impl Providers for ConfiguredProviders {
             },
         ))
     }
+
+    fn redaction_values(&self, spec: &str) -> Vec<String> {
+        let Ok((_, endpoint)) = self.config.resolve_again(spec, &self.env, "redaction") else {
+            return Vec::new();
+        };
+        let mut values: Vec<String> = endpoint.headers.values().cloned().collect();
+        if let KeySource::Env(name) = &endpoint.key
+            && let Some(value) = self.env.get(name)
+        {
+            values.push(value.clone());
+        }
+        if let Ok(key) = resolve_key(&endpoint, &self.env, self.store.as_deref()) {
+            values.push(key.expose_secret().to_owned());
+        }
+        values.retain(|value| !value.is_empty());
+        values.sort();
+        values.dedup();
+        values
+    }
 }
 
 #[cfg(test)]
@@ -281,6 +300,32 @@ mod tests {
             .expect("the snapshot's key is enough, though the process has none");
 
         assert_eq!(choice.model, "qwen3");
+    }
+
+    /// Redaction seeded from a provider table covers headers and the key whether
+    /// it came from the environment or the keychain, not the endpoint URL.
+    #[test]
+    fn redaction_values_cover_environment_and_stored_keys() {
+        let env_providers = providers(&[
+            ("SERVO_BASE_URL", "http://127.0.0.1:1/v1"),
+            ("SERVO_API_KEY_ENV", KEY_VAR),
+            (KEY_VAR, "sk-from-env"),
+        ]);
+        let values = env_providers.redaction_values("local/qwen3");
+        assert!(
+            !values.contains(&"http://127.0.0.1:1/v1".to_owned()),
+            "the endpoint URL is diagnostic context, not a credential: {values:?}"
+        );
+        assert!(values.contains(&"sk-from-env".to_owned()), "{values:?}");
+
+        let mut sources = Sources::new(std::env::temp_dir());
+        sources = sources.with_env("SERVO_BASE_URL", "http://127.0.0.1:1/v1");
+        let config = load(&sources, Some("local/qwen3")).expect("loads");
+        let store: Arc<dyn SecretStore> =
+            Arc::new(MemoryStore::with("provider/local", "sk-stored"));
+        let stored = ConfiguredProviders::new(config, sources.env, Some(store));
+        let values = stored.redaction_values("local/qwen3");
+        assert!(values.contains(&"sk-stored".to_owned()), "{values:?}");
     }
 
     /// The table holds the environment the keys came from, and it reaches a

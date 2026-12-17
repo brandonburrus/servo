@@ -12,14 +12,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use serde_json::{Map, Value};
 use servo_agent_sdk::PluginRef;
 use servo_agent_sdk::{
-    API_VERSION, CommandSpec, ContentPart, Contributions, Manifest, Message, ModelRequest, Plugin,
-    PluginConfig, Redactor, RegisteredCommand, RegisteredHook, Registry, Result, SecretStore,
-    ToolCall,
+    API_VERSION, CommandSpec, ContentPart, Contributions, Error, Manifest, Message, ModelRequest,
+    Plugin, PluginConfig, Redactor, RegisteredCommand, RegisteredHook, Registry, Result,
+    SecretStore, ToolCall,
 };
 
 use crate::prompt::{IndexEntry, base};
@@ -435,6 +435,7 @@ fn check_slash_commands(contributions: &Contributions) -> std::result::Result<()
 pub struct RedactionBoundary {
     redactor: Option<Arc<dyn Redactor>>,
     store: Option<Arc<dyn SecretStore>>,
+    seeds: Arc<RwLock<Vec<String>>>,
 }
 
 impl fmt::Debug for RedactionBoundary {
@@ -454,7 +455,48 @@ impl RedactionBoundary {
     /// are matched exactly alongside its own patterns.
     #[must_use]
     pub fn new(redactor: Option<Arc<dyn Redactor>>, store: Option<Arc<dyn SecretStore>>) -> Self {
-        Self { redactor, store }
+        Self {
+            redactor,
+            store,
+            seeds: Arc::new(RwLock::new(Vec::new())),
+        }
+    }
+
+    /// Add configured values that must never cross a boundary, such as endpoint
+    /// URLs, header values, and environment credentials.
+    #[must_use]
+    pub fn with_seeds<I, S>(self, seeds: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.add_seeds(seeds);
+        self
+    }
+
+    /// Add more configured values to an existing boundary, e.g. after a model
+    /// switch resolved another endpoint and key.
+    pub fn add_seeds<I, S>(&self, seeds: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut guard = self.seeds.write().unwrap_or_else(|e| e.into_inner());
+        guard.extend(
+            seeds
+                .into_iter()
+                .map(|value| value.as_ref().to_owned())
+                .filter(|value| !value.is_empty()),
+        );
+        guard.sort();
+        guard.dedup();
+    }
+
+    /// Refresh the store snapshot off the async runtime before an operation.
+    pub async fn refresh(&self) {
+        if let Some(store) = &self.store {
+            store.refresh_known_values().await;
+        }
     }
 
     /// Whether a redactor is installed, so trivial boundaries can skip fetches.
@@ -501,9 +543,47 @@ impl RedactionBoundary {
     }
 
     fn known_values(&self) -> Vec<String> {
-        self.store
-            .as_ref()
-            .map_or_else(Vec::new, |store| store.known_values())
+        let mut values: Vec<String> = self.seeds.read().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(store) = &self.store {
+            values.extend(store.known_values());
+        }
+        values.sort();
+        values.dedup();
+        values
+    }
+
+    /// Redact every failure string a provider may have put an opaque credential
+    /// into, preserving the variant, status, and retry metadata.
+    pub(crate) fn redact_error(&self, error: Error) -> Error {
+        if !self.is_active() {
+            return error;
+        }
+        let redact = |text: String| self.redact_text(&text);
+        match error {
+            Error::Connect(message) => Error::Connect(redact(message)),
+            Error::Timeout(message) => Error::Timeout(redact(message)),
+            Error::Status {
+                status,
+                message,
+                retry_after_ms,
+            } => Error::Status {
+                status,
+                message: redact(message),
+                retry_after_ms,
+            },
+            Error::Stream(message) => Error::Stream(redact(message)),
+            Error::Decode(message) => Error::Decode(redact(message)),
+            Error::Process(message) => Error::Process(redact(message)),
+            Error::Invalid(message) => Error::Invalid(redact(message)),
+            Error::Reentrant(message) => Error::Reentrant(redact(message)),
+            Error::Locked(message) => Error::Locked(redact(message)),
+            Error::Secret { problem, hint } => Error::Secret {
+                problem: redact(problem),
+                hint: redact(hint),
+            },
+            Error::Other(message) => Error::Other(redact(message)),
+            other => other,
+        }
     }
 }
 
@@ -556,18 +636,6 @@ impl RedactionPass {
                 && redacted != original
             {
                 *raw = redacted;
-                return true;
-            }
-            let full = self.redactor.redact(&original, &self.known);
-            if full.count > 0
-                && let Some(prefix) = json_value_prefix(&full.text)
-                && prefix != original
-            {
-                *raw = prefix.to_owned();
-                return true;
-            }
-            if full.count > 0 && full.text != original {
-                *raw = full.text;
                 return true;
             }
             return false;
@@ -625,11 +693,27 @@ impl RedactionPass {
         let mut output = String::with_capacity(raw.len());
         let mut changed = 0;
         let mut cursor = 0;
+        let mut containers: Vec<JsonContainer> = Vec::new();
         while cursor < bytes.len() {
             if bytes[cursor] != b'"' {
                 let next = raw[cursor..]
                     .find('"')
                     .map_or(bytes.len(), |offset| cursor + offset);
+                for &byte in &bytes[cursor..next] {
+                    match byte {
+                        b'{' => containers.push(JsonContainer::Object { key: None }),
+                        b'[' => containers.push(JsonContainer::Array),
+                        b'}' | b']' => {
+                            containers.pop();
+                        }
+                        b',' => {
+                            if let Some(JsonContainer::Object { key }) = containers.last_mut() {
+                                *key = None;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 output.push_str(&raw[cursor..next]);
                 cursor = next;
                 continue;
@@ -657,10 +741,25 @@ impl RedactionPass {
             let token = &raw[start..=end];
             let is_key = raw[end + 1..].trim_start().starts_with(':');
             if is_key {
+                if let Some(JsonContainer::Object { key }) = containers.last_mut() {
+                    *key = serde_json::from_str::<String>(token).ok();
+                }
                 output.push_str(token);
                 continue;
             }
             if let Some(redacted) = self.redact_json_string_token(token)
+                && redacted != token
+            {
+                output.push_str(&redacted);
+                changed += 1;
+                continue;
+            }
+            let current_key = match containers.last() {
+                Some(JsonContainer::Object { key: Some(key) }) => Some(key.clone()),
+                _ => None,
+            };
+            if let Some(key) = current_key
+                && let Some(redacted) = self.redact_json_string_token_with_key(&key, token)
                 && redacted != token
             {
                 output.push_str(&redacted);
@@ -672,13 +771,34 @@ impl RedactionPass {
         (changed > 0).then_some((output, changed))
     }
 
+    /// Run the redactor against a one-member object so context-dependent rules
+    /// (named credentials) can match, then return only the rewritten value.
+    fn redact_json_string_token_with_key(&self, key: &str, token: &str) -> Option<String> {
+        let encoded_key = serde_json::to_string(key).ok()?;
+        let synthetic = format!("{{{encoded_key}:{token}}}");
+        let redaction = self.redactor.redact(&synthetic, &self.known);
+        if redaction.count == 0 {
+            return None;
+        }
+        let prefix = json_value_prefix(&redaction.text)?;
+        let value: serde_json::Value = serde_json::from_str(prefix).ok()?;
+        let object = value.as_object()?;
+        if object.len() != 1 {
+            return None;
+        }
+        let redacted = object.get(key)?.as_str()?;
+        serde_json::to_string(redacted).ok()
+    }
+
     fn redact_json_string_token(&self, token: &str) -> Option<String> {
         let redaction = self.redactor.redact(token, &self.known);
         if redaction.count > 0 {
             if let Some(prefix) = json_value_prefix(&redaction.text) {
                 return Some(prefix.to_owned());
             }
-            if let Ok(encoded) = serde_json::to_string(&redaction.text) {
+            if let Ok(encoded) =
+                serde_json::to_string(&without_notice(redaction.text, redaction.count))
+            {
                 return Some(encoded);
             }
         }
@@ -696,6 +816,11 @@ impl RedactionPass {
         }
         serde_json::to_string(&without_notice(redaction.text, redaction.count)).ok()
     }
+}
+
+enum JsonContainer {
+    Object { key: Option<String> },
+    Array,
 }
 
 /// Drop the trailing count notice the secrets redactor appends when placing a
@@ -1991,6 +2116,62 @@ mod tests {
             boundary.redact_text("pattern-secret"),
             "[redacted]\n[redacted 1 secret(s)]"
         );
+    }
+
+    #[test]
+    fn json_arguments_keep_key_context_for_every_string_value() {
+        struct NamedRedactor;
+        impl Redactor for NamedRedactor {
+            fn id(&self) -> &'static str {
+                "named"
+            }
+
+            fn redact(&self, text: &str, _known: &[String]) -> Redaction {
+                if text.contains("password") && text.contains("hunterhunter2") {
+                    Redaction {
+                        text: text.replace("hunterhunter2", "[redacted]"),
+                        count: 1,
+                    }
+                } else {
+                    Redaction::unchanged(text)
+                }
+            }
+        }
+
+        let boundary = RedactionBoundary::new(Some(Arc::new(NamedRedactor)), None);
+        let pass = boundary.pass().expect("a redactor is installed");
+        let mut arguments =
+            r#"{"command":"password","password":"hunterhunter2","other":42,"nested":{"note":"keep"}}"#
+                .to_owned();
+        assert!(pass.arguments(&mut arguments));
+        assert_eq!(
+            arguments,
+            r#"{"command":"password","password":"[redacted]","other":42,"nested":{"note":"keep"}}"#
+        );
+        serde_json::from_str::<serde_json::Value>(&arguments).expect("valid JSON");
+    }
+
+    #[test]
+    fn redacting_an_error_preserves_its_status_and_retry_metadata() {
+        let boundary = RedactionBoundary::new(Some(Arc::new(TestRedactor)), None);
+        let error = boundary.redact_error(Error::Status {
+            status: 429,
+            message: "rate limited with pattern-secret".to_owned(),
+            retry_after_ms: Some(1500),
+        });
+        match error {
+            Error::Status {
+                status,
+                message,
+                retry_after_ms,
+            } => {
+                assert_eq!(status, 429);
+                assert_eq!(retry_after_ms, Some(1500));
+                assert!(!message.contains("pattern-secret"), "{message}");
+                assert!(message.contains("[redacted]"), "{message}");
+            }
+            other => panic!("expected status error, got {other:?}"),
+        }
     }
 
     #[test]
