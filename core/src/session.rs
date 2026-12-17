@@ -215,12 +215,13 @@ pub struct Identity {
 
 #[derive(Debug)]
 struct IdentityState {
-    /// What `session.created` says, once the session this belongs to exists.
+    /// `session.created` and whatever has to follow it, once the session this
+    /// belongs to exists.
     ///
     /// Changed rather than set once, because a model switch before the first
     /// turn is part of what the session is: the record says what it was opened
     /// with until the switch rewrites it, and nothing reads it but a commit.
-    record: Mutex<Option<EventPayload>>,
+    record: Mutex<Vec<EventPayload>>,
     /// Whether that record is in the log: committed, or already there because
     /// this session was resumed rather than opened.
     written: AtomicBool,
@@ -247,7 +248,7 @@ impl Identity {
     pub fn pending() -> Self {
         Self {
             state: Arc::new(IdentityState {
-                record: Mutex::new(None),
+                record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(false),
                 settling: Mutex::new(()),
             }),
@@ -262,17 +263,17 @@ impl Identity {
     pub fn created() -> Self {
         Self {
             state: Arc::new(IdentityState {
-                record: Mutex::new(None),
+                record: Mutex::new(Vec::new()),
                 written: AtomicBool::new(true),
                 settling: Mutex::new(()),
             }),
         }
     }
 
-    fn of(record: EventPayload, written: bool) -> Self {
+    fn of(records: Vec<EventPayload>, written: bool) -> Self {
         Self {
             state: Arc::new(IdentityState {
-                record: Mutex::new(Some(record)),
+                record: Mutex::new(records),
                 written: AtomicBool::new(written),
                 settling: Mutex::new(()),
             }),
@@ -284,12 +285,12 @@ impl Identity {
     /// The session rewrites this when something it describes changes before the
     /// record is written, so the handle it shares with a command sees the same
     /// answer the session would have written itself.
-    fn seal(&self, record: EventPayload) {
+    fn seal(&self, records: Vec<EventPayload>) {
         *self
             .state
             .record
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(record);
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = records;
     }
 
     fn mark_written(&self) {
@@ -333,16 +334,18 @@ impl Identity {
         if self.written() {
             return true;
         }
-        let record = self
+        let records = self
             .state
             .record
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let Some(record) = record else {
+        if records.is_empty() {
             return false;
-        };
-        emitter.commit(record);
+        }
+        for record in records {
+            emitter.commit(record);
+        }
         self.mark_written();
         true
     }
@@ -389,6 +392,9 @@ pub struct Session {
     /// The explicit reasoning effort remembered for each provider/model, set
     /// through `/effort` and restored when the session switches back to it.
     reasoning_by_model: BTreeMap<ModelKey, ReasoningEffort>,
+    /// The `api` of each model a level was chosen on before the first message,
+    /// which the `model.changed` recording that choice has to name.
+    api_by_model: BTreeMap<ModelKey, String>,
     /// The counter turns and messages are numbered from, shared with the task
     /// that drives this session so a turn can be named before it runs.
     ids: Ids,
@@ -437,13 +443,13 @@ impl Session {
         emitter: Emitter,
     ) -> Self {
         let prompt_sha256 = sha256_hex(prompt.text().as_bytes());
-        let identity = Identity::of(identity_of(&settings, &prompt_sha256), false);
+        let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], false);
         let mut reasoning_by_model = BTreeMap::new();
+        let mut api_by_model = BTreeMap::new();
         if let Some(effort) = &settings.reasoning_effort {
-            reasoning_by_model.insert(
-                (settings.provider.clone(), settings.model.clone()),
-                effort.clone(),
-            );
+            let key = (settings.provider.clone(), settings.model.clone());
+            api_by_model.insert(key.clone(), settings.api.clone());
+            reasoning_by_model.insert(key, effort.clone());
         }
         Self {
             hooks: chain_for(&settings, emitter.clone()),
@@ -462,6 +468,7 @@ impl Session {
             selector: None,
             reasoning_selector: None,
             reasoning_by_model,
+            api_by_model,
             ids: Ids::new(),
             open: None,
             announcing: None,
@@ -526,31 +533,28 @@ impl Session {
         let recorded_effort = recorded
             .as_ref()
             .and_then(|info| info.reasoning_effort.clone());
-        let recorded_key = recorded
-            .as_ref()
-            .map(|info| (info.provider.clone(), info.model.clone()));
         let current_key = (settings.provider.clone(), settings.model.clone());
         let mut reasoning_by_model = reasoning_memory(&log.events);
         let flag_effort = settings
             .reasoning_effort
             .clone()
             .filter(|effort| settings.reasoning.supports(effort));
-        let retained = if let Some(flag) = &flag_effort {
-            Some(flag.clone())
-        } else if recorded_key.as_ref() == Some(&current_key) {
-            recorded_effort
-                .clone()
-                .filter(|effort| settings.reasoning.supports(effort))
-        } else {
+        // The target's own memory, never the last recorded override: a process
+        // that died between `model.changed` and `reasoning.changed` leaves the
+        // previous model's level as the recorded one.
+        let retained = flag_effort.clone().or_else(|| {
             reasoning_by_model
                 .get(&current_key)
                 .cloned()
                 .filter(|effort| settings.reasoning.supports(effort))
-        };
-        let resumed_effort = match &flag_effort {
-            Some(flag) if recorded_effort.as_ref() != Some(flag) => Some(flag.clone()),
-            _ => None,
-        };
+        });
+        // A flag is recorded against the model it was given for, even when it
+        // matches the level the log last recorded for another one.
+        let resumed_effort = flag_effort.clone().filter(|flag| {
+            recorded_effort.as_ref() != Some(flag)
+                || reasoning_by_model.get(&current_key) != Some(flag)
+        });
+        let withdrawn = retained.is_none() && reasoning_by_model.contains_key(&current_key);
         let after_resume = resumed_effort.clone().or_else(|| recorded_effort.clone());
         settings.reasoning_effort = retained.clone();
         match &retained {
@@ -571,7 +575,7 @@ impl Session {
             provider: provider_name,
             reasoning_effort: resumed_effort,
         });
-        if retained != after_resume {
+        if retained != after_resume || withdrawn {
             emitter.commit(EventPayload::ReasoningChanged {
                 reasoning_effort: retained,
             });
@@ -598,7 +602,7 @@ impl Session {
             .collect();
         let snapshot = fold(repaired);
 
-        let identity = Identity::of(identity_of(&settings, &prompt_sha256), true);
+        let identity = Identity::of(vec![identity_of(&settings, &prompt_sha256)], true);
         let mut session = Self {
             hooks: chain_for(&settings, emitter.clone()),
             redaction: RedactionBoundary::default(),
@@ -616,6 +620,7 @@ impl Session {
             selector: None,
             reasoning_selector: None,
             reasoning_by_model,
+            api_by_model: BTreeMap::new(),
             ids: Ids::starting(recovery.last_counter + 1),
             open: None,
             announcing: None,
@@ -721,7 +726,13 @@ impl Session {
         let retained = remembered
             .clone()
             .filter(|effort| reasoning.supports(effort));
+        if let Some(effort) = retained.as_ref().or(reasoning.default.as_ref()) {
+            provider
+                .accepts_reasoning_effort(effort)
+                .map_err(|error| Error::Invalid(error.to_string()))?;
+        }
         let effort_changed = self.settings.reasoning_effort != retained;
+        let withdrawn = remembered.is_some() && retained.is_none();
         // The check and the seal are one critical section with a commit of the
         // record: a commit landing between them would write the old model and
         // nothing would say the session switched, so this waits for it and then
@@ -734,7 +745,7 @@ impl Session {
                 model: choice.model.clone(),
                 api: choice.api.clone(),
             });
-            if effort_changed {
+            if effort_changed || withdrawn {
                 self.emitter.commit(EventPayload::ReasoningChanged {
                     reasoning_effort: retained.clone(),
                 });
@@ -743,7 +754,7 @@ impl Session {
                 return Err(store_error(error));
             }
         }
-        if remembered.is_some() && retained.is_none() {
+        if withdrawn {
             self.reasoning_by_model.remove(&target);
         }
         self.settings.model = choice.model.clone();
@@ -756,8 +767,7 @@ impl Session {
         self.provider = provider;
         // A switch before the first turn is part of what this session is, so the
         // record waiting to be written says the model it was switched to.
-        self.identity
-            .seal(identity_of(&self.settings, &self.prompt_sha256));
+        self.identity.seal(self.identity_records());
         if let Some(selector) = &self.selector {
             selector.set(self.model_selector());
         }
@@ -848,8 +858,7 @@ impl Session {
         }
         self.remember_reasoning(&requested);
         self.settings.reasoning_effort = requested;
-        self.identity
-            .seal(identity_of(&self.settings, &self.prompt_sha256));
+        self.identity.seal(self.identity_records());
         self.sync_reasoning();
         Ok(self.reasoning_info())
     }
@@ -859,12 +868,47 @@ impl Session {
         let key = (self.settings.provider.clone(), self.settings.model.clone());
         match effort {
             Some(effort) => {
+                self.api_by_model
+                    .insert(key.clone(), self.settings.api.clone());
                 self.reasoning_by_model.insert(key, effort.clone());
             }
             None => {
                 self.reasoning_by_model.remove(&key);
             }
         }
+    }
+
+    /// What the first commit writes: `session.created` for the model in use,
+    /// then, when levels were chosen on other models before the first message,
+    /// the switches that replay them and the return to this one. `session.created`
+    /// holds one level, so a resume would otherwise forget the rest.
+    fn identity_records(&self) -> Vec<EventPayload> {
+        let mut records = vec![identity_of(&self.settings, &self.prompt_sha256)];
+        let current = (self.settings.provider.clone(), self.settings.model.clone());
+        for (key, effort) in &self.reasoning_by_model {
+            let Some(api) = self.api_by_model.get(key).filter(|_| *key != current) else {
+                continue;
+            };
+            records.push(EventPayload::ModelChanged {
+                provider: key.0.clone(),
+                model: key.1.clone(),
+                api: api.clone(),
+            });
+            records.push(EventPayload::ReasoningChanged {
+                reasoning_effort: Some(effort.clone()),
+            });
+        }
+        if records.len() > 1 {
+            records.push(EventPayload::ModelChanged {
+                provider: current.0,
+                model: current.1,
+                api: self.settings.api.clone(),
+            });
+            records.push(EventPayload::ReasoningChanged {
+                reasoning_effort: self.settings.reasoning_effort.clone(),
+            });
+        }
+        records
     }
 
     /// Refuse an effort the current model does not declare.
@@ -1021,7 +1065,7 @@ impl Session {
     pub fn share_identity(&mut self, identity: &Identity) {
         let own = self.identity.clone();
         let _settling = identity.settling();
-        identity.seal(identity_of(&self.settings, &self.prompt_sha256));
+        identity.seal(self.identity_records());
         // Everything a commit raised from here on sees is settled: either the
         // record it is about to write says this session, or the handle it reads
         // finds the record already in the log.
@@ -3284,14 +3328,19 @@ mod tests {
                 "beta/b" => reasoning_profile(Some("medium"), &["medium"]),
                 "gamma/multi" => reasoning_profile(Some("medium"), &["low", "medium", "high"]),
                 "beta/none" => reasoning_profile(None, &[]),
+                "delta/refusing" => reasoning_profile(Some("medium"), &["medium"]),
                 other => {
                     return Err(servo_agent_sdk::Error::Invalid(format!(
                         "no model named `{other}`"
                     )));
                 }
             };
+            let served: Arc<dyn Provider> = match spec {
+                "delta/refusing" => Arc::new(RefusingEffortProvider),
+                _ => Arc::new(UnusedProvider),
+            };
             Ok((
-                Arc::new(UnusedProvider),
+                served,
                 super::ModelChoice {
                     provider: provider.to_owned(),
                     model: model.to_owned(),
@@ -3764,6 +3813,239 @@ mod tests {
             )),
             "the remembered level is recorded after session.resumed: {opened:?}"
         );
+    }
+
+    /// A session on `alpha/keep` or `gamma/multi`, able to switch between them.
+    fn effort_settings(cwd: &std::path::Path, spec: &str) -> SessionSettings {
+        let (provider, model) = spec.split_once('/').expect("provider/model");
+        let mut set = settings(cwd);
+        set.provider = provider.to_owned();
+        set.model = model.to_owned();
+        set.reasoning = match spec {
+            "alpha/keep" => reasoning_profile(None, &["low", "high"]),
+            _ => reasoning_profile(Some("medium"), &["low", "medium", "high"]),
+        };
+        set.providers = Some(Arc::new(EffortModels));
+        set
+    }
+
+    fn resume_effort_session(
+        set: SessionSettings,
+        events: Vec<servo_agent_sdk::Event>,
+    ) -> (Session, Keeps) {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let prompt = crate::prompt::render(
+            &PromptEnv::new("linux", "x86_64", ".", "2026-12-09"),
+            &servo_agent_sdk::Contributions::default(),
+            &[],
+            SYSTEM_PROMPT_WARN_LIMIT,
+        );
+        let session = Session::resume(
+            set,
+            prompt,
+            Arc::new(UnusedProvider),
+            Shell::new(Arc::new(LocalExecutor::new()), ShellSettings::new(&cwd)),
+            Emitter::new(Arc::new(keeps.clone())),
+            &crate::recover::StoredLog::new(events),
+            Vec::new(),
+            false,
+        );
+        (session, keeps)
+    }
+
+    fn remembered(events: &[servo_agent_sdk::Event], spec: &str) -> Option<String> {
+        let (provider, model) = spec.split_once('/').expect("provider/model");
+        super::reasoning_memory(events)
+            .get(&(provider.to_owned(), model.to_owned()))
+            .map(|effort| effort.as_str().to_owned())
+    }
+
+    /// The log of a session that ran on `alpha/keep` at `high`.
+    async fn alpha_at_high() -> Vec<servo_agent_sdk::Event> {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let set = effort_settings(&cwd, "alpha/keep");
+        let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+        let _ = session.send("hello", &CancellationToken::new()).await;
+        session
+            .set_reasoning(Some("high"))
+            .expect("high is supported");
+        committed(&keeps)
+    }
+
+    #[tokio::test]
+    async fn a_resume_flag_is_recorded_for_a_new_model_even_at_the_stored_level() {
+        let cwd = std::env::temp_dir();
+        let mut events = alpha_at_high().await;
+        let mut set = effort_settings(&cwd, "gamma/multi");
+        set.reasoning_effort = servo_agent_sdk::ReasoningEffort::parse("high").ok();
+
+        let (_session, keeps) = resume_effort_session(set, events.clone());
+        events.extend(committed(&keeps));
+
+        assert_eq!(remembered(&events, "gamma/multi").as_deref(), Some("high"));
+    }
+
+    /// A process can die between `model.changed` and the `reasoning.changed`
+    /// that follows it, which leaves the old model's level in the log.
+    #[tokio::test]
+    async fn a_resume_after_a_half_written_switch_uses_the_targets_own_level() {
+        let cwd = std::env::temp_dir();
+        let mut events = alpha_at_high().await;
+        events.push(servo_agent_sdk::Event::transient(
+            servo_agent_sdk::EventPayload::ModelChanged {
+                provider: "gamma".to_owned(),
+                model: "multi".to_owned(),
+                api: "chat_completions".to_owned(),
+            },
+        ));
+
+        let (session, keeps) =
+            resume_effort_session(effort_settings(&cwd, "gamma/multi"), events.clone());
+        events.extend(committed(&keeps));
+
+        assert_eq!(
+            session.reasoning_info().effort.as_deref(),
+            Some("medium"),
+            "the target's default, not the previous model's level"
+        );
+        assert_eq!(remembered(&events, "gamma/multi"), None);
+        assert_eq!(remembered(&events, "alpha/keep").as_deref(), Some("high"));
+    }
+
+    #[tokio::test]
+    async fn a_resume_flag_after_a_half_written_switch_is_recorded_for_the_target() {
+        let cwd = std::env::temp_dir();
+        let mut events = alpha_at_high().await;
+        events.push(servo_agent_sdk::Event::transient(
+            servo_agent_sdk::EventPayload::ModelChanged {
+                provider: "gamma".to_owned(),
+                model: "multi".to_owned(),
+                api: "chat_completions".to_owned(),
+            },
+        ));
+        let mut set = effort_settings(&cwd, "gamma/multi");
+        set.reasoning_effort = servo_agent_sdk::ReasoningEffort::parse("high").ok();
+
+        let (_session, keeps) = resume_effort_session(set, events.clone());
+        events.extend(committed(&keeps));
+
+        assert_eq!(remembered(&events, "gamma/multi").as_deref(), Some("high"));
+    }
+
+    /// A log whose `gamma/multi` remembers a level it no longer declares, left
+    /// on `alpha/keep`.
+    async fn gamma_remembers_a_withdrawn_level() -> Vec<servo_agent_sdk::Event> {
+        use servo_agent_sdk::{Event, EventPayload};
+        let mut events = alpha_at_high().await;
+        let switch = |provider: &str, model: &str| {
+            Event::transient(EventPayload::ModelChanged {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                api: "chat_completions".to_owned(),
+            })
+        };
+        let level = |effort: &str| {
+            Event::transient(EventPayload::ReasoningChanged {
+                reasoning_effort: servo_agent_sdk::ReasoningEffort::parse(effort).ok(),
+            })
+        };
+        events.push(switch("gamma", "multi"));
+        events.push(level("max"));
+        events.push(switch("alpha", "keep"));
+        events.push(Event::transient(EventPayload::ReasoningChanged {
+            reasoning_effort: None,
+        }));
+        events
+    }
+
+    #[tokio::test]
+    async fn switching_to_a_model_that_withdrew_its_remembered_level_records_the_removal() {
+        let cwd = std::env::temp_dir();
+        let mut events = gamma_remembers_a_withdrawn_level().await;
+        let (mut session, keeps) =
+            resume_effort_session(effort_settings(&cwd, "alpha/keep"), events.clone());
+
+        session
+            .set_model("gamma/multi")
+            .expect("the switch resolves");
+        events.extend(committed(&keeps));
+
+        assert_eq!(remembered(&events, "gamma/multi"), None);
+    }
+
+    #[tokio::test]
+    async fn resuming_on_a_model_that_withdrew_its_remembered_level_records_the_removal() {
+        let cwd = std::env::temp_dir();
+        let mut events = gamma_remembers_a_withdrawn_level().await;
+
+        let (_session, keeps) =
+            resume_effort_session(effort_settings(&cwd, "gamma/multi"), events.clone());
+        events.extend(committed(&keeps));
+
+        assert_eq!(remembered(&events, "gamma/multi"), None);
+    }
+
+    #[tokio::test]
+    async fn levels_chosen_before_the_first_message_survive_for_every_model() {
+        let cwd = std::env::temp_dir();
+        for chosen_on_gamma in [Some("low"), None] {
+            let keeps = Keeps::default();
+            let set = effort_settings(&cwd, "alpha/keep");
+            let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+            session
+                .set_reasoning(Some("high"))
+                .expect("high is supported");
+            session
+                .set_model("gamma/multi")
+                .expect("the switch resolves");
+            if chosen_on_gamma.is_some() {
+                session
+                    .set_reasoning(chosen_on_gamma)
+                    .expect("low is supported");
+            }
+            assert!(keeps.events().is_empty(), "nothing is sealed yet");
+
+            let _ = session.send("hello", &CancellationToken::new()).await;
+            let events = committed(&keeps);
+
+            assert_eq!(remembered(&events, "alpha/keep").as_deref(), Some("high"));
+            assert_eq!(
+                remembered(&events, "gamma/multi").as_deref(),
+                chosen_on_gamma
+            );
+            let stored = crate::fold::fold(events).session.expect("a session");
+            assert_eq!(
+                stored.model, "multi",
+                "the session ends on the chosen model"
+            );
+            assert_eq!(
+                stored
+                    .reasoning_effort
+                    .as_ref()
+                    .map(|effort| effort.as_str()),
+                chosen_on_gamma
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_switch_is_refused_when_the_target_provider_cannot_carry_its_level() {
+        let cwd = std::env::temp_dir();
+        let keeps = Keeps::default();
+        let set = effort_settings(&cwd, "alpha/keep");
+        let mut session = session_with_settings(&cwd, &keeps, set, Arc::new(UnusedProvider));
+        let _ = session.send("hello", &CancellationToken::new()).await;
+        let before = committed(&keeps).len();
+
+        let error = session
+            .set_model("delta/refusing")
+            .expect_err("the provider cannot carry the target's default");
+
+        assert!(error.to_string().contains("cannot carry"), "{error}");
+        assert_eq!(committed(&keeps).len(), before, "nothing is recorded");
+        assert_eq!(session.reasoning_info().supported, ["low", "high"]);
     }
 
     /// A `model.request` hook can change the effort the request asks for, but not

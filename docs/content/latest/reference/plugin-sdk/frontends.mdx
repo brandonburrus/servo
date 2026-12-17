@@ -117,7 +117,8 @@ and `supported: Vec<String>` (the levels the model declares). The default
 `SessionHandle::reasoning` reports no effort and no supported levels for a stub or
 log-only handle. `set_reasoning(Some(level))` validates the level against the
 model and encoder before committing `reasoning.changed`; a refusal leaves the
-session unchanged. `set_reasoning(None)` clears the stored override. The handle
+session unchanged. `set_model` refuses a switch whose resulting effort the
+target provider cannot carry. `set_reasoning(None)` clears the stored override. The handle
 for the session a command runs inside refuses changes with `Error::Reentrant`,
 and a child handle refuses because a plugin-driven child is driven by the `ask`
 that started it.

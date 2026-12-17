@@ -62,7 +62,8 @@ directory. If that append fails, the sandbox emits a `warning` event with code
 `reasoning_effort` on `session.created` and `reasoning.changed` is the stored
 override, not the configured default. An absent field on `reasoning.changed`
 clears the override. `session.resumed` carries `reasoning_effort` only when
-`--effort` or `--thinking` replaced the recorded override; an unsupported stored
+`--effort` or `--thinking` replaced the recorded override or set a level the
+log did not yet remember for the model in use; an unsupported stored
 override is cleared with a following `reasoning.changed` whose effort is absent.
 `model.request` records the post-hook canonical effort the request actually
 asked for, which can be the model's configured default. The chat_completions

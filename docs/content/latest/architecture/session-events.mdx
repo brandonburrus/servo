@@ -120,7 +120,10 @@ a resumed session, `model.changed` or the optional model fields on
 `session.resumed` record the switch without changing the session ID. Explicit
 reasoning-effort levels are remembered per provider and model: a model switch
 records `reasoning.changed` after `model.changed` when it restores the target
-model's remembered level or falls back to its configured default, and a resume
+model's remembered level, falls back to its configured default, or drops a
+remembered level the model no longer declares. Levels chosen on several models
+before the first message follow `session.created` as `model.changed` and
+`reasoning.changed` pairs that end on the model in use. A resume
 records `reasoning.changed` when the resolved model changes the effective
 override or does not declare the stored one. Replaying the log reconstructs each
 provider and model's remembered level.
@@ -187,7 +190,8 @@ After the repair, resume appends `session.resumed` with the recovered event
 count, dropped byte count, Servo version, and the fresh system prompt blob.
 When the run uses a different model than the log recorded, `session.resumed`
 also carries the new model and provider. When the run's `--effort` or
-`--thinking` flag replaces the stored reasoning effort with a supported level,
+`--thinking` flag sets a supported level that differs from the stored
+override, or from the level remembered for the model in use,
 `session.resumed` carries that override. A stored override the resolved model
 does not declare is cleared with a following `reasoning.changed` that has no
 `reasoning_effort` field, and a model change with `-m` records the target model's

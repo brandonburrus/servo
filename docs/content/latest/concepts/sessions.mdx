@@ -49,8 +49,8 @@ the directory where you typed the command. Project configuration and the
 terminal surface both come from that stored path. If the directory moved or was
 removed, the stored path may no longer exist.
 
-A resumed session keeps its stored reasoning-effort override when the resolved
-model still declares that level. `servo run --resume --effort LEVEL` (or
+A resumed session keeps the reasoning effort set for its model when the model
+still declares that level. `servo run --resume --effort LEVEL` (or
 `--thinking`) replaces the stored override, and an override the current model no
 longer supports is cleared so the model's configured default applies. Resuming
 on another model with `-m` restores the effort remembered for that provider and
