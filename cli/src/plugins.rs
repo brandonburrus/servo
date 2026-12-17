@@ -159,12 +159,7 @@ pub(crate) struct Surface {
 /// registry that outlives the frontend that shows it.
 pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
     let contributions = plugins.contributions();
-    let commands = contributions
-        .slash_commands()
-        .iter()
-        .cloned()
-        .map(RegisteredSlashCommand::into_command)
-        .collect();
+    let commands = commands(plugins);
     contributions
         .frontends()
         .iter()
@@ -174,6 +169,17 @@ pub(crate) fn surface(id: &str, plugins: &PluginSet) -> Option<Surface> {
             frontend: registered.into_frontend(),
             commands,
         })
+}
+
+/// Every slash command the loaded plugins registered, in load order.
+pub(crate) fn commands(plugins: &PluginSet) -> Vec<Arc<dyn SlashCommand>> {
+    plugins
+        .contributions()
+        .slash_commands()
+        .iter()
+        .cloned()
+        .map(RegisteredSlashCommand::into_command)
+        .collect()
 }
 
 /// The plugin that registers the frontend under `id`, read from the static list.

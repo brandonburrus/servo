@@ -74,6 +74,19 @@ impl Shared {
         self.app.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
+    /// Take back the terminal and its screen so another surface can keep drawing
+    /// on the same alternate screen instead of leaving and re-entering it.
+    pub(crate) fn into_terminal(self) -> (Screen, Terminal<CrosstermBackend<io::Stdout>>) {
+        (
+            self.screen
+                .into_inner()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            self.terminal
+                .into_inner()
+                .unwrap_or_else(|poison| poison.into_inner()),
+        )
+    }
+
     /// Show what the app now holds, taking the terminal back first if it was given
     /// away.
     ///
@@ -209,6 +222,41 @@ impl Shared {
     fn unanswered(&self) -> String {
         self.app().drop_answer();
         String::new()
+    }
+
+    /// Wait for the startup question to be answered: `true` takes the first
+    /// choice, `false` declines with Esc or Ctrl-C. Nothing else reaches the
+    /// prompt while it is up.
+    pub(crate) async fn startup(&self) -> Result<bool> {
+        loop {
+            self.draw()?;
+            let event = match tokio::time::timeout(TICK, self.next_key()).await {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(Error::Other("the terminal was closed".to_owned())),
+                Err(_) => continue,
+            };
+            match event {
+                Input::Key(key) => {
+                    if key.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    match key.code {
+                        KeyCode::Esc => return Ok(false),
+                        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                            return Ok(false);
+                        }
+                        KeyCode::Enter | KeyCode::Char(' ') => {
+                            return Ok(self.app().startup_choice().unwrap_or(false));
+                        }
+                        KeyCode::Char('j') | KeyCode::Down => self.app().startup_move(true),
+                        KeyCode::Char('k') | KeyCode::Up => self.app().startup_move(false),
+                        _ => {}
+                    }
+                }
+                Input::Resize(_, _) => {}
+                Input::Paste(_) | Input::FocusGained | Input::FocusLost | Input::Mouse(_) => {}
+            }
+        }
     }
 
     /// Move the box's cursor until a row is taken or the box is dismissed.

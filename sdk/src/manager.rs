@@ -10,12 +10,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::frontend::{CommandLevel, TranscriptVerbosity};
+use crate::frontend::{CommandLevel, SlashCommand, TranscriptVerbosity};
 use crate::protocol::SessionMeta;
-use async_trait::async_trait;
-
 use crate::session::SessionHandle;
 use crate::{EndReason, Result};
+use async_trait::async_trait;
 
 /// A session that was opened, and anything worth saying about how.
 #[derive(Clone)]
@@ -186,6 +185,90 @@ pub struct Presentation {
     pub transcript: TranscriptVerbosity,
 }
 
+/// A question the manager needs a frontend to ask before it can open a session.
+///
+/// The frontend owns how it asks: the manager supplies the words and the
+/// choices, and receives the choice back through
+/// [`SessionManager::answer_startup`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartupQuestion {
+    /// What is being decided, usually naming the project.
+    pub detail: String,
+    /// The question the choices answer.
+    pub question: String,
+    /// The choices, in order; the first is what the surface picks to start with.
+    pub choices: Vec<String>,
+}
+
+impl StartupQuestion {
+    /// A question with its detail and choices.
+    #[must_use]
+    pub fn new(
+        detail: impl Into<String>,
+        question: impl Into<String>,
+        choices: Vec<String>,
+    ) -> Self {
+        Self {
+            detail: detail.into(),
+            question: question.into(),
+            choices,
+        }
+    }
+}
+
+/// What the manager says after the startup question is answered.
+#[derive(Clone)]
+pub struct StartupAnswer {
+    /// Whether a session may be opened.
+    pub proceed: bool,
+    /// Problems that did not stop the session from opening.
+    pub warnings: Vec<String>,
+    /// The slash commands the surface should run with, when they changed.
+    pub commands: Option<Vec<Arc<dyn SlashCommand>>>,
+    /// The command level the surface should show, when it changed.
+    pub command_level: Option<CommandLevel>,
+    /// The transcript verbosity the surface should show, when it changed.
+    pub transcript: Option<TranscriptVerbosity>,
+}
+
+impl fmt::Debug for StartupAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StartupAnswer")
+            .field("proceed", &self.proceed)
+            .field("warnings", &self.warnings)
+            .field("commands", &self.commands.as_ref().map(Vec::len))
+            .field("command_level", &self.command_level)
+            .field("transcript", &self.transcript)
+            .finish()
+    }
+}
+
+impl StartupAnswer {
+    /// Proceed with no changes.
+    #[must_use]
+    pub fn proceed() -> Self {
+        Self {
+            proceed: true,
+            warnings: Vec::new(),
+            commands: None,
+            command_level: None,
+            transcript: None,
+        }
+    }
+
+    /// Stop without opening a session.
+    #[must_use]
+    pub fn stop() -> Self {
+        Self {
+            proceed: false,
+            warnings: Vec::new(),
+            commands: None,
+            command_level: None,
+            transcript: None,
+        }
+    }
+}
+
 /// What a frontend opens sessions through.
 ///
 /// One per process, shared by every frontend the frontend asks for: two sessions
@@ -229,6 +312,17 @@ pub trait SessionManager: Send + Sync + 'static {
     fn presentation(&self, cwd: &Path) -> Presentation {
         let _ = cwd;
         Presentation::default()
+    }
+
+    /// The question the frontend must ask before opening a session, if any.
+    fn startup_question(&self) -> Option<StartupQuestion> {
+        None
+    }
+
+    /// Record the answer to [`SessionManager::startup_question`] and reload
+    /// whatever the decision changes.
+    async fn answer_startup(&self, _accept: bool) -> Result<StartupAnswer> {
+        Ok(StartupAnswer::proceed())
     }
 
     /// End a session and stop driving it.

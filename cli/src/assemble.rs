@@ -14,12 +14,12 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
-use servo_agent_core::EventSink;
 use servo_agent_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
     Hosting, Identity, LockedDir, ModelSelector, OpenSession, Session, SessionSettings,
     SessionStore, StoreError,
 };
+use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 
@@ -242,7 +242,16 @@ pub(crate) fn prepare(spec: Option<&str>, cwd: Option<&str>) -> Result<app::Prep
     // A run and a surface are both the top of the tree: nothing spawned above
     // them to inherit a model from. The stored directory is the workspace's, so
     // the project layers are the session's and not wherever this was typed.
-    app::prepare(spec, None, cwd.map(Path::new))
+    prepare_with_policy(spec, cwd, ProjectConfigPolicy::RequireTrust)
+}
+
+/// [`prepare`], deciding what to do with an untrusted project's gated config.
+pub(crate) fn prepare_with_policy(
+    spec: Option<&str>,
+    cwd: Option<&str>,
+    policy: ProjectConfigPolicy,
+) -> Result<app::Prepared, Fail> {
+    app::prepare_with_policy(spec, None, cwd.map(Path::new), policy)
 }
 
 /// The workspace a session runs in.
@@ -391,6 +400,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         params.clone(),
         telemetry_cell,
         logging_cell.clone(),
+        prepared.policy,
     );
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
@@ -639,6 +649,7 @@ pub(crate) mod tests {
             store,
             key,
             secondary_keys: Vec::new(),
+            policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }
 
@@ -1137,6 +1148,7 @@ pub(crate) mod tests {
             store,
             key,
             secondary_keys: Vec::new(),
+            policy: servo_agent_core::ProjectConfigPolicy::RequireTrust,
         }
     }
 

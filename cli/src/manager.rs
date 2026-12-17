@@ -7,23 +7,27 @@
 //! too, so the two surfaces cannot drift.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use async_trait::async_trait;
-use servo_agent_core::{Closer, DiscardEvents, NewSession, OpenSession, SessionStore, Started};
+use servo_agent_core::{
+    Closer, DiscardEvents, NewSession, OpenSession, ProjectConfigPolicy, SessionStore, Started,
+};
 use servo_agent_sdk::SessionId;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, ListFilter, Listing, Opened, Presentation, Reaped, Result,
-    ResumeOpts, ResumeTarget, SessionHandle, SessionManager,
+    ResumeOpts, ResumeTarget, SessionHandle, SessionManager, StartupAnswer, StartupQuestion,
 };
 
 use crate::app;
 use crate::args::{Fail, Resume};
 use crate::assemble::{self, Built, Opening, Request};
 use crate::logging::LoggingCell;
+use crate::plugins;
 use crate::sessions;
 use crate::telemetry::TelemetryCell;
+use crate::trust;
 
 use crate::version::VERSION as SERVO_VERSION;
 
@@ -49,11 +53,18 @@ pub(crate) struct Sessions {
     /// it is kept here, keyed by the id its handle reports.
     open: Mutex<BTreeMap<SessionId, Registered>>,
     /// What config names as switchable, read once because `models` cannot await.
-    catalogue: Vec<String>,
+    catalogue: Mutex<Vec<String>>,
     /// The process's one OTLP handle, shared by every session and child.
     telemetry: TelemetryCell,
     /// The process's one local diagnostic log, shared by every session and child.
     logging: LoggingCell,
+    /// How session loads treat an untrusted project's gated config.
+    policy: Mutex<ProjectConfigPolicy>,
+    /// The startup question the surface still has to ask, and where session
+    /// settings are read from when its answer changes them.
+    startup: Mutex<Option<trust::Question>>,
+    /// Where the surface's session settings come from.
+    cwd: Option<PathBuf>,
 }
 
 /// One session this manager opened, and the handle it was opened for.
@@ -115,16 +126,37 @@ impl Sessions {
     /// A config that will not load leaves the catalogue empty rather than failing
     /// here: the failure belongs to whoever asks for a session, and reporting it
     /// as "no models" from a listing nobody asked to run would hide the reason.
-    pub(crate) fn new() -> Self {
-        let catalogue = app::prepare(None, None, None)
+    /// The manager for a test surface that has already chosen how to treat untrusted config.
+    #[cfg(test)]
+    pub(crate) fn with_policy(policy: ProjectConfigPolicy) -> Self {
+        Self::with_startup(None, policy, None)
+    }
+
+    /// The manager for a surface that must ask `question` before opening.
+    pub(crate) fn with_startup(
+        cwd: Option<PathBuf>,
+        policy: ProjectConfigPolicy,
+        question: Option<trust::Question>,
+    ) -> Self {
+        let catalogue = app::prepare_with_policy(None, None, cwd.as_deref(), policy)
             .map(|prepared| vec![prepared.config.model_selector()])
             .unwrap_or_default();
         Self {
             open: Mutex::new(BTreeMap::new()),
-            catalogue,
+            catalogue: Mutex::new(catalogue),
             telemetry: TelemetryCell::new(),
             logging: LoggingCell::new(),
+            policy: Mutex::new(policy),
+            startup: Mutex::new(question),
+            cwd,
         }
+    }
+
+    fn policy(&self) -> ProjectConfigPolicy {
+        *self
+            .policy
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// Build the session `open` and `settled` describe, then drive it in a task.
@@ -279,7 +311,9 @@ impl SessionManager for Sessions {
             unsettled,
             ..
         } = assemble::opening(None, here.as_deref())?;
-        let prepared = assemble::prepare(opts.model.as_deref(), here.as_deref()).map_err(failed)?;
+        let prepared =
+            assemble::prepare_with_policy(opts.model.as_deref(), here.as_deref(), self.policy())
+                .map_err(failed)?;
         let workspace = assemble::workspace(None, &prepared, &cwd);
         let open = store
             .create(NewSession {
@@ -337,7 +371,9 @@ impl SessionManager for Sessions {
         // read into the spec so the replacement is chosen before setup.
         let spec = assemble::spec(model.as_deref(), Some(&stored));
         let stored_cwd = stored.meta().cwd;
-        let prepared = assemble::prepare(spec.as_deref(), Some(&stored_cwd)).map_err(failed)?;
+        let prepared =
+            assemble::prepare_with_policy(spec.as_deref(), Some(&stored_cwd), self.policy())
+                .map_err(failed)?;
         let workspace = assemble::workspace(Some(stored_cwd), &prepared, &started_in);
         let settled = Settled {
             store,
@@ -361,13 +397,59 @@ impl SessionManager for Sessions {
 
     fn presentation(&self, cwd: &Path) -> Presentation {
         Presentation {
-            commands: app::commands_at(Some(cwd)),
-            transcript: app::transcript_at(Some(cwd)),
+            commands: app::commands_at_policy(Some(cwd), self.policy()),
+            transcript: app::transcript_at_policy(Some(cwd), self.policy()),
         }
     }
 
     fn models(&self) -> Vec<String> {
-        self.catalogue.clone()
+        self.catalogue
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    fn startup_question(&self) -> Option<StartupQuestion> {
+        self.startup
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .map(trust::Question::question)
+    }
+
+    async fn answer_startup(&self, accept: bool) -> Result<StartupAnswer> {
+        let Some(question) = self
+            .startup
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+        else {
+            return Ok(StartupAnswer::proceed());
+        };
+        let decision = question.answer(accept).map_err(failed)?;
+        let (policy, warning) = match decision {
+            trust::TuiDecision::Quit => return Ok(StartupAnswer::stop()),
+            trust::TuiDecision::Continue { policy, warning } => (policy, warning),
+        };
+        let plugins = app::load_plugins_at_policy(self.cwd.as_deref(), policy).map_err(failed)?;
+        if let Ok(prepared) = app::prepare_with_policy(None, None, self.cwd.as_deref(), policy) {
+            *self
+                .catalogue
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) =
+                vec![prepared.config.model_selector()];
+        }
+        *self
+            .policy
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = policy;
+        Ok(StartupAnswer {
+            proceed: true,
+            warnings: warning.into_iter().collect(),
+            commands: Some(plugins::commands(&plugins)),
+            command_level: Some(app::commands_at_policy(self.cwd.as_deref(), policy)),
+            transcript: Some(app::transcript_at_policy(self.cwd.as_deref(), policy)),
+        })
     }
 
     async fn close(&self, session: Arc<dyn SessionHandle>, reason: EndReason) -> Result<()> {
@@ -621,9 +703,12 @@ mod tests {
     fn a_registry_a_panic_left_behind_is_reported_rather_than_used() {
         let sessions = Sessions {
             open: Mutex::new(BTreeMap::new()),
-            catalogue: Vec::new(),
+            catalogue: Mutex::new(Vec::new()),
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
+            policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
+            startup: Mutex::new(None),
+            cwd: None,
         };
         let panicked = std::thread::scope(|scope| {
             scope
@@ -654,9 +739,12 @@ mod tests {
         let id = open.meta().id.clone();
         let sessions = Sessions {
             open: Mutex::new(BTreeMap::new()),
-            catalogue: Vec::new(),
+            catalogue: Mutex::new(Vec::new()),
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
+            policy: Mutex::new(ProjectConfigPolicy::RequireTrust),
+            startup: Mutex::new(None),
+            cwd: None,
         };
         let settled = Settled {
             store,
@@ -711,7 +799,7 @@ mod tests {
         // config this directory has, and a machine without one legitimately has
         // none, so a count would assert the developer's setup rather than the
         // listing this test is about.
-        let sessions = Sessions::new();
+        let sessions = Sessions::with_policy(ProjectConfigPolicy::RequireTrust);
         let listed = sessions
             .list(ListFilter {
                 cwd: Some(tempdir()),

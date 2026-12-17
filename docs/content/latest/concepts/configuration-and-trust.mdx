@@ -23,7 +23,7 @@ Outside a git repository, Servo checks only the working directory for
 directory, not from where you ran the resume command.
 
 `SERVO_CONFIG` replaces the user config path. `SERVO_HOME` replaces `~/.servo`
-for config, sessions, history, logs, keybinds, and themes.
+for config, sessions, history, logs, and the project trust store.
 
 Objects merge key by key. Scalars and arrays replace the earlier value whole.
 For example, a later `bash.env_strip` list replaces an earlier list instead of
@@ -50,8 +50,15 @@ Project files can set only:
 - `bash.default_timeout_s`, `bash.max_timeout_s`, `bash.inline_output_bytes`, and `bash.inline_output_lines`.
 - `tui.bash_verbosity` and `tui.transcript_verbosity`.
 - `sandbox` only to **narrow** the effective policy: it cannot weaken the configured mode, widen `sandbox.network.mode`, add allowlist destinations outside the user allowlist, or drop a user deny rule. Project denials are appended to the user's.
+- Plugin and built-in settings blocks, after you trust the project root.
 
-Everything else is user-only: `providers` (`base_url`, `api_key_env`, `api_key_secret`, `headers`, `api`, `extra_body`), `telemetry`, `logging`, `experimental`, `bash.env_strip`, `secrets.disabled`, `tui.disabled`, `tui.hook_timeout_s`, and every plugin settings block.
+Security-owned keys stay user-only even for a trusted project: `providers`
+(`base_url`, `api_key_env`, `api_key_secret`, `api`, `headers`, and model
+`capabilities`/`default_reasoning_effort`), `telemetry`, `logging`,
+`experimental`, `trust.*`, `bash.env_strip`, `tui.disabled`,
+`tui.hook_timeout_s`, `tui.submit_while_running`, and host-owned plugin
+`disabled`/`hook_timeout_s`. External subprocess plugin `command`/`args` are
+rejected until the subprocess host ships.
 
 If a project sets a user-only key, Servo refuses to start, names the file and
 key, and suggests moving the value to user config or setting the matching
@@ -61,6 +68,44 @@ environment variable:
 Error: /repo/.servo.json sets providers.openai.base_url, which only user config may set
 Hint: move it to ~/.servo/config.json or set SERVO_BASE_URL
 ```
+
+## Project trust
+
+A `.servo.json` that sets plugin or built-in entries requires a trust decision
+for the project. Trust is keyed by the canonical local project root (symlinks
+resolved, nearest ancestor with `.git`, or the canonical working directory
+outside a repository) and stored in `$SERVO_HOME/trust.json`, never in project
+config:
+
+```json
+{"version": 1, "trusted_roots": ["/canonical/path/to/project"]}
+```
+
+The file is written atomically with owner-only permissions. A missing store
+trusts nothing. Manage trust with [`servo trust`](/reference/commands/trust/):
+
+```sh
+servo trust status
+servo trust grant
+servo trust revoke
+```
+
+Headless runs (`servo run`) never prompt. An untrusted project whose config sets
+gated keys exits 2 with an error naming the root and keys and a hint to run
+`servo trust grant`. Bare `servo` asks inside the TUI before opening a session:
+a question box replaces the prompt field and offers `Trust` and `Decline`
+(`j`/`k` or the arrow keys move, Enter or Space chooses, and Esc or Ctrl-C
+declines). It asks for any untrusted project workspace (a repository or a
+directory with project config), even when the config sets no gated keys.
+Accepting records the root and loads the project's config; declining follows the
+user-only `trust.deny_behavior` config key: `quit` (the default) exits without
+starting a session, and `no_config` starts with every layer of the untrusted
+project's config skipped and a visible notice naming its keys. A child session
+inherits its parent surface's policy. Trusting a project never unlocks the
+security-owned keys listed above.
+
+`servo trust` is hidden from agent help and refused inside bash tool calls
+(`SERVO_BASH`); only a person can grant or revoke trust.
 
 ## Credentials and shell commands
 

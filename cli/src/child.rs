@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use serde_json::{Map, Value};
 use servo_agent_core::{
     BlobStore, ChildHost, ChildRequest, Children, CurrentSession, DiscardEvents, Dispatcher,
-    Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, RetryPolicy, Session,
-    SessionSettings, SessionStore, commands_from, granted_from,
+    Emitter, Hosting, Identity, ModelSelector, NewSession, PluginSet, ProjectConfigPolicy,
+    RetryPolicy, Session, SessionSettings, SessionStore, commands_from, granted_from,
 };
 use servo_agent_sdk::{
     ChildSpec, CommandFilter, Error, RegisteredCommand, Result as PluginResult, SessionHandle,
@@ -54,6 +54,9 @@ pub(crate) struct ChildSessions {
     telemetry: TelemetryCell,
     /// The process's one local diagnostic log, shared by every descendant.
     logging: LoggingCell,
+    /// How the parent treated project config, so a child in the same untrusted
+    /// workspace skips it too instead of demanding a second trust decision.
+    policy: ProjectConfigPolicy,
 }
 
 impl ChildSessions {
@@ -64,6 +67,7 @@ impl ChildSessions {
         params: Map<String, Value>,
         telemetry: TelemetryCell,
         logging: LoggingCell,
+        policy: ProjectConfigPolicy,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -71,6 +75,7 @@ impl ChildSessions {
             params,
             telemetry,
             logging,
+            policy,
         })
     }
 }
@@ -121,10 +126,11 @@ impl ChildSessions {
         // The child's own config layers: its directory is its workspace, and a
         // model override is resolved the way `run -m` resolves one. A child that
         // names no model asks the one its parent asked.
-        let prepared = app::prepare(
+        let prepared = app::prepare_with_policy(
             spec.model.as_deref(),
             Some(request.parent_model),
             Some(&dir),
+            self.policy,
         )?;
         for warning in prepared.plugins.warnings() {
             eprintln!("{}", style::stderr(format_args!("warning: {warning}")));

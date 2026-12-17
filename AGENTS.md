@@ -139,6 +139,9 @@ shell needs `PATH="$HOME/.cargo/bin:$PATH" task build:musl`.
   implemented slice invalidates lines elsewhere in the bundle too. The spec is
   the source of truth, not a historical record, so a stale line is fixed where it
   is found rather than left for the change that owns it.
+- **Docs describe only what ships.** `docs/content/latest/` covers only behavior
+  implemented in the current build; never mention planned, future, or
+  unimplemented features.
 - Resolve spec drift (spec vs code, or spec vs spec) directly and immediately when
   you find it. If the correct resolution is unclear, stop and raise it with the
   owner before continuing.

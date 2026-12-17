@@ -14,7 +14,7 @@ use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint,
     KeySource, LogLevel, LoggingConfig, OtlpConfig, OtlpProtocol, ProviderConfig, RESERVED_HEADERS,
-    SandboxConfig, TelemetryConfig, TuiConfig,
+    SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -27,6 +27,7 @@ pub(super) struct Settings {
     pub plugins: BTreeMap<String, Map<String, Value>>,
     pub telemetry: TelemetryConfig,
     pub logging: LoggingConfig,
+    pub trust: TrustConfig,
 }
 
 pub(super) fn extract(
@@ -43,6 +44,7 @@ pub(super) fn extract(
         plugins: extract_plugins(merged),
         telemetry: extract_telemetry(merged, origins)?,
         logging: extract_logging(merged, origins, env)?,
+        trust: extract_trust(merged, origins)?,
     })
 }
 
@@ -596,6 +598,26 @@ fn extract_plugins(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
         }
     }
     plugins
+}
+
+fn extract_trust(merged: &Value, origins: &Origins) -> Result<TrustConfig, ConfigError> {
+    let Some(block) = merged.get("trust") else {
+        return Ok(TrustConfig::default());
+    };
+    let path = key("trust.deny_behavior");
+    let deny_behavior = match string_field(block, "deny_behavior", origins, &path)?.as_deref() {
+        None | Some("quit") => TrustDenyBehavior::Quit,
+        Some("no_config") => TrustDenyBehavior::NoConfig,
+        Some(other) => {
+            return Err(located(
+                origins,
+                &path,
+                format!("trust.deny_behavior is `{other}`, which is not a deny behavior"),
+                "set trust.deny_behavior to `quit` or `no_config`",
+            ));
+        }
+    };
+    Ok(TrustConfig { deny_behavior })
 }
 
 fn key(path: &str) -> KeyPath {

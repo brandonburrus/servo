@@ -31,9 +31,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
 
+use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
 use files::Origins;
 
-pub use error::ConfigError;
+pub use error::{ConfigError, ProjectTrustGate};
 pub use model::ResolvedModel;
 
 /// The only encoder this build ships: the OpenAI-compatible Chat Completions
@@ -412,6 +413,45 @@ impl Default for LoggingConfig {
     }
 }
 
+/// What the TUI does after the user declines to trust a project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TrustDenyBehavior {
+    /// Exit the TUI.
+    #[default]
+    Quit,
+    /// Continue without the trust-gated project config and show what was skipped.
+    NoConfig,
+}
+
+impl TrustDenyBehavior {
+    /// The value spelled in config.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Quit => "quit",
+            Self::NoConfig => "no_config",
+        }
+    }
+}
+
+/// User-only project-trust preferences.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrustConfig {
+    /// What the TUI does when the user declines to trust a project.
+    pub deny_behavior: TrustDenyBehavior,
+}
+
+/// How a load treats trust-gated project config for an untrusted root.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ProjectConfigPolicy {
+    /// Refuse with a typed trust error.
+    #[default]
+    RequireTrust,
+    /// Skip the gated keys and report them as a notice.
+    SkipUntrusted,
+    /// Skip every project layer for an untrusted root and report its keys.
+    IgnoreUntrusted,
+}
+
 /// The merged, validated, resolved configuration.
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -438,6 +478,8 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     /// Local diagnostic log settings.
     pub logging: LoggingConfig,
+    /// User-only project-trust preferences.
+    pub trust: TrustConfig,
 }
 
 impl Config {
@@ -623,6 +665,8 @@ pub struct Sources {
     /// The environment, both for the `SERVO_*` overrides and to check that the
     /// variable named by `api_key_env` is set.
     pub env: BTreeMap<String, String>,
+    /// How to treat trust-gated project config for an untrusted root.
+    pub project_config: ProjectConfigPolicy,
 }
 
 impl Sources {
@@ -632,6 +676,7 @@ impl Sources {
             user_config: None,
             cwd: cwd.into(),
             env: BTreeMap::new(),
+            project_config: ProjectConfigPolicy::RequireTrust,
         }
     }
 
@@ -648,6 +693,7 @@ impl Sources {
             user_config: files::user_config_path(&env),
             cwd,
             env,
+            project_config: ProjectConfigPolicy::RequireTrust,
         })
     }
 
@@ -671,6 +717,12 @@ impl Sources {
         self.env.insert(name.to_owned(), value.to_owned());
         self
     }
+
+    /// Choose how untrusted trust-gated project config is treated.
+    pub fn with_project_config(mut self, policy: ProjectConfigPolicy) -> Self {
+        self.project_config = policy;
+        self
+    }
 }
 
 /// Load and validate the configuration for `sources`, with the `-m` value if given.
@@ -687,8 +739,18 @@ pub fn load_with(
     sources: &Sources,
     model_flag: Option<(&str, &str)>,
 ) -> Result<Config, ConfigError> {
-    let (merged, origins) = read_layers(sources)?;
-    let mut settings = extract::extract(&merged, &origins, &sources.env)?;
+    load_with_report(sources, model_flag).map(|(config, _)| config)
+}
+
+/// [`load_with`], also returning any trust-gated project config skipped under
+/// [`ProjectConfigPolicy::SkipUntrusted`].
+pub fn load_with_report(
+    sources: &Sources,
+    model_flag: Option<(&str, &str)>,
+) -> Result<(Config, Vec<ProjectTrustGate>), ConfigError> {
+    let layers = read_layers(sources)?;
+    let (merged, origins) = (&layers.value, &layers.origins);
+    let mut settings = extract::extract(merged, origins, &sources.env)?;
 
     // `SERVO_BASE_URL` and `SERVO_API_KEY_ENV` can define an endpoint no file
     // mentions, so the resolver must not reject a provider name they supply.
@@ -721,7 +783,7 @@ pub fn load_with(
         resolve_file_role(
             "default",
             value,
-            &origins,
+            origins,
             &settings.providers,
             env_provides,
             None,
@@ -741,7 +803,7 @@ pub fn load_with(
         Some(value) => resolve_file_role(
             "summarizer",
             value,
-            &origins,
+            origins,
             &settings.providers,
             env_provides,
             Some(&default.provider),
@@ -752,7 +814,7 @@ pub fn load_with(
         Some(value) => resolve_file_role(
             "decision",
             value,
-            &origins,
+            origins,
             &settings.providers,
             env_provides,
             Some(&default.provider),
@@ -790,19 +852,23 @@ pub fn load_with(
         }
     }
 
-    Ok(Config {
-        model: default,
-        model_roles: roles,
-        endpoint,
-        providers: settings.providers,
-        sandbox: settings.sandbox,
-        bash: settings.bash,
-        budgets: settings.budgets,
-        tui: settings.tui,
-        plugins: settings.plugins,
-        telemetry: settings.telemetry,
-        logging: settings.logging,
-    })
+    Ok((
+        Config {
+            model: default,
+            model_roles: roles,
+            endpoint,
+            providers: settings.providers,
+            sandbox: settings.sandbox,
+            bash: settings.bash,
+            budgets: settings.budgets,
+            tui: settings.tui,
+            plugins: settings.plugins,
+            telemetry: settings.telemetry,
+            logging: settings.logging,
+            trust: settings.trust,
+        },
+        layers.skipped,
+    ))
 }
 
 /// Resolve a role value from config, attaching the file that supplied it.
@@ -890,6 +956,8 @@ pub struct PromptSetup {
     /// Configured header values and environment credentials that must not reach
     /// an inspected prompt.
     pub sensitive_values: Vec<String>,
+    /// User-only project-trust preferences.
+    pub trust: TrustConfig,
 }
 
 /// The sandbox settings and plugin entries, read without resolving a model.
@@ -907,8 +975,8 @@ pub struct SandboxSetup {
 
 /// Read and validate every setting needed to describe the sandbox, without a model.
 pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigError> {
-    let (merged, origins) = read_layers(sources)?;
-    let settings = extract::extract(&merged, &origins, &sources.env)?;
+    let layers = read_layers(sources)?;
+    let settings = extract::extract(&layers.value, &layers.origins, &sources.env)?;
     Ok(SandboxSetup {
         sandbox: settings.sandbox,
         plugins: settings.plugins,
@@ -922,8 +990,28 @@ pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigErro
 /// and asking for its size should not cost an API key. Every other domain is still
 /// validated, so a config that would fail a session fails inspection too.
 pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError> {
-    let (merged, origins) = read_layers(sources)?;
-    let settings = extract::extract(&merged, &origins, &sources.env)?;
+    load_prompt_config_report(sources).map(|(setup, _)| setup)
+}
+
+/// Whether `cwd` sits inside a repository, identified by a `.git` entry at it
+/// or an ancestor.
+pub fn in_repository(cwd: &Path) -> bool {
+    files::repository_root(cwd).is_some()
+}
+
+/// Every project `.servo.json` that applies to `cwd`, from the repository root
+/// down to the working directory.
+pub fn project_config_files(cwd: &Path) -> Vec<PathBuf> {
+    files::project_files(cwd)
+}
+
+/// [`load_prompt_config`], also returning any skipped trust-gated project config.
+pub fn load_prompt_config_report(
+    sources: &Sources,
+) -> Result<(PromptSetup, Vec<ProjectTrustGate>), ConfigError> {
+    let layers = read_layers(sources)?;
+    let (merged, origins) = (&layers.value, &layers.origins);
+    let settings = extract::extract(merged, origins, &sources.env)?;
     let mut sensitive_values = Vec::new();
     let push = |values: &mut Vec<String>, value: &str| {
         if !value.is_empty() {
@@ -947,22 +1035,57 @@ pub fn load_prompt_config(sources: &Sources) -> Result<PromptSetup, ConfigError>
     }
     sensitive_values.sort();
     sensitive_values.dedup();
-    Ok(PromptSetup {
-        budgets: settings.budgets,
-        plugins: settings.plugins,
-        sensitive_values,
-    })
+    Ok((
+        PromptSetup {
+            budgets: settings.budgets,
+            plugins: settings.plugins,
+            sensitive_values,
+            trust: settings.trust,
+        },
+        layers.skipped,
+    ))
 }
 
 /// Read the TUI settings after validating the rest of the config, without
 /// resolving a model or endpoint.
 pub fn load_tui_config(sources: &Sources) -> Result<TuiConfig, ConfigError> {
-    let (merged, origins) = read_layers(sources)?;
-    Ok(extract::extract(&merged, &origins, &sources.env)?.tui)
+    let layers = read_layers(sources)?;
+    Ok(extract::extract(&layers.value, &layers.origins, &sources.env)?.tui)
+}
+
+struct Layers {
+    value: Value,
+    origins: Origins,
+    skipped: Vec<ProjectTrustGate>,
+}
+
+fn trust_error(error: TrustError) -> ConfigError {
+    ConfigError::global(error.problem(), error.hint())
+}
+
+fn collect_leaf_keys(value: &Value, prefix: &str, keys: &mut Vec<String>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (name, child) in map {
+                let path = if prefix.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{prefix}.{name}")
+                };
+                collect_leaf_keys(child, &path, keys);
+            }
+        }
+        _ if !prefix.is_empty() => keys.push(prefix.to_owned()),
+        _ => {}
+    }
 }
 
 /// Read every layer, oldest first, merging values and tracking their sources.
-fn read_layers(sources: &Sources) -> Result<(Value, Origins), ConfigError> {
+///
+/// Project plugin/built-in keys are gated by the trust store. Security-owned
+/// keys and external plugin fields have already been refused by the schema, so
+/// this layer only decides whether the remaining gated keys may load.
+fn read_layers(sources: &Sources) -> Result<Layers, ConfigError> {
     let mut merged = Value::Object(Map::new());
     let mut origins = Origins::new();
 
@@ -971,13 +1094,61 @@ fn read_layers(sources: &Sources) -> Result<(Value, Origins), ConfigError> {
     {
         files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
     }
+
+    let mut project_layers = Vec::new();
+    let mut gated_keys: Vec<String> = Vec::new();
     for path in files::project_files(&sources.cwd) {
-        if let Some((mut layer, layer_origins)) = files::read_layer(&path, true)? {
-            narrow_project_sandbox(&mut layer, &merged, &origins, &path)?;
-            files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
+        if let Some(layer) = files::read_project_layer(&path)? {
+            for path in &layer.gated {
+                let display = path.join(".");
+                if !gated_keys.contains(&display) {
+                    gated_keys.push(display);
+                }
+            }
+            project_layers.push(layer);
         }
     }
-    Ok((merged, origins))
+
+    let mut skipped = Vec::new();
+    let ignore_all = sources.project_config == ProjectConfigPolicy::IgnoreUntrusted;
+    if !project_layers.is_empty() && (ignore_all || !gated_keys.is_empty()) {
+        let root = ProjectRoot::resolve(&sources.cwd).map_err(trust_error)?;
+        let store = TrustStore::for_env(&sources.env).map_err(trust_error)?;
+        let trust = ProjectTrust::resolve(&sources.cwd, &store).map_err(trust_error)?;
+        if trust.is_trusted() {
+            for layer in &project_layers {
+                schema::check_trusted_project(&layer.value, &layer.path, &layer.gated)?;
+            }
+        } else if ignore_all {
+            let mut keys = Vec::new();
+            for layer in &project_layers {
+                collect_leaf_keys(&layer.value, "", &mut keys);
+            }
+            keys.sort();
+            keys.dedup();
+            project_layers.clear();
+            skipped.push(ProjectTrustGate::new(root, keys));
+        } else if sources.project_config == ProjectConfigPolicy::SkipUntrusted {
+            for layer in &mut project_layers {
+                files::strip_gated(layer);
+            }
+            skipped.push(ProjectTrustGate::new(root, gated_keys));
+        } else {
+            return Err(ConfigError::trust_required(ProjectTrustGate::new(
+                root, gated_keys,
+            )));
+        }
+    }
+
+    for mut layer in project_layers {
+        narrow_project_sandbox(&mut layer.value, &merged, &origins, &layer.path)?;
+        files::merge_origins(&mut merged, layer.value, &mut origins, &layer.origins);
+    }
+    Ok(Layers {
+        value: merged,
+        origins,
+        skipped,
+    })
 }
 
 /// Fold a project file's `sandbox` block into the effective one only where it
@@ -1166,6 +1337,7 @@ fn rule_text(rule: &HostPort) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trust::{TRUST_FILE, TrustStore};
     use serde_json::json;
     use std::fs;
 
@@ -1204,6 +1376,40 @@ mod tests {
 
     fn error(sources: &Sources, flag: Option<&str>) -> ConfigError {
         load(sources, flag).expect_err("this config should not load")
+    }
+
+    fn grant_project(dir: &tempfile::TempDir) {
+        let store = TrustStore::at(dir.path().join("servo-home").join(TRUST_FILE));
+        let root = ProjectRoot::resolve(dir.path()).expect("root");
+        store.grant(&root).expect("grant");
+    }
+
+    #[test]
+    fn an_untrusted_project_cannot_configure_a_plugin() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            );
+        let error = error(&sources, None);
+        let gate = error.trust_gate().expect("a typed trust refusal");
+        assert_eq!(
+            gate.root(),
+            &ProjectRoot::resolve(dir.path()).expect("root")
+        );
+        assert_eq!(gate.keys(), ["hello.mine"]);
+        assert!(error.problem().contains("not trusted"), "{error}");
+        assert!(error.hint().contains("servo trust grant"), "{error}");
     }
 
     #[test]
@@ -2537,6 +2743,160 @@ mod tests {
                 undefined_role.hint()
             );
         }
+    }
+
+    fn project_sources(dir: &tempfile::TempDir) -> Sources {
+        Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v")
+            .with_env(
+                "SERVO_HOME",
+                dir.path().join("servo-home").to_str().expect("utf8"),
+            )
+    }
+
+    fn user_config_with_model() -> &'static str {
+        r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#
+    }
+
+    #[test]
+    fn a_trusted_project_may_configure_a_plugin() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        grant_project(&dir);
+        let config = load(&project_sources(&dir), None).expect("trusted project config loads");
+        assert_eq!(
+            config.plugins.get("hello").and_then(|p| p.get("mine")),
+            Some(&json!(1))
+        );
+    }
+
+    #[test]
+    fn a_trusted_project_still_cannot_set_a_security_key() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"hello": {"mine": 1}, "sandbox": {"disabled": true}}"#,
+            ),
+        ]);
+        grant_project(&dir);
+        let error = error(&project_sources(&dir), None);
+        assert!(
+            error.problem().contains("sandbox.disabled"),
+            "{}",
+            error.problem()
+        );
+        assert!(
+            error.problem().contains("only user config may set"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn skip_untrusted_keeps_allowed_config_and_reports_the_skipped_keys() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"hello": {"mine": 1}, "model": {"default": "openai/gpt-5-mini"}, "bash": {"default_timeout_s": 7}}"#,
+            ),
+        ]);
+        let sources = project_sources(&dir).with_project_config(ProjectConfigPolicy::SkipUntrusted);
+        let (config, skipped) =
+            load_with_report(&sources, None).expect("untrusted config without gated keys");
+        assert_eq!(config.model.id, "gpt-5-mini");
+        assert_eq!(config.bash.default_timeout_s, 7);
+        assert!(!config.plugins.contains_key("hello"));
+        assert_eq!(skipped.len(), 1);
+        assert_eq!(skipped[0].keys(), ["hello.mine"]);
+    }
+
+    #[test]
+    fn ignore_untrusted_skips_every_project_key_and_reports_them() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            (".git/HEAD", ""),
+            (
+                ".servo.json",
+                r#"{"model": {"default": "openai/gpt-5-mini"}, "bash": {"default_timeout_s": 7}, "hello": {"mine": 1}}"#,
+            ),
+        ]);
+        let sources =
+            project_sources(&dir).with_project_config(ProjectConfigPolicy::IgnoreUntrusted);
+        let (config, skipped) =
+            load_with_report(&sources, None).expect("untrusted config is skipped whole");
+        assert_eq!(config.model.id, "gpt-5");
+        assert_ne!(config.bash.default_timeout_s, 7);
+        assert_eq!(
+            skipped[0].keys(),
+            ["bash.default_timeout_s", "hello.mine", "model.default"]
+        );
+    }
+
+    #[test]
+    fn trust_deny_behavior_is_user_only_and_defaults_to_quit() {
+        let dir = tree(&[("home/config.json", user_config_with_model())]);
+        let config = load(&project_sources(&dir), None).expect("default trust config");
+        assert_eq!(config.trust.deny_behavior, TrustDenyBehavior::Quit);
+
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "trust": {"deny_behavior": "no_config"}}"#,
+            ),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"trust": {"deny_behavior": "quit"}}"#),
+        ]);
+        let error = error(&project_sources(&dir), None);
+        assert!(error.problem().contains("trust"), "{}", error.problem());
+        assert!(error.problem().contains("only user config"), "{error}");
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "trust": {"deny_behavior": "no_config"}}"#,
+        )]);
+        let config = load(&project_sources(&dir), None).expect("user trust policy");
+        assert_eq!(config.trust.deny_behavior, TrustDenyBehavior::NoConfig);
+    }
+
+    #[test]
+    fn an_invalid_trust_deny_behavior_names_the_key() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "trust": {"deny_behavior": "explode"}}"#,
+        )]);
+        let error = error(&project_sources(&dir), None);
+        assert!(
+            error.problem().contains("trust.deny_behavior"),
+            "{}",
+            error.problem()
+        );
+        assert!(error.hint().contains("no_config"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_malformed_trust_store_only_fails_when_trust_is_consulted() {
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            ("servo-home/trust.json", "{not json"),
+        ]);
+        load(&project_sources(&dir), None).expect("no gated project config never reads the store");
+
+        let dir = tree(&[
+            ("home/config.json", user_config_with_model()),
+            ("servo-home/trust.json", "{not json"),
+            (".git/HEAD", ""),
+            (".servo.json", r#"{"hello": {"mine": 1}}"#),
+        ]);
+        let error = error(&project_sources(&dir), None);
+        assert!(error.trust_gate().is_none());
+        assert!(!error.hint().is_empty(), "{error}");
     }
 
     /// A provider that is defined but incomplete says which field is missing and

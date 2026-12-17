@@ -9,14 +9,14 @@ Complete inventory of variables Servo reads or sets:
 | Variable | Read by Servo | Meaning |
 |---|---|---|
 | `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). The resolved path is protected from model-started commands. |
-| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, keybinds, and themes. Empty counts as unset. |
+| `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, and the project trust store. Empty counts as unset. |
 | `SERVO_MODEL` | Yes | Overrides the default model role. |
 | `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
 | `SERVO_API_KEY_ENV` | Yes | Overrides the resolved provider's key source (`api_key_env` or `api_key_secret`). Its value names an environment variable, not the key. |
 | `SERVO_LOG_LEVEL` | Yes | Overrides `logging.level` for the local log only. Empty counts as unset; invalid values error. Never affects OTLP or `include_content`. |
 | `SERVO_THEME` | Yes | `light` selects the light palette. |
 | `SERVO_TUI_TRACE` | Yes | File receiving TUI frame timings; unset writes nothing. |
-| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get`. An implicit guardrail, not a security boundary. |
+| `SERVO_BASH` | Presence | Set to `1` by the bash tool on every command it spawns; its presence hides and refuses person-only interfaces such as `servo secret get` and `servo trust`. An implicit guardrail, not a security boundary. |
 
 Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
 `COLORTERM` (`truecolor` or `24bit` selects 24-bit colour), `TERM=dumb` (plain

@@ -52,6 +52,9 @@ Every entry needs `title` and `description` frontmatter and may set `order`
   inside archived editions so a frozen page stays within its own version tree.
 - Reference docs must match the code. Update the corresponding page in the same
   change that moves a command, config key, event field, or SDK signature.
+- Current docs (`content/latest/`) describe only what ships. Never document
+  planned, future, or unimplemented features; cover only behavior implemented in
+  the current build.
 - `npm run check` fails on broken local links, missing deployment artifacts
   (`CNAME`, sitemap, Pagefind index), or missing archive entry pages.
 
