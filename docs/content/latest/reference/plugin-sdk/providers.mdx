@@ -75,7 +75,8 @@ against the enabled registrations after plugin load, even when that provider is
 not selected. The factory receives the resolved `ProviderEndpoint` (base URL,
 resolved key, `extra_body`, and headers) and model name; keys are passed to the
 factory and never logged. Its `Debug` output shows header and `extra_body` names
-and redacts their values and the key. `ProviderFactory::create` may be called again for a
+and redacts their values, the key, and the userinfo, query, and fragment of the
+base URL. `ProviderFactory::create` may be called again for a
 different selected model or after `/reload`, so it must not assume once-per-process
 setup.
 

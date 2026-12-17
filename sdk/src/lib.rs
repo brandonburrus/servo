@@ -79,7 +79,7 @@ pub use plugin::{
 pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;
 pub use protocol::*;
-pub use provider::{Provider, ProviderEndpoint, ProviderFactory};
+pub use provider::{Provider, ProviderEndpoint, ProviderFactory, redacted_url};
 pub use sandbox::{
     AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
     NetworkPolicy, SandboxPosture, TextRedactor,

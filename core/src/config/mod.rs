@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 use servo_agent_sdk::{
     CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
+    redacted_url,
 };
 
 use crate::trust::{ProjectRoot, ProjectTrust, TrustError, TrustStore};
@@ -176,16 +177,17 @@ pub struct ProviderConfig {
     pub models: BTreeMap<String, ModelProfile>,
 }
 
-// A configured header value may be a session token, so the derived `Debug` would
-// put it back in a dump of the config that `api_key_env` deliberately avoids.
+// A header value, a body value, or a base URL may carry a session token, so the
+// derived `Debug` would put it back in a dump of the config that `api_key_env`
+// deliberately avoids.
 impl fmt::Debug for ProviderConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProviderConfig")
             .field("api", &self.api)
-            .field("base_url", &self.base_url)
+            .field("base_url", &self.base_url.as_deref().map(redacted_url))
             .field("api_key_env", &self.api_key_env)
             .field("api_key_secret", &self.api_key_secret)
-            .field("extra_body", &self.extra_body)
+            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .field("capabilities", &self.capabilities)
             .field("models", &self.models)
@@ -265,9 +267,9 @@ impl fmt::Debug for Endpoint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Endpoint")
             .field("api", &self.api)
-            .field("base_url", &self.base_url)
+            .field("base_url", &redacted_url(&self.base_url))
             .field("key", &self.key)
-            .field("extra_body", &self.extra_body)
+            .field("extra_body", &self.extra_body.keys().collect::<Vec<_>>())
             .field("headers", &self.headers.keys().collect::<Vec<_>>())
             .finish()
     }
@@ -2036,6 +2038,37 @@ mod tests {
         let rendered = format!("{config:?}");
         assert!(rendered.contains("x-session"), "{rendered}");
         assert!(!rendered.contains("ses_secret"), "{rendered}");
+    }
+
+    #[test]
+    fn credentials_in_a_base_url_or_extra_body_stay_out_of_debug_output() {
+        let dir = tree(&[(
+            "home/config.json",
+            &json!({
+                "model": {"default": "openai/gpt-5"},
+                "providers": {
+                    "openai": {
+                        "base_url": "https://me:pw-do-not-print@api.openai.com/v1?key=query-do-not-print",
+                        "api_key_env": "K",
+                        "extra_body": { "gateway": { "token": "body-do-not-print" } }
+                    }
+                }
+            })
+            .to_string(),
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-test");
+        let config = load(&sources, None).expect("loads");
+        for rendered in [
+            format!("{config:?}"),
+            format!("{:?}", config.endpoint),
+            format!("{:?}", config.providers["openai"]),
+        ] {
+            assert!(!rendered.contains("do-not-print"), "{rendered}");
+            assert!(rendered.contains("gateway"), "{rendered}");
+            assert!(rendered.contains("api.openai.com/v1"), "{rendered}");
+        }
     }
 
     #[test]
