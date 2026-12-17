@@ -164,13 +164,14 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 | `SessionStart` / `SessionEnd` | no | none | Setup, teardown, job cleanup |
 | `TurnStart` | no | `Stop` | Spend and length limits |
 | `UserMessage` | input | `Stop` | Expanding `@file` mentions |
-| `ModelRequest` | request | `Stop` | Spend and length limits, request params injection |
+| `ModelRequest` | request | `Stop` | Spend and length limits, request params injection, reasoning effort rewrite |
 | `ModelResponse` | no | none | Cost tracking |
 | `ToolBefore` | call | `Deny` | Policy, approvals, command rewrite |
 | `ToolAfter` | output | none | Context meter, sandbox-denial escalation |
 
 - **The event is the permission.** A variant that hands out `&mut` is the point's permission to change that thing; `HookEvent` is `#[non_exhaustive]`, so a new point is not a breaking change for a plugin that matches on it.
 - **`TurnStart` carries the transcript**, not a folded snapshot: a live session holds the transcript, and everything else a log reader sees is derived from it.
+- **A `ModelRequest` hook may set or clear `reasoning_effort`**, and the core validates the canonical effort after the hooks return and before it builds or sends anything: the level must be one of the model's declared levels and be accepted by the provider's encoder. A hook cannot inject an undeclared level, and a refused round sends nothing to the provider.
 - **`ModelResponse` is read-only.** A reply is what the model said; a plugin that rewrote it would be putting words in the model's mouth in the transcript.
 - **`ToolAfter` may rewrite the output the model reads** through `BashOutput::set_text`, which keeps `output_bytes`/`output_lines`/`binary` honest. A truncated output's counts describe the file, not the tail, and a binary output's describe bytes the text never showed, so both are left alone. `truncated` is the shell's verdict on the output, not whether the full text reached a file: a run with no output directory, or one whose spill failed, still hands the hooks a shortened view. The rewritten text is what the record and the transcript both carry, so a resume replays the same conversation the live model saw.
 - **An unhonourable answer is a fault, not a refusal.** Only `TurnStart`, `UserMessage`, and `ModelRequest` may `Stop`; only `ToolBefore` may `Deny`. Answering anything else is treated exactly like an `Err`.
@@ -321,6 +322,8 @@ pub trait SessionHandle: Send + Sync {
     fn depth(&self) -> u8;                 // 0 is the session a person started
     /// The model the next turn asks, as `provider/model`; empty when unsayable.
     fn model(&self) -> String;
+    /// The reasoning effort the next turn asks for and the levels the model supports.
+    fn reasoning(&self) -> ReasoningInfo;
     /// Start a child, run `spec`'s task as its first turn, and report the answer.
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned>;
     /// One more turn on a session that was already started.
@@ -332,6 +335,7 @@ pub trait SessionHandle: Send + Sync {
     async fn snapshot(&self) -> Result<SessionSnapshot>;
     async fn interrupt(&self) -> Result<()>;
     async fn wait_idle(&self) -> Result<TurnOutcome>;
+    async fn set_reasoning(&self, effort: Option<&str>) -> Result<ReasoningInfo>;
     async fn set_model(&self, spec: &str) -> Result<ModelInfo>;
 }
 
@@ -345,6 +349,7 @@ pub enum StreamItem {
 pub type EventStream = BoxStream<'static, StreamItem>;
 pub struct TurnOutcome { pub turn_id: TurnId, pub reason: TurnReason, pub text: String }
 pub struct ModelInfo { pub provider: String, pub model: String, pub api: String }
+pub struct ReasoningInfo { pub effort: Option<String>, pub supported: Vec<String> }
 
 pub struct Spawned {
     pub session: Arc<dyn SessionHandle>,   // for follow-up turns
@@ -373,7 +378,8 @@ pub struct ForkSpec {
 - **A handle is the only way to drive a session, and `send`/`wait_idle` split the two halves of a turn.** `send` returns as soon as the turn is queued, so a surface can paint the prompt it was given without waiting for a reply; `wait_idle` is the answer as one string and reports the turn that ended, including an interrupted or failed one. `subscribe` is the live view: events committed since `since`, then everything as it happens, so a surface that missed nothing gets no duplicate and one that was away learns how much it missed. A `Lagged` notice counts what the log could not give back, so a surface told it dropped nothing has dropped nothing. Every event carries the moment the session handed it to the stream, because a surface that measures arrival-to-render would otherwise time its own queue as if it were the session's; an event read back out of the log carries none, because a replay never waited anywhere.
 - **A closed session is over for everything watching it.** `close` waits for the teardown and returns its result, including a log that could not be finished; the turns queued behind the one that was running never run; `wait_idle` reports the session ended instead of the turn it ended on; and every `subscribe` stream ends. A stream that waited on events a finished session can no longer send would be a surface hanging on a session that is gone.
 - **`interrupt` on an idle session is not an error.** A cancel key and a signal both land here without knowing what the session was doing, so it is a no-op rather than a race for the caller to lose.
-- **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own.
+- **`set_model` reads the same names `-m` does** and reports the resolved `provider/model/api`, because a switch may cross encoders and the transcript is Servo's own. A switch also clears a reasoning override the new model does not declare and commits `reasoning.changed` (absent field) after `model.changed`; a supported override stays and the new model's default otherwise applies.
+- **`reasoning` and `set_reasoning` mirror `set_model`.** `reasoning` reports the effort the next turn carries (the stored override or the model's configured default, absent for no control) and the configured supported levels. `set_reasoning(Some(level))` parses the level and refuses one the model does not declare or the encoder does not accept, leaving session state and log unchanged; `set_reasoning(None)` clears the override. A change applies between turns and commits `reasoning.changed` after validation — before the first turn it updates the pending session identity instead — and selecting a level never changes the transcript. Both methods are defaulted: a log-stub or test handle reports an empty `ReasoningInfo` and refuses `set_reasoning` with `Invalid` ("this session handle cannot change reasoning effort").
 - **A child is an ordinary session.** It gets its own directory beside the parent's, its own log, its own provider connection, and its own `bin/` with a dispatcher token of its own; the store records `parent_id` and `depth` in its meta, and the parent's log records `child.spawned{child_id, kind, spec}`. Nothing about a child is special-cased in the loop, so resuming it, listing it, and reading its log work the way they do for the session a person started.
 - **`spawn` runs the task it was given.** A plugin asking a child for work almost always wants the answer to it, so `spawn` does not return until that first turn is over and hands back both the reply and a handle for later turns (`ask`). The turns of one child are serialized by the task that owns it, so two handles asking at once queue rather than interleave.
 - **The handle for the session a command runs inside cannot be asked.** A turn of that session is what is waiting for the command, so `ask` returns `Error::Reentrant` instead of deadlocking. The refusal follows the session rather than the handle: a plugin that kept the handle on a child it started, and whose command then runs inside that child, is asking the session it is already in, so that ask is refused the same way. The dispatcher puts the id of the session it hosts in scope for the command's task, which is what the handle compares against. `spawn` works either way, because a child is a different session.
@@ -384,6 +390,7 @@ pub struct ForkSpec {
 - **A filter narrows; it never grants.** The child's commands are the ones its own config loads, intersected with the set the spawning session hosts, so a child given `Only(["delegate"])` cannot start an `All` grandchild that regains what it was not given. The request carries the parent's set for this reason: the child cannot ask its parent anything while the parent's turn is waiting on it.
 - **A child that names no model runs on its parent's.** The parent's resolved `provider/model` travels with the request and is read the way `-m` is, so a session started with `-m` can delegate without a configured default. `ChildSpec::model` outranks it, and an error about it names the parent rather than a flag the child never got.
 - **A child inherits its parent's known secrets.** The parent's redaction boundary travels with the request and seeds the child's boundary before its prompt is stored, so the child scrubs a credential the parent already resolved without reading the keychain again. Values the child resolves are shared back into that boundary, so a grandchild started through the parent's handle inherits them too.
+- **A child uses its own reasoning profile and never inherits its parent's effort.** `ChildSpec` has no effort field: a child resolves its own model profile and configured default, and a change to the parent's effort does not propagate to it. A handle for the session a command runs inside reports that session's effort but refuses `set_reasoning` as reentrant, and a child's own handle reports the child's effort while refusing `set_reasoning` because a child has no surface to drive.
 - **`ChildSpec::cwd` is resolved against the parent's directory before any config is read.** A child at `../../outside` is outside: the project layers are discovered from the resolved path, so a child that has left a repository does not load its `.servo.json`. Resolution is lexical except that a `..` after a symlink names the target's parent, which is the one case only the filesystem can answer. The directory is recorded in the child's session and read back as text, so one that is not valid UTF-8 is refused rather than replaced with a path that names nothing.
 - **A child's `session_end` reason is the last turn's.** A failed turn, or a cancelled one, ends the child with `EndReason::Error` or `EndReason::Interrupted`; only a child whose work finished is reported `Completed`, so a cleanup hook is not told failed work succeeded.
 - `SERVO_SESSION_ID`, `SERVO_SOCKET`, and `SERVO_TOKEN` describe the session whose turn is running the `bash` call — the child's, when a child is the one running commands. They never name a child that some other session started. `SESSION` is that session's directory, and a shim reaches it the same way a command does: by inheriting it.
