@@ -5,8 +5,8 @@ order: 10
 ---
 
 Servo reads JSONC from a user file and project `.servo.json` files. This page
-lists every key the build accepts. Unknown keys and unsupported reserved names
-are errors rather than ignored settings.
+lists every key the build accepts. Unknown keys are errors rather than ignored
+settings.
 
 ## Layers and precedence
 
@@ -48,7 +48,7 @@ records, wire payloads, and plugin payloads remain strict JSON.
 | `budgets` | No | object | `system_prompt_warn_limit: 4000` |
 | `sandbox` | Host keys and widening are user-only; policy narrows | object | `mode` is `"macos"` on macOS, `"none"` elsewhere; network `off` |
 | `bash` | `env_strip` is user-only | object | see below |
-| `tui` | `disabled`, `hook_timeout_s`, and `submit_while_running` are user-only | object | see below |
+| `tui` | `disabled` and `hook_timeout_s` are user-only | object | see below |
 | `telemetry` | Yes | object | disabled |
 | `logging` | Yes | object | `level: "info"`, `include_content: false` |
 | `experimental` | Yes | object | reserved |
@@ -122,8 +122,7 @@ Encoder-owned headers that config may not replace: `authorization`,
 Two providers may share one encoder. No provider definitions are built in;
 every provider is defined in config or by the environment-only default.
 
-Rejected: `pricing`, `caching`, `models.<id>`, and `capabilities` on a provider
-or model. Each fails with a hint naming the key.
+Unknown keys on a provider entry are errors naming the key.
 
 ## `budgets`
 
@@ -235,10 +234,8 @@ The `tui` block is shared by the terminal surface and the `servo run` stream.
 `bash_verbosity` and `transcript_verbosity` are presentation config read by
 core, accepted even in a build without the TUI plugin linked. `disabled` and
 `hook_timeout_s` are host-owned plugin keys and require the TUI plugin. An
-invalid verbosity names its accepted values.
-
-Rejected: `tui.submit_while_running` and
-`tui.components.{titleline,statusline}`.
+invalid verbosity names its accepted values. Unknown `tui` keys are errors
+naming the key.
 
 ## `telemetry`
 

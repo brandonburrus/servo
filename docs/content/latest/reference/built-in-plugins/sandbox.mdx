@@ -6,8 +6,7 @@ order: 40
 
 `sandbox` is the base sandbox plugin. Its first executor is `macos`, which runs
 each command under `/usr/bin/sandbox-exec` with a generated Seatbelt profile,
-and is the default executor on macOS. Linux and Windows executors will expand
-the same plugin.
+and is the default executor on macOS.
 
 ## Contributions
 
@@ -121,12 +120,12 @@ directory, opened as a `0600` file without following symlinks. A failed append
 emits a `warning` event with code `sandbox.audit`; a sink-less executor prints
 the redacted warning to stderr.
 
-## Hosted commands and escalation
+## Hosted commands
 
 Commands executed inside the harness run in the sandbox. Hosted plugin commands
 that the harness invokes over its hosted boundary run outside this containment;
-`servo sandbox status` and `/sandbox` both say so. Runtime escalation grants are
-reserved for F36 and the posture always reports `escalation_grants: 0`.
+`servo sandbox status` and `/sandbox` both say so. The posture always reports
+`escalation_grants: 0`.
 
 ## Settings
 

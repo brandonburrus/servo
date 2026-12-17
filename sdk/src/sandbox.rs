@@ -297,7 +297,7 @@ pub struct SandboxPosture {
     /// Hosted plugin commands run outside this executor's containment.
     #[serde(default)]
     pub hosted_boundary_outside_containment: bool,
-    /// Reserved for F36 escalation grants; always zero until then.
+    /// Always zero.
     #[serde(default)]
     pub escalation_grants: u32,
 }
