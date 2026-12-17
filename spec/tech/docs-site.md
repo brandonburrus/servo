@@ -137,7 +137,9 @@ throughout, with icon tiles using the cyan accent on an accent-soft wash. Area
 cards take a fixed cyan accent outline and a cyan title on hover.
 The Lucide `cog` mark is the site icon and favicon. The dark accent is `#31b6a7`
 so it reads deeper on dark glass. The header nav is flat across Documentation,
-Reference, and Changelog, each with its icon. The landing page is a clean
+Reference, and Changelog, each with its icon. Compact viewports hide the
+sidebar and the header row, leaving one hamburger menu in the navbar that
+contains the area links and the current section's page index. The landing page is a clean
 full-height cover without a header or footer, with a quiet flat `--dim`
 topographic contour backdrop drawn from a fresh random height map on each page
 load, three area cards with cyan accent icon tiles, and a quiet `v<version>`

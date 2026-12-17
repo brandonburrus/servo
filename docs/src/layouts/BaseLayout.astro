@@ -6,6 +6,7 @@ import TopographyBackdrop from '../components/TopographyBackdrop.astro';
 import SearchDialog from '../components/SearchDialog.astro';
 import { manifest } from '../lib/site';
 import type { VersionOption } from '../lib/nav';
+import type { NavGroup } from '../lib/versioning';
 
 interface Props {
   title: string;
@@ -13,6 +14,8 @@ interface Props {
   version?: string;
   options?: VersionOption[];
   activeArea?: string;
+  navGroups?: NavGroup[];
+  activeSlug?: string;
   noindex?: boolean;
   pagefind?: boolean;
   canonicalPath?: string;
@@ -25,6 +28,8 @@ const {
   version = manifest.current,
   options,
   activeArea,
+  navGroups,
+  activeSlug,
   noindex = false,
   pagefind = true,
   canonicalPath,
@@ -79,7 +84,7 @@ const ogImage = new URL('/og/default.png', site).toString();
       </div>
     )}
     <a class="skip-link" href="#main">Skip to content</a>
-    {!hideHeader && <SiteHeader activeArea={activeArea} />}
+    {!hideHeader && <SiteHeader activeArea={activeArea} navGroups={navGroups} activeSlug={activeSlug} />}
     <main
       id="main"
       data-pagefind-body={pagefind ? '' : undefined}

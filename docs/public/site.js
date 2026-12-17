@@ -67,22 +67,6 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-const docsMenuToggle = document.getElementById('docs-menu-toggle');
-const docsSidebar = docsMenuToggle?.closest('.docs-sidebar');
-
-function setDocsMenu(open) {
-  if (!docsMenuToggle || !docsSidebar) return;
-  docsSidebar.dataset.open = open ? 'true' : 'false';
-  docsMenuToggle.setAttribute('aria-expanded', String(open));
-  docsMenuToggle.setAttribute('aria-label', open ? 'Hide documentation index' : 'Show documentation index');
-}
-
-setDocsMenu(false);
-docsMenuToggle?.addEventListener('click', () => setDocsMenu(docsSidebar?.dataset.open !== 'true'));
-docsSidebar?.addEventListener('click', (event) => {
-  if (event.target.closest('.sidebar-body a')) setDocsMenu(false);
-});
-
 for (const button of document.querySelectorAll('.sidebar-disclosure')) {
   button.addEventListener('click', () => {
     const item = button.closest('.sidebar-item');

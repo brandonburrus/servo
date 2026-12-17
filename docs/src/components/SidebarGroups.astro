@@ -1,0 +1,68 @@
+---
+import Icon from './Icon.astro';
+import type { NavGroup } from '../lib/versioning';
+import { pageIcons } from '../lib/page-icons';
+
+interface Props {
+  groups: NavGroup[];
+  activeSlug: string;
+  idPrefix?: string;
+}
+
+const { groups, activeSlug, idPrefix = 'sidebar' } = Astro.props;
+const isActiveTrail = (item: NavGroup['items'][number]) => item.slug === activeSlug || (item.children ?? []).some((child) => child.slug === activeSlug);
+const startsExpanded = (item: NavGroup['items'][number]) => item.slug !== 'reference/plugin-sdk';
+const panelId = (slug: string) => `${idPrefix}-${slug.replaceAll('/', '-')}`;
+const isMonoTitle = (title: string) =>
+  title.startsWith('servo ') || title.startsWith('/') || /\.[a-z0-9]+$/i.test(title);
+---
+
+{groups.map((group) => (
+  <div class="sidebar-group">
+    {groups.length > 1 && <p class="sidebar-group-label">{group.label}</p>}
+    <ul>
+      {group.items.map((item) => {
+        const children = item.children ?? [];
+        const expanded = isActiveTrail(item) || startsExpanded(item);
+        return (
+          <li
+            class:list={['sidebar-item', { 'has-children': children.length > 0, 'is-active-trail': isActiveTrail(item) }]}
+            data-sidebar-item
+          >
+            <div class="sidebar-row">
+              <a href={item.href} aria-current={activeSlug === item.slug ? 'page' : undefined}>
+                <Icon name={pageIcons[item.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
+                <span class:list={['sidebar-label', { 'is-mono': isMonoTitle(item.title) }]}>{item.title}</span>
+              </a>
+              {children.length > 0 && (
+                <button
+                  type="button"
+                  class="sidebar-disclosure"
+                  aria-expanded={expanded ? 'true' : 'false'}
+                  aria-controls={panelId(item.slug)}
+                  aria-label={`Toggle ${item.title} pages`}
+                >
+                  <Icon name="chevron-down" size={14} class="sidebar-chevron" />
+                </button>
+              )}
+            </div>
+            {children.length > 0 && (
+              <div class="sidebar-children" id={panelId(item.slug)} data-collapsed={expanded ? 'false' : 'true'} inert={!expanded}>
+                <ul>
+                  {children.map((child) => (
+                    <li>
+                      <a href={child.href} aria-current={activeSlug === child.slug ? 'page' : undefined}>
+                        <Icon name={pageIcons[child.slug] ?? 'file-text'} size={14} class="sidebar-page-icon" />
+                        <span class:list={['sidebar-label', { 'is-mono': isMonoTitle(child.title) }]}>{child.title}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  </div>
+))}
