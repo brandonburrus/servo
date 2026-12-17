@@ -14,8 +14,8 @@ use crate::plugins;
 use servo_agent_core::{
     AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
     DEFAULT_SANDBOX_MODE, Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet,
-    Prompt, Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
-    render_with, resolve_key, today,
+    ProjectConfigPolicy, Prompt, Shell, ShellSettings, Sources, load_prompt_config,
+    load_tui_config, load_with, render, render_with, resolve_key, today,
 };
 use servo_agent_sdk::{
     AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
@@ -48,6 +48,9 @@ pub(crate) struct Prepared {
     /// The user config file that was loaded, resolved so a sandbox can protect
     /// it even when the path was relative or the file is not there yet.
     pub user_config: Option<PathBuf>,
+    /// How project config was treated when this was loaded, so child sessions
+    /// this process starts make the same trust decision.
+    pub policy: ProjectConfigPolicy,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -64,6 +67,7 @@ impl std::fmt::Debug for Prepared {
             .field("secondary_keys", &self.secondary_keys)
             .field("home", &self.home)
             .field("user_config", &self.user_config)
+            .field("policy", &self.policy)
             .finish()
     }
 }
@@ -77,13 +81,17 @@ impl std::fmt::Debug for Prepared {
 ///
 /// The prompt waits: a resumed session renders it for the directory it was
 /// stored in, which is not always the one this process was started in.
-pub(crate) fn prepare(
+pub(crate) fn prepare_with_policy(
     model: Option<&str>,
     inherited: Option<&str>,
     cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
 ) -> Result<Prepared, Fail> {
-    let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
-    prepare_from(sources, model, inherited)
+    let sources =
+        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
+    let mut prepared = prepare_from(sources, model, inherited)?;
+    prepared.policy = policy;
+    Ok(prepared)
 }
 
 /// Point the project layers at `cwd`, leaving the user layer and environment
@@ -192,6 +200,7 @@ fn prepare_from(
         secondary_keys,
         home,
         user_config,
+        policy: ProjectConfigPolicy::RequireTrust,
     })
 }
 
@@ -251,7 +260,16 @@ pub(crate) fn load_plugins() -> Result<PluginSet, Fail> {
 /// resumed session runs in the directory it was stored in, so the settings that
 /// decide which plugins this build has are that directory's and not the resume's.
 pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
-    let sources = with_cwd(Sources::from_process().map_err(fail_from)?, cwd);
+    load_plugins_at_policy(cwd, ProjectConfigPolicy::RequireTrust)
+}
+
+/// [`load_plugins_at`], deciding what to do with an untrusted project's gated config.
+pub(crate) fn load_plugins_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> Result<PluginSet, Fail> {
+    let sources =
+        with_cwd(Sources::from_process().map_err(fail_from)?, cwd).with_project_config(policy);
     let setup = load_prompt_config(&sources).map_err(fail_from)?;
     PluginSet::load(
         &plugins::builtins(),
@@ -269,10 +287,12 @@ pub(crate) fn load_plugins_at(cwd: Option<&Path>) -> Result<PluginSet, Fail> {
 /// project B shows A's `tui.bash_verbosity` rather than B's. A config this cannot read
 /// is a display setting's failure, not a reason to refuse to open, so it falls
 /// back to the level a run with no setting shows.
-pub(crate) fn commands_at(cwd: Option<&Path>) -> CommandLevel {
+/// The level the surface starts on, extending [`commands_at`] with the policy
+/// for an untrusted project's gated config.
+pub(crate) fn commands_at_policy(cwd: Option<&Path>, policy: ProjectConfigPolicy) -> CommandLevel {
     Sources::from_process().map_or_else(
         |_| CommandLevel::default(),
-        |sources| command_level(&with_cwd(sources, cwd)),
+        |sources| command_level(&with_cwd(sources, cwd).with_project_config(policy)),
     )
 }
 
@@ -283,15 +303,18 @@ fn command_level(sources: &Sources) -> CommandLevel {
 }
 
 /// The transcript verbosity a surface starts on, read from a session's own
-/// workspace.
+/// workspace and deciding what to do with an untrusted project's gated config.
 ///
 /// `cwd` and the fallback are [`commands_at`]'s for the same reason: a resumed
 /// session reads the project it was stored in, and a display setting that cannot
 /// be read is not a reason to refuse to open a surface.
-pub(crate) fn transcript_at(cwd: Option<&Path>) -> TranscriptVerbosity {
+pub(crate) fn transcript_at_policy(
+    cwd: Option<&Path>,
+    policy: ProjectConfigPolicy,
+) -> TranscriptVerbosity {
     Sources::from_process().map_or_else(
         |_| TranscriptVerbosity::default(),
-        |sources| transcript_verbosity(&with_cwd(sources, cwd)),
+        |sources| transcript_verbosity(&with_cwd(sources, cwd).with_project_config(policy)),
     )
 }
 
@@ -680,7 +703,7 @@ fn fail_key(error: SdkError) -> Fail {
     }
 }
 
-fn fail_from(error: ConfigError) -> Fail {
+pub(crate) fn fail_from(error: ConfigError) -> Fail {
     let problem = match error.source() {
         Some(source) => format!("{source} {}", error.problem()),
         None => error.problem().to_owned(),

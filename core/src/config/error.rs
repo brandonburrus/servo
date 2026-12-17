@@ -7,6 +7,8 @@
 use std::fmt;
 use std::path::Path;
 
+use crate::trust::ProjectRoot;
+
 /// A configuration problem, rendered as `error:` over a `hint:`.
 ///
 /// The pieces are kept separate rather than pre-formatted so a caller can point at
@@ -16,6 +18,32 @@ pub struct ConfigError {
     source: Option<String>,
     problem: String,
     hint: String,
+    trust_gate: Option<ProjectTrustGate>,
+}
+
+/// The untrusted project config that stopped a load, or that a
+/// `SkipUntrusted` load skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectTrustGate {
+    root: ProjectRoot,
+    keys: Vec<String>,
+}
+
+impl ProjectTrustGate {
+    /// A refusal or skip for `root` covering the configured gated `keys`.
+    pub fn new(root: ProjectRoot, keys: Vec<String>) -> Self {
+        Self { root, keys }
+    }
+
+    /// The canonical project root the decision applies to.
+    pub fn root(&self) -> &ProjectRoot {
+        &self.root
+    }
+
+    /// The gated key paths in document order.
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
 }
 
 impl ConfigError {
@@ -25,6 +53,7 @@ impl ConfigError {
             source: Some(path.display().to_string()),
             problem: problem.into(),
             hint: hint.into(),
+            trust_gate: None,
         }
     }
 
@@ -34,6 +63,7 @@ impl ConfigError {
             source: Some(format!("${name}")),
             problem: problem.into(),
             hint: hint.into(),
+            trust_gate: None,
         }
     }
 
@@ -43,6 +73,7 @@ impl ConfigError {
             source: Some(format!("--{flag}")),
             problem: problem.into(),
             hint: hint.into(),
+            trust_gate: None,
         }
     }
 
@@ -52,7 +83,30 @@ impl ConfigError {
             source: None,
             problem: problem.into(),
             hint: hint.into(),
+            trust_gate: None,
         }
+    }
+
+    /// A project config that needs explicit trust before it can be loaded.
+    pub fn trust_required(gate: ProjectTrustGate) -> Self {
+        let listed = gate.keys().join(", ");
+        Self {
+            source: None,
+            problem: format!(
+                "project `{}` is not trusted, and its config sets {listed}",
+                gate.root()
+            ),
+            hint: format!(
+                "run `servo trust grant` in `{}` to trust this project's config",
+                gate.root()
+            ),
+            trust_gate: Some(gate),
+        }
+    }
+
+    /// The typed trust refusal, when this error is one.
+    pub fn trust_gate(&self) -> Option<&ProjectTrustGate> {
+        self.trust_gate.as_ref()
     }
 
     /// Whatever the message points the reader at, if anything.

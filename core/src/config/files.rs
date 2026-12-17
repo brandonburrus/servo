@@ -91,7 +91,7 @@ pub(super) fn project_files(cwd: &Path) -> Vec<PathBuf> {
 /// The nearest ancestor holding `.git`.
 ///
 /// A worktree's `.git` is a file rather than a directory, so existence is the test.
-fn repository_root(start: &Path) -> Option<PathBuf> {
+pub(super) fn repository_root(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|dir| dir.join(".git").exists())
@@ -164,6 +164,61 @@ pub(super) fn read_layer(
     path: &Path,
     is_project: bool,
 ) -> Result<Option<(Value, Origins)>, ConfigError> {
+    let Some(value) = parse_file(path)? else {
+        return Ok(None);
+    };
+    schema::check_layer(&value, path, is_project)?;
+    let mut origins = Origins::new();
+    collect_origins(&value, &mut Vec::new(), path, &mut origins);
+    Ok(Some((value, origins)))
+}
+
+/// A parsed project layer whose trust-gated keys have not been accepted yet.
+pub(super) struct ProjectLayer {
+    pub(super) path: PathBuf,
+    pub(super) value: Value,
+    pub(super) origins: Origins,
+    pub(super) gated: Vec<KeyPath>,
+}
+
+/// Parse and security-check a project layer, recording which plugin/built-in
+/// keys wait for the project-trust decision.
+pub(super) fn read_project_layer(path: &Path) -> Result<Option<ProjectLayer>, ConfigError> {
+    let Some(value) = parse_file(path)? else {
+        return Ok(None);
+    };
+    let gated = schema::scan_project(&value, path)?;
+    let mut origins = Origins::new();
+    collect_origins(&value, &mut Vec::new(), path, &mut origins);
+    Ok(Some(ProjectLayer {
+        path: path.to_path_buf(),
+        value,
+        origins,
+        gated,
+    }))
+}
+
+/// Drop every gated plugin/built-in block from a project layer.
+pub(super) fn strip_gated(layer: &mut ProjectLayer) {
+    let Some(root) = layer.value.as_object_mut() else {
+        return;
+    };
+    let mut roots: Vec<String> = Vec::new();
+    for path in &layer.gated {
+        let Some(id) = path.first() else {
+            continue;
+        };
+        if !roots.contains(id) {
+            roots.push(id.clone());
+        }
+    }
+    for id in roots {
+        root.remove(&id);
+        remove_origins(&mut layer.origins, std::slice::from_ref(&id));
+    }
+}
+
+fn parse_file(path: &Path) -> Result<Option<Value>, ConfigError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
@@ -190,10 +245,7 @@ pub(super) fn read_layer(
             "wrap the settings in `{ }`",
         ));
     }
-    schema::check_layer(&value, path, is_project)?;
-    let mut origins = Origins::new();
-    collect_origins(&value, &mut Vec::new(), path, &mut origins);
-    Ok(Some((value, origins)))
+    Ok(Some(value))
 }
 
 fn remove_origins(origins: &mut Origins, prefix: &[String]) {

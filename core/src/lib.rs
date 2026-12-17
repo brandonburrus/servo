@@ -35,6 +35,7 @@ mod session;
 mod shell;
 mod store;
 mod telemetry;
+mod trust;
 
 pub use actor::{Closer, Started, start};
 pub use child::{
@@ -45,10 +46,11 @@ pub use clock::{rfc3339_millis, today};
 pub use config::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigError,
     DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig,
-    MACOS_SANDBOX_MODE, ModelRoles, OtlpConfig, OtlpProtocol, PromptSetup, ProviderConfig,
-    ResolvedModel, SandboxConfig, SandboxSetup, Sources, TelemetryConfig, TuiConfig,
-    default_sandbox_mode, load, load_prompt_config, load_sandbox_config, load_tui_config,
-    load_with,
+    MACOS_SANDBOX_MODE, ModelRoles, OtlpConfig, OtlpProtocol, ProjectConfigPolicy,
+    ProjectTrustGate, PromptSetup, ProviderConfig, ResolvedModel, SandboxConfig, SandboxSetup,
+    Sources, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig, default_sandbox_mode,
+    in_repository, load, load_prompt_config, load_prompt_config_report, load_sandbox_config,
+    load_tui_config, load_with, load_with_report, project_config_files,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};
@@ -89,3 +91,4 @@ pub use store::{
 pub use telemetry::{
     SessionTrace, TELEMETRY_WARNING_CODE, TELEMETRY_WARNING_MESSAGE, Telemetry, TelemetryError,
 };
+pub use trust::{ProjectRoot, ProjectTrust, TRUST_FILE, TRUST_VERSION, TrustError, TrustStore};

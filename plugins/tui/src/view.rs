@@ -33,6 +33,7 @@ use crate::menu::Menu;
 use crate::palette_style::PaletteStyle;
 use crate::picker::Picker;
 use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::StartupQuestion;
 use servo_agent_sdk::TranscriptVerbosity;
 use servo_agent_sdk::Usage;
 use servo_agent_sdk::palette::{Palette, Role};
@@ -99,6 +100,10 @@ pub(crate) struct View<'a> {
     pub(crate) menu: Option<Menu>,
     /// The list a command is asking a person to choose from, while it waits.
     pub(crate) picker: Option<&'a Picker>,
+    /// The question blocking the session from opening, while the surface waits.
+    pub(crate) startup: Option<&'a StartupQuestion>,
+    /// Which startup choice the reader is on.
+    pub(crate) startup_pick: usize,
     /// How many ticks the surface has counted, which is where the wide spinner's
     /// position comes from.
     pub(crate) ticks: u64,
@@ -144,6 +149,8 @@ impl<'a> From<&'a App> for View<'a> {
             commands: app.commands,
             menu: app.list(),
             picker: app.picker.as_ref(),
+            startup: app.startup.as_ref(),
+            startup_pick: app.startup_pick,
             ticks: app.ticks,
             palette: &app.palette,
             cache: Some(&app.rendered),
@@ -253,24 +260,36 @@ impl Snapshot {
 pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     let area = frame.area();
     let queues = send(view).queues;
+    let asking = view.startup.is_some();
     // The completion list takes its rows before the field asks for any: it stands
     // over the transcript, never over the field the reader is typing into.
-    let menu = view.menu.as_ref().map_or(0, |menu| menu.height() + 1);
+    let menu = if asking {
+        0
+    } else {
+        view.menu.as_ref().map_or(0, |menu| menu.height() + 1)
+    };
+    let dock = dock_rows(view.queued) as usize;
+    // A startup question is the only thing to answer, so it may take the room
+    // the transcript would keep: a short terminal still has to show the
+    // question and its choices.
+    let most = match asking {
+        true => (area.height as usize).saturating_sub(6 + dock),
+        false => (area.height as usize).saturating_sub(chrome(menu, dock)),
+    };
     // The field grows upward with what is typed into it and stops before the
     // transcript would be left with nothing to show but its last row. What the
     // field cannot take it scrolls, so the caret's row is always drawn.
-    let rows = prompt_rows(
-        view.prompt,
-        area.width as usize,
-        queues,
-        (area.height as usize).saturating_sub(chrome(menu, dock_rows(view.queued) as usize)),
-    );
+    let rows = if asking {
+        startup_rows(view, area.width as usize, most)
+    } else {
+        prompt_rows(view.prompt, area.width as usize, queues, most)
+    };
     // The title and status rows are always there, so the transcript gives way
     // first: a surface without its chrome would not say where it is or what the
     // keys do, and an idle screen has nothing to show but its own last rows.
     let layout = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Min(TRANSCRIPT_FLOOR as u16),
+        Constraint::Min(if asking { 0 } else { TRANSCRIPT_FLOOR as u16 }),
         Constraint::Length(dock_rows(view.queued)),
         Constraint::Length(1),
         Constraint::Length(menu as u16),
@@ -287,7 +306,11 @@ pub(crate) fn draw(frame: &mut Frame<'_>, view: &View<'_>) -> Settled {
     if let Some(open) = &view.menu {
         crate::menu::draw(frame, layout[4], open, view.palette);
     }
-    draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+    if asking {
+        draw_startup(frame, layout[5], view, rows);
+    } else {
+        draw_prompt(frame, layout[5], view, rows, view.picker.is_none());
+    }
     draw_status(frame, layout[7], view);
     // Last, so a box can never be painted over: a command's box is over the
     // transcript's own band, and the rows below it belong to the field and the
@@ -547,7 +570,8 @@ struct Hint {
 /// list standing open over the field is moved through with the arrows and taken
 /// with `Tab` — or, when it has nothing to offer and the arrows walk history
 /// instead, closed with `Esc` alone — a picker holds the whole surface and is
-/// moved through with `j`/`k` and closed with `Esc`, and the field — the focus
+/// moved through with `j`/`k` and closed with `Esc`, a startup question takes
+/// `j`/`k` to move and `Enter`/`Esc` to choose or decline, and the field — the focus
 /// nearly all of the time — takes `Shift+Enter` for a new line and `Ctrl+O` for a
 /// command's output. `Ctrl+Enter` joins them only while a turn is running, because
 /// that is the one time it changes what the next line does.
@@ -555,6 +579,22 @@ struct Hint {
 /// Order is read left to right and shed from the front, so each list ends on the
 /// key that leaves: `Esc` out of a list, and the field's own last word.
 fn control_hints(view: &View<'_>) -> Vec<Hint> {
+    if view.startup.is_some() {
+        return vec![
+            Hint {
+                keys: &["j", "k"],
+                verb: "move",
+            },
+            Hint {
+                keys: &["Enter"],
+                verb: "choose",
+            },
+            Hint {
+                keys: &["Esc"],
+                verb: "decline",
+            },
+        ];
+    }
     if view.picker.is_some() {
         return vec![
             Hint {
@@ -1439,6 +1479,62 @@ fn draw_dock(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
 
 /// How much the field's frame takes from each side: a border cell and a space.
 const FIELD_INSET: usize = 2;
+
+/// The lines of the startup question, wrapped to the box's inside width.
+fn startup_content(view: &View<'_>, width: usize) -> Vec<(String, Role)> {
+    let Some(question) = view.startup else {
+        return Vec::new();
+    };
+    let inner = width.saturating_sub(FIELD_INSET + 1).max(1);
+    let mut lines = Vec::new();
+    for part in wrap(&question.detail, inner) {
+        lines.push((part, Role::Dim));
+    }
+    for part in wrap(&question.question, inner) {
+        lines.push((part, Role::Prose));
+    }
+    lines.push((String::new(), Role::Dim));
+    for (index, choice) in question.choices.iter().enumerate() {
+        let selected = index == view.startup_pick;
+        let text = format!("{} {choice}", if selected { "›" } else { " " });
+        for part in wrap(&text, inner) {
+            lines.push((part, if selected { Role::Accent } else { Role::Prose }));
+        }
+    }
+    lines
+}
+
+/// How many rows the startup box needs, within what the layout lends it.
+fn startup_rows(view: &View<'_>, width: usize, most: usize) -> usize {
+    startup_content(view, width).len().min(most.max(1)).max(1)
+}
+
+/// Draw the startup question in the prompt slot, with no prompt or send arrow:
+/// the question replaces the field until it is answered.
+fn draw_startup(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize) {
+    let width = area.width as usize;
+    let border = view.palette.style(Role::Dim);
+    let content = startup_content(view, width);
+    let mut drawn: Vec<Line<'static>> = Vec::with_capacity(rows + 2);
+    drawn.push(field_edge('╭', '╮', width, border));
+    for index in 0..rows {
+        let (text, role) = content
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| (String::new(), Role::Dim));
+        let pad = width.saturating_sub(FIELD_INSET + cells(&text) + 1);
+        let spans = vec![
+            Span::styled("│", border),
+            Span::raw(" "),
+            Span::styled(text, view.palette.style(role)),
+            Span::raw(" ".repeat(pad)),
+            Span::styled("│", border),
+        ];
+        drawn.push(Line::from(spans));
+    }
+    drawn.push(field_edge('╰', '╯', width, border));
+    frame.render_widget(Paragraph::new(drawn), area);
+}
 
 fn draw_prompt(frame: &mut Frame<'_>, area: Rect, view: &View<'_>, rows: usize, cursor: bool) {
     let width = area.width as usize;
@@ -3055,6 +3151,8 @@ mod tests {
             commands: CommandLevel::Command,
             menu: None,
             picker: None,
+            startup: None,
+            startup_pick: 0,
             ticks: 0,
             palette: palette(),
             cache: None,
@@ -5771,6 +5869,68 @@ mod tests {
             .expect("the reply is drawn");
         assert_eq!(body, waited + 2, "one blank row between the two");
         assert!(frame.row(waited + 1).trim().is_empty());
+    }
+
+    #[test]
+    fn the_startup_question_replaces_the_prompt_field() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let question = StartupQuestion::new(
+            "Project `/tmp/x` is not trusted.",
+            "Trust this project?",
+            vec!["Trust".to_owned(), "Decline".to_owned()],
+        );
+        let mut view = view(&blocks, &status);
+        view.startup = Some(&question);
+        view.startup_pick = 1;
+        let drawn = drawn_at(&view, 80, 24);
+        assert!(
+            drawn.contains("Project `/tmp/x` is not trusted."),
+            "{drawn}"
+        );
+        assert!(drawn.contains("Trust this project?"), "{drawn}");
+        assert!(drawn.contains("› Decline"), "{drawn}");
+        assert!(drawn.contains('╭') && drawn.contains('╰'), "{drawn}");
+        assert!(!drawn.contains('→'), "no prompt is drawn: {drawn}");
+        assert!(
+            !drawn.contains("Shift+Enter"),
+            "the prompt's hints are gone: {drawn}"
+        );
+        assert!(drawn.contains("Enter choose"), "{drawn}");
+        assert!(drawn.contains("Esc decline"), "{drawn}");
+    }
+
+    #[test]
+    fn a_short_terminal_still_shows_the_startup_question() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let question = StartupQuestion::new(
+            "Project `/tmp/x` is not trusted.",
+            "Trust this project?",
+            vec!["Trust".to_owned(), "Decline".to_owned()],
+        );
+        let mut view = view(&blocks, &status);
+        view.startup = Some(&question);
+        let drawn = drawn_at(&view, 64, 12);
+        assert!(drawn.contains("Trust this project?"), "{drawn}");
+        assert!(drawn.contains("› Trust"), "{drawn}");
+        assert!(drawn.contains("Decline"), "{drawn}");
+    }
+
+    #[test]
+    fn the_startup_question_marks_the_first_choice_when_not_moved() {
+        let blocks = Vec::new();
+        let status = Status::Idle;
+        let question = StartupQuestion::new(
+            "Project `/tmp/x` is not trusted.",
+            "Trust this project?",
+            vec!["Trust".to_owned(), "Decline".to_owned()],
+        );
+        let mut view = view(&blocks, &status);
+        view.startup = Some(&question);
+        let drawn = drawn_at(&view, 80, 24);
+        assert!(drawn.contains("› Trust"), "{drawn}");
+        assert!(drawn.contains("  Decline"), "{drawn}");
     }
 
     #[test]

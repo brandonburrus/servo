@@ -461,3 +461,219 @@ fn a_character_split_across_two_reads_comes_back_whole() {
         assert!(carry.is_empty(), "split at {at} left {carry:?}");
     }
 }
+
+/// A project whose config sets a plugin key is not trusted until the user says
+/// so at the surface; accepting writes the trust and starts the session.
+#[test]
+fn a_tui_prompt_can_grant_trust_for_an_untrusted_project() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.wait_for("Enter choose");
+    assert!(
+        surface.screen.text().contains("Esc decline"),
+        "the question box replaces the prompt inbox hints: {}",
+        surface.screen.text()
+    );
+    assert!(
+        !surface.screen.text().contains(SETTLED) && !surface.screen.text().contains("→"),
+        "the prompt inbox is replaced, not shown beside the question: {}",
+        surface.screen.text()
+    );
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
+    let value: serde_json::Value = serde_json::from_str(&trust).expect("json");
+    assert_eq!(value["version"], 1);
+    let root = project.canonicalize().expect("canonical project");
+    assert_eq!(
+        value["trusted_roots"][0],
+        root.to_string_lossy().as_ref(),
+        "{trust}"
+    );
+}
+
+/// A repository is a project even when its config only sets safe presentation
+/// keys, so the surface asks before loading it.
+#[test]
+fn a_tui_prompt_asks_trust_for_an_untrusted_repository_with_safe_config() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::write(
+        project.join(".servo.json"),
+        r#"{"tui": {"bash_verbosity": "command"}}"#,
+    )
+    .expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+
+    let trust = std::fs::read_to_string(home.join(".servo/trust.json")).expect("a trust store");
+    let value: serde_json::Value = serde_json::from_str(&trust).expect("json");
+    let root = project.canonicalize().expect("canonical project");
+    assert_eq!(value["trusted_roots"][0], root.to_string_lossy().as_ref());
+}
+
+/// A repository with no `.servo.json` still gets an explicit trust decision
+/// before the surface opens.
+#[test]
+fn a_tui_prompt_asks_trust_for_an_untrusted_repository_without_config() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project");
+    surface.type_at("\r");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+}
+
+/// Declining the prompt leaves the surface with nothing to start.
+#[test]
+fn a_tui_prompt_can_decline_trust_and_quit() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.type_at("\u{1b}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(
+        !home.join(".servo/trust.json").exists(),
+        "declining must not write the trust store"
+    );
+}
+
+/// `trust.deny_behavior = "no_config"` starts the surface with the gated keys
+/// skipped, and says so instead of silently ignoring them.
+#[test]
+fn a_declined_project_with_no_config_starts_and_names_the_skipped_keys() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::create_dir_all(home.join(".servo")).expect("a servo home");
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{"trust": {"deny_behavior": "no_config"}}"#,
+    )
+    .expect("a user config");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(Vec::new());
+
+    let mut surface = Surface::start_in(&project, &home, &[], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_for("skipped config keys");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(
+        !home.join(".servo/trust.json").exists(),
+        "declining must not write the trust store"
+    );
+}
+
+/// A child session in the same untrusted workspace inherits the surface's
+/// `no_config` decision instead of demanding its own trust decision.
+#[test]
+fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let home = scratch.path().join("home");
+    let project = scratch.path().join("project");
+    for directory in [&home, &project] {
+        std::fs::create_dir_all(directory).expect("a directory");
+    }
+    std::fs::create_dir_all(project.join(".git")).expect("a git directory");
+    std::fs::create_dir_all(home.join(".servo")).expect("a servo home");
+    std::fs::write(
+        home.join(".servo/config.json"),
+        r#"{"trust": {"deny_behavior": "no_config"}}"#,
+    )
+    .expect("a user config");
+    std::fs::write(project.join(".servo.json"), r#"{"secrets": {}}"#).expect("a project config");
+    let mock = Mock::start(vec![
+        Reply {
+            assert: Assert::default(),
+            text: None,
+            tool_calls: vec![common::scenario::ToolCall {
+                name: "bash".to_owned(),
+                arguments: serde_json::json!({
+                    "command": "delegate child work",
+                    "description": "start a child",
+                }),
+            }],
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+        Reply {
+            assert: Assert::default(),
+            text: Some("the child answer".to_owned()),
+            tool_calls: Vec::new(),
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+        Reply {
+            assert: Assert::default(),
+            text: Some("the parent answer".to_owned()),
+            tool_calls: Vec::new(),
+            status: None,
+            retry_after_s: None,
+            delay_ms: 0,
+        },
+    ]);
+
+    let mut surface = Surface::start_with("servo-fixture", &project, &home, &[], &mock);
+    surface.wait_for("Trust this project and load its config?");
+    surface.type_at("\u{1b}");
+    surface.wait_for(SETTLED);
+    surface.wait_for("skipped config keys");
+    surface.type_at("ask the child\r");
+    surface.wait_for("the parent answer");
+    assert_eq!(mock.received(), 3, "the child ran its own turn");
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    assert!(!home.join(".servo/trust.json").exists());
+}

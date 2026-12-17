@@ -21,6 +21,7 @@ pub(crate) enum Command {
     Run(RunArgs),
     Session(SessionArgs),
     Secret(SecretArgs),
+    Trust(TrustArgs),
     Plugin(PluginArgs),
     Sandbox(SandboxArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
@@ -85,6 +86,14 @@ impl Access {
                 "`servo secret` is not available from a bash tool call",
                 "ask a person to manage secrets, or use `servo run <task>`",
             )),
+            Command::Trust(_) => Some(Fail::new(
+                "`servo trust` is not available from a bash tool call",
+                "ask a person to trust or revoke a project",
+            )),
+            Command::Help(topic) if topic.is_trust() => Some(Fail::new(
+                "`servo trust` is not available from a bash tool call",
+                "ask a person to trust or revoke a project",
+            )),
             _ => None,
         }
     }
@@ -105,6 +114,14 @@ pub(crate) enum SecretArgs {
     Set { name: String },
     Get { name: String },
     Rm { name: String },
+}
+
+/// `servo trust`: inspect or change project trust for the current directory.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TrustArgs {
+    Status { json: bool },
+    Grant,
+    Revoke,
 }
 
 /// `servo plugin`: what to ask about the plugins this build installs.
@@ -140,6 +157,10 @@ pub(crate) enum HelpTopic {
     SecretSet,
     SecretGet,
     SecretRm,
+    Trust,
+    TrustStatus,
+    TrustGrant,
+    TrustRevoke,
     Plugin,
     PluginLs,
     Sandbox,
@@ -153,6 +174,15 @@ impl HelpTopic {
         matches!(
             self,
             Self::Secret | Self::SecretLs | Self::SecretSet | Self::SecretGet | Self::SecretRm
+        )
+    }
+
+    /// Whether this page documents project-trust commands an agent must not
+    /// invoke or read about.
+    fn is_trust(self) -> bool {
+        matches!(
+            self,
+            Self::Trust | Self::TrustStatus | Self::TrustGrant | Self::TrustRevoke
         )
     }
 }
@@ -288,6 +318,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         "run" => run_args(&mut parser),
         "session" => session_args(&mut parser),
         "secret" => secret_args(&mut parser),
+        "trust" => trust_args(&mut parser),
         "plugin" => plugin_args(&mut parser),
         "sandbox" => sandbox_args(&mut parser),
         "help" => help_args(&mut parser),
@@ -579,6 +610,61 @@ fn sandbox_status_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Co
     Ok(Command::Sandbox(SandboxArgs::Status { json }))
 }
 
+/// `servo trust <cmd>`: status is the default.
+fn trust_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Trust(TrustArgs::Status { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Trust)),
+        Long("json") => trust_status_args(parser, true),
+        Value(value) => {
+            let sub = value.into_string().map_err(|_| {
+                Fail::new("a sub-command has to be text", "see `servo trust --help`")
+            })?;
+            match sub.as_str() {
+                "status" => trust_status_args(parser, false),
+                "grant" => trust_leaf_args(parser, HelpTopic::TrustGrant, TrustArgs::Grant),
+                "revoke" => trust_leaf_args(parser, HelpTopic::TrustRevoke, TrustArgs::Revoke),
+                other => Err(Fail::new(
+                    format!("`trust {other}` is not a sub-command"),
+                    "the sub-commands are `status`, `grant`, and `revoke`",
+                )),
+            }
+        }
+        other => Err(Fail::new(
+            other.unexpected().to_string(),
+            "options belong to a sub-command; see `servo trust --help`",
+        )),
+    }
+}
+
+fn trust_status_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::TrustStatus)),
+            Long("json") => json = true,
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Trust(TrustArgs::Status { json }))
+}
+
+fn trust_leaf_args(
+    parser: &mut lexopt::Parser,
+    topic: HelpTopic,
+    command: TrustArgs,
+) -> Result<Command, Fail> {
+    if let Some(arg) = parser.next()? {
+        match arg {
+            Short('h') | Long("help") => return Ok(Command::Help(topic)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Trust(command))
+}
+
+/// `servo plugin <cmd>`: listing is the only one, and the default.
 fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Plugin(PluginArgs::Ls { json: false }));
@@ -723,6 +809,10 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::SecretSet => SECRET_SET_HELP,
         HelpTopic::SecretGet => SECRET_GET_HELP,
         HelpTopic::SecretRm => SECRET_RM_HELP,
+        HelpTopic::Trust => TRUST_HELP,
+        HelpTopic::TrustStatus => TRUST_STATUS_HELP,
+        HelpTopic::TrustGrant => TRUST_GRANT_HELP,
+        HelpTopic::TrustRevoke => TRUST_REVOKE_HELP,
         HelpTopic::Plugin => PLUGIN_HELP,
         HelpTopic::PluginLs => PLUGIN_LS_HELP,
         HelpTopic::Sandbox => SANDBOX_HELP,
@@ -732,7 +822,7 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         Access::Human => text.to_owned(),
         Access::AgentBash => match topic {
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>"]),
+            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"]),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
             _ => text.to_owned(),
         },
@@ -764,6 +854,7 @@ Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, or inspect a session
   secret <cmd>           Store, list, and remove secrets from the OS keychain
+  trust <cmd>            Show, grant, or revoke trust for this project root
   plugin <cmd>           Show the plugins this build installs
   sandbox <cmd>          Show how commands would be confined
   help [command]         Show this text, or one command's
@@ -941,6 +1032,42 @@ Options:
   --json    Print one versioned JSON object (schema_version 1)
 ";
 
+const TRUST_HELP: &str = "\
+Usage: servo trust <cmd>
+
+Manage trust for the current project workspace and its `.servo.json`. Without a
+command, show whether this project is trusted. Trust is keyed by the canonical
+project root and stored in `$SERVO_HOME/trust.json`, outside project config.
+
+Sub-commands:
+  status [options]   Show the project root and whether it is trusted
+  grant              Trust this project
+  revoke             Revoke trust for this project
+";
+
+const TRUST_STATUS_HELP: &str = "\
+Usage: servo trust status [options]
+
+Show the canonical project root for the current directory and whether this
+project is trusted.
+
+Options:
+  --json    Print one JSON object with `root` and `trusted`
+";
+
+const TRUST_GRANT_HELP: &str = "\
+Usage: servo trust grant
+
+Trust this project and allow its `.servo.json` to load. The project root is the
+canonical directory, or the nearest ancestor holding `.git`.
+";
+
+const TRUST_REVOKE_HELP: &str = "\
+Usage: servo trust revoke
+
+Remove trust for this project. Takes effect on the next start.
+";
+
 const PLUGIN_HELP: &str = "\
 Usage: servo plugin <cmd>
 
@@ -987,6 +1114,9 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Secret, "set") => HelpTopic::SecretSet,
             (HelpTopic::Secret, "get") => HelpTopic::SecretGet,
             (HelpTopic::Secret, "rm" | "remove" | "delete") => HelpTopic::SecretRm,
+            (HelpTopic::Trust, "status") => HelpTopic::TrustStatus,
+            (HelpTopic::Trust, "grant") => HelpTopic::TrustGrant,
+            (HelpTopic::Trust, "revoke") => HelpTopic::TrustRevoke,
             (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
             (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
             (_, other) => {
@@ -1005,6 +1135,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
         "run" => HelpTopic::Run,
         "session" => HelpTopic::Session,
         "secret" => HelpTopic::Secret,
+        "trust" => HelpTopic::Trust,
         "plugin" => HelpTopic::Plugin,
         "sandbox" => HelpTopic::Sandbox,
         "help" => HelpTopic::Root,
@@ -1236,6 +1367,99 @@ mod tests {
         assert!(!root.contains("secret"), "{root}");
         let human = help(HelpTopic::Root, Access::Human);
         assert!(human.contains("secret <cmd>"), "{human}");
+    }
+
+    #[test]
+    fn every_trust_form_parses() {
+        assert_eq!(
+            parse_args(&["trust"]).unwrap(),
+            Command::Trust(TrustArgs::Status { json: false })
+        );
+        assert_eq!(
+            parse_args(&["trust", "status"]).unwrap(),
+            Command::Trust(TrustArgs::Status { json: false })
+        );
+        assert_eq!(
+            parse_args(&["trust", "status", "--json"]).unwrap(),
+            Command::Trust(TrustArgs::Status { json: true })
+        );
+        assert_eq!(
+            parse_args(&["trust", "--json"]).unwrap(),
+            Command::Trust(TrustArgs::Status { json: true })
+        );
+        assert_eq!(
+            parse_args(&["trust", "grant"]).unwrap(),
+            Command::Trust(TrustArgs::Grant)
+        );
+        assert_eq!(
+            parse_args(&["trust", "revoke"]).unwrap(),
+            Command::Trust(TrustArgs::Revoke)
+        );
+        assert!(parse_args(&["trust", "grant", "--json"]).is_err());
+        assert!(parse_args(&["trust", "bogus"]).is_err());
+    }
+
+    #[test]
+    fn every_trust_help_topic_is_reachable() {
+        assert_eq!(
+            parse_args(&["trust", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Trust)
+        );
+        assert_eq!(
+            parse_args(&["trust", "status", "--help"]).unwrap(),
+            Command::Help(HelpTopic::TrustStatus)
+        );
+        assert_eq!(
+            parse_args(&["trust", "grant", "--help"]).unwrap(),
+            Command::Help(HelpTopic::TrustGrant)
+        );
+        assert_eq!(
+            parse_args(&["trust", "revoke", "--help"]).unwrap(),
+            Command::Help(HelpTopic::TrustRevoke)
+        );
+        for (argv, topic) in [
+            (&["help", "trust"][..], HelpTopic::Trust),
+            (&["help", "trust", "status"][..], HelpTopic::TrustStatus),
+            (&["help", "trust", "grant"][..], HelpTopic::TrustGrant),
+            (&["help", "trust", "revoke"][..], HelpTopic::TrustRevoke),
+        ] {
+            assert_eq!(parse_args(argv).unwrap(), Command::Help(topic), "{argv:?}");
+        }
+        let text = help(HelpTopic::Trust, Access::Human);
+        assert!(text.contains("status"), "{text}");
+        assert!(text.contains("grant"), "{text}");
+        assert!(text.contains("revoke"), "{text}");
+        assert!(help(HelpTopic::TrustStatus, Access::Human).contains("--json"));
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_manage_or_read_about_trust() {
+        let access = Access::AgentBash;
+        for argv in [
+            &["trust"][..],
+            &["trust", "status"][..],
+            &["trust", "status", "--json"][..],
+            &["trust", "grant"][..],
+            &["trust", "revoke"][..],
+            &["trust", "--help"][..],
+            &["trust", "grant", "--help"][..],
+            &["help", "trust"][..],
+            &["help", "trust", "grant"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = access
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+        }
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(!root.contains("trust"), "{root}");
+        let human = help(HelpTopic::Root, Access::Human);
+        assert!(human.contains("trust <cmd>"), "{human}");
     }
 
     #[test]

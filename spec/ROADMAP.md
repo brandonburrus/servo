@@ -515,9 +515,9 @@ milestones continue at `M13`.
     - [ ] **S103** — `servo run --approve never|always` overrides the user-only `permissions.approval.headless` policy for the run. Default to `never`; don't wait on a prompt in a headless run.
     - [ ] **S104** — Prove an approved rerun does not change the default executor or authorize subsequent commands.
     - [ ] **S370** — `/permissions [ls]` shows the approval policy in force for the session and for headless runs, every escalation granted this session with its extent, and which first-match `F38` `permissions.rules` entry decided and from which config source; rules never widen sandbox containment. It narrows or inspects only: widening still needs the approval prompt (`S102`) or a config change, so one keystroke cannot grant standing access.
-  - [ ] **F37 — Project trust** (M3) (P1) (after `F17`)
-    - [ ] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
-    - [ ] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
+  - [x] **F37 — Project trust** (M3) (P1) (after `F17`)
+    - [x] **S105** — Require an explicit trust decision before allowing a project to register external plugins or commands.
+    - [x] **S106** — Keep trusted projects from overriding user-only credentials or weakening sandbox policy.
   - [ ] **F33 — Background jobs** (M6) (P2) (after `F31`, `F42`, `F45`)
     - [ ] **S91** — `job start [--name NAME] -- <command...>` runs through the selected executor in the caller's directory and returns a job ID immediately.
     - [ ] **S92** — `job list` reports ID, optional name, status, age, log size, and whether output was truncated.
@@ -775,9 +775,11 @@ milestones continue at `M13`.
 ### Configuration ownership notes
 
 Persistent-shell limits (`S96`/`S444`), provider and executor selection (`S129`),
-the local provider (`F98`), agent/skill discovery (`F49`/`S305`), plugin registration
-(`F47`), and project trust (`F37`) introduce no additional config keys. `F37`
-stores trust state in its own contract, not in config.
+the local provider (`F98`), agent/skill discovery (`F49`/`S305`), and plugin registration
+(`F47`) introduce no additional config keys. `F37` stores trust decisions in
+`$SERVO_HOME/trust.json`, not in config; config adds only the user-only
+`trust.deny_behavior` (`quit` default or `no_config`) that selects what the TUI
+does after the TUI's startup trust question is declined, and project layers reject it.
 
 ## Deferred
 

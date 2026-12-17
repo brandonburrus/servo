@@ -182,16 +182,18 @@ The setting arrives with background jobs (`F33`).
     permission, and redaction values follow that session's config while the file
     writer and failure latch stay shared by the process.
 - **Required, no defaults:** `model.default` (after `SERVO_MODEL`/`-m` precedence), plus the resolved provider's `base_url` and a usable key for every explicitly configured role. With `api_key_env`, the named variable must be set and non-empty. Without `api_key_env`, the provider reads `api_key_secret` when set or the default logical secret `provider/<name>` from the `secrets` plugin; the key is resolved at startup, so a missing secret or disabled/missing plugin fails before the first request with an error that names the secret and the plugin. Logical names are 1-200 characters from letters, digits, `.`, `_`, `/`, and `-`; the keychain account adds the `servo-agent/` prefix (`servo-agent/provider/openai`), and `servo secret` hides that prefix. Keychain values are stored per user and never written to config, a session log, or diagnostics. Every check runs at startup, so a missing key never fails on the first request. The prompt-inspection and TUI-config loaders validate every other domain without requiring a model or API key; when they load a config, they agree with the session loader.
-- **User-only keys:** a project `.servo.json` may not set:
+- **User-only keys:** a project `.servo.json` may not set, whether or not the project is trusted:
   - `providers.*.base_url`, `providers.*.api_key_env`, `providers.*.api_key_secret`, `providers.*.api`, `providers.*.headers`, `providers.*.capabilities` (when added), or a provider model's `capabilities` / `default_reasoning_effort` (when added)
   - `bash.env_strip`
   - anything under `telemetry`
   - anything under `logging`
   - `experimental`
-  - any plugin/built-in top-level block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, `sandbox.hook_timeout_s`, and planned `permissions` and `session`; plugin registration waits for the trust contract (`F37`)
+  - anything under `trust`
+  - host-owned plugin controls: `disabled` and `hook_timeout_s` in any plugin/built-in block, including `tui.disabled`, `tui.hook_timeout_s`, `sandbox.disabled`, and `sandbox.hook_timeout_s`
   - `tui.submit_while_running` (a session-behavior setting, not rendering)
 
   A cloned repository could otherwise send the API key or transcripts elsewhere, register code, or weaken sandboxing; setting one is an error naming the file and key, and these keys come only from user config, environment, or flags. `sandbox` is shape-checked in project files and then narrowed against the effective user settings as described under **Sandbox**; a project may tighten it but never widen it. A project may set `model` (all roles), `budgets`, `bash` limits, and TUI rendering keys (`tui.bash_verbosity`, `tui.transcript_verbosity`, and future `tui.components`), because those only choose among user-defined endpoints, size warnings, or how much is drawn.
+- **Project trust gates plugin entries.** Any non-core top-level plugin/built-in entry in a project layer is trust-gated. Trust is user state, not a config boolean: the canonical local project root (symlinks resolved, nearest ancestor with `.git`, else the canonical cwd) is recorded in `$SERVO_HOME/trust.json` (falling back to `~/.servo/trust.json`), never in config. The file is `{"version": 1, "trusted_roots": [sorted absolute roots]}`, written owner-only (`0600` on Unix) through a temp file and rename under an exclusive lock. A missing store trusts nothing; a corrupt store, unknown version, or relative entry fails closed only when trust is consulted, for a headless project that sets a gated key or when the TUI asks its startup trust question. Without trust, headless surfaces refuse with an error naming the root and keys and a hint to run `servo trust grant`. Bare `servo` asks once inside the TUI before opening a session, in a startup question box that replaces the prompt field, for any untrusted project workspace (a repository or a directory with project config), even without gated keys. Accepting reloads the project's plugins and model catalogue under trust; declining follows the user-only `trust.deny_behavior` (`quit` default, or `no_config` to start with every layer of the untrusted project's config skipped and a visible notice naming all of its keys; a child session inherits the parent surface's policy). Once trusted, the project's plugin blocks are shape-validated and loaded; security-owned keys in the list above remain hard errors, and external subprocess `command`/`args` remain rejected until `F53`/`S142`. See [ADR-0017](../adr/0017-project-trust-store.md).
 - **`tui` and `sandbox` are shared blocks.** `tui.bash_verbosity` is
   `description`, `command` (the default) or `output`, and says how much of a tool
   block the surface draws: what the agent said it was doing, the command it ran, or
@@ -415,5 +417,9 @@ Future domains, owned by existing roadmap slices, are:
 - **Writes:** config writers preserve JSONC and only ever target user config, never
   project `.servo.json` files; provider credentials are stored through the secrets
   plugin, never in config.
-- **Trust is not a config boolean.** Project trust (`F37`) has its own contract and
-  state; project config does not gain plugin registration by setting a key.
+- **Trust is not a config boolean.** Project trust (`F37`) records canonical project
+  roots in `$SERVO_HOME/trust.json` via `servo trust status [--json] | grant | revoke`,
+  or through the TUI's startup trust question. Config only adds the user-only `trust.deny_behavior`
+  (`quit` default, `no_config`) that chooses what the TUI does after a decline;
+  headless runs always refuse with the grant hint. See
+  [ADR-0017](../adr/0017-project-trust-store.md).

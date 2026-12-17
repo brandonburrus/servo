@@ -24,6 +24,7 @@ pub(crate) const CORE_ROOTS: &[&str] = &[
     "experimental",
     "telemetry",
     "logging",
+    "trust",
 ];
 
 /// Roots reserved for planned core slices so a plugin cannot claim them later.
@@ -132,17 +133,108 @@ static TELEMETRY: Node = Node::Object(&[(
 
 static LOGGING: Node = Node::Object(&[("level", Node::String), ("include_content", Node::Bool)]);
 
-/// Check one file's tree against the shape this build reads, then against the
-/// keys a project file may not set.
+static TRUST: Node = Node::Object(&[("deny_behavior", Node::String)]);
+
+/// Check one user layer against the shape this build reads.
+///
+/// Project layers are checked by [`scan_project`] so their trust-gated keys can
+/// be separated from the keys a project may never set. This entry point folds a
+/// gated key into a hard error for callers that have no trust context.
 pub(super) fn check_layer(
     value: &Value,
     source: &std::path::Path,
     is_project: bool,
 ) -> Result<(), ConfigError> {
+    if is_project {
+        let gated = scan_project(value, source)?;
+        if let Some(first) = gated.first() {
+            let key = first.join(".");
+            return Err(ConfigError::file(
+                source,
+                format!("sets {key}, which requires project trust"),
+                format!(
+                    "run `servo trust grant` in the project root to trust this project's config before it sets {key}"
+                ),
+            ));
+        }
+        return Ok(());
+    }
     let root = value
         .as_object()
         .expect("files check the root object first");
+    check_wrappers_and_model(root, source)?;
+    for (key, value) in root {
+        if is_project_plugin_root(key) {
+            reject_subprocess_fields(key, value, source)?;
+        }
+    }
+    walk_root(root, source, true)
+}
 
+/// Validate a project layer and return the key paths that need trust.
+///
+/// Security-owned keys and external plugin fields are rejected in every mode,
+/// before any trust question. Everything a trusted project may set is validated
+/// here too; only plugin/built-in entries wait for [`check_trusted_project`].
+pub(super) fn scan_project(
+    value: &Value,
+    source: &std::path::Path,
+) -> Result<Vec<Vec<String>>, ConfigError> {
+    let root = value
+        .as_object()
+        .expect("files check the root object first");
+    check_wrappers_and_model(root, source)?;
+    check_project_security(root, source)?;
+
+    for (key, value) in root {
+        if is_project_plugin_root(key) {
+            reject_subprocess_fields(key, value, source)?;
+        }
+    }
+
+    let mut gated = Vec::new();
+    for (key, value) in root {
+        if !is_project_plugin_root(key) {
+            continue;
+        }
+        match value.as_object() {
+            Some(block) if !block.is_empty() => {
+                for field in block.keys() {
+                    gated.push(vec![key.clone(), field.clone()]);
+                }
+            }
+            _ => gated.push(vec![key.clone()]),
+        }
+    }
+
+    walk_root(root, source, false)?;
+    Ok(gated)
+}
+
+/// Validate the plugin/built-in entry shape once the project is trusted.
+pub(super) fn check_trusted_project(
+    value: &Value,
+    source: &std::path::Path,
+    gated: &[Vec<String>],
+) -> Result<(), ConfigError> {
+    let root = value
+        .as_object()
+        .expect("files check the root object first");
+    for path in gated {
+        let Some(id) = path.first() else {
+            continue;
+        };
+        if let Some(block) = root.get(id) {
+            walk(block, &PLUGIN, id, source)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_wrappers_and_model(
+    root: &serde_json::Map<String, Value>,
+    source: &std::path::Path,
+) -> Result<(), ConfigError> {
     // Legacy wrapper forms get a relocation hint in every layer, project
     // included; they are not a user-only security question.
     for &legacy in WRAPPER_ROOTS {
@@ -160,35 +252,134 @@ pub(super) fn check_layer(
              { \"default\": \"<provider>/<model-id>\" }",
         ));
     }
+    Ok(())
+}
 
-    // Checked before the shape walk so a project file naming a user-only key gets
-    // the security message even when the value is also the wrong type.
-    if is_project && let Some((key, user_only)) = project_forbidden(root) {
-        let hint = if user_only {
-            format!(
-                "move {key} to ~/.servo/config.json; plugin, built-in, and session \
-                 behavior settings are user-only until a trusted-project contract exists"
-            )
-        } else {
-            format!(
-                "move {key} to ~/.servo/config.json, or set it through the \
-                 environment; a cloned repository must not be able to redirect \
-                 your key or weaken the sandbox"
-            )
-        };
-        return Err(ConfigError::file(
-            source,
-            format!("sets {key}, which only user config may set"),
-            hint,
-        ));
+/// Reject keys a project may never set, trusted or not, in document order.
+fn check_project_security(
+    root: &serde_json::Map<String, Value>,
+    source: &std::path::Path,
+) -> Result<(), ConfigError> {
+    for (root_key, value) in root {
+        match root_key.as_str() {
+            "providers" => {
+                if let Some(providers) = value.as_object() {
+                    for (name, provider) in providers {
+                        let Some(provider) = provider.as_object() else {
+                            continue;
+                        };
+                        for key in [
+                            "base_url",
+                            "api_key_env",
+                            "api_key_secret",
+                            "api",
+                            "headers",
+                            "capabilities",
+                        ] {
+                            if provider.contains_key(key) {
+                                return Err(user_only_error(
+                                    source,
+                                    &format!("providers.{name}.{key}"),
+                                    false,
+                                ));
+                            }
+                        }
+                        if let Some(models) = provider.get("models").and_then(Value::as_object) {
+                            for (id, profile) in models {
+                                if let Some(profile) = profile.as_object() {
+                                    for key in ["capabilities", "default_reasoning_effort"] {
+                                        if profile.contains_key(key) {
+                                            return Err(user_only_error(
+                                                source,
+                                                &format!("providers.{name}.models.{id}.{key}"),
+                                                false,
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "sandbox" => {
+                if let Some(sandbox) = value.as_object() {
+                    for key in sandbox.keys() {
+                        if matches!(key.as_str(), "disabled" | "hook_timeout_s") {
+                            return Err(user_only_error(source, &format!("sandbox.{key}"), false));
+                        }
+                    }
+                }
+            }
+            "bash" => {
+                if value
+                    .as_object()
+                    .is_some_and(|bash| bash.contains_key("env_strip"))
+                {
+                    return Err(user_only_error(source, "bash.env_strip", false));
+                }
+            }
+            "tui" => {
+                if let Some(tui) = value.as_object() {
+                    for key in tui.keys() {
+                        if matches!(
+                            key.as_str(),
+                            "disabled" | "hook_timeout_s" | "submit_while_running"
+                        ) {
+                            return Err(user_only_error(source, &format!("tui.{key}"), false));
+                        }
+                    }
+                }
+            }
+            "logging" | "telemetry" => {
+                let key = value
+                    .as_object()
+                    .and_then(|map| map.keys().next())
+                    .map(|key| format!("{root_key}.{key}"))
+                    .unwrap_or_else(|| root_key.clone());
+                return Err(user_only_error(source, &key, false));
+            }
+            "experimental" | "trust" => {
+                return Err(user_only_error(source, root_key, false));
+            }
+            key if is_project_plugin_root(key) => {
+                if let Some(block) = value.as_object() {
+                    for field in ["disabled", "hook_timeout_s"] {
+                        if block.contains_key(field) {
+                            return Err(user_only_error(source, &format!("{key}.{field}"), false));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
+    Ok(())
+}
 
-    walk_root(root, source)
+fn is_project_plugin_root(key: &str) -> bool {
+    !CORE_ROOTS.contains(&key)
+        && !PLANNED_CORE_ROOTS.contains(&key)
+        && !LEGACY_ROOTS.contains(&key)
+        && !WRAPPER_ROOTS.contains(&key)
+}
+
+fn user_only_error(source: &std::path::Path, key: &str, _user_only: bool) -> ConfigError {
+    ConfigError::file(
+        source,
+        format!("sets {key}, which only user config may set"),
+        format!(
+            "move {key} to ~/.servo/config.json, or set it through the environment; \
+             a cloned repository must not be able to redirect your key or weaken the \
+             sandbox, or override host-owned plugin controls"
+        ),
+    )
 }
 
 fn walk_root(
     root: &serde_json::Map<String, Value>,
     source: &std::path::Path,
+    include_plugins: bool,
 ) -> Result<(), ConfigError> {
     for (key, value) in root {
         let node = match key.as_str() {
@@ -203,6 +394,7 @@ fn walk_root(
             "tui" => &TUI,
             "telemetry" => &TELEMETRY,
             "logging" => &LOGGING,
+            "trust" => &TRUST,
             "experimental" => {
                 object(value, "experimental", source)?;
                 continue;
@@ -213,10 +405,8 @@ fn walk_root(
                 return Err(unknown_key("", key, &[], source));
             }
             // Every other root is a plugin/built-in entry keyed by id.
-            _ => {
-                reject_subprocess_fields(key, value, source)?;
-                &PLUGIN
-            }
+            _ if include_plugins => &PLUGIN,
+            _ => continue,
         };
         walk(value, node, key, source)?;
     }
@@ -262,118 +452,6 @@ fn walk_map(
         walk(child, inner, &join(path, key), source)?;
     }
     Ok(())
-}
-
-/// The first dotted path a project file may not set, in document order, and
-/// whether the message should use the plugin/built-in wording.
-///
-/// These are the keys that decide where transcripts go, which key is used, and
-/// which plugin or built-in behavior runs, so a cloned repository setting one is
-/// an attempt to exfiltrate or change behavior before a trust contract exists. A
-/// project file may still set `model` (including all roles), `budgets`, `bash`
-/// limits, TUI rendering keys, and a `sandbox` block that only narrows the user's
-/// policy (see `read_layers`).
-fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, bool)> {
-    for (root_key, value) in root {
-        match root_key.as_str() {
-            "model" | "budgets" | "bash" | "sandbox" | "providers" | "tui" | "telemetry"
-            | "logging" => {}
-            // Removed or renamed roots reach the shape walk so their relocation
-            // hint wins over a misleading user-only message.
-            key if LEGACY_ROOTS.contains(&key) => continue,
-            // experimental, planned user-only roots, and all plugin/built-in
-            // blocks are user-only before shape validation.
-            _ => return Some((root_key.clone(), true)),
-        }
-        match root_key.as_str() {
-            "providers" => {
-                if let Some(providers) = value.as_object() {
-                    for (name, provider) in providers {
-                        let Some(provider) = provider.as_object() else {
-                            continue;
-                        };
-                        for key in [
-                            "base_url",
-                            "api_key_env",
-                            "api_key_secret",
-                            "api",
-                            "headers",
-                            "capabilities",
-                        ] {
-                            if provider.contains_key(key) {
-                                return Some((format!("providers.{name}.{key}"), false));
-                            }
-                        }
-                        if let Some(models) = provider.get("models").and_then(Value::as_object) {
-                            for (id, profile) in models {
-                                if let Some(profile) = profile.as_object() {
-                                    for key in ["capabilities", "default_reasoning_effort"] {
-                                        if profile.contains_key(key) {
-                                            return Some((
-                                                format!("providers.{name}.models.{id}.{key}"),
-                                                false,
-                                            ));
-                                        }
-                                    }
-                                }
-                                let _ = id;
-                            }
-                        }
-                    }
-                }
-            }
-            "bash" => {
-                if value
-                    .as_object()
-                    .is_some_and(|bash| bash.contains_key("env_strip"))
-                {
-                    return Some(("bash.env_strip".to_owned(), false));
-                }
-            }
-            "tui" => {
-                if let Some(tui) = value.as_object() {
-                    // Only host-owned controls are user-only here; rendering keys
-                    // and renamed or misspelled keys go to the shape walk for their
-                    // real hint.
-                    for key in tui.keys() {
-                        if matches!(
-                            key.as_str(),
-                            "disabled" | "hook_timeout_s" | "submit_while_running"
-                        ) {
-                            return Some((format!("tui.{key}"), true));
-                        }
-                    }
-                }
-            }
-            "sandbox" => {
-                if let Some(sandbox) = value.as_object() {
-                    for key in sandbox.keys() {
-                        if matches!(key.as_str(), "disabled" | "hook_timeout_s") {
-                            return Some((format!("sandbox.{key}"), true));
-                        }
-                    }
-                }
-            }
-            "logging" => {
-                if let Some(map) = value.as_object()
-                    && let Some(key) = map.keys().next()
-                {
-                    return Some((format!("logging.{key}"), false));
-                }
-                return Some(("logging".to_owned(), false));
-            }
-            "telemetry" => {
-                if let Some(map) = value.as_object()
-                    && let Some(key) = map.keys().next()
-                {
-                    return Some((format!("telemetry.{key}"), false));
-                }
-                return Some(("telemetry".to_owned(), false));
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn walk(
@@ -882,7 +960,11 @@ mod tests {
                 json!({ "providers": { "openai": { "api": "other" } } }),
                 "providers.openai.api",
             ),
-            (json!({ "hello": { "disabled": true } }), "hello"),
+            (
+                json!({ "sandbox": { "disabled": true } }),
+                "sandbox.disabled",
+            ),
+            (json!({ "hello": { "disabled": true } }), "hello.disabled"),
             (json!({ "bash": { "env_strip": [] } }), "bash.env_strip"),
             (
                 json!({ "telemetry": { "otlp": { "endpoint": "http://localhost:4317" } } }),

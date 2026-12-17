@@ -46,7 +46,7 @@ sequenceDiagram
 
 1. **Manifests, before anything registers.** The id matches the rule above, no two plugins share an id, and `api_version` equals `servo_plugin_api::API_VERSION`. This is checked for the whole list first so a broken build reports the problem rather than a registration side effect.
 2. **Top-level `<id>` names an installed plugin.** A top-level config entry for an id this build does not have is an error, not a no-op: silently ignoring it would make `jobs.disabled` look applied in a build without `jobs`, and the setting would seem to take effect the moment the plugin was linked in. Core roots are not plugin ids and collide rather than shadowing core settings.
-3. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register. Plugin entries are user config only until project trust is granted; TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
+3. **The enabled set.** `<id>.disabled: true` drops the plugin before it is asked to register. Plugin entries in project config require a project trust grant (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); TUI presentation keys are the exception and extract to the core TUI config rather than the plugin. Host-owned `disabled` and `hook_timeout_s` remain user-only even for a trusted project. Every build marks a required set, and disabling one of those is an error rather than a silent no-op: `servo-agent-core` cannot start a session, and the headless surface is what `servo run` is.
 4. **Registration, in static list order.** An `Err` from `register` names the plugin and its settings key, and startup stops: a plugin that cannot configure itself is a plugin that would misbehave quietly.
 
 The enabled ids and versions, in load order, are recorded in `session.created` so a stored session names the build it ran on. `Manifest::priority` orders contributions against each other — prompt blocks at equal `order()`, the command index, hook chains — and never reorders the list.
@@ -182,7 +182,7 @@ pub enum HookOutcome { Continue, Stop { reason: String }, Deny { reason: String 
 - **The host mints the context.** `SessionState` is the host's handle on a session's map, and `SessionState::ctx(session, cwd, plugin)` is the only way to build one. A plugin cannot ask for a context tagged as another plugin, so isolation is a property of the type rather than of a convention a plugin follows.
 - **One plugin's bad value is not the session's.** A default value is built outside the lock and then inserted, and every lock read recovers a poisoned guard, so a `Default` that panics costs that one `with_state` call and leaves the rest of the map usable.
 
-**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project registration waits for the project trust contract and remains user-only until then.
+**Config shape:** a plugin is configured under a top-level entry keyed by its id, with no `plugin` or `plugins` wrapper. The host reserves `disabled` and `hook_timeout_s` in every entry; an external plugin will use host-owned `command` and `args` in the same top-level shape (no TOML `[[external]]` table), but until the subprocess host ships (`F53`/`S142`) entries setting either field are rejected with a hint naming that ownership. Project config may set plugin entries only after the project is trusted (`F37`, [ADR-0017](../adr/0017-project-trust-store.md)); an untrusted project's gated keys are refused headlessly, asked about in the TUI's startup question box, or skipped per `trust.deny_behavior`, and the project's plugin block is shape-validated only once trust applies.
 
 **Ordering:** ascending `priority`, then plugin id. The first `Stop` or `Deny` short-circuits the remaining hooks at that point. Mutations are visible to later hooks.
 
@@ -259,6 +259,7 @@ pub struct FrontendStart {
     pub task: Option<String>,              // sent as the session's first turn
     pub commands: CommandLevel,            // how much of a command the surface shows
     pub transcript: TranscriptVerbosity,   // full or condensed working
+    pub warnings: Vec<String>,             // startup notices such as skipped untrusted config keys
 }
 ```
 

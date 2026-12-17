@@ -7,7 +7,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use servo_agent_sdk::{
-    CallId, ContentPart, Event, EventPayload, ReapOutcome, ToolCallDelta, TurnId, TurnReason, Usage,
+    CallId, ContentPart, Event, EventPayload, ReapOutcome, StartupQuestion, ToolCallDelta, TurnId,
+    TurnReason, Usage,
 };
 use servo_agent_sdk::{CommandLevel, StreamItem, TranscriptVerbosity, TurnOutcome};
 use std::borrow::Cow;
@@ -545,6 +546,10 @@ pub(crate) struct App {
     closed: Option<u64>,
     /// The list a command is asking the person to choose from, while it waits.
     pub(crate) picker: Option<crate::picker::Picker>,
+    /// The question blocking the session from opening, while the surface waits.
+    pub(crate) startup: Option<StartupQuestion>,
+    /// Which startup choice the reader is on.
+    pub(crate) startup_pick: usize,
     /// The turn whose events are the ones arriving.
     turn: Option<TurnId>,
     /// The first block that belongs to the turn in flight.
@@ -623,6 +628,8 @@ impl App {
             walk: None,
             closed: None,
             picker: None,
+            startup: None,
+            startup_pick: 0,
             turn: None,
             turn_start: 0,
             quit: false,
@@ -636,6 +643,33 @@ impl App {
             thinking: None,
             turn_ms: None,
         }
+    }
+
+    /// Put `question` in the prompt slot until it is answered.
+    pub(crate) fn asking(&mut self, question: StartupQuestion) {
+        self.startup = Some(question);
+        self.startup_pick = 0;
+    }
+
+    /// Move the startup choice, wrapping at either end.
+    pub(crate) fn startup_move(&mut self, down: bool) {
+        let Some(question) = &self.startup else {
+            return;
+        };
+        let count = question.choices.len();
+        if count == 0 {
+            return;
+        }
+        self.startup_pick = if down {
+            (self.startup_pick + 1) % count
+        } else {
+            (self.startup_pick + count - 1) % count
+        };
+    }
+
+    /// The choice the reader picked, the first being acceptance.
+    pub(crate) fn startup_choice(&self) -> Option<bool> {
+        self.startup.as_ref().map(|_| self.startup_pick == 0)
     }
 
     /// Point the title row at the workspace the session actually runs in.
@@ -2470,6 +2504,41 @@ mod tests {
     /// The title row names the workspace the session runs in, not the directory
     /// `servo` was typed in: a session resumed from another project would
     /// otherwise be titled with the project it was resumed from.
+    #[test]
+    fn the_startup_question_starts_on_the_first_choice() {
+        let mut app = app();
+        assert_eq!(app.startup_choice(), None);
+        app.asking(StartupQuestion::new(
+            "Project `/tmp/x` is not trusted.",
+            "Trust this project?",
+            vec!["Trust".to_owned(), "Decline".to_owned()],
+        ));
+        assert_eq!(app.startup_choice(), Some(true));
+        app.startup_move(false);
+        assert_eq!(
+            app.startup_choice(),
+            Some(false),
+            "moving up from the first choice wraps to the last"
+        );
+        app.startup_move(true);
+        assert_eq!(
+            app.startup_choice(),
+            Some(true),
+            "moving down from the last choice wraps to the first"
+        );
+        app.startup_move(true);
+        assert_eq!(app.startup_choice(), Some(false));
+    }
+
+    #[test]
+    fn a_startup_question_without_choices_keeps_its_choice() {
+        let mut app = app();
+        app.asking(StartupQuestion::new("detail", "question", Vec::new()));
+        app.startup_move(true);
+        app.startup_move(false);
+        assert_eq!(app.startup_choice(), Some(true));
+    }
+
     #[test]
     fn the_title_follows_the_sessions_own_workspace() {
         let dir =

@@ -26,7 +26,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use servo_agent_sdk::{
     CreateOpts, EndReason, Error, EventStream, Frontend, FrontendStart, Opened, Result, ResumeOpts,
-    SessionHandle, SessionManager, SlashCommand, StreamItem, TurnOutcome,
+    SessionHandle, SessionManager, SlashCommand, StartupQuestion, StreamItem, TurnOutcome,
 };
 use servo_agent_sdk::{EventPayload, SessionId, SessionInfo, TurnId, TurnReason};
 
@@ -79,18 +79,38 @@ impl Frontend for Interactive {
         let _ = self.commands.set(commands);
     }
 
-    async fn run(&self, manager: Arc<dyn SessionManager>, start: FrontendStart) -> Result<u8> {
+    async fn run(&self, manager: Arc<dyn SessionManager>, mut start: FrontendStart) -> Result<u8> {
+        let mut refreshed = None;
+        let mut startup_warnings = Vec::new();
+        if let Some(question) = manager.startup_question() {
+            let accept = self.startup(Arc::clone(&manager), &start, question).await?;
+            let answer = manager.answer_startup(accept).await?;
+            if !answer.proceed {
+                return Ok(0);
+            }
+            startup_warnings.extend(answer.warnings);
+            if let Some(level) = answer.command_level {
+                start.commands = level;
+            }
+            if let Some(transcript) = answer.transcript {
+                start.transcript = transcript;
+            }
+            refreshed = answer.commands;
+        }
+        let commands =
+            refreshed.unwrap_or_else(|| self.commands.get().cloned().unwrap_or_default());
         let here = here()?;
         let Opened {
             session: opened,
-            warnings,
+            mut warnings,
         } = open(&*manager, &start, &here).await?;
+        warnings.extend(startup_warnings);
         // A failure once the session is open still gives it back: the manager
         // holds the closer, so a session returned without one keeps its teardown,
         // and whatever runs at the end of a session, from happening.
         let mut kept = opened;
         match self
-            .attend(Arc::clone(&manager), start, warnings, &mut kept)
+            .attend(Arc::clone(&manager), start, warnings, &mut kept, commands)
             .await
         {
             Ok(code) => Ok(code),
@@ -177,6 +197,24 @@ impl Stops {
 }
 
 impl Interactive {
+    /// Ask the manager's startup question in the prompt slot, before a session
+    /// is opened. `true` takes the first choice; Esc and Ctrl-C decline.
+    async fn startup(
+        &self,
+        manager: Arc<dyn SessionManager>,
+        start: &FrontendStart,
+        question: StartupQuestion,
+    ) -> Result<bool> {
+        trace::install();
+        let screen = Screen::enter().map_err(terminal_error)?;
+        let terminal =
+            Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
+        let mut app = App::new(start.model.clone().unwrap_or_default(), History::load());
+        app.asking(question);
+        let shared = Shared::new(app, screen, terminal, Vec::new(), manager);
+        shared.startup().await
+    }
+
     /// Draw, fold, and answer keys until the surface quits.
     async fn attend(
         &self,
@@ -184,6 +222,7 @@ impl Interactive {
         start: FrontendStart,
         warnings: Vec<String>,
         session: &mut Arc<dyn SessionHandle>,
+        commands: Vec<Arc<dyn SlashCommand>>,
     ) -> Result<u8> {
         // One read of the session says both what model it is on and where it
         // runs, and the second is the one a resume of another project's session
@@ -218,7 +257,6 @@ impl Interactive {
         let screen = Screen::enter().map_err(terminal_error)?;
         let terminal =
             Terminal::new(CrosstermBackend::new(io::stdout())).map_err(terminal_error)?;
-        let commands = self.commands.get().cloned().unwrap_or_default();
         let shared = Shared::new(app, screen, terminal, commands, Arc::clone(&manager));
         // The replay was folded before the surface existed, so the first frame
         // says how long that batch waited for a terminal to draw it in.
