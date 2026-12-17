@@ -41,9 +41,10 @@ remove `.github/workflows/release.yml`.
   `main` with `HEAD` equal to `origin/main`. The skill refuses a dirty tree and
   does not stash or reset.
 - **Version selection:** the skill reads commits since the previous final
-  `v<major>.<minor>.<patch>` tag and applies minor or patch semantics, using
-  major only when the owner explicitly asks for major. A breaking change without
-  an explicit major request stops for a decision. Prereleases use
+  `v<major>.<minor>.<patch>` tag, reviews what changed, and chooses a minor or
+  patch bump. A breaking change (`!` or `BREAKING CHANGE:`) is classified by
+  the change itself rather than forcing a major bump; major is used only when
+  the owner explicitly asks for major. Prereleases use
   `v<major>.<minor>.<patch>-rc.<n>` only when explicitly requested.
 - **Phase 1 — one release PR:** on clean synced `main`, the skill checks tags
   and the crates.io sparse index for all five published crates, writes
