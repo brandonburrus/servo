@@ -35,6 +35,7 @@ impl Scenario {
             .join(format!("{name}.yaml"));
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("reading {}: {error}", path.display()));
+        let text = text.replace("{version}", env!("CARGO_PKG_VERSION"));
         serde_saphyr::from_str(&text)
             .unwrap_or_else(|error| panic!("parsing {}: {error}", path.display()))
     }

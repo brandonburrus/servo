@@ -481,7 +481,15 @@ mod tests {
             .expect("headless is listed");
         assert_eq!(
             headless.split_whitespace().take(7).collect::<Vec<_>>(),
-            ["headless", "0.1.0", "on", "(required)", "-", "-", "-"],
+            [
+                "headless",
+                env!("CARGO_PKG_VERSION"),
+                "on",
+                "(required)",
+                "-",
+                "-",
+                "-"
+            ],
             "a column with nothing in it reads as `-`"
         );
     }

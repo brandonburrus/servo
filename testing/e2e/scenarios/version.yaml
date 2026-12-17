@@ -14,7 +14,7 @@ expect:
   processes:
     - exit: 0
       stdout_contains:
-        - "0.1.0 ("
+        - "{version} ("
     - exit: 0
       stdout_contains:
-        - "0.1.0 ("
+        - "{version} ("
