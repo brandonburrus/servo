@@ -63,18 +63,35 @@ Both phases require a clean checkout synced from `main`.
 
      If any crate already has `$VERSION`, stop and tell the owner to choose an explicit new version. Never overwrite or reuse a published version.
 
-3. **Write the changelog.** Read the previous entries in `docs/content/changelog/` for voice and structure. Create `docs/content/changelog/$SLUG.md`, where `SLUG` is the version with every run of non-alphanumeric characters replaced by `-` and trailing `-` trimmed (`0.2.0` becomes `0-2-0`; `0.2.0-rc.1` becomes `0-2-0-rc-1`). Use this frontmatter:
+3. **Write the changelog.** Read `CHANGELOG.md` and the previous entries in
+   `docs/content/changelog/` for voice and structure. Both files carry the same
+   release notes grouped under the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/)
+   categories (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and
+   `Security`), omitting empty categories, internal-only changes, and test-only
+   churn unless it affects users. Do not invent changes.
 
-   ```yaml
-   ---
-   title: Servo <version>
-   description: <one-sentence summary of the release>
-   version: <version>
-   date: "<YYYY-MM-DD>"
-   ---
-   ```
+   - Update the root `CHANGELOG.md`: add `## [<version>] - <YYYY-MM-DD>` directly
+     below `## [Unreleased]`, then the category sections and bullets covering the
+     actual changes since `$PREV_TAG`. Update the link references at the bottom so
+     `[Unreleased]` compares the new tag to `HEAD` and the new version compares
+     the previous tag to the new tag
+     (`https://github.com/brandonburrus/servo/compare/v<prev>...v<version>`).
+   - Create `docs/content/changelog/$SLUG.md`, where `SLUG` is the version with
+     every run of non-alphanumeric characters replaced by `-` and trailing `-`
+     trimmed (`0.2.0` becomes `0-2-0`; `0.2.0-rc.1` becomes `0-2-0-rc-1`). Use
+     this frontmatter:
 
-   Follow it with a concise, user-facing intro and grouped bullets covering the actual changes since `$PREV_TAG`. Group by user-visible area, such as Core agent, Interfaces, Configuration, Plugins and SDK, or Docs. Omit internal-only and test-only churn unless it affects users. Do not invent changes.
+     ```yaml
+     ---
+     title: Servo <version>
+     description: <one-sentence summary of the release>
+     version: <version>
+     date: "<YYYY-MM-DD>"
+     ---
+     ```
+
+     Follow it with a concise, user-facing intro and the same release notes under
+     level-two category headings (`## Added`, `## Changed`, and so on).
 
 4. **Advance the docs and manifests.**
    - Read the outgoing version from `docs/versions.json` (`current`). If that release is not archived, run `task docs:archive -- "$OUTGOING"`. If it is already archived, skip; never edit frozen archives.
@@ -96,10 +113,11 @@ Both phases require a clean checkout synced from `main`.
 
 5. **Commit and open the PR.**
    - Create the branch with `git switch -c "release/v$VERSION"`.
-   - Stage only the release files: `Cargo.toml`, `Cargo.lock`, `docs/versions.json`, `docs/content/changelog/$SLUG.md`, and the archive directory when it exists:
+   - Stage only the release files: `CHANGELOG.md`, `Cargo.toml`, `Cargo.lock`, `docs/versions.json`, `docs/content/changelog/$SLUG.md`, and the archive directory when it exists:
 
      ```sh
-     git add Cargo.toml Cargo.lock docs/versions.json "docs/content/changelog/$SLUG.md"
+     git add CHANGELOG.md Cargo.toml Cargo.lock docs/versions.json \
+       "docs/content/changelog/$SLUG.md"
      if [ -d "docs/content/versions/$OUTGOING" ]; then
        git add "docs/content/versions/$OUTGOING"
      fi
@@ -108,7 +126,7 @@ Both phases require a clean checkout synced from `main`.
    - Review `git diff --cached --stat`; do not include unrelated files.
    - Commit with `git commit -m "chore: release v$VERSION" -m "Refs: ADR-0014"`.
    - Push the branch with `git push -u origin "release/v$VERSION"`.
-   - Open a ready PR with `gh pr create --base main --head "release/v$VERSION" --title "chore: release v$VERSION" --body "<body>"`. The body must state the bump rationale, link `docs/content/changelog/$SLUG.md`, name the archived outgoing version, and note that publishing, tagging, and the GitHub Release happen after merge by rerunning `/release` on clean synced `main`.
+   - Open a ready PR with `gh pr create --base main --head "release/v$VERSION" --title "chore: release v$VERSION" --body "<body>"`. The body must state the bump rationale, link `CHANGELOG.md` and `docs/content/changelog/$SLUG.md`, name the archived outgoing version, and note that publishing, tagging, and the GitHub Release happen after merge by rerunning `/release` on clean synced `main`.
    - Stop and report the PR URL. Tell the owner to merge the PR, sync `main`, and run `/release` again. Do not publish, tag, or create the GitHub Release in Phase 1.
 
 ## Phase 2: publish after the release PR merges
@@ -116,7 +134,7 @@ Both phases require a clean checkout synced from `main`.
 Run this only from a clean checkout synced from `main`.
 
 1. **Confirm the merged release state.** Check `git status --porcelain`, branch `main`, and `HEAD == origin/main` after `git fetch origin`. Read the workspace version from `Cargo.toml` (`[workspace.package] version`) or `cargo metadata --locked --no-deps --format-version 1`. Set `VERSION` and `SLUG` for it, then verify:
-   - `docs/content/changelog/$SLUG.md` exists.
+   - `CHANGELOG.md` contains a `## [$VERSION]` section, and `docs/content/changelog/$SLUG.md` exists.
    - `docs/versions.json` names `$VERSION` as `current` with `cratesPublished: true`.
    - Resolve `RELEASE_COMMIT` with the same subject lookup as Phase 1, using `VERSION`. It must be non-empty and an ancestor of `HEAD` (`git merge-base --is-ancestor "$RELEASE_COMMIT" HEAD`). If `main` advanced past the release commit, tag `$RELEASE_COMMIT`, not `HEAD`.
    - Check local and remote tags. If the remote tag exists and the local tag does not, fetch it with `git fetch origin "refs/tags/v$VERSION:refs/tags/v$VERSION"`. If `v$VERSION` exists, verify `git rev-list -n 1 "v$VERSION"` equals `$RELEASE_COMMIT`; stop if not. If the tag and the GitHub Release both exist, report that the release is already complete and stop. If the tag exists but the GitHub Release does not, skip publishing and continue at step 3.
@@ -138,7 +156,7 @@ Run this only from a clean checkout synced from `main`.
      ```sh
      awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' \
        "docs/content/changelog/$SLUG.md" \
-       | gh release create "v$VERSION" --verify-tag --title "Servo $VERSION" --notes-file -
+       | gh release create "v$VERSION" --verify-tag --title "$VERSION" --notes-file -
      ```
 
      Add `--prerelease` when `$VERSION` contains `-rc.`. Do not pass `--latest`.

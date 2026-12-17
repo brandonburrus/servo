@@ -25,7 +25,7 @@ npm run release    # node scripts/release.mjs (see Versioning)
 |---|---|
 | `content/latest/` | Current docs rendered under `/docs/` and `/reference/` |
 | `content/versions/<version>/` | Frozen archives rendered under `/v/<version>/...` |
-| `content/changelog/` | Release notes rendered at `/changelog/` |
+| `content/changelog/` | Release notes rendered at `/changelog/`, mirroring the repository root `CHANGELOG.md` |
 | `versions.json` | Single release manifest: current version, archived releases, crate publication state |
 | `src/lib/versioning.ts` | Pure version-routing, manifest validation, and version-switcher helpers |
 | `DESIGN.md` | Docs design system: palette, glass material, type, motion, components |
@@ -81,7 +81,7 @@ When starting the next release cycle:
    release is a valid, shippable state: until the next step names its successor,
    the current docs stay at `/docs/` and the snapshot is not yet routed.
 
-2. Author `content/changelog/<version-with-dashes>.md` for the new release.
+2. Author `content/changelog/<version-with-dashes>.md` for the new release and add the matching section to the repository root `CHANGELOG.md`, following [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 3. Declare the new current version and its release metadata:
 
    ```sh

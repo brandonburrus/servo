@@ -63,6 +63,7 @@ Public documentation for the current release and archived versions lives at
 
 | Doc | What it answers |
 |---|---|
+| [`CHANGELOG.md`](https://github.com/brandonburrus/servo/blob/main/CHANGELOG.md) | Notable changes in each release, in Keep a Changelog format |
 | [`docs/`](https://github.com/brandonburrus/servo/blob/main/docs/README.md) | Authoring, versioning, and deployment for the public docs site |
 | [`spec/ARCHITECTURE.md`](https://github.com/brandonburrus/servo/blob/main/spec/ARCHITECTURE.md) | Constraints, system context, crate map, and the decision register |
 | [`spec/PRD.md`](https://github.com/brandonburrus/servo/blob/main/spec/PRD.md) | What Servo is for, who it is for, and what it must do |
