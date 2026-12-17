@@ -9,7 +9,7 @@ use std::fmt;
 
 use lexopt::prelude::*;
 use servo_agent_core::BASH_ENV;
-use servo_agent_sdk::CommandLevel;
+use servo_agent_sdk::{CommandLevel, ReasoningEffort};
 
 use crate::style;
 
@@ -205,6 +205,8 @@ pub(crate) struct RunArgs {
     pub commands: Option<CommandLevel>,
     /// `-m/--model`, which outranks the config layers.
     pub model: Option<String>,
+    /// `--effort/--thinking`: the reasoning level this run asks for.
+    pub effort: Option<ReasoningEffort>,
     /// `--resume[=<id>]`: continue a stored session, or the latest one in this
     /// directory when no id is attached.
     pub resume: Option<Resume>,
@@ -337,6 +339,7 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
         quiet: false,
         commands: None,
         model: None,
+        effort: None,
         resume: None,
     };
     while let Some(arg) = parser.next()? {
@@ -358,6 +361,31 @@ fn run_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
                         ));
                     }
                 }
+            }
+            Long("effort") | Long("thinking") => {
+                let value = parser.value()?.into_string().map_err(|_| {
+                    Fail::new(
+                        "`--effort` takes a level",
+                        "pass one of the model's reasoning effort levels",
+                    )
+                })?;
+                let effort = ReasoningEffort::parse(&value).map_err(|problem| {
+                    Fail::new(
+                        format!("`--effort {value}` is not a reasoning level: {problem}"),
+                        "pass a single level name, such as `low`, `medium`, or `high`",
+                    )
+                })?;
+                if let Some(existing) = &args.effort
+                    && existing != &effort
+                {
+                    return Err(Fail::new(
+                        format!(
+                            "conflicting reasoning efforts were given: `{existing}` and `{effort}`"
+                        ),
+                        "pass `--effort` or `--thinking` only once",
+                    ));
+                }
+                args.effort = Some(effort);
             }
             Long("no-stream") => args.no_stream = true,
             Long("json") => args.json = true,
@@ -884,6 +912,8 @@ Options:
                         output (default: command)
   -q, --quiet           Keep the command block, drop its output and progress
   -m, --model <spec>    Use `provider/model`, or `model` on the default provider
+      --effort LEVEL, --thinking LEVEL
+                        Ask for a reasoning effort level the model supports
   -r, --resume[=<id>]   Continue a session: the id after `=`, or the latest one
                         in this directory
 
@@ -1474,6 +1504,7 @@ mod tests {
                 quiet: true,
                 commands: None,
                 model: Some("local/llama".to_owned()),
+                effort: None,
                 resume: None,
             })
         );
@@ -1521,6 +1552,36 @@ mod tests {
 
         let error = parse_args(&["run", "--bash-verbosity", "verbose", "x"]).unwrap_err();
         assert!(error.to_string().contains("not a level"), "{error}");
+    }
+
+    #[test]
+    fn effort_and_thinking_name_the_same_reasoning_level() {
+        let Command::Run(args) = parse_args(&["run", "--effort", "high", "x"]).unwrap() else {
+            panic!("expected run")
+        };
+        assert_eq!(args.effort, Some(ReasoningEffort::parse("high").unwrap()));
+
+        let Command::Run(args) = parse_args(&["run", "--thinking", "low", "x"]).unwrap() else {
+            panic!("expected run")
+        };
+        assert_eq!(args.effort, Some(ReasoningEffort::parse("low").unwrap()));
+
+        let Command::Run(args) =
+            parse_args(&["run", "--effort", "high", "--thinking", "high", "x"]).unwrap()
+        else {
+            panic!("expected run")
+        };
+        assert_eq!(args.effort, Some(ReasoningEffort::parse("high").unwrap()));
+    }
+
+    #[test]
+    fn effort_rejects_missing_empty_invalid_and_conflicting_values() {
+        assert!(parse_args(&["run", "--effort"]).is_err());
+        assert!(parse_args(&["run", "--effort", "", "x"]).is_err());
+        let error = parse_args(&["run", "--effort", "too hard", "x"]).unwrap_err();
+        assert!(error.to_string().contains("single token"), "{error}");
+        let error = parse_args(&["run", "--effort", "low", "--thinking", "high", "x"]).unwrap_err();
+        assert!(error.to_string().contains("conflicting"), "{error}");
     }
 
     #[test]

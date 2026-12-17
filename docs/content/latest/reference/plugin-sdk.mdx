@@ -12,7 +12,7 @@ Plugins may depend only on `servo-agent-sdk`. `task deps:rule` enforces that.
 
 The crate root re-exports three areas:
 
-- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`, `Hook`, `PromptContribution`, `Frontend`, `SlashCommand`, `SessionManager`, `SessionHandle`, `Provider`, `Executor`, `ExecutorFactory`, `ExecutorContext`, `ProcessExecutor`, the sandbox policy types (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`, `NetworkDenial`, `AuditSink`), and all protocol types.
+- **Seams and wire types** at the root: `Plugin`, `Registry`, `Command`, `Hook`, `PromptContribution`, `Frontend`, `SlashCommand`, `SessionManager`, `SessionHandle`, `ReasoningInfo`, `Provider`, `Executor`, `ExecutorFactory`, `ExecutorContext`, `ProcessExecutor`, the sandbox policy types (`NetworkMode`, `NetworkPolicy`, `HostPort`, `SandboxPosture`, `NetworkDenial`, `AuditSink`), and all protocol types.
 - **`servo_agent_sdk::protocol`**: serializable event, message, session, snapshot, hook, prompt, and usage types.
 - **`servo_agent_sdk::palette`**: the role-based colour tokens both terminal surfaces share, including the light/plain selection.
 
@@ -37,7 +37,7 @@ re-exported at the root.
 |---|---|
 | Events | `Event`, `EventPayload` (all variants in the [Servo Events reference](/reference/servo-events/)), `TurnReason`, `StoppedBy`, `ReapOutcome`, `ChildKind`, `PluginRef`, `ToolCallDelta`, `ErrorKind` |
 | Messages | `Message`, `Role`, `ContentPart`, `ToolCall`, `ToolDefinition`, `FinishReason`, `Usage` |
-| Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo` |
+| Model I/O | `ModelRequest`, `WireRequest`, `ModelDelta`, `ModelInfo`, `ReasoningEffort` |
 | Sessions | `SessionId`, `MsgId`, `TurnId`, `ReqId`, `CallId`, `InvocationId`, `SessionMeta`, `SessionStatus`, `SessionSnapshot`, `Warning`, `BlobRef`, `Sha256Hex` |
 | Hooks and prompts | `HookPoint`, `HookEvent` (non-exhaustive), `PromptEnv` |
 

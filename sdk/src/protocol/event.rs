@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::protocol::{ContentPart, FinishReason, HookPoint, ToolCall, Usage, id_type};
+use crate::protocol::{
+    ContentPart, FinishReason, HookPoint, ReasoningEffort, ToolCall, Usage, id_type,
+};
 
 id_type! {
     /// Identifies a session; also its directory name.
@@ -221,6 +223,10 @@ pub enum EventPayload {
         plugins: Vec<PluginRef>,
         system_prompt_sha256: Sha256Hex,
         system_prompt_blob: BlobRef,
+        /// The effort the session started on, when its model supports effort
+        /// control. Absent means the model's default or no control at all.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_effort: Option<ReasoningEffort>,
     },
     /// A stored session was opened again. It carries everything the rest of the
     /// log cannot be trusted for after a crash: what was recovered, and the
@@ -241,6 +247,11 @@ pub enum EventPayload {
         model: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider: Option<String>,
+        /// The effort this run resumed on, when it differs from what the log
+        /// recorded because `--effort` named one. Absent leaves the recorded
+        /// effort in place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_effort: Option<ReasoningEffort>,
     },
     /// The model this session asks changed mid-run.
     ///
@@ -256,6 +267,14 @@ pub enum EventPayload {
         /// The encoder implementation serving `provider`. A switch may cross
         /// encoders, and the transcript is servo's own, so it re-encodes.
         api: String,
+    },
+    /// The effort the session asks its model for changed mid-run.
+    #[serde(rename = "reasoning.changed")]
+    ReasoningChanged {
+        /// The effort the next request carries, or absent to return to the
+        /// model's own default (or no effort control at all).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_effort: Option<ReasoningEffort>,
     },
     #[serde(rename = "user.message")]
     UserMessage {
@@ -273,6 +292,9 @@ pub enum EventPayload {
         api: String,
         encoder_version: u32,
         model: String,
+        /// The effort the request asked for, when one was in force.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reasoning_effort: Option<ReasoningEffort>,
         message_ids: Vec<MsgId>,
         /// The messages a `ModelRequest` hook left in the request, as the JSON
         /// array of the canonical `Message` list, when the hook changed them.
@@ -671,6 +693,7 @@ mod tests {
             system_prompt_blob: BlobRef::new("sha256:abc"),
             model: None,
             provider: None,
+            reasoning_effort: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["type"], "session.resumed");
@@ -679,6 +702,75 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<EventPayload>(json).unwrap(),
             payload
+        );
+    }
+
+    #[test]
+    fn reasoning_effort_events_round_trip_and_omit_when_unset() {
+        let changed = EventPayload::ReasoningChanged {
+            reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
+        };
+        let json = serde_json::to_value(&changed).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"type": "reasoning.changed", "reasoning_effort": "high"})
+        );
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            changed
+        );
+        let cleared = EventPayload::ReasoningChanged {
+            reasoning_effort: None,
+        };
+        let json = serde_json::to_value(&cleared).unwrap();
+        assert_eq!(json, serde_json::json!({"type": "reasoning.changed"}));
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            cleared
+        );
+    }
+
+    #[test]
+    fn resume_records_an_effort_override_and_model_request_records_effort() {
+        let resume = EventPayload::SessionResumed {
+            recovered_events: 0,
+            dropped_bytes: 0,
+            servo_version: "0.1.0".to_owned(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            system_prompt_blob: BlobRef::new("sha256:abc"),
+            model: None,
+            provider: None,
+            reasoning_effort: Some(ReasoningEffort::parse("low").unwrap()),
+        };
+        let json = serde_json::to_value(&resume).unwrap();
+        assert_eq!(json["reasoning_effort"], "low");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            resume
+        );
+
+        let request = EventPayload::ModelRequest {
+            turn_id: TurnId::from("turn_1"),
+            req_id: ReqId::from("req_1"),
+            attempt: 1,
+            provider: "local".to_owned(),
+            api: "chat_completions".to_owned(),
+            encoder_version: 4,
+            model: "gpt-5".to_owned(),
+            reasoning_effort: Some(ReasoningEffort::parse("high").unwrap()),
+            message_ids: Vec::new(),
+            messages_blob: None,
+            tools_blob: None,
+            params: Map::new(),
+            system_prompt_sha256: Sha256Hex::new("abc"),
+            body_sha256: Sha256Hex::new("def"),
+            body_len: 12,
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["reasoning_effort"], "high");
+        assert_eq!(
+            serde_json::from_value::<EventPayload>(json).unwrap(),
+            request
         );
     }
 
@@ -694,6 +786,7 @@ mod tests {
             system_prompt_blob: BlobRef::new("sha256:abc"),
             model: Some("gpt-5".to_owned()),
             provider: Some("local".to_owned()),
+            reasoning_effort: None,
         };
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["model"], "gpt-5");

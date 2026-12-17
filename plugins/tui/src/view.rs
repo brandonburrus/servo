@@ -66,6 +66,8 @@ pub(crate) struct View<'a> {
     /// Where the cursor sits in the prompt, in bytes.
     pub(crate) cursor: usize,
     pub(crate) model: &'a str,
+    /// The reasoning effort the next turn asks for, when one is in effect.
+    pub(crate) effort: Option<&'a str>,
     /// Where the session runs, as the title row shows it.
     pub(crate) cwd: &'a str,
     /// The branch the working tree is on, when it is a checkout at all.
@@ -136,6 +138,7 @@ impl<'a> From<&'a App> for View<'a> {
             prompt: app.input.text(),
             cursor: app.input.cursor(),
             model: &app.model,
+            effort: app.effort.as_deref(),
             cwd: &app.cwd,
             branch: app.branch.as_deref(),
             usage: app.usage,
@@ -524,6 +527,17 @@ fn draw_status(frame: &mut Frame<'_>, area: Rect, view: &View<'_>) {
         view.model.to_owned(),
         palette.style(Role::Prose),
     )]];
+    // The effort the next turn asks for, dimmed and right after the model,
+    // capitalized like the other bare labels on the surface: it qualifies whose
+    // words these are the way the model does, and is omitted when no level is in
+    // effect so the row does not spend cells saying none.
+    if let Some(effort) = view.effort {
+        let mut chars = effort.chars();
+        let label = chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        });
+        left.push(vec![Span::styled(label, palette.style(Role::Dim))]);
+    }
     // The newest line the reply has streamed, dimmed to a preview: it is the
     // model's words, but the row is not where they are read, and one long line
     // stops the row saying everything else it has to say.
@@ -3127,6 +3141,7 @@ mod tests {
             prompt: "run the tests",
             cursor: "run the tests".len(),
             model: "claude-sonnet-5",
+            effort: None,
             cwd: "~/src/servo",
             branch: Some("agents/tui-visual-design"),
             usage: Some(Usage {
@@ -4080,6 +4095,57 @@ mod tests {
             "the last hint survives: {row:?}"
         );
         assert!(!row.contains("newline"), "the first hint goes: {row:?}");
+    }
+
+    /// The status row shows the reasoning effort the next turn asks for in the
+    /// same dim tone as the other qualifiers, and leaves it out when none is in
+    /// force so the row does not spend cells saying there is none.
+    #[test]
+    fn the_status_row_shows_the_effort_in_force_and_omits_it_when_none() {
+        let status = Status::Idle;
+        let mut shown = view(&[], &status);
+        shown.effort = Some("high");
+        let drawn = drawn_at(&shown, 80, 10);
+        let row = drawn.lines().last().unwrap_or_default();
+        assert!(row.contains("claude-sonnet-5"), "{row:?}");
+        let after_model = row
+            .split_once("claude-sonnet-5")
+            .map(|(_, rest)| rest)
+            .unwrap_or_default();
+        assert!(
+            after_model.contains("High"),
+            "the capitalized effort follows the model: {row:?}"
+        );
+        assert!(
+            !row.contains("effort"),
+            "the segment does not spell out the word effort: {row:?}"
+        );
+        assert!(
+            after_model.find("High") < after_model.find("Ctrl+"),
+            "the effort sits before the keys: {row:?}"
+        );
+
+        let plain = view(&[], &status);
+        let drawn = drawn_at(&plain, 80, 10);
+        let row = drawn.lines().last().unwrap_or_default();
+        assert!(!row.contains("High"), "no effort is not drawn: {row:?}");
+    }
+
+    /// A narrow status row sheds the effort before it lets go of the model, the
+    /// same way the other trailing details give way before the name.
+    #[test]
+    fn a_narrow_status_row_gives_up_the_effort_before_the_model() {
+        let status = Status::Idle;
+        let mut shown = view(&[], &status);
+        shown.effort = Some("high");
+        let drawn = drawn_at(&shown, 20, 10);
+        let row = drawn.lines().last().unwrap_or_default();
+        assert!(row.chars().count() <= 20, "{row:?} is past the row");
+        assert!(
+            row.contains("claude-sonnet-5"),
+            "the model survives: {row:?}"
+        );
+        assert!(!row.contains("High"), "the effort goes first: {row:?}");
     }
 
     /// The title row is drawn whatever else is on it, and the branch leaves

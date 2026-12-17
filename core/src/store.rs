@@ -1792,6 +1792,7 @@ mod tests {
                 plugins: Vec::new(),
                 system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("abc"),
                 system_prompt_blob: BlobRef::new("sha256:abc"),
+                reasoning_effort: None,
             },
         )
     }
@@ -2064,6 +2065,7 @@ mod tests {
                     system_prompt_blob: BlobRef::new("sha256:abc"),
                     model: None,
                     provider: None,
+                    reasoning_effort: None,
                 },
             ))
             .expect("write");
@@ -2850,6 +2852,7 @@ mod tests {
                     system_prompt_blob: BlobRef::new("sha256:abc"),
                     model: Some("b/model".to_owned()),
                     provider: Some("b".to_owned()),
+                    reasoning_effort: None,
                 },
             ))
             .expect("write");

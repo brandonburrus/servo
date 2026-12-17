@@ -6,15 +6,19 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
+use servo_agent_sdk::{
+    CommandLevel, HostPort, NetworkMode, NetworkPolicy, ReasoningEffort, TranscriptVerbosity,
+};
 
 use super::error::ConfigError;
 use super::files::{KeyPath, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
     AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint,
-    KeySource, LogLevel, LoggingConfig, OtlpConfig, OtlpProtocol, ProviderConfig, RESERVED_HEADERS,
-    SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior, TuiConfig,
+    KeySource, LogLevel, LoggingConfig, ModelCapabilities, ModelProfile, OtlpConfig, OtlpProtocol,
+    ProviderCapabilities, ProviderConfig, REASONING_CAPABILITIES_HINT, RESERVED_HEADERS,
+    ReasoningCapabilities, SandboxConfig, TelemetryConfig, TrustConfig, TrustDenyBehavior,
+    TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -137,6 +141,15 @@ fn extract_providers(
                 headers.insert(header, header_value.to_owned());
             }
         }
+        let capabilities =
+            extract_capabilities(value.get("capabilities"), origins, &field("capabilities"))?;
+        let models = extract_models(
+            value.get("models"),
+            origins,
+            &field("models"),
+            name,
+            &capabilities,
+        )?;
         result.insert(
             name.clone(),
             ProviderConfig {
@@ -146,10 +159,179 @@ fn extract_providers(
                 api_key_secret,
                 extra_body,
                 headers,
+                capabilities,
+                models,
             },
         );
     }
     Ok(result)
+}
+
+fn extract_capabilities(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<ProviderCapabilities, ConfigError> {
+    let Some(block) = value else {
+        return Ok(ProviderCapabilities::default());
+    };
+    let reasoning = block.get("reasoning").map(|reasoning| {
+        let efforts_path = append(path, "reasoning.efforts");
+        efforts_from(reasoning.get("efforts"), origins, &efforts_path)
+    });
+    let reasoning = match reasoning {
+        Some(Ok(efforts)) => Some(ReasoningCapabilities { efforts }),
+        Some(Err(error)) => return Err(error),
+        None => None,
+    };
+    Ok(ProviderCapabilities { reasoning })
+}
+
+fn extract_models(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+    provider: &str,
+    provider_capabilities: &ProviderCapabilities,
+) -> Result<BTreeMap<String, ModelProfile>, ConfigError> {
+    let Some(models) = value.and_then(Value::as_object) else {
+        return Ok(BTreeMap::new());
+    };
+    let mut result = BTreeMap::new();
+    for (id, profile) in models {
+        let model_path = append(path, id);
+        let capabilities = match profile.get("capabilities") {
+            None => None,
+            Some(_) => {
+                // Only a declared `efforts` overrides the provider's levels; a
+                // `reasoning` object without one still inherits them.
+                let efforts = profile
+                    .get("capabilities")
+                    .and_then(|caps| caps.get("reasoning"))
+                    .and_then(|reasoning| reasoning.get("efforts"));
+                let reasoning = match efforts {
+                    None => None,
+                    Some(efforts) => {
+                        let efforts_path = append(&model_path, "capabilities.reasoning.efforts");
+                        let efforts = efforts_from(Some(efforts), origins, &efforts_path)?;
+                        Some(ReasoningCapabilities { efforts })
+                    }
+                };
+                Some(ModelCapabilities { reasoning })
+            }
+        };
+        let default_reasoning_effort = match profile.get("default_reasoning_effort") {
+            None => None,
+            Some(Value::String(value)) => {
+                let default_path = append(&model_path, "default_reasoning_effort");
+                let effort = ReasoningEffort::parse(value.clone()).map_err(|error| {
+                    located(
+                        origins,
+                        &default_path,
+                        format!(
+                            "providers.{provider}.models.{id}.default_reasoning_effort is invalid: {error}"
+                        ),
+                        REASONING_CAPABILITIES_HINT,
+                    )
+                })?;
+                let supported = capabilities
+                    .as_ref()
+                    .and_then(|capabilities| capabilities.reasoning.as_ref())
+                    .or(provider_capabilities.reasoning.as_ref());
+                let supported = supported
+                    .map(|reasoning| reasoning.efforts.as_slice())
+                    .unwrap_or(&[]);
+                if !supported.contains(&effort) {
+                    let hint = if supported.is_empty() {
+                        REASONING_CAPABILITIES_HINT.to_owned()
+                    } else {
+                        format!(
+                            "use one of: {}, or declare `{effort}` in \
+                             providers.{provider}.capabilities.reasoning.efforts",
+                            supported
+                                .iter()
+                                .map(ReasoningEffort::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    return Err(located(
+                        origins,
+                        &default_path,
+                        format!(
+                            "providers.{provider}.models.{id}.default_reasoning_effort is `{effort}`, \
+                             which {provider}/{id} does not support"
+                        ),
+                        hint,
+                    ));
+                }
+                Some(effort)
+            }
+            Some(_) => {
+                return Err(wrong_type(
+                    origins,
+                    &append(&model_path, "default_reasoning_effort"),
+                    &format!("providers.{provider}.models.{id}.default_reasoning_effort"),
+                    "a string",
+                ));
+            }
+        };
+        result.insert(
+            id.clone(),
+            ModelProfile {
+                default_reasoning_effort,
+                capabilities,
+            },
+        );
+    }
+    Ok(result)
+}
+
+fn efforts_from(
+    value: Option<&Value>,
+    origins: &Origins,
+    path: &KeyPath,
+) -> Result<Vec<ReasoningEffort>, ConfigError> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let Some(items) = value.as_array() else {
+        return Err(wrong_type(
+            origins,
+            path,
+            &join_path(path),
+            "an array of strings",
+        ));
+    };
+    let mut efforts = Vec::new();
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return Err(wrong_type(
+                origins,
+                path,
+                &join_path(path),
+                "an array of strings",
+            ));
+        };
+        let effort = ReasoningEffort::parse(text).map_err(|error| {
+            located(
+                origins,
+                path,
+                format!("{} is invalid: {error}", join_path(path)),
+                REASONING_CAPABILITIES_HINT,
+            )
+        })?;
+        if !efforts.contains(&effort) {
+            efforts.push(effort);
+        }
+    }
+    Ok(efforts)
+}
+
+fn append(path: &KeyPath, suffix: &str) -> KeyPath {
+    let mut result = path.clone();
+    result.extend(suffix.split('.').map(str::to_owned));
+    result
 }
 
 pub(super) fn extract_sandbox(

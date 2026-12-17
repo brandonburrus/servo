@@ -32,6 +32,8 @@ fn settings(cwd: &Path) -> SessionSettings {
         servo_version: "0.0.0".to_owned(),
         plugins: Vec::new(),
         params: serde_json::Map::new(),
+        reasoning: servo_agent_core::ReasoningProfile::default(),
+        reasoning_effort: None,
         providers: None,
         retry: RetryPolicy::immediate(),
         blobs: None,

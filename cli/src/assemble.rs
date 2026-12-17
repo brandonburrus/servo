@@ -16,11 +16,12 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
-    Hosting, Identity, LockedDir, ModelSelector, OpenSession, Session, SessionSettings,
-    SessionStore, StoreError,
+    Hosting, Identity, LockedDir, ModelSelector, OpenSession, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionSettings, SessionStore,
+    StoreError,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
-use servo_agent_sdk::SessionId;
+use servo_agent_sdk::{Provider, ReasoningEffort, ReasoningInfo, SessionId};
 use servo_agent_sdk::{Reaped, RegisteredCommand, SessionHandle};
 
 use crate::app;
@@ -284,6 +285,8 @@ pub(crate) struct Request {
     pub(crate) unsettled: bool,
     /// What the request carries besides the prompt, such as a streamed reply.
     pub(crate) params: Map<String, Value>,
+    /// The explicit effort override a flag or surface asked for.
+    pub(crate) effort: Option<ReasoningEffort>,
     /// Where the committed events also go. The log is written either way.
     pub(crate) forward: Arc<dyn EventSink>,
     /// The process's one OTLP handle, resolved lazily from the first config.
@@ -323,6 +326,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         rewrite,
         unsettled,
         params,
+        effort,
         forward,
         telemetry: telemetry_cell,
         logging: logging_cell,
@@ -367,6 +371,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let redaction = prepared.redaction();
     let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
+    warnings.extend(ignored_effort_warnings(&prepared.config.providers));
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -405,6 +410,22 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // Shared with the session below, so a `/model` switch reaches the children
     // started after it rather than being inherited from startup's answer.
     let selector = ModelSelector::new(prepared.config.model_selector());
+    let reasoning = prepared.config.reasoning_profile(&prepared.config.model);
+    if let Some(effort) = &effort {
+        validate_reasoning(&prepared, &reasoning, effort)?;
+    }
+    let initial_reasoning = ReasoningInfo {
+        effort: effort
+            .as_ref()
+            .or(reasoning.default.as_ref())
+            .map(|effort| effort.as_str().to_owned()),
+        supported: reasoning
+            .supported
+            .iter()
+            .map(|effort| effort.as_str().to_owned())
+            .collect(),
+    };
+    let reasoning_selector = ReasoningSelector::new(initial_reasoning);
     // Made before the session is, and installed on it below: a child spawned
     // before the session's first turn writes the session's identity through this
     // rather than committing a link that comes before the record it belongs to.
@@ -416,6 +437,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             // inherits both, and the child's filter can only narrow the first.
             .with_commands(hosted)
             .with_model(selector.clone())
+            .with_reasoning(reasoning_selector.clone())
             .with_identity(identity.clone())
             .with_redaction(redaction.clone())
             .with_posture(Arc::clone(&posture)),
@@ -456,6 +478,17 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // before the first event is committed or any request is sent.
     store_prompt(&open, prompt.text())?;
     let provider = prepared.provider()?;
+    if let Some(effort) = &effort {
+        provider.accepts_reasoning_effort(effort).map_err(|error| {
+            Fail::new(
+                format!(
+                    "provider `{}` cannot carry reasoning effort `{effort}`",
+                    prepared.config.model.provider
+                ),
+                error.to_string(),
+            )
+        })?;
+    }
 
     let blobs: Arc<dyn BlobStore> = open.clone();
     let settings = SessionSettings {
@@ -472,6 +505,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         servo_version: SERVO_VERSION.to_owned(),
         plugins: prepared.plugins.refs(),
         params,
+        reasoning: reasoning.clone(),
+        reasoning_effort: effort,
         providers: Some(Arc::new(prepared.providers())),
         retry: servo_agent_core::RetryPolicy::default(),
         blobs: Some(blobs),
@@ -495,6 +530,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     };
     session.set_redaction(redaction);
     session.share_model(&selector);
+    session.share_reasoning(&reasoning_selector);
     session.share_identity(&identity);
     // `Session::resume` is where the interrupted results and `command.reaped`
     // are committed. A log failure there means the outcomes are still not
@@ -514,6 +550,57 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         warnings,
         shadowed,
     })
+}
+
+/// The encoder sends `reasoning_effort` only from the session's level, so one a
+/// config still sets in `extra_body` is named rather than silently dropped.
+fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<String> {
+    providers
+        .iter()
+        .filter(|(_, provider)| provider.extra_body.contains_key("reasoning_effort"))
+        .map(|(name, _)| {
+            format!(
+                "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels in \
+                 providers.{name}.capabilities.reasoning.efforts and the default in \
+                 providers.{name}.models.<id>.default_reasoning_effort"
+            )
+        })
+        .collect()
+}
+
+/// Refuse an explicit effort the prepared model does not declare.
+fn validate_reasoning(
+    prepared: &app::Prepared,
+    reasoning: &servo_agent_core::ReasoningProfile,
+    effort: &ReasoningEffort,
+) -> Result<(), Fail> {
+    if reasoning.supports(effort) {
+        return Ok(());
+    }
+    let provider = &prepared.config.model.provider;
+    let model = &prepared.config.model.id;
+    if reasoning.supported.is_empty() {
+        return Err(Fail::new(
+            format!(
+                "provider `{provider}` model `{model}` declares no reasoning levels, so \
+                 `{effort}` cannot be selected"
+            ),
+            REASONING_CAPABILITIES_HINT,
+        ));
+    }
+    let supported: Vec<&str> = reasoning
+        .supported
+        .iter()
+        .map(ReasoningEffort::as_str)
+        .collect();
+    Err(Fail::new(
+        format!(
+            "provider `{provider}` model `{model}` does not support reasoning effort \
+             `{effort}`; supported: {}",
+            supported.join(", ")
+        ),
+        "pass a supported level with `--effort`, or clear the override",
+    ))
 }
 
 /// Store the prompt a session will send, or refuse to run it.
@@ -587,7 +674,7 @@ pub(crate) mod tests {
         DiscardEvents, NewSession, OpenSession, PluginSet, SessionStore, Sources, load, resolve_key,
     };
     use servo_agent_sdk::Error;
-    use servo_agent_sdk::SessionId;
+    use servo_agent_sdk::{ReasoningEffort, ReasoningInfo, SessionId};
 
     use crate::app::Prepared;
     use crate::args::Resume;
@@ -622,8 +709,12 @@ pub(crate) mod tests {
     /// from sources the test owns: the environment a session sees is not the one
     /// the person running the suite happens to have.
     pub(crate) fn prepared(dir: &std::path::Path) -> Prepared {
+        prepared_with(dir, CONFIG)
+    }
+
+    fn prepared_with(dir: &std::path::Path, config: &str) -> Prepared {
         let config_path = dir.join("config.json");
-        fs::write(&config_path, CONFIG).expect("write the config");
+        fs::write(&config_path, config).expect("write the config");
         let user_config = config_path.clone();
         let sources = Sources::new(dir)
             .with_user_config(config_path)
@@ -674,6 +765,7 @@ pub(crate) mod tests {
             unsettled: false,
             prepared,
             params: serde_json::Map::new(),
+            effort: None,
             forward: Arc::new(DiscardEvents),
             telemetry: crate::telemetry::TelemetryCell::new(),
             logging: crate::logging::LoggingCell::new(),
@@ -697,7 +789,46 @@ pub(crate) mod tests {
             plugins: Vec::new(),
             system_prompt_sha256: servo_agent_sdk::Sha256Hex::new("00"),
             system_prompt_blob: servo_agent_sdk::BlobRef::new("sha256:00"),
+            reasoning_effort: None,
         }
+    }
+
+    /// A model whose provider declares the levels `low`, `medium`, and `high`,
+    /// and whose default is `medium`.
+    const LEVELS: &str = r#"{
+        "model": {"default": "openai/gpt-5"},
+        "providers": {
+            "openai": {
+                "base_url": "https://api.example.test/v1",
+                "api_key_env": "PATH",
+                "capabilities": {"reasoning": {"efforts": ["low", "medium", "high"]}},
+                "models": {"gpt-5": {"default_reasoning_effort": "medium"}}
+            }
+        }
+    }"#;
+
+    /// A level left in `extra_body` is never sent, so the run says so.
+    #[tokio::test]
+    async fn a_reasoning_effort_in_extra_body_is_warned_about() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let config = LEVELS.replace(
+            r#""api_key_env": "PATH","#,
+            r#""api_key_env": "PATH", "extra_body": {"reasoning_effort": "high"},"#,
+        );
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            ..request(&store, prepared_with(dir.path(), &config), open)
+        })
+        .await
+        .expect("a session");
+        assert!(
+            built.warnings.iter().any(|warning| warning
+                .starts_with("providers.openai.extra_body.reasoning_effort is ignored")),
+            "{:?}",
+            built.warnings
+        );
     }
 
     /// A session that has already run, so a resume has a log to pick up.
@@ -707,15 +838,31 @@ pub(crate) mod tests {
     /// message, so the record the resume reads is written here the way the first
     /// turn writes it.
     async fn stored(dir: &std::path::Path) -> (SessionStore, SessionId) {
+        stored_with(dir, CONFIG, None).await
+    }
+
+    async fn stored_with(
+        dir: &std::path::Path,
+        config: &str,
+        effort: Option<&str>,
+    ) -> (SessionStore, SessionId) {
         let store = SessionStore::new(dir.join("store"));
         let open = Arc::new(store.create(new_session("/work")).expect("a session"));
         let log = Arc::clone(&open);
-        let built = build(request(&store, prepared(dir), open))
+        let built = build(request(&store, prepared_with(dir, config), open))
             .await
             .expect("a session");
         let id = built.session.id().clone();
         drop(built);
-        servo_agent_core::Emitter::new(log.sink(Arc::new(DiscardEvents))).commit(created(&id));
+        let mut payload = created(&id);
+        if let servo_agent_sdk::EventPayload::SessionCreated {
+            reasoning_effort, ..
+        } = &mut payload
+        {
+            *reasoning_effort =
+                effort.map(|level| ReasoningEffort::parse(level).expect("a valid test effort"));
+        }
+        servo_agent_core::Emitter::new(log.sink(Arc::new(DiscardEvents))).commit(payload);
         drop(log);
         (store, id)
     }
@@ -808,6 +955,124 @@ pub(crate) mod tests {
             vec![servo_agent_core::LOGGING_WARNING_MESSAGE.to_owned()]
         );
         assert_eq!(logging.take_pending_warning(), None);
+    }
+
+    /// An explicit effort is checked against the model's profile and reaches both
+    /// the session and the handle its commands and children see.
+    #[tokio::test]
+    async fn an_explicit_effort_is_wired_into_the_session_and_hosted_handle() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            effort: Some(ReasoningEffort::parse("high").expect("a valid level")),
+            ..request(&store, prepared_with(dir.path(), LEVELS), open)
+        })
+        .await
+        .expect("a session");
+        let expected = ReasoningInfo {
+            effort: Some("high".to_owned()),
+            supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()],
+        };
+        assert_eq!(built.session.reasoning_info(), expected);
+        assert_eq!(built.hosted.reasoning(), expected);
+    }
+
+    /// With no flag the model's declared default is the level in force, and the
+    /// model's levels are what the surface offers.
+    #[tokio::test]
+    async fn the_configured_default_effort_is_effective_without_a_flag() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            ..request(&store, prepared_with(dir.path(), LEVELS), open)
+        })
+        .await
+        .expect("a session");
+        let expected = ReasoningInfo {
+            effort: Some("medium".to_owned()),
+            supported: vec!["low".to_owned(), "medium".to_owned(), "high".to_owned()],
+        };
+        assert_eq!(built.session.reasoning_info(), expected);
+        assert_eq!(built.hosted.reasoning(), expected);
+    }
+
+    /// Naming a level the model does not declare is refused before the session
+    /// exists, and the refusal names the model, the level, and what it does take.
+    #[tokio::test]
+    async fn an_explicit_effort_the_model_does_not_declare_is_refused() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let failed = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            effort: Some(ReasoningEffort::parse("max").expect("a valid level")),
+            ..request(&store, prepared_with(dir.path(), LEVELS), open)
+        })
+        .await
+        .err()
+        .expect("an unsupported level is refused");
+        let message = failed.message();
+        assert!(message.contains("openai"), "{message}");
+        assert!(message.contains("gpt-5"), "{message}");
+        assert!(message.contains("`max`"), "{message}");
+        assert!(message.contains("low, medium, high"), "{message}");
+        assert!(message.contains("--effort"), "{message}");
+    }
+
+    /// A model that declares no levels cannot take an explicit effort, and the
+    /// refusal says where to declare them.
+    #[tokio::test]
+    async fn an_explicit_effort_without_declared_levels_points_at_the_config() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let failed = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            effort: Some(ReasoningEffort::parse("low").expect("a valid level")),
+            ..request(&store, prepared(dir.path()), open)
+        })
+        .await
+        .err()
+        .expect("a model with no levels refuses an effort");
+        let message = failed.message();
+        assert!(
+            message.contains("declares no reasoning levels"),
+            "{message}"
+        );
+        assert!(
+            message.contains("capabilities.reasoning.efforts"),
+            "{message}"
+        );
+    }
+
+    /// A resumed run's explicit flag overrides the override stored in its log.
+    #[tokio::test]
+    async fn a_resume_effort_flag_overrides_the_stored_override() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, id) = stored_with(dir.path(), LEVELS, Some("low")).await;
+        let locked = store.lock_only(&id).expect("the lock");
+        let (open, torn) = match scan(locked) {
+            Ok(scanned) => scanned,
+            Err(error) => panic!("the log reads: {}", error.into_fail()),
+        };
+        assert!(torn.is_none(), "the log is whole: {torn:?}");
+        let built = build(Request {
+            resuming: true,
+            workspace: dir.path().to_string_lossy().into_owned(),
+            effort: Some(ReasoningEffort::parse("high").expect("a valid level")),
+            ..request(&store, prepared_with(dir.path(), LEVELS), Arc::new(open))
+        })
+        .await
+        .expect("a resumed session");
+        assert_eq!(
+            built.session.reasoning_info().effort.as_deref(),
+            Some("high")
+        );
+        assert_eq!(built.hosted.reasoning().effort.as_deref(), Some("high"));
     }
 
     /// A resume reads the log it locked through `scan`, and the events it commits

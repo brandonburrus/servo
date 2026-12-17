@@ -74,12 +74,13 @@ Events form the persisted log (`events.jsonl`) and the live broadcast. **Committ
 
 | type | Committed | Fields |
 |---|---|---|
-| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob` |
-| `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. |
+| `session.created` | yes | `schema_version` (1), `session_id`, `parent_id?`, `depth` (0 for a session a person started), `cwd`, `model`, `provider`, `api`, `executor`, `servo_version`, `plugins` [`{id, version}`], `system_prompt_sha256`, `system_prompt_blob`, `reasoning_effort?`. `reasoning_effort` is the stored override this run started with (from a flag or a change before the first turn), absent when the model's configured default or no control applies. |
+| `session.resumed` | yes | `recovered_events`, `dropped_bytes`, `servo_version`, `system_prompt_sha256`, `system_prompt_blob`, `model?`, `provider?`, `reasoning_effort?`. `model` and `provider` are present only when this run differs from the one the log recorded, which is what `-m` on a resume does. `reasoning_effort` is present only when this run passes `--effort`/`--thinking` with a level that differs from the stored override, or from what the log remembers for the provider and model it runs; absent leaves the recorded override in place (or leaves it cleared when the current model does not support it). |
 | `model.changed` | yes | `provider`, `model`, `api`. A switch mid-session: the last one in the log is the model the session is on, and a resume starts there. |
+| `reasoning.changed` | yes | `reasoning_effort?`. The session's stored reasoning effort override changed between turns: a level sets it, and an absent field clears it to the model's default (or no control). Committed when a frontend changes or clears the override, when a model switch restores the target model's remembered level or falls back to its default when the target has no remembered level or does not declare it, or when a resume clears an unsupported override. A switch or resume that drops a remembered level the model no longer declares also commits it, even with no override in force. Levels chosen on more than one model before the first turn follow `session.created` as `model.changed` and `reasoning.changed` pairs that end on the model in use, since `session.created` holds only one. Selecting a level never changes the transcript. The event applies to the model in force at that point in the log, so replaying `session.created`, `session.resumed`, `model.changed`, and `reasoning.changed` reconstructs each provider/model's remembered level. |
 | `user.message` | yes | `msg_id`, `content` [ContentPart] |
 | `turn.started` | yes | `turn_id` |
-| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `system_prompt_sha256`, `body_sha256`, `body_len` |
+| `model.request` | yes | `turn_id`, `req_id`, `attempt`, `provider`, `api`, `encoder_version`, `model`, `message_ids` [msg_id], `messages_blob`?, `tools_blob`?, `params` (object), `reasoning_effort?`, `system_prompt_sha256`, `body_sha256`, `body_len`. `reasoning_effort` is the post-hook canonical effort the round asked for, present when one is in force. |
 | `model.delta` | no | `req_id`, `reasoning?`, `text?`, `tool_call_delta?` {`index`, `id?`, `name?`, `arguments?`} |
 | `model.retry` | yes | `req_id`, `attempt`, `error_kind`, `status?`, `retry_in_ms` |
 | `model.response` | yes | `req_id`, `msg_id`, `text`, `reasoning?`, `thought_ms?`, `tool_calls` [{`call_id`, `name`, `arguments_raw`}], `finish_reason`, `usage` {`input_tokens`, `output_tokens`, `cached_tokens?`}, `latency_ms`, `raw_blob`, `interrupted` (bool) |
@@ -120,6 +121,16 @@ it arrives so the live row opens, while its argument fragments are buffered
 until the attempt ends and emitted redacted, and the redacted `model.response`
 remains the committed record.
 
+`reasoning_effort` is a free-form single-token level from the model's declared
+`capabilities.reasoning.efforts`, absent when none is in force. The fold's stored
+override starts from `session.created`'s level, if any; a `reasoning.changed`
+sets it to its level and an absent field clears it; a `session.resumed` that
+names a level replaces it and one without leaves it alone. Replaying the log's
+model changes and reasoning changes also reconstructs the remembered level per
+provider/model. `model.request` records the effort the round actually asked for,
+which may come from the configured default when no override is stored. Selecting a level never changes
+the conversation or adds a message.
+
 ### Fold to messages
 
 The default view (`core.identity` policy) builds the request messages in log order:
@@ -131,6 +142,7 @@ The default view (`core.identity` policy) builds the request messages in log ord
 | `tool.finished` / `tool.vetoed` | `{role:"tool", tool_call_id, content: <result header + output_inline>}`. A vetoed call's content is `denied by <plugin>: <reason>`. |
 | `tool.finished` (interrupted, synthesized by a resume) | The same, with `output_inline` saying what became of the command the dead process was running when a `command.reaped` record says it was still there. |
 | `command.invoked` / `command.finished` | Nothing: an invocation is a record of a plugin command, not a message. A resume writes the missing `command.finished` (exit code 1) before the synthesized `tool.finished` of the call that hosted it. |
+| `reasoning.changed` | Nothing: reasoning effort is request metadata, not a message. The next request carries it as `model.request.reasoning_effort` when one is in force. |
 
 The system message is the session's current system prompt: from `session.resumed` when present, otherwise from `session.created`. It is never part of `message_ids`. A `model.request` hook that replaced the prompt changes what was sent without changing this message, so `model.request.system_prompt_sha256` is the hash of the prompt that went out and may differ from the one the session recorded. The same holds for the other two inputs a hook may rewrite: `message_ids` names the transcript the round was built from, and `messages_blob` is present only when a hook replaced that list, holding the JSON array of the `Message` values that were sent; `tools_blob` is present only when a hook changed the tool list, holding the JSON array of the `ToolDefinition` values. Absent means the cited transcript and the built-in `bash` schema are what went out, so a log written before either field existed reads as one.
 

@@ -52,17 +52,25 @@ it.
 - `meta.json` is rebuilt from the log if missing or behind.
 
 The resume starts with the configuration and surface resolved from the
-session's stored `cwd`, not from wherever the command was typed.
+session's stored `cwd`, not from wherever the command was typed. The stored
+reasoning-effort override is kept while the resolved model declares that level;
+an explicit `--effort` or `--thinking` replaces it, and an unsupported stored
+override is cleared with `reasoning.changed` so the model's configured default
+applies.
 
 ## Verifiable records
 
 Stored requests and replies are hashed so `servo session inspect` can tell an
 intact record from an edited one.
 
-- `model.request` carries `body_sha256` over the encoded request body and blobs
-  for the message list and tool schema when they are large. `inspect request`
-  re-encodes the stored request from the canonical transcript, checks the hash,
-  and reports a mismatch as a failure.
+- `model.request` carries `body_sha256` over the encoded request body, the
+  post-hook canonical `reasoning_effort` when one was asked for, and blobs for
+  the message list and tool schema when they are large. `inspect request`
+  re-encodes the stored request from the canonical transcript and recipe, checks
+  the hash, and reports a mismatch as a failure. Replay refuses a request written
+  by an older encoder version; chat_completions version `4` writes the canonical
+  effort overriding `params` and `extra_body` for that key and removes a
+  configured `reasoning_effort` when none is asked for.
 - `model.response` carries `raw_blob`, a content-addressed parsed reply in
   `blobs/<sha256>`. `inspect response` reads that blob, verifies it against its
   address, and reports `fidelity: "parsed_reply"` with
