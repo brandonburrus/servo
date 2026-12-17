@@ -1,0 +1,63 @@
+# The reasoning level reaches the wire: the configured default on a new session,
+# a flag over it on a resume, the stored level on a resume that names none, and a
+# level the model does not declare is refused before anything is sent.
+reply:
+  - assert:
+      body: '"reasoning_effort":\s*"medium"'
+    text: "answered at the default"
+  - assert:
+      body: '"reasoning_effort":\s*"high"'
+    text: "answered at the flag's level"
+  - assert:
+      body: '"reasoning_effort":\s*"high"'
+    text: "answered at the stored level"
+  - assert:
+      body: '"reasoning_effort":\s*"low"'
+    text: "answered at the other spelling's level"
+  - assert:
+      body: '"reasoning_effort":\s*"low"'
+    text: "the refusal changed nothing"
+actions:
+  - run: ["run", "--json", "one"]
+    write:
+      .servo/config.json: |
+        {
+          "providers": {
+            "mock": {
+              "capabilities": { "reasoning": { "efforts": ["low", "medium", "high"] } },
+              "models": { "scenario": { "default_reasoning_effort": "medium" } }
+            }
+          }
+        }
+  - run: ["run", "-r", "--json", "--effort", "high", "two"]
+  - run: ["run", "-r", "--json", "three"]
+  - run: ["run", "-r", "--json", "--thinking", "low", "four"]
+  - run: ["run", "-r", "--json", "--effort", "max", "five"]
+  - run: ["run", "-r", "--json", "six"]
+expect:
+  requests: 5
+  processes:
+    - exit: 0
+      stdout_contains: ["answered at the default"]
+    - exit: 0
+      # A level a resume's flag sets is recorded on the resume itself.
+      stdout_contains:
+        - "answered at the flag's level"
+        - '"reasoning_effort":"high"'
+    - exit: 0
+      stdout_contains: ["answered at the stored level"]
+    - exit: 0
+      stdout_contains:
+        - "answered at the other spelling's level"
+        - '"reasoning_effort":"low"'
+    - exit: 2
+      stderr_contains:
+        - "does not support reasoning effort max"
+        - "supported: low, medium, high"
+    - exit: 0
+      stdout_contains: ["the refusal changed nothing"]
+  events:
+    - type: session.created
+    - type: session.resumed
+    - type: turn.finished
+      reason: completed

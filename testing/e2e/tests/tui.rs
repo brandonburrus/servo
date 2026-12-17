@@ -713,3 +713,92 @@ fn a_child_of_a_no_config_surface_skips_the_untrusted_project_config() {
     assert_eq!(surface.wait_for_exit(), 0);
     assert!(!home.join(".servo/trust.json").exists());
 }
+
+/// The whole `/effort` journey: read the default, change it, send a turn at the
+/// new level, be refused one the model lacks, get the level back after a model
+/// switch, and find it still in force on a resume.
+#[test]
+fn a_reasoning_level_chosen_at_the_surface_is_sent_and_remembered() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    std::fs::create_dir_all(scratch.path().join(".servo")).expect("a config directory");
+    std::fs::write(
+        scratch.path().join(".servo/config.json"),
+        r#"{
+          "providers": {
+            "mock": {
+              "capabilities": { "reasoning": { "efforts": ["low", "medium", "high"] } },
+              "models": {
+                "scenario": { "default_reasoning_effort": "medium" },
+                "other": { "default_reasoning_effort": "low" }
+              }
+            }
+          }
+        }"#,
+    )
+    .expect("a user config");
+    let at_high = |text: &str| Reply {
+        assert: Assert {
+            body: Some(r#""reasoning_effort":\s*"high""#.to_owned()),
+            ..Assert::default()
+        },
+        text: Some(text.to_owned()),
+        tool_calls: Vec::new(),
+        status: None,
+        retry_after_s: None,
+        delay_ms: 0,
+    };
+    let mock = Mock::start(vec![at_high("first reply"), at_high("second reply")]);
+
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+    surface.wait_for("Medium");
+    surface.type_at("/effort\r");
+    surface.wait_for("currently set to medium");
+    surface.type_at("/effort high\r");
+    surface.wait_for("effort is now high");
+    surface.wait_for("High");
+    surface.type_at("/thinking max\r");
+    surface.wait_for("could not be set to max");
+
+    surface.type_at("/model mock/other\r");
+    surface.wait_for("Low");
+    surface.type_at("/model mock/scenario\r");
+    surface.wait_for("High");
+    surface.type_at("say hello\r");
+    surface.wait_for("first reply");
+    surface.wait_for(SETTLED);
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 0);
+    drop(surface);
+
+    let id = only_session(scratch.path());
+    let args = ["session", "resume", id.as_str()];
+    let mut resumed = Surface::start_in(scratch.path(), scratch.path(), &args, &mock);
+    resumed.wait_for("High");
+    resumed.type_at("again\r");
+    resumed.wait_for("second reply");
+    resumed.wait_for(SETTLED);
+    assert!(mock.failures().is_empty(), "{:?}", mock.failures());
+    assert_eq!(mock.received(), 2, "slash commands are not turns");
+    resumed.type_at("\u{3}");
+    assert_eq!(resumed.wait_for_exit(), 0);
+}
+
+/// A level cannot change under a turn that is already running.
+#[test]
+fn changing_the_reasoning_level_is_refused_during_a_turn() {
+    let scratch = tempfile::TempDir::new().expect("a scratch directory");
+    let mock = Mock::start(vec![slow_reply()]);
+    let mut surface = Surface::start(scratch.path(), &mock);
+    surface.wait_for(SETTLED);
+
+    surface.type_at("ask something slow\r");
+    surface.wait_for("Ctrl+Enter");
+    surface.type_at("/effort low\r");
+    surface.wait_for("This session is running a turn");
+
+    surface.type_at("\u{3}");
+    surface.wait_until_gone("Ctrl+Enter");
+    surface.type_at("\u{3}");
+    assert_eq!(surface.wait_for_exit(), 3);
+}

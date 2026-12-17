@@ -1,0 +1,27 @@
+# A model that declares no levels, though its provider declares some: no level is
+# sent, not even one `extra_body` configures, and asking for one is refused.
+reply:
+  - assert:
+      body_not: '"reasoning_effort":'
+    text: "answered without a level"
+actions:
+  - run: ["run", "one"]
+    write:
+      .servo/config.json: |
+        {
+          "providers": {
+            "mock": {
+              "extra_body": { "reasoning_effort": "high" },
+              "capabilities": { "reasoning": { "efforts": ["low", "high"] } },
+              "models": { "scenario": { "capabilities": { "reasoning": { "efforts": [] } } } }
+            }
+          }
+        }
+  - run: ["run", "--effort", "low", "two"]
+expect:
+  requests: 1
+  processes:
+    - exit: 0
+      stdout_contains: ["answered without a level"]
+    - exit: 2
+      stderr_contains: ["declares no reasoning levels"]
