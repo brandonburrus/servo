@@ -36,7 +36,7 @@ Every surface is a plugin chosen by id, except `servo run`, which is a command l
 | `servo secret get <name>` | Print the raw value to stdout with no diagnostics; a missing secret is a clean nonzero exit. Refused under `SERVO_BASH` |
 | `servo secret rm <name>` | Delete the secret (`remove`/`delete` aliases) and report whether it existed |
 | `servo provider [ls\|show\|add\|remove\|test]` | Planned: inspect the resolved providers, and add or remove `providers.<name>`, keeping keys in the keychain |
-| `servo plugin [ls\|enable <name>\|disable <name>] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and every contribution kind (commands, hooks, prompts, slash commands, frontends, secret stores, redactors, executors, providers, context policies, external commands); `ls` is the default sub-command. `enable` removes `<name>.disabled` and `disable` writes `<name>.disabled = true` in the user config with a surgical JSONC edit, report the resulting row/contributions, and name whether the change applies after `/reload` or in the next session. Unknown and required plugins are refused before writing; so is disabling the active frontend or a provider/executor/context policy in use, naming the cost. Errors are the standard `error:`/`hint:` pair with exit 2. |
+| `servo plugin [ls\|enable <name>\|disable <name>] [--json]` | List the plugins this build links, in load order, with whether the settings left each on and every contribution kind (commands, hooks, prompts, slash commands, frontends, secret stores, redactors, executors, providers, context policies, external commands); `ls` is the default sub-command. `enable` removes `<name>.disabled` and `disable` writes `<name>.disabled = true` in the user config with a surgical JSONC edit, report the resulting row/contributions, and name whether the change applies after `/reload` or in the next session. Unknown and required plugins are refused before writing; so is disabling the active frontend or a provider/executor/context policy in use, naming the cost. `enable` and `disable` are refused under `SERVO_BASH`. Errors are the standard `error:`/`hint:` pair with exit 2. |
 | `servo sandbox [status] [--json]` | Show the configured executor, availability, enforced network policy and allowlist, writable and protected paths, egress broker (`per-session loopback` without starting one), hosted-boundary note, and escalation grants; `status` is the default sub-command and `--json` prints one versioned object (`schema_version: 1`). Read-only, and needs no session |
 | `servo run [-r\|--resume[=ID]] <task\|->` | Continue a stored session headlessly, with `-r`/`--resume` alone meaning the latest one in this directory |
 
@@ -92,10 +92,11 @@ resume. A missing feature and a typo must not look alike.
 When `SERVO_BASH` is set, the process was started by a command the agent's bash tool
 spawned. Commands that would cause the agent trouble or expose sensitive information
 are hidden from help and refused immediately, before configuration or a surface is
-read: bare `servo`, `servo session resume`, and every `servo secret` command
-(including `servo secret --help` and `servo help secret`) exit 2 with an
-`error:`/`hint:` pair, the root help omits the `secret` row, and secret help is
-refused. The
+read: bare `servo`, `servo session resume`, every `servo secret` and
+`servo trust` command, and `servo plugin enable|disable` (each including its help
+pages) exit 2 with an `error:`/`hint:` pair. The root help omits the `secret` and
+`trust` rows and offers `plugin` for listing only, and `servo plugin --help`
+omits `enable` and `disable`. `servo plugin ls` stays available. The
 marker is an implicit guardrail, not a security boundary: a command can unset the
 variable, and keeping an agent out of something it must not reach is the executor's
 job. Sensitive command output is redacted before the model sees it (see Quality).

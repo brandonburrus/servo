@@ -60,6 +60,10 @@ file and rename, creates missing directories and files with private modes, and
 preserves an existing file's mode. Enabling a plugin that is not mentioned in the
 file leaves the file absent rather than creating one.
 
+Both are hidden from agent help and refused inside bash tool calls
+(`SERVO_BASH`), so only a person changes which plugins load. `servo plugin ls`
+stays available there.
+
 Refusals happen before the file is touched:
 
 - A name this build does not have is refused instead of creating a dead config

@@ -94,9 +94,22 @@ impl Access {
                 "`servo trust` is not available from a bash tool call",
                 "ask a person to trust or revoke a project",
             )),
+            Command::Plugin(PluginArgs::Enable { .. } | PluginArgs::Disable { .. }) => {
+                Some(plugin_toggle_denied())
+            }
+            Command::Help(topic) if topic.is_plugin_toggle() => Some(plugin_toggle_denied()),
             _ => None,
         }
     }
+}
+
+/// The refusal for changing which plugins load: an agent that could disable one
+/// could turn off the redaction or the sandbox its own session depends on.
+fn plugin_toggle_denied() -> Fail {
+    Fail::new(
+        "`servo plugin enable|disable` is not available from a bash tool call",
+        "ask a person to change plugins; `servo plugin ls` shows what is on",
+    )
 }
 
 /// `servo session`: what to do with stored sessions.
@@ -188,6 +201,12 @@ impl HelpTopic {
             self,
             Self::Trust | Self::TrustStatus | Self::TrustGrant | Self::TrustRevoke
         )
+    }
+
+    /// Whether this page documents a command that changes which plugins load,
+    /// which an agent must not invoke or read about.
+    fn is_plugin_toggle(self) -> bool {
+        matches!(self, Self::PluginEnable | Self::PluginDisable)
     }
 }
 
@@ -870,8 +889,10 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         Access::Human => text.to_owned(),
         Access::AgentBash => match topic {
             // The index stays a list of what this caller can actually invoke.
-            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"]),
+            HelpTopic::Root => without_lines(text, &["(none)", "secret <cmd>", "trust <cmd>"])
+                .replace("List, enable, or disable plugins", "List plugins"),
             HelpTopic::Session => without_lines(text, &["resume [id]"]),
+            HelpTopic::Plugin => without_lines(text, &["enable <name>", "disable <name>"]),
             _ => text.to_owned(),
         },
     }
@@ -1299,6 +1320,69 @@ mod tests {
 
         let human = help(HelpTopic::Session, Access::Human);
         assert!(human.contains("resume [id]"), "{human}");
+    }
+
+    #[test]
+    fn an_agent_bash_call_can_list_plugins() {
+        for argv in [
+            &["plugin"][..],
+            &["plugin", "ls"][..],
+            &["plugin", "ls", "--json"][..],
+            &["plugin", "--help"][..],
+            &["help", "plugin", "ls"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            assert!(
+                Access::AgentBash.denied(&command).is_none(),
+                "{argv:?} is still available"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_cannot_toggle_or_read_about_toggling_plugins() {
+        for argv in [
+            &["plugin", "enable", "secrets"][..],
+            &["plugin", "disable", "secrets"][..],
+            &["plugin", "disable", "secrets", "--json"][..],
+            &["plugin", "enable", "--help"][..],
+            &["plugin", "disable", "--help"][..],
+            &["help", "plugin", "enable"][..],
+            &["help", "plugin", "disable"][..],
+        ] {
+            let command = parse_args(argv).expect("a parsed command");
+            let fail = Access::AgentBash
+                .denied(&command)
+                .unwrap_or_else(|| panic!("{argv:?} should be refused"));
+            assert!(
+                fail.to_string()
+                    .contains("not available from a bash tool call"),
+                "{argv:?}: {fail}"
+            );
+            assert!(
+                Access::Human.denied(&command).is_none(),
+                "a person may run {argv:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_agent_bash_call_does_not_see_plugin_toggles_in_help() {
+        let root = help(HelpTopic::Root, Access::AgentBash);
+        assert!(root.contains("plugin <cmd>"), "{root}");
+        assert!(!root.contains("enable, or disable plugins"), "{root}");
+
+        let plugin = help(HelpTopic::Plugin, Access::AgentBash);
+        assert!(plugin.contains("ls [options]"), "{plugin}");
+        assert!(!plugin.contains("enable"), "{plugin}");
+        assert!(!plugin.contains("disable"), "{plugin}");
+
+        let human = help(HelpTopic::Plugin, Access::Human);
+        assert!(human.contains("disable <name>"), "{human}");
+        assert!(
+            help(HelpTopic::Root, Access::Human).contains("enable, or disable plugins"),
+            "a person still reads the whole index"
+        );
     }
 
     #[test]
