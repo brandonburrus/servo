@@ -92,7 +92,7 @@ Limits apply per command:
 Timed-out, interrupted, and signalled commands are recorded as failures with the
 outcome named. Every call starts a fresh `bash -c` process, so working directory
 and shell state never carry over to the next call; `shell_reset` is always
-`false`. Named shells and their reset behavior are planned under F34.
+`false`.
 
 <Callout type="note" label="Sandboxing">
 Sandboxing is the executor's job, so a different sandbox is a different
