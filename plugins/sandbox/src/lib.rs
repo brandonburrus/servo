@@ -514,6 +514,9 @@ fn handle_connection(
     audit: &Audit,
     credentials: &Credentials,
 ) -> std::io::Result<()> {
+    // A socket accepted from the nonblocking listener inherits that flag on
+    // macOS, and the blocking reads and copies below need it cleared.
+    client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_secs(30)))?;
     client.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut head = Vec::new();
@@ -920,6 +923,252 @@ mod tests {
         assert!(broker.credentials.lock().expect("credentials").is_empty());
         // A credential minted before stop is gone, not merely idle.
         assert!(!header.is_empty());
+    }
+
+    #[test]
+    fn json_string_escapes_backslashes_and_control_characters() {
+        assert_eq!(json_string("a\\b\r\n\u{1}"), "\"a\\\\b   \"");
+    }
+
+    fn executor_with_broker() -> MacosExecutor {
+        let network = policy(NetworkMode::Allowlist, &["example.com"], &[]);
+        let broker =
+            Arc::new(Broker::start(network.clone(), None, None, None).expect("broker starts"));
+        let port = broker.port;
+        MacosExecutor {
+            inner: ProcessExecutor::new(
+                EXECUTOR_ID,
+                ExecutorInfo::new(
+                    true,
+                    "macOS seatbelt: workspace, session, and temp writes only",
+                ),
+            ),
+            profile: Profile {
+                writable: vec![PathBuf::from("/work")],
+                protected: Vec::new(),
+                own_session: None,
+                policy: network,
+                broker_port: Some(port),
+            },
+            broker: Some(broker),
+        }
+    }
+
+    #[test]
+    fn executor_reports_its_identity_posture_and_reaps_a_missing_guard() {
+        let executor = executor_with_broker();
+        assert_eq!(executor.id(), "macos");
+        assert!(executor.info().sandboxed);
+        let posture = executor.posture();
+        assert!(posture.sandboxed);
+        assert_eq!(posture.executor, "macos");
+        assert_eq!(posture.network.mode, NetworkMode::Allowlist);
+        assert!(posture.egress_broker.is_some());
+        assert_eq!(posture.writable_paths, vec![PathBuf::from("/work")]);
+        assert!(format!("{executor:?}").contains("MacosExecutor"));
+        assert!(format!("{:?}", executor.broker.as_ref().expect("broker")).contains("Broker"));
+        let missing =
+            std::env::temp_dir().join(format!("servo-missing-guard-{}", std::process::id()));
+        let _ = std::fs::remove_file(&missing);
+        let reaped = executor.reap(&missing).expect("reap missing guard");
+        assert!(matches!(reaped, servo_agent_sdk::Reaped::Gone));
+        drop(executor);
+    }
+
+    #[tokio::test]
+    async fn executor_spawn_injects_proxy_environment_and_wraps_the_command() {
+        let executor = executor_with_broker();
+        let socket_dir =
+            std::env::temp_dir().join(format!("servo-macos-socket-{}", std::process::id()));
+        std::fs::create_dir_all(&socket_dir).expect("socket dir");
+        let mut spec = SpawnSpec::new("/nonexistent-servo-test-binary", &socket_dir);
+        spec.command_id = Some("call-7".to_owned());
+        spec.env = vec![
+            ("HTTP_PROXY".to_owned(), "http://old".to_owned()),
+            ("No_Proxy".to_owned(), "*".to_owned()),
+            ("KEEP".to_owned(), "1".to_owned()),
+            (
+                "SERVO_SOCKET".to_owned(),
+                socket_dir.join("socket").to_string_lossy().into_owned(),
+            ),
+        ];
+        match executor.spawn(spec) {
+            Ok(mut child) => {
+                let _ = child.wait().await;
+            }
+            Err(error) => {
+                let message = error.to_string();
+                assert!(
+                    message.contains("sandbox-exec") || message.contains("nonexistent"),
+                    "{message}"
+                );
+            }
+        }
+        assert_eq!(
+            executor
+                .broker
+                .as_ref()
+                .expect("broker")
+                .credentials
+                .lock()
+                .expect("credentials")
+                .len(),
+            1
+        );
+        drop(executor);
+        let _ = std::fs::remove_dir_all(&socket_dir);
+    }
+
+    #[test]
+    fn broker_rejects_malformed_and_oversized_requests() {
+        let broker = start(policy(NetworkMode::Open, &[], &[]), None);
+        let header = auth(&broker);
+
+        // An empty connection closes before a request arrives.
+        let client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        drop(client);
+
+        for (request, expected) in [
+            ("GARBAGE\r\n\r\n".to_owned(), "HTTP/1.1 400 Bad Request"),
+            (
+                format!("GET / HTTP/1.1\r\n{header}\r\n\r\n"),
+                "HTTP/1.1 400 Bad Request",
+            ),
+            (
+                format!("CONNECT :443 HTTP/1.1\r\n{header}\r\n\r\n"),
+                "HTTP/1.1 400 Bad Request",
+            ),
+        ] {
+            let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("timeout");
+            client.write_all(request.as_bytes()).expect("write");
+            let mut response = String::new();
+            client.read_to_string(&mut response).expect("read");
+            assert!(response.starts_with(expected), "{response}");
+        }
+
+        // One byte past the 32 KiB limit, so the broker consumes exactly what
+        // was sent and closes without an unread buffer to trigger a reset.
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client.write_all(&vec![b'A'; 32 * 1024 + 1]).expect("write");
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 431 Request Header Fields Too Large"),
+            "{response}"
+        );
+        broker.stop();
+    }
+
+    #[test]
+    fn broker_answers_bad_gateway_when_the_upstream_refuses() {
+        let probe = TcpListener::bind(("127.0.0.1", 0)).expect("probe");
+        let port = probe.local_addr().expect("addr").port();
+        drop(probe);
+        let rule = format!("127.0.0.1:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let header = auth(&broker);
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .write_all(
+                format!(
+                    "GET http://127.0.0.1:{port}/x HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{header}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(
+            response.starts_with("HTTP/1.1 502 Bad Gateway"),
+            "{response}"
+        );
+        broker.stop();
+    }
+
+    #[test]
+    fn broker_tunnels_connect_and_forwards_relative_targets_with_a_body() {
+        let upstream = TcpListener::bind(("127.0.0.1", 0)).expect("upstream");
+        let port = upstream.local_addr().expect("addr").port();
+        let server = std::thread::spawn(move || {
+            {
+                let (mut connection, _) = upstream.accept().expect("accept tunnel");
+                let mut echo = [0_u8; 4];
+                connection.read_exact(&mut echo).expect("tunnel read");
+                connection.write_all(&echo).expect("tunnel write");
+            }
+            let (mut connection, _) = upstream.accept().expect("accept relative");
+            connection
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .expect("timeout");
+            let mut request = Vec::new();
+            let mut buffer = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"BODY") {
+                match connection.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(n) => request.extend_from_slice(&buffer[..n]),
+                    Err(_) => break,
+                }
+            }
+            let text = String::from_utf8_lossy(&request).to_string();
+            assert!(text.starts_with("GET /hello HTTP/1.1\r\n"), "{text}");
+            assert!(
+                !text.to_ascii_lowercase().contains("proxy-connection"),
+                "{text}"
+            );
+            assert!(
+                !text.to_ascii_lowercase().contains("proxy-authorization"),
+                "{text}"
+            );
+            assert!(text.ends_with("BODY"), "{text}");
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+                .expect("write response");
+        });
+        let rule = format!("127.0.0.1:{port}");
+        let broker = start(policy(NetworkMode::Allowlist, &[&rule], &[]), None);
+        let header = auth(&broker);
+
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .write_all(
+                format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{header}\r\n\r\n")
+                    .as_bytes(),
+            )
+            .expect("write");
+        let mut established = [0_u8; 512];
+        let n = client.read(&mut established).expect("read established");
+        let established = String::from_utf8_lossy(&established[..n]).to_string();
+        assert!(
+            established.starts_with("HTTP/1.1 200 Connection Established"),
+            "{established}"
+        );
+        client.write_all(b"ping").expect("tunnel payload");
+        let mut echoed = [0_u8; 4];
+        client.read_exact(&mut echoed).expect("echo");
+        assert_eq!(&echoed, b"ping");
+        drop(client);
+
+        let mut client = TcpStream::connect(("127.0.0.1", broker.port)).expect("connect");
+        client
+            .write_all(
+                format!(
+                    "GET /hello HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nProxy-Connection: keep-alive\r\n{header}\r\n\r\nBODY"
+                )
+                .as_bytes(),
+            )
+            .expect("write");
+        let mut response = String::new();
+        client.read_to_string(&mut response).expect("read");
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with("ok"), "{response}");
+        broker.stop();
+        server.join().expect("upstream thread");
     }
 
     #[cfg(target_os = "macos")]
