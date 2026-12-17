@@ -23,5 +23,6 @@ expect:
   processes:
     - exit: 0
       stdout_contains: ["answered without a level"]
+      stderr_contains: ["providers.mock.extra_body.reasoning_effort is ignored"]
     - exit: 2
       stderr_contains: ["declares no reasoning levels"]

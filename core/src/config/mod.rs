@@ -1509,6 +1509,36 @@ mod tests {
     }
 
     #[test]
+    fn a_model_reasoning_object_without_efforts_inherits_the_providers() {
+        let config = config_from(json!({
+            "model": {"default": "openai/gpt-5"},
+            "providers": {
+                "openai": {
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "K",
+                    "capabilities": {"reasoning": {"efforts": ["low", "high"]}},
+                    "models": {
+                        "gpt-5": {
+                            "default_reasoning_effort": "high",
+                            "capabilities": {"reasoning": {}}
+                        }
+                    }
+                }
+            }
+        }))
+        .expect("an inherited level is a valid default");
+        let profile = config.reasoning_profile(&config.model);
+        assert_eq!(
+            profile
+                .supported
+                .iter()
+                .map(ReasoningEffort::as_str)
+                .collect::<Vec<_>>(),
+            ["low", "high"]
+        );
+    }
+
+    #[test]
     fn model_reasoning_levels_override_provider_levels_even_when_empty() {
         let inherited = config_from(json!({
             "model": {"default": "openai/gpt-5"},

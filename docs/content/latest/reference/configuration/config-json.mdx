@@ -99,7 +99,7 @@ and `decision` roles stay where they are.
       "api": "chat_completions",
       "base_url": "https://api.openai.com/v1",
       "api_key_secret": "provider/openai",
-      "extra_body": { "reasoning_effort": "high" },
+      "extra_body": { "parallel_tool_calls": false },
       "headers": { "x-opencode-session": "servo-local" },
       "capabilities": {
         "reasoning": { "efforts": ["low", "medium", "high"] }
@@ -121,7 +121,7 @@ and `decision` roles stay where they are.
 | `base_url` | Yes | string | Endpoint root, including its API prefix. Required for a resolved role unless overridden by `SERVO_BASE_URL`. |
 | `api_key_env` | Yes | string | Name of the environment variable holding the key, never the key itself. Mutually exclusive with `api_key_secret`. |
 | `api_key_secret` | Yes | string | Logical secret name in the `secrets` plugin's keychain store, 1–200 characters from letters, digits, `.`, `_`, `/`, and `-`. Mutually exclusive with `api_key_env`. When neither key source is set, the provider reads `provider/<name>`. `SERVO_API_KEY_ENV` overrides either source. |
-| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. Other keys pass through untouched. |
+| `extra_body` | No | object | Merged into every request body for the endpoint. A canonical `reasoning_effort` the session asks for overrides this object and request `params` for that key; when no effort is in force, any configured `reasoning_effort` is removed from the body. A `reasoning_effort` set here is therefore never sent, and Servo warns about it at startup. Other keys pass through untouched. |
 | `headers` | Yes | object | Extra request headers sent on every request. Names are case-insensitive and stored lowercased. Setting an encoder-owned header is an error. |
 | `capabilities` | Yes | object | Supports `capabilities.reasoning.efforts`: the reasoning levels this provider's models accept (see below). |
 | `models` | Yes | object | Per-model profiles keyed by model id; currently `default_reasoning_effort` and `capabilities.reasoning.efforts` (see below). |
@@ -136,7 +136,7 @@ every provider is defined in config or by the environment-only default.
 ### Reasoning effort
 
 - `capabilities.reasoning.efforts` (provider and model) declares the levels the model accepts as free-form single-token strings: non-empty, trimmed, with no whitespace or control characters. Declared order is preserved and duplicates collapse.
-- A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. With neither declared, the model supports no levels and every effort is refused.
+- A model's `capabilities.reasoning.efforts` overrides the provider's even when the list is empty, so an empty model list disables reasoning for that model. A model `reasoning` object without `efforts` inherits the provider's levels. With neither declared, the model supports no levels and every effort is refused.
 - `models.<id>.default_reasoning_effort` is the default for new sessions using that model. It must be one of the model's effective declared levels or config load fails with a message naming the provider, model, and supported levels. It applies only when the session has no override; `--effort`/`--thinking`, `/effort`, and a resumed session's stored override take precedence.
 - Levels are authoritative and never sniffed. There is no top-level `reasoning` root.
 - Provider `capabilities`, provider `models`, and model `capabilities`/`default_reasoning_effort` are user-only and rejected in project files.

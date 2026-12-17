@@ -96,7 +96,9 @@ request body. Some transport headers are owned by Servo's encoder and cannot be
 set here. Reasoning effort is configured explicitly with
 `capabilities.reasoning.efforts` and `models.<id>.default_reasoning_effort`; a
 canonical `reasoning_effort` the session asks for overrides
-`extra_body.reasoning_effort`, and no effort set removes that key. The
+`extra_body.reasoning_effort`, and no effort set removes that key. If your
+config sets `extra_body.reasoning_effort`, Servo warns at startup: declare the
+level with the two keys above instead. The
 [config.json reference](/reference/configuration/config-json/) lists the
 protected headers and the provider keys that are rejected.
 

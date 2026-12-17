@@ -203,15 +203,17 @@ fn extract_models(
         let capabilities = match profile.get("capabilities") {
             None => None,
             Some(_) => {
-                let reasoning = profile
+                // Only a declared `efforts` overrides the provider's levels; a
+                // `reasoning` object without one still inherits them.
+                let efforts = profile
                     .get("capabilities")
-                    .and_then(|caps| caps.get("reasoning"));
-                let reasoning = match reasoning {
+                    .and_then(|caps| caps.get("reasoning"))
+                    .and_then(|reasoning| reasoning.get("efforts"));
+                let reasoning = match efforts {
                     None => None,
-                    Some(reasoning) => {
+                    Some(efforts) => {
                         let efforts_path = append(&model_path, "capabilities.reasoning.efforts");
-                        let efforts =
-                            efforts_from(reasoning.get("efforts"), origins, &efforts_path)?;
+                        let efforts = efforts_from(Some(efforts), origins, &efforts_path)?;
                         Some(ReasoningCapabilities { efforts })
                     }
                 };

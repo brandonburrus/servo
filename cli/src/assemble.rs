@@ -16,8 +16,9 @@ use serde_json::{Map, Value};
 
 use servo_agent_core::{
     BlobStore, ChildHost, Children, CurrentSession, Dispatcher, Emitter, FANOUT_CAPACITY, Fanout,
-    Hosting, Identity, LockedDir, ModelSelector, OpenSession, REASONING_CAPABILITIES_HINT,
-    ReasoningSelector, Session, SessionSettings, SessionStore, StoreError,
+    Hosting, Identity, LockedDir, ModelSelector, OpenSession, ProviderConfig,
+    REASONING_CAPABILITIES_HINT, ReasoningSelector, Session, SessionSettings, SessionStore,
+    StoreError,
 };
 use servo_agent_core::{EventSink, ProjectConfigPolicy};
 use servo_agent_sdk::{Provider, ReasoningEffort, ReasoningInfo, SessionId};
@@ -370,6 +371,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     let redaction = prepared.redaction();
     let prompt = redaction.redact_prompt(&prompt);
     warnings.extend(app::budget_warning(&prompt));
+    warnings.extend(ignored_effort_warnings(&prepared.config.providers));
 
     // The log writes first and the broadcast second, so a surface that sees an
     // event is seeing one the log already has.
@@ -548,6 +550,22 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
         warnings,
         shadowed,
     })
+}
+
+/// The encoder sends `reasoning_effort` only from the session's level, so one a
+/// config still sets in `extra_body` is named rather than silently dropped.
+fn ignored_effort_warnings(providers: &BTreeMap<String, ProviderConfig>) -> Vec<String> {
+    providers
+        .iter()
+        .filter(|(_, provider)| provider.extra_body.contains_key("reasoning_effort"))
+        .map(|(name, _)| {
+            format!(
+                "providers.{name}.extra_body.reasoning_effort is ignored: declare the levels in \
+                 providers.{name}.capabilities.reasoning.efforts and the default in \
+                 providers.{name}.models.<id>.default_reasoning_effort"
+            )
+        })
+        .collect()
 }
 
 /// Refuse an explicit effort the prepared model does not declare.
@@ -788,6 +806,30 @@ pub(crate) mod tests {
             }
         }
     }"#;
+
+    /// A level left in `extra_body` is never sent, so the run says so.
+    #[tokio::test]
+    async fn a_reasoning_effort_in_extra_body_is_warned_about() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = SessionStore::new(dir.path().join("store"));
+        let open = Arc::new(store.create(new_session("/work")).expect("a session"));
+        let config = LEVELS.replace(
+            r#""api_key_env": "PATH","#,
+            r#""api_key_env": "PATH", "extra_body": {"reasoning_effort": "high"},"#,
+        );
+        let built = build(Request {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            ..request(&store, prepared_with(dir.path(), &config), open)
+        })
+        .await
+        .expect("a session");
+        assert!(
+            built.warnings.iter().any(|warning| warning
+                .starts_with("providers.openai.extra_body.reasoning_effort is ignored")),
+            "{:?}",
+            built.warnings
+        );
+    }
 
     /// A session that has already run, so a resume has a log to pick up.
     ///
