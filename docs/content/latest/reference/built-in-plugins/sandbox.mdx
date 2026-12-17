@@ -25,7 +25,7 @@ The executor is available when the host is macOS and `/usr/bin/sandbox-exec`
 exists. Otherwise its availability check reports one of:
 
 - `the macos executor runs only on macOS`
-- `/usr/bin/sandbox-exec` is not installed`
+- `/usr/bin/sandbox-exec` is not installed
 
 `servo sandbox status` and session startup show that reason. On other platforms
 the default `sandbox.mode` is `none`, so the plugin sits idle.
@@ -78,7 +78,7 @@ headers, and bodies are never recorded.
 
 Commands executed inside the harness run in the sandbox. Hosted plugin commands
 that the harness invokes over its hosted boundary run outside this containment;
-`sandbox status` and `/sandbox` both say so. Runtime escalation grants are
+`servo sandbox status` and `/sandbox` both say so. Runtime escalation grants are
 reserved for F36 and the posture always reports `escalation_grants: 0`.
 
 ## Settings

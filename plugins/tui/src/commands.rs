@@ -284,13 +284,12 @@ fn posture_markdown(posture: &servo_agent_sdk::SandboxPosture) -> String {
         posture.network.mode.as_str(),
         unavailable
     );
-    if !posture.network.allow.is_empty() {
+    let allow = posture.network.effective_allow();
+    if !allow.is_empty() {
         let _ = writeln!(
             text,
             "| Allow | {} |",
-            posture
-                .network
-                .allow
+            allow
                 .iter()
                 .map(|host| format!("`{host}`"))
                 .collect::<Vec<_>>()
@@ -1202,8 +1201,14 @@ mod tests {
     async fn sandbox_reports_the_sessions_posture() {
         let policy = servo_agent_sdk::NetworkPolicy {
             mode: servo_agent_sdk::NetworkMode::Allowlist,
-            allow: vec![servo_agent_sdk::HostPort::parse("example.com:443").expect("rule")],
-            deny: vec![servo_agent_sdk::HostPort::parse("*.blocked.test").expect("rule")],
+            allow: vec![
+                servo_agent_sdk::HostPort::parse("example.com:443").expect("rule"),
+                servo_agent_sdk::HostPort::parse("shadowed.test:443").expect("rule"),
+            ],
+            deny: vec![
+                servo_agent_sdk::HostPort::parse("*.blocked.test").expect("rule"),
+                servo_agent_sdk::HostPort::parse("shadowed.test").expect("rule"),
+            ],
         };
         let posture = servo_agent_sdk::SandboxPosture {
             executor: "macos".to_owned(),
@@ -1231,6 +1236,11 @@ mod tests {
         assert!(said[0].contains("macOS seatbelt"), "{:?}", said[0]);
         assert!(said[0].contains("`allowlist`"), "{:?}", said[0]);
         assert!(said[0].contains("`example.com:443`"), "{:?}", said[0]);
+        let allow_row = said[0]
+            .lines()
+            .find(|line| line.starts_with("| Allow |"))
+            .expect("an allow row");
+        assert!(!allow_row.contains("shadowed.test"), "{allow_row}");
         assert!(said[0].contains("`*.blocked.test`"), "{:?}", said[0]);
         assert!(said[0].contains("`/home/me/.ssh`"), "{:?}", said[0]);
         assert!(said[0].contains("127.0.0.1:4321"), "{:?}", said[0]);

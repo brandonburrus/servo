@@ -544,25 +544,23 @@ fn secret_name_args(
     }))
 }
 
-/// `servo plugin <cmd>`: listing is the only one, and the default.
+/// `servo sandbox <cmd>`: reporting status is the only command, and the default.
 fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
-        return Err(Fail::new(
-            "`sandbox` needs a sub-command",
-            "the sub-command is `status`; see `servo sandbox --help`",
-        ));
+        return Ok(Command::Sandbox(SandboxArgs::Status { json: false }));
     };
     match arg {
         Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Sandbox)),
+        Long("json") => sandbox_status_args(parser, true),
         Value(value) => {
-            let sub = value.into_string().map_err(|_| {
-                Fail::new("a sub-command has to be text", "see `servo sandbox --help`")
-            })?;
+            let sub = value
+                .into_string()
+                .map_err(|_| Fail::new("a command has to be text", "see `servo sandbox --help`"))?;
             match sub.as_str() {
-                "status" => sandbox_status_args(parser),
+                "status" => sandbox_status_args(parser, false),
                 other => Err(Fail::new(
-                    format!("`sandbox {other}` is not a sub-command"),
-                    "the sub-command is `status`",
+                    format!("`sandbox {other}` is not a command"),
+                    "the command is `status`",
                 )),
             }
         }
@@ -570,8 +568,7 @@ fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     }
 }
 
-fn sandbox_status_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
-    let mut json = false;
+fn sandbox_status_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
     while let Some(arg) = parser.next()? {
         match arg {
             Long("json") => json = true,
@@ -767,8 +764,8 @@ Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, or inspect a session
   secret <cmd>           Store, list, and remove secrets from the OS keychain
-  plugin <cmd>           Show the plugins this installed
-  sandbox <sub-command>  Show how commands would be confined
+  plugin <cmd>           Show the plugins this build installs
+  sandbox <cmd>          Show how commands would be confined
   help [command]         Show this text, or one command's
 
 Options:
@@ -925,7 +922,7 @@ Arguments:
 ";
 
 const SANDBOX_HELP: &str = "\
-Usage: servo sandbox [sub-command]
+Usage: servo sandbox <cmd>
 
 How commands would be confined in this directory, without starting a session.
 
@@ -1859,16 +1856,17 @@ mod tests {
             parse_args(&["sandbox", "status", "--json"]).unwrap(),
             Command::Sandbox(SandboxArgs::Status { json: true })
         );
-        let error = parse_args(&["sandbox"]).unwrap_err();
-        assert!(
-            error.problem.contains("needs a sub-command"),
-            "{}",
-            error.problem
+        assert_eq!(
+            parse_args(&["sandbox"]).unwrap(),
+            Command::Sandbox(SandboxArgs::Status { json: false })
         );
-        assert!(error.hint.contains("status"), "{}", error.hint);
+        assert_eq!(
+            parse_args(&["sandbox", "--json"]).unwrap(),
+            Command::Sandbox(SandboxArgs::Status { json: true })
+        );
         let error = parse_args(&["sandbox", "inspect"]).unwrap_err();
-        assert_eq!(error.problem, "`sandbox inspect` is not a sub-command");
-        assert_eq!(error.hint, "the sub-command is `status`");
+        assert_eq!(error.problem, "`sandbox inspect` is not a command");
+        assert_eq!(error.hint, "the command is `status`");
         let error = parse_args(&["sandbox", "status", "--all"]).unwrap_err();
         assert!(error.problem.contains("--all"), "{}", error.problem);
     }
@@ -1887,7 +1885,7 @@ mod tests {
             parse_args(&["help", "sandbox", "status"]).unwrap(),
             Command::Help(HelpTopic::SandboxStatus)
         );
-        assert!(help(HelpTopic::Root, Access::Human).contains("sandbox <sub-command>"));
+        assert!(help(HelpTopic::Root, Access::Human).contains("sandbox <cmd>"));
         assert!(help(HelpTopic::SandboxStatus, Access::Human).contains("--json"));
     }
 }
