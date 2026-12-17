@@ -1,5 +1,14 @@
 # Log
 
+## 2026-12-17
+
+- Made `servo-agent-plugin-sandbox` the sixth published crate
+  ([ADR-0016](adr/0016-publish-the-sandbox-plugin.md)): the CLI links it
+  unconditionally, so it sets `publish = true`, ships its own `LICENSE.md`, and
+  joins `scripts/publish-crates.sh` and the `release` skill between
+  `servo-agent-plugin-secrets` and `servo-agent`. Updated the published-set
+  records, architecture table, quality spec, roadmap, and docs.
+
 ## 2026-12-16
 
 - Implemented secrets (`F13`): the removable `servo-agent-plugin-secrets` plugin
@@ -21,6 +30,7 @@
   `servo-agent-plugin-secrets` as the fifth crate.
 ## 2026-12-14
 
+- Implemented macOS containment (`F35`, `S98`/`S99`/`S101`/`S303`/`S304`/`S354`, [ADR-0015](adr/0015-macos-containment-policy-and-egress.md)): The base `servo-agent-plugin-sandbox` (plugin id `sandbox`) registers the `macos` executor (`sandbox-exec` Seatbelt profiles with protected credential paths, workspace/session/temp writes, network `off`/`allowlist`/`open`, and the session's dispatcher Unix socket), selected through registry executor factories and defaulting to `macos` on macOS and `none` elsewhere. `sandbox.network` allowlists use a loopback HTTP/CONNECT broker with per-command credentials and metadata-only denial audit (`plugin.event` plus `0600` `network-denials.jsonl`). A project `.servo.json` may narrow but never widen the effective sandbox. `servo sandbox status [--json]`, TUI `/sandbox`, and `SessionHandle::sandbox` report posture, including that hosted commands run outside containment. `S100` stays open until job and persistent-shell paths ship. Updated `ADR-0007`/`ADR-0008`, the executors/config/protocols/plugin/sessions/quality/architecture specs, and the roadmap.
 - Reconciled the milestone gates with feature commitment status: kept the
   uncommitted session RPC (`F65`) and editing ergonomics (`F28`) assigned to
   `M10` without gating it, dropped the stale `proposed` marker from gate feature

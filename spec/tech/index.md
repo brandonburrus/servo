@@ -8,7 +8,7 @@ the topic that owns the contract you are changing.
 
 * [Agent loop](agent-loop.md) - The fixed agent loop, the bash tool, progressive command disclosure, and how the system prompt is assembled.
 * [Providers](providers.md) - The Provider encoder contract, retry policy, prompt caching, and how a model id resolves to a named endpoint.
-* [Executors and sandboxing](executors.md) - The Executor seam, the pessimistic `none` executor, and the planned OS-native and Docker sandboxes.
+* [Executors and sandboxing](executors.md) - The Executor seam, the default `none` and `macos` executors, network policy and denial audit, and the planned Linux and Docker sandboxes.
 * [Sessions and storage](sessions.md) - Session filesystem layout, the authoritative event log, crash recovery and resume, and the SessionHandle API a frontend drives.
 * [Configuration](config.md) - Config layering, provider definitions, model resolution, environment overrides, and the keys only user config may set.
 

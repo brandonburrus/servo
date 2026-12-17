@@ -8,7 +8,7 @@ Complete inventory of variables Servo reads or sets:
 
 | Variable | Read by Servo | Meaning |
 |---|---|---|
-| `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). |
+| `SERVO_CONFIG` | Yes | Replaces the user config file path (`~/.servo/config.json`). The resolved path is protected from model-started commands. |
 | `SERVO_HOME` | Yes | Replaces `~/.servo` for config, sessions, history, logs, keybinds, and themes. Empty counts as unset. |
 | `SERVO_MODEL` | Yes | Overrides the default model role. |
 | `SERVO_BASE_URL` | Yes | Overrides the resolved provider's `base_url`. |
@@ -20,8 +20,9 @@ Complete inventory of variables Servo reads or sets:
 
 Terminal conventions Servo observes: `NO_COLOR` (non-empty disables colour),
 `COLORTERM` (`truecolor` or `24bit` selects 24-bit colour), `TERM=dumb` (plain
-output), and `HOME` (fallback for the home directory). Credentials use arbitrary
-variable names named by `api_key_env`.
+output), and `HOME` (fallback for the home directory; when unset or empty, Servo
+uses the account's home directory). Credentials use arbitrary variable names
+named by `api_key_env`.
 
 Variables Servo sets in every session command and command shim, overriding
 inherited values:
@@ -42,6 +43,26 @@ file-backed test secret store instead of the OS keychain and reads
 `SERVO_SECRETS_TEST_BACKEND` to choose its file (defaulting to
 `secrets-backend.json` in the working directory). The production `servo`
 binary does not read it.
+
+When `sandbox.network.mode` is `allowlist`, the macOS executor also sets these
+variables so HTTP clients use the session's loopback egress broker. Each value
+carries an ephemeral credential minted for that command and valid only for that
+command's session:
+
+| Variable | Value |
+|---|---|
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and lowercase forms | `http://servo:<token>@127.0.0.1:<port>` |
+
+These variables replace inherited values, and every case variant of
+`no_proxy`/`NO_PROXY` is removed. The executor never sets `NO_PROXY`, because a
+proxy bypass would escape the allowlist. Other modes leave inherited proxy
+variables untouched.
+
+Network denials the broker records are appended with a redacted host, reason,
+and command id to host-wide `<servo_home>/logs/network-denials.jsonl` (a `0600`
+file in a real `0700` directory, opened without following symlinks). A failed
+append emits a `warning` event with code `sandbox.audit` carrying a redacted
+message.
 
 SERVO_TARGET is a build-time Cargo variable, not runtime config; `SERVO_BIN`
 selects the binary in the benchmark harness.

@@ -22,6 +22,7 @@ pub(crate) enum Command {
     Session(SessionArgs),
     Secret(SecretArgs),
     Plugin(PluginArgs),
+    Sandbox(SandboxArgs),
     /// `-h`, `--help`, or `help [command]`: which text to print.
     Help(HelpTopic),
     /// `-V`, `--version`: where this build came from.
@@ -112,6 +113,12 @@ pub(crate) enum PluginArgs {
     Ls { json: bool },
 }
 
+/// `servo sandbox`: what so far confines a session.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SandboxArgs {
+    Status { json: bool },
+}
+
 /// The command a help text belongs to.
 ///
 /// Help is progressive disclosure, not one page: `servo --help` is the index a
@@ -135,6 +142,8 @@ pub(crate) enum HelpTopic {
     SecretRm,
     Plugin,
     PluginLs,
+    Sandbox,
+    SandboxStatus,
 }
 
 impl HelpTopic {
@@ -280,6 +289,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command,
         "session" => session_args(&mut parser),
         "secret" => secret_args(&mut parser),
         "plugin" => plugin_args(&mut parser),
+        "sandbox" => sandbox_args(&mut parser),
         "help" => help_args(&mut parser),
         other => Err(Fail::new(
             format!("`{other}` is not a command"),
@@ -534,7 +544,41 @@ fn secret_name_args(
     }))
 }
 
-/// `servo plugin <cmd>`: listing is the only one, and the default.
+/// `servo sandbox <cmd>`: reporting status is the only command, and the default.
+fn sandbox_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
+    let Some(arg) = parser.next()? else {
+        return Ok(Command::Sandbox(SandboxArgs::Status { json: false }));
+    };
+    match arg {
+        Short('h') | Long("help") => Ok(Command::Help(HelpTopic::Sandbox)),
+        Long("json") => sandbox_status_args(parser, true),
+        Value(value) => {
+            let sub = value
+                .into_string()
+                .map_err(|_| Fail::new("a command has to be text", "see `servo sandbox --help`"))?;
+            match sub.as_str() {
+                "status" => sandbox_status_args(parser, false),
+                other => Err(Fail::new(
+                    format!("`sandbox {other}` is not a command"),
+                    "the command is `status`",
+                )),
+            }
+        }
+        other => Err(other.unexpected().into()),
+    }
+}
+
+fn sandbox_status_args(parser: &mut lexopt::Parser, mut json: bool) -> Result<Command, Fail> {
+    while let Some(arg) = parser.next()? {
+        match arg {
+            Long("json") => json = true,
+            Short('h') | Long("help") => return Ok(Command::Help(HelpTopic::SandboxStatus)),
+            other => return Err(other.unexpected().into()),
+        }
+    }
+    Ok(Command::Sandbox(SandboxArgs::Status { json }))
+}
+
 fn plugin_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
     let Some(arg) = parser.next()? else {
         return Ok(Command::Plugin(PluginArgs::Ls { json: false }));
@@ -681,6 +725,8 @@ pub(crate) fn help(topic: HelpTopic, access: Access) -> String {
         HelpTopic::SecretRm => SECRET_RM_HELP,
         HelpTopic::Plugin => PLUGIN_HELP,
         HelpTopic::PluginLs => PLUGIN_LS_HELP,
+        HelpTopic::Sandbox => SANDBOX_HELP,
+        HelpTopic::SandboxStatus => SANDBOX_STATUS_HELP,
     };
     match access {
         Access::Human => text.to_owned(),
@@ -718,7 +764,8 @@ Commands:
   run <task|->           Run one task headlessly and exit
   session <cmd>          List, resume, or inspect a session
   secret <cmd>           Store, list, and remove secrets from the OS keychain
-  plugin <cmd>           Show the plugins this installed
+  plugin <cmd>           Show the plugins this build installs
+  sandbox <cmd>          Show how commands would be confined
   help [command]         Show this text, or one command's
 
 Options:
@@ -874,6 +921,26 @@ Arguments:
   <name>    The logical name, such as `provider/openai`
 ";
 
+const SANDBOX_HELP: &str = "\
+Usage: servo sandbox <cmd>
+
+How commands would be confined in this directory, without starting a session.
+
+Sub-commands:
+  status [options]   Show the executor, network policy, and protected paths
+";
+
+const SANDBOX_STATUS_HELP: &str = "\
+Usage: servo sandbox status [options]
+
+Report the `sandbox.mode` executor this build selected, whether it is available,
+the effective network policy, the writable and protected paths, whether hosted
+commands run outside containment, and the egress broker when one is used.
+
+Options:
+  --json    Print one versioned JSON object (schema_version 1)
+";
+
 const PLUGIN_HELP: &str = "\
 Usage: servo plugin <cmd>
 
@@ -921,6 +988,7 @@ fn help_args(parser: &mut lexopt::Parser) -> Result<Command, Fail> {
             (HelpTopic::Secret, "get") => HelpTopic::SecretGet,
             (HelpTopic::Secret, "rm" | "remove" | "delete") => HelpTopic::SecretRm,
             (HelpTopic::Plugin, "ls") => HelpTopic::PluginLs,
+            (HelpTopic::Sandbox, "status") => HelpTopic::SandboxStatus,
             (_, other) => {
                 return Err(Fail::new(
                     format!("`{other}` is not a subject of the command before it"),
@@ -938,6 +1006,7 @@ fn root_topic(name: &str) -> Option<HelpTopic> {
         "session" => HelpTopic::Session,
         "secret" => HelpTopic::Secret,
         "plugin" => HelpTopic::Plugin,
+        "sandbox" => HelpTopic::Sandbox,
         "help" => HelpTopic::Root,
         _ => return None,
     })
@@ -1775,5 +1844,48 @@ mod tests {
 
         let error = parse_args(&["help", "--json"]).unwrap_err();
         assert!(error.problem.contains("--json"), "{}", error.problem);
+    }
+
+    #[test]
+    fn sandbox_status_takes_json_and_nothing_else() {
+        assert_eq!(
+            parse_args(&["sandbox", "status"]).unwrap(),
+            Command::Sandbox(SandboxArgs::Status { json: false })
+        );
+        assert_eq!(
+            parse_args(&["sandbox", "status", "--json"]).unwrap(),
+            Command::Sandbox(SandboxArgs::Status { json: true })
+        );
+        assert_eq!(
+            parse_args(&["sandbox"]).unwrap(),
+            Command::Sandbox(SandboxArgs::Status { json: false })
+        );
+        assert_eq!(
+            parse_args(&["sandbox", "--json"]).unwrap(),
+            Command::Sandbox(SandboxArgs::Status { json: true })
+        );
+        let error = parse_args(&["sandbox", "inspect"]).unwrap_err();
+        assert_eq!(error.problem, "`sandbox inspect` is not a command");
+        assert_eq!(error.hint, "the command is `status`");
+        let error = parse_args(&["sandbox", "status", "--all"]).unwrap_err();
+        assert!(error.problem.contains("--all"), "{}", error.problem);
+    }
+
+    #[test]
+    fn every_sandbox_help_text_is_reachable() {
+        assert_eq!(
+            parse_args(&["sandbox", "--help"]).unwrap(),
+            Command::Help(HelpTopic::Sandbox)
+        );
+        assert_eq!(
+            parse_args(&["sandbox", "status", "--help"]).unwrap(),
+            Command::Help(HelpTopic::SandboxStatus)
+        );
+        assert_eq!(
+            parse_args(&["help", "sandbox", "status"]).unwrap(),
+            Command::Help(HelpTopic::SandboxStatus)
+        );
+        assert!(help(HelpTopic::Root, Access::Human).contains("sandbox <cmd>"));
+        assert!(help(HelpTopic::SandboxStatus, Access::Human).contains("--json"));
     }
 }

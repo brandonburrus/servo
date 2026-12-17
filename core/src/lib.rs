@@ -43,11 +43,12 @@ pub use child::{
 };
 pub use clock::{rfc3339_millis, today};
 pub use config::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, BudgetsConfig,
-    Config, ConfigError, DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel,
-    LoggingConfig, ModelRoles, OtlpConfig, OtlpProtocol, PromptSetup, ProviderConfig,
-    ResolvedModel, SandboxConfig, Sources, TelemetryConfig, TuiConfig, load, load_prompt_config,
-    load_tui_config, load_with,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, Config, ConfigError,
+    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig,
+    MACOS_SANDBOX_MODE, ModelRoles, OtlpConfig, OtlpProtocol, PromptSetup, ProviderConfig,
+    ResolvedModel, SandboxConfig, SandboxSetup, Sources, TelemetryConfig, TuiConfig,
+    default_sandbox_mode, load, load_prompt_config, load_sandbox_config, load_tui_config,
+    load_with,
 };
 pub use dispatch::{DispatchError, Dispatcher};
 pub use events::{DiscardEvents, Emitter, EventSink, FANOUT_CAPACITY, Fanout, SinkError};

@@ -40,7 +40,8 @@ const WRAPPER_ROOTS: &[&str] = &["plugin", "plugins"];
 /// Whether a top-level key belongs to core config (current, planned, or legacy)
 /// rather than a plugin id.
 ///
-/// The one documented shared root is `tui`, which a plugin may still claim.
+/// The documented shared roots are `tui` and `sandbox`, which their plugins may
+/// claim while core keeps the settings each owns.
 pub(crate) fn is_reserved_root(key: &str) -> bool {
     CORE_ROOTS.contains(&key)
         || PLANNED_CORE_ROOTS.contains(&key)
@@ -98,7 +99,19 @@ static MODEL: Node = Node::Object(&[
 
 static BUDGETS: Node = Node::Object(&[("system_prompt_warn_limit", Node::Integer)]);
 
-static SANDBOX: Node = Node::Object(&[("mode", Node::String)]);
+static SANDBOX: Node = Node::Object(&[
+    ("disabled", Node::Bool),
+    ("hook_timeout_s", Node::Integer),
+    ("mode", Node::String),
+    (
+        "network",
+        Node::Object(&[
+            ("mode", Node::String),
+            ("allow", Node::Strings),
+            ("deny", Node::Strings),
+        ]),
+    ),
+]);
 
 static BASH: Node = Node::Object(&[
     ("default_timeout_s", Node::Integer),
@@ -254,11 +267,12 @@ fn walk_map(
 /// The first dotted path a project file may not set, in document order, and
 /// whether the message should use the plugin/built-in wording.
 ///
-/// These are the keys that decide where transcripts go, which key is used, how
-/// confined a command is, and which plugin or built-in behavior runs, so a cloned
-/// repository setting one is an attempt to exfiltrate or change behavior before a
-/// trust contract exists. A project file may still set `model` (including all
-/// roles), `budgets`, `bash` limits, and TUI rendering keys.
+/// These are the keys that decide where transcripts go, which key is used, and
+/// which plugin or built-in behavior runs, so a cloned repository setting one is
+/// an attempt to exfiltrate or change behavior before a trust contract exists. A
+/// project file may still set `model` (including all roles), `budgets`, `bash`
+/// limits, TUI rendering keys, and a `sandbox` block that only narrows the user's
+/// policy (see `read_layers`).
 fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, bool)> {
     for (root_key, value) in root {
         match root_key.as_str() {
@@ -308,14 +322,6 @@ fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, b
                     }
                 }
             }
-            "sandbox" => {
-                if let Some(map) = value.as_object()
-                    && let Some(key) = map.keys().next()
-                {
-                    return Some((format!("sandbox.{key}"), false));
-                }
-                return Some(("sandbox".to_owned(), false));
-            }
             "bash" => {
                 if value
                     .as_object()
@@ -335,6 +341,15 @@ fn project_forbidden(root: &serde_json::Map<String, Value>) -> Option<(String, b
                             "disabled" | "hook_timeout_s" | "submit_while_running"
                         ) {
                             return Some((format!("tui.{key}"), true));
+                        }
+                    }
+                }
+            }
+            "sandbox" => {
+                if let Some(sandbox) = value.as_object() {
+                    for key in sandbox.keys() {
+                        if matches!(key.as_str(), "disabled" | "hook_timeout_s") {
+                            return Some((format!("sandbox.{key}"), true));
                         }
                     }
                 }
@@ -528,13 +543,6 @@ fn removed_hint(path: &str) -> Option<&'static str> {
             _ => None,
         };
     }
-    if first == "sandbox" && last == "network" {
-        return Some(
-            "sandbox network policy is planned for F35 / S303: \
-             `sandbox.network = { mode, allow, deny }` with `deny` taking precedence over \
-             `allow`",
-        );
-    }
     match first {
         "plugin" | "plugins" => Some(
             "move each entry to a top-level plugin key (`jobs`, `mcp`, `hello`, ...); there is \
@@ -548,7 +556,7 @@ fn removed_hint(path: &str) -> Option<&'static str> {
         "log" => Some("`logging` replaced `log`; the old `log` root was removed from the spec"),
         "context_policy" | "ui" => Some("this key was removed from the spec; delete it"),
         "executor" => Some(
-            "the executor is selected through `sandbox.mode` (for example \"none\"); \
+            "the executor is selected through `sandbox.mode` (for example \"macos\" or \"none\"); \
              there is no separate `executor` root",
         ),
         "keybinds" => Some(
@@ -874,7 +882,6 @@ mod tests {
                 json!({ "providers": { "openai": { "api": "other" } } }),
                 "providers.openai.api",
             ),
-            (json!({ "sandbox": { "mode": "none" } }), "sandbox.mode"),
             (json!({ "hello": { "disabled": true } }), "hello"),
             (json!({ "bash": { "env_strip": [] } }), "bash.env_strip"),
             (
@@ -889,6 +896,26 @@ mod tests {
             );
             assert_eq!(error.source(), Some("/repo/.servo.json"));
         }
+    }
+
+    #[test]
+    fn a_project_sandbox_block_is_shape_checked_not_user_only() {
+        check(json!({ "sandbox": { "mode": "macos", "network": { "mode": "off" } } }))
+            .expect("a project sandbox block reaches narrowing");
+        let error = check(json!({ "sandbox": { "network": { "extra": true } } }))
+            .expect_err("unknown sandbox key");
+        assert!(
+            error.problem().contains("sandbox.network"),
+            "{}",
+            error.problem()
+        );
+        let error = check(json!({ "sandbox": { "disabled": true } }))
+            .expect_err("a project cannot disable the sandbox plugin");
+        assert!(
+            error.problem().contains("only user config may set"),
+            "{}",
+            error.problem()
+        );
     }
 
     #[test]

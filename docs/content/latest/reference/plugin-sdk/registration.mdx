@@ -59,13 +59,30 @@ impl Registry {
     pub fn prompt(&mut self, contribution: Arc<dyn PromptContribution>);
     pub fn frontend(&mut self, frontend: Arc<dyn Frontend>);
     pub fn slash_command(&mut self, command: Arc<dyn SlashCommand>);
+    pub fn executor(&mut self, factory: Arc<dyn ExecutorFactory>);
     pub fn into_contributions(self) -> Contributions;
 }
 ```
 
 `with_priority` is set by the host from the manifest's load priority and tags
-every contribution this plugin adds. Duplicate command names and duplicate
-frontend ids across plugins are refused at startup.
+every contribution this plugin adds. Duplicate command names, frontend ids, and
+executor ids across plugins are refused at startup.
+
+An executor factory registers the id that `sandbox.mode` selects:
+
+```rust
+pub trait ExecutorFactory: Send + Sync {
+    fn id(&self) -> &str;
+    fn availability(&self) -> Result<(), String>;
+    fn create(&self, context: &ExecutorContext) -> Result<Arc<dyn Executor>>;
+}
+```
+
+`availability` reports whether this machine can run the executor, and why not
+when it cannot; `servo sandbox status` and session startup surface that reason.
+`create` receives the session's workspace, session directory, home, temp
+directory, effective network policy, and optional audit path and sink. See
+[Providers](/reference/plugin-sdk/providers/) for the executor itself.
 
 ## Related
 

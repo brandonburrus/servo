@@ -1,7 +1,7 @@
 ---
 title: servo plugin
 description: "List the plugins compiled into this build and the commands, hooks, and prompts each contributes."
-order: 30
+order: 40
 ---
 
 `servo plugin` shows what this build of Servo installs. Use it to confirm which
@@ -26,7 +26,7 @@ prompt blocks.
 `--json` prints one JSON object per line:
 
 ```json
-{"id":"core","version":"0.1.0","description":"…","enabled":true,"required":true,"commands":["bash"],"hooks":[{"point":"tool_before","priority":0}],"prompts":[{"id":"base","order":0}]}
+{"id":"core","version":"0.2.0","description":"…","enabled":true,"required":true,"commands":[],"hooks":[],"prompts":[{"id":"base","order":0}]}
 ```
 
 | Field | Notes |

@@ -27,7 +27,7 @@ sequenceDiagram
     CLI->>P: manifest()
     CLI->>P: register(&mut Registry, &PluginConfig)
     P->>R: add commands / hooks / prompt blocks / frontends / ...
-    Note over P,R: providers, executors, and context policies are planned
+    Note over P,R: providers and context policies are planned
   end
   CLI->>R: validate (names, required capabilities)
   R-->>CLI: frozen Registry (Arc)
@@ -79,7 +79,7 @@ impl Registry {
     pub fn slash_command(&mut self, s: Arc<dyn SlashCommand>);
     pub fn prompt(&mut self, p: Arc<dyn PromptContribution>);
     pub fn provider(&mut self, p: Arc<dyn Provider>);
-    pub fn executor(&mut self, e: Arc<dyn Executor>);
+    pub fn executor(&mut self, e: Arc<dyn ExecutorFactory>);
     pub fn context_policy(&mut self, c: Arc<dyn ContextPolicy>);
     pub fn frontend(&mut self, f: Arc<dyn Frontend>);
     pub fn secret_store(&mut self, s: Arc<dyn SecretStore>);
@@ -87,7 +87,7 @@ impl Registry {
 }
 ```
 
-**Built now:** `command`, `hook`, `prompt`, `slash_command`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. The other methods shown are planned: `external_command` (a separate executable), `provider`, `executor`, and `context_policy`.
+**Built now:** `command`, `hook`, `prompt`, `slash_command`, `executor`, `frontend`, `secret_store`, and `redactor`, plus `with_priority`, `plugin_id`, and `into_contributions`. Executor factories are keyed by executor id and duplicate ids are rejected at startup. The other methods shown are planned: `external_command` (a separate executable), `provider`, and `context_policy`.
 
 **Names are checked once, at startup.** A slash command's name and every one of its aliases share one namespace across the whole build, because that is what a person types; a name, an alias, and another command's spelling collide as one error naming both plugins. Frontend IDs share a separate namespace. Each surface is a command rather than a flag or config key: bare `servo` and `servo session resume` request `tui`, `servo app` requests the desktop surface, and `servo web` requests the web surface. A `--frontend` option and a config key were both rejected, because a surface that does not exist is then a parse error instead of a runtime refusal. Frontend IDs reuse the command-name shape, because a surface is named on a command line and one vocabulary for what can be named is easier to hold. Slash spellings are not held to it: a spelling is only ever typed after a `/` and never resolved on `PATH`, so it has no reason to be shaped like a program. Its shape is the character set a person can type — lower case letters, digits, and hyphens, 1-32 characters, starting with a letter — which is why `q` is not a command name but `/q` is a spelling `/quit` carries. Each of these refuses startup with a problem and a how-to-fix line, the way two commands with one name already do.
 
@@ -400,12 +400,12 @@ current build actually links; the [roadmap](../ROADMAP.md) tracks delivery.
 
 | Plugin id | Crate | Contributes |
 |---|---|---|
-| `core` (not disableable) | servo-agent-core | `chat_completions` provider, `none` executor, `core.base` + `core.index` prompt, identity context view |
+| `core` (not disableable) | servo-agent-core | `chat_completions` provider, `LocalExecutorFactory` (`none` executor), `core.base` + `core.index` prompt, identity context view |
 | `headless` (not disableable) | servo-agent | `headless` frontend |
 | `tui` | servo-agent-tui | `tui` frontend, TUI slash commands |
 | `jobs` | servo-agent-plugin-jobs | `job` command, `SessionEnd` hook (kills jobs) |
 | `secrets` | servo-agent-plugin-secrets | OS keychain `SecretStore`, `Redactor`, `SessionStart`/`UserMessage`/`ModelRequest`/`ToolAfter` redaction hooks |
-| `seatbelt` | servo-plugin-seatbelt | `seatbelt` executor, escalation `ToolAfter` hook |
+| `sandbox` | servo-agent-plugin-sandbox | Base sandbox plugin; `macos` executor (`sandbox-exec`), loopback egress broker and denial audit (escalation hook planned `F36`) |
 | `agent-files` | servo-plugin-agent-files | Prompt contribution |
 | `skills` | servo-plugin-skills | `skill` command, per-skill index lines via a prompt contribution |
 | `mcp` | servo-plugin-mcp | `mcp-<server>` commands |

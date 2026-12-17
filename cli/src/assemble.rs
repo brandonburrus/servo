@@ -399,6 +399,7 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // before the session's first turn writes the session's identity through this
     // rather than committing a link that comes before the record it belongs to.
     let identity = Identity::pending();
+    let posture = Arc::new(std::sync::OnceLock::new());
     let hosted_handle: Arc<dyn SessionHandle> = CurrentSession::handle(
         Hosting::new(open.meta().id.clone(), open.meta().depth, &workspace)
             // What this session hosts and the model it asks: every child of it
@@ -406,7 +407,8 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
             .with_commands(hosted)
             .with_model(selector.clone())
             .with_identity(identity.clone())
-            .with_redaction(redaction.clone()),
+            .with_redaction(redaction.clone())
+            .with_posture(Arc::clone(&posture)),
         host,
         emitter.clone(),
         children.clone(),
@@ -429,7 +431,14 @@ pub(crate) async fn build(request: Request) -> Result<Built, Fail> {
     // The shell a session runs in, which is the one the config shapes: a timeout,
     // an output limit, and the session's own `outputs/` directory. What a killed
     // servo left running was already settled by `opening`.
-    let shell = prepared.shell(Path::new(&workspace), Some(open.as_ref()), &extra_env)?;
+    let shell = prepared.shell_with_redaction(
+        Path::new(&workspace),
+        Some(open.as_ref()),
+        &extra_env,
+        Some(&emitter),
+        &redaction,
+    )?;
+    let _ = posture.set(shell.posture());
 
     // The prompt is stored as well as hashed, so the one this session ran with
     // can be read back. A record pointing at a blob that was never written
@@ -605,6 +614,7 @@ pub(crate) mod tests {
     pub(crate) fn prepared(dir: &std::path::Path) -> Prepared {
         let config_path = dir.join("config.json");
         fs::write(&config_path, CONFIG).expect("write the config");
+        let user_config = config_path.clone();
         let sources = Sources::new(dir)
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
@@ -624,6 +634,7 @@ pub(crate) mod tests {
             cwd: dir.to_path_buf(),
             plugins,
             home: Some(dir.join("home")),
+            user_config: Some(user_config),
             env: sources.env,
             store,
             key,
@@ -745,7 +756,7 @@ pub(crate) mod tests {
         let home = dir.path().join("home");
         fs::write(&home, "blocker").expect("blocker");
         prepared.home = Some(home);
-        prepared.config.sandbox.mode = "seatbelt".to_owned();
+        prepared.config.sandbox.mode = "docker".to_owned();
         let logging = crate::logging::LoggingCell::new();
         let failed = build(Request {
             workspace: dir.path().to_string_lossy().into_owned(),
@@ -1103,6 +1114,7 @@ pub(crate) mod tests {
     fn prepared_with_leaky_redactor(dir: &std::path::Path) -> Prepared {
         let config_path = dir.join("config.json");
         fs::write(&config_path, CONFIG).expect("write the config");
+        let user_config = config_path.clone();
         let sources = Sources::new(dir)
             .with_user_config(config_path)
             .with_env("PATH", "sk-test");
@@ -1120,6 +1132,7 @@ pub(crate) mod tests {
             cwd: dir.to_path_buf(),
             plugins,
             home: Some(dir.join("home")),
+            user_config: Some(user_config),
             env: sources.env,
             store,
             key,

@@ -1,7 +1,7 @@
 ---
 title: servo help
 description: "Print root or command help with servo help, -h, or --help."
-order: 50
+order: 60
 hidden: true
 ---
 
@@ -26,8 +26,9 @@ own options:
 |---|---|
 | `run` | The headless run command and its flags. |
 | `session` | Session listing, resuming, and inspection. |
-| `plugin` | Plugin listing. |
 | `secret` | Secret listing, storing, showing, and removal. |
+| `plugin` | Plugin listing. |
+| `sandbox` | Sandbox posture, network policy, and protected paths. |
 
 You can drill down with the words of a subcommand:
 
@@ -37,6 +38,7 @@ servo help session inspect
 servo help session inspect request
 servo help session inspect response
 servo help plugin ls
+servo help sandbox status
 ```
 
 An unknown command name exits as a usage error and names the commands listed by
@@ -50,3 +52,4 @@ as a usage error.
 - [servo session](/reference/commands/session/)
 - [servo plugin](/reference/commands/plugin/)
 - [servo secret](/reference/commands/secret/)
+- [servo sandbox](/reference/commands/sandbox/)

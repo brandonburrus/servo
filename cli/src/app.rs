@@ -8,18 +8,20 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
-use servo_agent_core::{
-    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
-    DEFAULT_SANDBOX_MODE, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet, Prompt,
-    Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
-    render_with, resolve_key, today,
-};
-use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
-use servo_agent_sdk::{Error as SdkError, PromptEnv, SecretStore, SecretValue};
-
 use crate::args::Fail;
 use crate::hint;
 use crate::plugins;
+use servo_agent_core::{
+    AVAILABLE_APIS, CORE_BASE, ChatCompletions, Config, ConfigError, ConfiguredProviders,
+    DEFAULT_SANDBOX_MODE, Emitter, IndexEntry, KeySource, LocalExecutor, PluginError, PluginSet,
+    Prompt, Shell, ShellSettings, Sources, load_prompt_config, load_tui_config, load_with, render,
+    render_with, resolve_key, today,
+};
+use servo_agent_sdk::{
+    AuditSink, Error as SdkError, EventPayload, NetworkDenial, PromptEnv, SecretStore, SecretValue,
+    SessionId, TextRedactor,
+};
+use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
 
 /// Everything a surface needs before it makes a session.
 pub(crate) struct Prepared {
@@ -43,6 +45,9 @@ pub(crate) struct Prepared {
     /// The resolved servo home, when one exists. The local diagnostic log lives
     /// under it.
     pub home: Option<PathBuf>,
+    /// The user config file that was loaded, resolved so a sandbox can protect
+    /// it even when the path was relative or the file is not there yet.
+    pub user_config: Option<PathBuf>,
 }
 
 /// The environment holds the API keys every endpoint was resolved with, so it is
@@ -58,6 +63,7 @@ impl std::fmt::Debug for Prepared {
             .field("key", &self.key)
             .field("secondary_keys", &self.secondary_keys)
             .field("home", &self.home)
+            .field("user_config", &self.user_config)
             .finish()
     }
 }
@@ -87,6 +93,37 @@ fn with_cwd(mut sources: Sources, cwd: Option<&Path>) -> Sources {
         sources.cwd = cwd.to_path_buf();
     }
     sources
+}
+
+/// The OS user's home from a captured environment, separate from Servo's home.
+///
+/// `Sources::servo_home` resolves `$SERVO_HOME` or `$HOME/.servo` for servo's
+/// state. Sandbox executors also need the user's own home for protected paths
+/// such as `~/.ssh`, which `SERVO_HOME` does not move.
+pub(crate) fn user_home(env: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let path = env
+        .get("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(account_home)?;
+    Some(crate::sessions::absolute_home(&path).unwrap_or(path))
+}
+
+/// The OS account's home when `HOME` is unset or empty in the captured
+/// environment. A process can run with a cleared environment and still have an
+/// account; protecting `~/.ssh` must not depend on a shell having set `HOME`.
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    let uid = nix::unistd::getuid();
+    nix::unistd::User::from_uid(uid)
+        .ok()
+        .flatten()
+        .map(|user| user.dir)
+}
+
+#[cfg(not(unix))]
+fn account_home() -> Option<PathBuf> {
+    None
 }
 
 fn prepare_from(
@@ -134,6 +171,17 @@ fn prepare_from(
                 "set SERVO_HOME to a directory servo may write to",
             )
         })?;
+    let user_config = sources
+        .user_config
+        .as_ref()
+        .map(|path| crate::sessions::absolute_home(path))
+        .transpose()
+        .map_err(|error| {
+            Fail::new(
+                format!("the user config path could not be resolved: {error}"),
+                "set SERVO_CONFIG to a path servo may read",
+            )
+        })?;
     Ok(Prepared {
         config,
         cwd: sources.cwd,
@@ -143,6 +191,7 @@ fn prepare_from(
         key,
         secondary_keys,
         home,
+        user_config,
     })
 }
 
@@ -395,19 +444,29 @@ impl Prepared {
     /// when there is one, which on a resume is not this process's: its `outputs/`
     /// takes the full text of a truncated result and its `run/` takes what a
     /// command that outlives this process has to be found by.
+    #[cfg(test)]
     pub(crate) fn shell(
         &self,
         workspace: &Path,
         session: Option<&servo_agent_core::OpenSession>,
         extra_env: &[(String, String)],
+        emitter: Option<&Emitter>,
     ) -> Result<Shell, Fail> {
-        let mode = &self.config.sandbox.mode;
-        if mode != DEFAULT_SANDBOX_MODE {
-            return Err(Fail::new(
-                format!("this build has no executor for `{mode}`"),
-                format!("use `{DEFAULT_SANDBOX_MODE}` until the next sandbox lands"),
-            ));
-        }
+        let boundary = self.redaction();
+        self.shell_with_redaction(workspace, session, extra_env, emitter, &boundary)
+    }
+
+    /// A shell whose executor redacts through the session's active boundary.
+    pub(crate) fn shell_with_redaction(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        extra_env: &[(String, String)],
+        emitter: Option<&Emitter>,
+        boundary: &servo_agent_core::RedactionBoundary,
+    ) -> Result<Shell, Fail> {
+        let executor =
+            self.create_executor_with_redaction(workspace, session, emitter, boundary)?;
         let mut settings = ShellSettings::from_config(&self.config, workspace);
         settings.outputs_dir = session.map(servo_agent_core::OpenSession::outputs_dir);
         settings.guard_dir = session.map(servo_agent_core::OpenSession::run_dir);
@@ -417,10 +476,161 @@ impl Prepared {
         // What a plugin command needs to be reachable from inside a `bash` call:
         // the shim directory's place on `PATH`, the socket, and its token.
         settings.extra_env.extend(extra_env.iter().cloned());
-        Ok(Shell::new(
-            std::sync::Arc::new(LocalExecutor::new()),
-            settings,
-        ))
+        Ok(Shell::new(executor, settings))
+    }
+
+    /// The executor registered for `sandbox.mode`, checked for availability.
+    /// The executor for `sandbox.mode`, sharing the session's redaction boundary.
+    pub(crate) fn create_executor_with_redaction(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        emitter: Option<&Emitter>,
+        boundary: &servo_agent_core::RedactionBoundary,
+    ) -> Result<std::sync::Arc<dyn servo_agent_sdk::Executor>, Fail> {
+        let mode = self.config.sandbox.mode.as_str();
+        let Some(registered) = self.plugins.executor(mode) else {
+            let available: Vec<&str> = self
+                .plugins
+                .contributions()
+                .executors()
+                .iter()
+                .map(|registered| registered.executor.id())
+                .collect();
+            return Err(Fail::new(
+                format!("this build has no executor for `{mode}`"),
+                format!("set `sandbox.mode` to one of: {}", available.join(", ")),
+            ));
+        };
+        if let Err(reason) = registered.executor.availability() {
+            return Err(Fail::new(
+                format!("the `{mode}` sandbox executor is unavailable: {reason}"),
+                format!(
+                    "fix that requirement or set `sandbox.mode` to `{}`",
+                    DEFAULT_SANDBOX_MODE
+                ),
+            ));
+        }
+        let context = self.executor_context_with_redaction(workspace, session, emitter, boundary);
+        registered.executor.create(&context).map_err(|error| {
+            Fail::new(
+                format!("the `{mode}` sandbox executor could not start: {error}"),
+                "check the sandbox settings and the session directory",
+            )
+        })
+    }
+
+    /// The context an executor is created with for a workspace and session.
+    #[cfg(test)]
+    pub(crate) fn executor_context(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        emitter: Option<&Emitter>,
+    ) -> servo_agent_sdk::ExecutorContext {
+        let boundary = self.redaction();
+        self.executor_context_with_redaction(workspace, session, emitter, &boundary)
+    }
+
+    /// The executor context sharing the session's active redaction boundary.
+    pub(crate) fn executor_context_with_redaction(
+        &self,
+        workspace: &Path,
+        session: Option<&servo_agent_core::OpenSession>,
+        emitter: Option<&Emitter>,
+        boundary: &servo_agent_core::RedactionBoundary,
+    ) -> servo_agent_sdk::ExecutorContext {
+        let session_dir = session.map(|open| open.dir().to_path_buf());
+        let session_id: Option<SessionId> = session.map(|open| open.meta().id.clone());
+        // Every session writes denials to the one host-wide audit log; the
+        // session's own `network.denied` event carries the per-session record.
+        let audit_path = self
+            .home
+            .as_ref()
+            .map(|home| home.join("logs/network-denials.jsonl"));
+        let redactor: std::sync::Arc<dyn TextRedactor> = std::sync::Arc::new(BoundaryRedactor {
+            boundary: boundary.clone(),
+        });
+        let audit: Option<std::sync::Arc<dyn AuditSink>> = emitter.map(|emitter| {
+            std::sync::Arc::new(SessionAudit {
+                emitter: emitter.clone(),
+                redactor: std::sync::Arc::clone(&redactor),
+            }) as std::sync::Arc<dyn AuditSink>
+        });
+        servo_agent_sdk::ExecutorContext {
+            workspace: workspace.to_path_buf(),
+            session_dir,
+            session_id,
+            home: user_home(&self.env),
+            servo_home: self.home.clone(),
+            user_config: self.user_config.clone(),
+            temp_dir: std::env::temp_dir(),
+            policy: self.config.sandbox.network.clone(),
+            audit_path,
+            audit,
+            redactor: Some(redactor),
+        }
+    }
+}
+
+/// The host's redaction boundary as the executor-facing trait.
+struct BoundaryRedactor {
+    boundary: servo_agent_core::RedactionBoundary,
+}
+
+impl TextRedactor for BoundaryRedactor {
+    fn redact(&self, text: &str) -> String {
+        self.boundary.redact_text(text)
+    }
+}
+
+/// Turns executor denials into committed `plugin.event` records on the session's
+/// log, so the transcript remembers what the sandbox refused.
+struct SessionAudit {
+    emitter: Emitter,
+    redactor: std::sync::Arc<dyn TextRedactor>,
+}
+
+impl AuditSink for SessionAudit {
+    fn record(&self, denial: &NetworkDenial) {
+        let mut data = serde_json::Map::new();
+        data.insert(
+            "ts_ms".to_owned(),
+            serde_json::Value::from(denial.timestamp_ms),
+        );
+        if let Some(session_id) = &denial.session_id {
+            data.insert(
+                "session_id".to_owned(),
+                serde_json::Value::String(session_id.to_string()),
+            );
+        }
+        if let Some(command_id) = &denial.command_id {
+            data.insert(
+                "command_id".to_owned(),
+                serde_json::Value::String(self.redactor.redact(command_id)),
+            );
+        }
+        data.insert(
+            "host".to_owned(),
+            serde_json::Value::String(self.redactor.redact(&denial.host)),
+        );
+        data.insert("port".to_owned(), serde_json::Value::from(denial.port));
+        data.insert(
+            "reason".to_owned(),
+            serde_json::Value::String(self.redactor.redact(&denial.reason)),
+        );
+        self.emitter.commit(EventPayload::PluginEvent {
+            plugin: "sandbox".to_owned(),
+            kind: "network.denied".to_owned(),
+            data: serde_json::Value::Object(data),
+        });
+    }
+
+    fn warning(&self, message: &str) {
+        self.emitter.commit(EventPayload::Warning {
+            code: "sandbox.audit".to_owned(),
+            message: self.redactor.redact(message),
+        });
     }
 }
 
@@ -431,9 +641,9 @@ impl Prepared {
 /// an index or log that could be read. The rest of [`ShellSettings`] describes how
 /// a command runs, which a reconcile never does: it only reads the records under
 /// `run/` and stops the groups they name. The local executor settles them because
-/// it is the only one this build has, and a record belongs to the executor that
-/// wrote it, so a second one is chosen from the record rather than from a config
-/// this cannot read.
+/// every host-process executor (`none` and `macos`) records the same process-group
+/// format, so a session resumed under another `sandbox.mode` still stops the group
+/// its killed predecessor started, without needing a config this cannot read.
 pub(crate) fn reconcile_shell(run_dir: &Path) -> Shell {
     let mut settings = ShellSettings::new(run_dir.parent().unwrap_or(run_dir));
     settings.guard_dir = Some(run_dir.to_path_buf());
@@ -1065,6 +1275,7 @@ mod tests {
                 Path::new("/work"),
                 None,
                 &[("SERVO_SOCK".to_owned(), "u".to_owned())],
+                None,
             )
             .expect("the local executor is this build's");
         let settings = shell.settings();
@@ -1086,22 +1297,22 @@ mod tests {
     /// A sandbox mode this build has no executor for is refused by name rather
     /// than run unconfined under the name of a confinement.
     ///
-    /// Load refuses a mode outside `AVAILABLE_SANDBOX_MODES`, so reaching this
-    /// takes a config mutated after the load.
+    /// The config parser does not know which executors a build links, so the
+    /// registry is what refuses a mode with no registered executor.
     #[test]
     fn an_executor_this_build_lacks_is_refused_by_name() {
         let (_dir, mut prepared) = configured(&[]);
         prepared.config.sandbox.mode = "docker".to_owned();
         let fail = prepared
-            .shell(Path::new("/work"), None, &[])
+            .shell(Path::new("/work"), None, &[], None)
             .expect_err("no executor for it");
         assert_eq!(fail.to_string(), "this build has no executor for `docker`");
+        let message = fail.message();
         assert!(
-            fail.message()
-                .contains("use `none` until the next sandbox lands"),
-            "{}",
-            fail.message()
+            message.contains("set `sandbox.mode` to one of:"),
+            "{message}"
         );
+        assert!(message.contains("none"), "{message}");
     }
 
     /// A reconcile shell is built from the `run/` directory alone: it settles what
@@ -1207,5 +1418,227 @@ mod tests {
         let global = fail_from(ConfigError::global("model is not set", "pass -m"));
         assert_eq!(global.to_string(), "model is not set");
         assert_eq!(global.message(), "model is not set (pass -m)");
+    }
+
+    /// A `Prepared` whose OS user home and Servo home are distinct directories.
+    fn prepared_with_homes(
+        project: &[(&str, &str)],
+    ) -> (tempfile::TempDir, Prepared, PathBuf, PathBuf) {
+        let mut files = vec![("home/config.json", USER_CONFIG)];
+        files.extend_from_slice(project);
+        let dir = tree(&files);
+        let user_home = dir.path().join("user");
+        let servo_home = dir.path().join("servo");
+        for path in [
+            user_home.join(".ssh"),
+            user_home.join(".gnupg"),
+            user_home.join("Library/Keychains"),
+        ] {
+            fs::create_dir_all(path).expect("mkdir");
+        }
+        fs::create_dir_all(&servo_home).expect("mkdir");
+        let sources = Sources::new(dir.path().join("."))
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "sk-prompt-secret")
+            .with_env("HOME", &user_home.to_string_lossy())
+            .with_env("SERVO_HOME", &servo_home.to_string_lossy());
+        let prepared = prepare_from(sources, Some("openai/gpt-5"), None).expect("loads");
+        (dir, prepared, user_home, servo_home)
+    }
+
+    #[test]
+    fn the_executor_context_separates_the_user_home_from_the_servo_home() {
+        let (dir, prepared, user_home, servo_home) = prepared_with_homes(&[]);
+        let store = servo_agent_core::SessionStore::new(dir.path().join("state"));
+        let session = store
+            .create(servo_agent_core::NewSession {
+                cwd: dir.path().to_string_lossy().into_owned(),
+                model: "openai/gpt-5".to_owned(),
+                provider: "openai".to_owned(),
+                api: servo_agent_core::DEFAULT_API.to_owned(),
+                servo_version: "0.0.0".to_owned(),
+            })
+            .expect("a session");
+        let emitter = Emitter::new(Arc::new(servo_agent_core::DiscardEvents));
+        let workspace = dir.path().join("work");
+
+        let context = prepared.executor_context(&workspace, Some(&session), Some(&emitter));
+
+        assert_eq!(context.workspace, workspace);
+        assert_eq!(context.home, Some(user_home));
+        assert_eq!(context.servo_home, Some(servo_home.clone()));
+        assert_eq!(
+            context.user_config,
+            Some(dir.path().join("home/config.json")),
+            "the loaded user config path reaches the executor for protection"
+        );
+        let meta = session.meta();
+        assert_eq!(context.session_id.as_ref(), Some(&meta.id));
+        assert_eq!(context.session_dir.as_deref(), Some(session.dir()));
+        assert_eq!(
+            context.audit_path,
+            Some(servo_home.join("logs/network-denials.jsonl")),
+            "a session shares the host-wide denial audit log"
+        );
+        assert!(context.audit.is_some());
+        let redactor = context.redactor.as_ref().expect("a redactor is installed");
+        let redacted = redactor.redact("host sk-prompt-secret.example.com");
+        assert!(!redacted.contains("sk-prompt-secret"), "{redacted}");
+        assert!(redacted.contains("[redacted]"), "{redacted}");
+    }
+
+    #[test]
+    fn executor_context_uses_the_active_redaction_boundary() {
+        let (dir, prepared, _user_home, _servo_home) = prepared_with_homes(&[]);
+        let events = Arc::new(CaptureEvents(std::sync::Mutex::new(Vec::new())));
+        let emitter = Emitter::new(events.clone());
+        let boundary = prepared.redaction();
+        boundary.add_seeds(["sk-active-late-secret"]);
+        let context = prepared.executor_context_with_redaction(
+            &dir.path().join("work"),
+            None,
+            Some(&emitter),
+            &boundary,
+        );
+        let redactor = context.redactor.as_ref().expect("a redactor");
+        let redacted = redactor.redact("value sk-active-late-secret");
+        assert!(!redacted.contains("sk-active-late-secret"), "{redacted}");
+
+        boundary.add_seeds(["sk-added-after-shell"]);
+        let redacted = redactor.redact("value sk-added-after-shell");
+        assert!(!redacted.contains("sk-added-after-shell"), "{redacted}");
+
+        let audit = context.audit.as_ref().expect("a session audit sink");
+        audit.record(&NetworkDenial {
+            session_id: None,
+            command_id: Some("sk-added-after-shell-command".to_owned()),
+            host: "example.com".to_owned(),
+            port: 443,
+            reason: "blocked sk-added-after-shell".to_owned(),
+            timestamp_ms: 42,
+        });
+        let captured = events.0.lock().expect("capture lock");
+        let event = captured.first().expect("a committed event");
+        let servo_agent_sdk::EventPayload::PluginEvent { data, .. } = &event.payload else {
+            panic!("expected a plugin event, got {:?}", event.payload);
+        };
+        for field in ["command_id", "reason"] {
+            let value = data[field].as_str().expect(field);
+            assert!(!value.contains("sk-added-after-shell"), "{field}: {value}");
+            assert!(value.contains("[redacted]"), "{field}: {value}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_macos_posture_protects_paths_under_the_user_home() {
+        let (dir, prepared, user_home, servo_home) = prepared_with_homes(&[]);
+        let workspace = dir.path().join("work");
+        fs::create_dir_all(&workspace).expect("mkdir");
+        let context = prepared.executor_context(&workspace, None, None);
+        let registered = prepared
+            .plugins
+            .executor("macos")
+            .expect("the macOS executor is built in");
+        let posture = registered
+            .executor
+            .posture(&context)
+            .expect("the macOS posture is reported");
+        assert_eq!(posture.executor, "macos");
+        assert!(posture.sandboxed);
+        let ssh = fs::canonicalize(user_home.join(".ssh")).expect("canonical .ssh");
+        assert!(
+            posture.protected_paths.contains(&ssh),
+            "protected paths should include the user's ~/.ssh, not the servo home: {:?}",
+            posture.protected_paths
+        );
+        assert!(
+            !posture.protected_paths.contains(&servo_home.join(".ssh")),
+            "the servo home is not the user home"
+        );
+    }
+
+    #[test]
+    fn user_home_falls_back_to_the_account_home_when_home_is_missing_or_empty() {
+        #[cfg(unix)]
+        {
+            let account = nix::unistd::User::from_uid(nix::unistd::getuid())
+                .expect("account lookup")
+                .map(|user| user.dir);
+            for env in [
+                BTreeMap::new(),
+                BTreeMap::from([("HOME".to_owned(), String::new())]),
+            ] {
+                assert_eq!(user_home(&env), account);
+            }
+        }
+        #[cfg(not(unix))]
+        assert_eq!(user_home(&BTreeMap::new()), None);
+        let explicit = BTreeMap::from([("HOME".to_owned(), "/custom/home".to_owned())]);
+        assert_eq!(user_home(&explicit), Some(PathBuf::from("/custom/home")));
+    }
+
+    struct CaptureEvents(std::sync::Mutex<Vec<servo_agent_sdk::Event>>);
+
+    impl servo_agent_core::EventSink for CaptureEvents {
+        fn write(&self, event: servo_agent_sdk::Event) -> std::io::Result<()> {
+            self.0.lock().expect("capture lock").push(event);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn audit_records_redact_the_broker_host_before_committing() {
+        let (dir, prepared, _user_home, _servo_home) = prepared_with_homes(&[]);
+        let events = Arc::new(CaptureEvents(std::sync::Mutex::new(Vec::new())));
+        let emitter = Emitter::new(events.clone());
+        let context = prepared.executor_context(&dir.path().join("work"), None, Some(&emitter));
+        let audit = context.audit.as_ref().expect("a session audit sink");
+        audit.record(&NetworkDenial {
+            session_id: None,
+            command_id: Some("sk-prompt-secret-command".to_owned()),
+            host: "sk-prompt-secret.example.com".to_owned(),
+            port: 443,
+            reason: "blocked sk-prompt-secret host".to_owned(),
+            timestamp_ms: 42,
+        });
+
+        let captured = events.0.lock().expect("capture lock");
+        let event = captured.first().expect("a committed event");
+        let servo_agent_sdk::EventPayload::PluginEvent { plugin, kind, data } = &event.payload
+        else {
+            panic!("expected a plugin event, got {:?}", event.payload);
+        };
+        assert_eq!(plugin, "sandbox");
+        assert_eq!(kind, "network.denied");
+        for (field, value) in [
+            ("host", data["host"].as_str().expect("host")),
+            (
+                "command_id",
+                data["command_id"].as_str().expect("command_id"),
+            ),
+            ("reason", data["reason"].as_str().expect("reason")),
+        ] {
+            assert!(!value.contains("sk-prompt-secret"), "{field}: {value}");
+            assert!(value.contains("[redacted]"), "{field}: {value}");
+        }
+    }
+    #[test]
+    fn audit_warnings_are_committed_with_the_code_and_redacted() {
+        let (dir, prepared, _user_home, _servo_home) = prepared_with_homes(&[]);
+        let events = Arc::new(CaptureEvents(std::sync::Mutex::new(Vec::new())));
+        let emitter = Emitter::new(events.clone());
+        let context = prepared.executor_context(&dir.path().join("work"), None, Some(&emitter));
+        let audit = context.audit.as_ref().expect("a session audit sink");
+        audit.warning("append failed for host sk-prompt-secret.example.com");
+
+        let captured = events.0.lock().expect("capture lock");
+        let event = captured.first().expect("a committed event");
+        let servo_agent_sdk::EventPayload::Warning { code, message } = &event.payload else {
+            panic!("expected a warning event, got {:?}", event.payload);
+        };
+        assert_eq!(code, "sandbox.audit");
+        assert!(!message.contains("sk-prompt-secret"), "{message}");
+        assert!(message.contains("[redacted]"), "{message}");
     }
 }

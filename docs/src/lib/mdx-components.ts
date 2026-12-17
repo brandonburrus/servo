@@ -6,6 +6,7 @@ import KeyValues from '../components/KeyValues.astro';
 import TuiMock from '../components/TuiMock.astro';
 import TuiTurn from '../components/TuiTurn.astro';
 import TuiReply from '../components/TuiReply.astro';
+import TuiOutput from '../components/TuiOutput.astro';
 import TuiCommand from '../components/TuiCommand.astro';
 
 export const mdxComponents = {
@@ -17,5 +18,6 @@ export const mdxComponents = {
   TuiMock,
   TuiTurn,
   TuiReply,
+  TuiOutput,
   TuiCommand,
 };

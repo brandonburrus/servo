@@ -44,7 +44,7 @@ The design-relevant requirements are:
 - Frontier models only. No prompt scaffolding for weaker models.
 - No PTY: commands run with stdin closed and no controlling terminal.
 - License split: `servo-agent-sdk` is MIT. Everything else is FSL-1.1-MIT ([ADR-0010](adr/0010-publishable-crates.md)).
-- Until a sandbox executor is selected, commands run with the user's permissions. Terminal MVP documents that risk here and in the README, not in a dismissible notice.
+- Commands run with the user's permissions under the `none` executor; on macOS the `macos` executor (Seatbelt) is the default. Terminal MVP documents the `none` risk here and in the README, not in a dismissible notice.
 
 ### Assumptions
 
@@ -87,7 +87,7 @@ flowchart LR
 - **Upstream:** the owner through a frontend; scripts and Harbor through `servo run`; the planned desktop app.
 - **Downstream:** the model endpoint, the local shell, the filesystem, and an optional OTLP collector.
 - **Trust boundaries:**
-  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it.
+  - Model output is untrusted and executes as bash. The `none` executor does not sandbox it; the `macos` executor confines file writes, protects credential paths, and limits network by projects policy. Commands hosted in the session process run outside the executor's containment, and status surfaces state that boundary.
   - Commands that bash runs can call back into the session over the dispatcher socket, authenticated by a per-session token.
   - Compiled-in plugins are fully trusted.
 
@@ -95,18 +95,19 @@ flowchart LR
 
 | Path | Crate | License | Ships | Role | Depends on |
 |---|---|---|---|---|---|
-| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
-| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, built-in `none` executor, retry, tracing | sdk |
+| `sdk` | `servo-agent-sdk` | MIT | yes | Serializable types: events, messages, content parts, JSON-RPC envelopes, dispatcher methods and the planned session RPC operation types, no I/O. The `Plugin` trait, `Registry`, the `Command`/`Hook`/`Provider`/`Executor`/`ContextPolicy`/`Frontend`/`SlashCommand` traits, the sandbox policy/posture contracts and `ProcessExecutor`, the `SessionHandle` and `SessionManager` traits, and the ratatui-free palette. | serde |
+| `core` | `servo-agent-core` | FSL | yes | Agent loop, session manager, event store, prompt builder, command registry + dispatcher server, shell manager, built-in `chat_completions` provider, `LocalExecutorFactory` (`none` executor), executor registry, retry, tracing | sdk |
 | `plugins/tui` | `servo-agent-tui` | FSL | yes | `tui` frontend plugin (ratatui) | sdk |
 | `plugins/secrets` | `servo-agent-plugin-secrets` | FSL | yes | Keychain-backed secret store, redactor, and redaction hooks; the `fixtures` feature adds test-only file and in-memory backends | sdk |
 | `plugins/jobs` | `servo-agent-plugin-jobs` | FSL | no | `job` command | sdk |
+| `plugins/sandbox` | `servo-agent-plugin-sandbox` | FSL | yes | Base sandbox plugin; `macos` executor (`sandbox-exec` profile, loopback egress broker, denial audit) | sdk |
 | `testing/fixture-plugin` | `servo-agent-fixture-plugin` | FSL | no | Test-only plugin that installs a hosted command and slash command. Linked only by the unpublished E2E `servo-fixture` binary, so no published crate depends on it | sdk |
-| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-secrets, tui (optional) |
+| `cli` | `servo-agent` | FSL | yes | Library entry point (`servo_agent::run`) and thin `servo` binary: composition root, arg parsing, headless runner, shim-client mode. The terminal frontend is a default-on `tui` feature | core, sdk, plugin-secrets, plugin-sandbox, tui (optional) |
 | `testing/testkit` | `servo-agent-testkit` | FSL | no | In-process fakes: scripted provider, fake executor, event-log builders and fold helpers | core, sdk |
 | `testing/e2e` | `servo-agent-e2e` | FSL | no | Scenario-driven mock Chat Completions server (axum, SSE), real-binary end-to-end tests, scenario files, and the `servo-fixture` test binary | servo-agent, testkit, fixture-plugin, plugin-secrets (`fixtures`) |
 | `evals/benchmark` | `servo-bench` | FSL | no | Python Harbor agent adapter and the task subset list | — |
 
-The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The five marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md), which supersedes [ADR-0012](adr/0012-publish-releases-with-oidc.md) and amends [ADR-0013](adr/0013-publish-the-secrets-plugin.md).
+The `servo-agent` prefix is decided, not provisional: `servo` belongs to Mozilla on crates.io, and `cargo install servo-agent` has to install a binary called `servo`, so the CLI crate carries the prefix while its `[[bin]]` keeps the short name ([ADR-0010](adr/0010-publishable-crates.md)). The six marked `Ships` set `publish = true`; every other crate stays `publish = false`. Publishing runs bottom-up in the same order as this table from clean synced `main` after the release PR merges, as described in [ADR-0014](adr/0014-local-releases-with-the-release-skill.md), which supersedes [ADR-0012](adr/0012-publish-releases-with-oidc.md) and amends [ADR-0013](adr/0013-publish-the-secrets-plugin.md), whose published set is extended by [ADR-0016](adr/0016-publish-the-sandbox-plugin.md).
 
 Dependency rule: plugins depend only on `servo-agent-sdk`, never on `servo-agent-core`. `task deps:rule` enforces this by parsing each plugin manifest. It keeps the plugin boundary honest and the MIT crate self-contained.
 
@@ -116,7 +117,7 @@ Detailed in [tech/plugin-system.md](tech/plugin-system.md). In summary:
 
 - `trait Plugin { fn manifest(&self) -> Manifest; fn register(&self, reg: &mut Registry, cfg: &PluginConfig) -> Result<()>; }`
 - Plugins are compiled in and listed in `servo-agent`'s composition root ([ADR-0002](adr/0002-compile-time-plugins-then-jsonrpc.md)). Each gets a top-level `<id>` config object. A plugin is enabled unless `<id>.disabled` is `true`; a project layer cannot set plugin/built-in entries until trust, while TUI presentation keys remain project-settable. A build marks the plugins it cannot start without (`core`, and the surface it runs) and setting `disabled` for one of those is an error.
-- Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executors, context policies, frontends.
+- Registry contributions: commands, hooks, slash commands, prompt contributions, providers, executor factories, context policies, frontends.
 - Hook points are `session_start`, `session_end`, `turn_start`, `user_message`, `model_request`, `model_response`, `tool_before`, and `tool_after`.
   - Hooks run in ascending priority, then plugin id.
   - Hooks return `Continue`, `Stop` (turn-level points), or `Deny` (`tool_before`). The first `Stop`/`Deny` wins.
@@ -148,7 +149,7 @@ planned, not an existing out-of-process session transport.
 | Provider in core | OpenAI-compatible Chat Completions only | Multi-provider core; Responses API core | [0004](adr/0004-chat-completions-only-core.md) |
 | Process model | One process per session | Always-on daemon | [0005](adr/0005-process-per-session.md) |
 | License | FSL-1.1-MIT core, MIT SDK/protocol | PolyForm NC; BSL; AGPL+CLA; private | [0006](adr/0006-licensing.md) |
-| Sandboxing | Pluggable executor; planned OS-native default and optional Docker | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md) |
+| Sandboxing | Pluggable executor; `macos` default on macOS with narrowable policy and loopback egress broker, `none` elsewhere; Docker planned | Docker-first; no sandbox | [0007](adr/0007-sandbox-as-pluggable-executor.md), [0015](adr/0015-macos-containment-policy-and-egress.md) |
 | Event log format | JSONL + content-addressed blobs | SQLite | Not an ADR (cheap to reverse; A8) |
 | Jobs as a command | `job` command plugin | `background` tool field | Not an ADR (A1) |
 

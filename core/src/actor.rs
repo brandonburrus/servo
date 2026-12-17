@@ -182,6 +182,10 @@ impl SessionHandle for Driven {
         self.hosted.model()
     }
 
+    fn sandbox(&self) -> Option<servo_agent_sdk::SandboxPosture> {
+        self.hosted.sandbox()
+    }
+
     async fn spawn(&self, spec: ChildSpec) -> Result<Spawned> {
         self.hosted.spawn(spec).await
     }

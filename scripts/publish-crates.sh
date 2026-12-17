@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Publish the five ADR-0013 crates in dependency order.
+# Publish the six ADR-0013 and ADR-0016 crates in dependency order.
 #
 # The release skill runs this from a clean, synced main checkout using local
 # cargo credentials (the cargo credential store or CARGO_REGISTRY_TOKEN). Reruns
@@ -20,6 +20,7 @@ CRATES=(
   servo-agent-core
   servo-agent-tui
   servo-agent-plugin-secrets
+  servo-agent-plugin-sandbox
   servo-agent
 )
 

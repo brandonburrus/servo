@@ -2796,8 +2796,10 @@ dependencies = [
  "insta",
  "jiff",
  "lexopt",
+ "nix 0.31.4",
  "serde_json",
  "servo-agent-core",
+ "servo-agent-plugin-sandbox",
  "servo-agent-plugin-secrets",
  "servo-agent-sdk",
  "servo-agent-tui",
@@ -2872,6 +2874,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "servo-agent-plugin-sandbox"
+version = "0.2.1"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "servo-agent-sdk",
+ "tokio",
+]
+
+[[package]]
 name = "servo-agent-plugin-secrets"
 version = "0.2.1"
 dependencies = [
@@ -2894,8 +2906,10 @@ version = "0.2.1"
 dependencies = [
  "async-trait",
  "futures",
+ "nix 0.31.4",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]

@@ -82,6 +82,7 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Plugin>> {
     let mut plugins: Vec<Arc<dyn Plugin>> =
         vec![Arc::new(CorePlugin), Arc::new(Headless), secrets_plugin()];
     plugins.extend(tui());
+    plugins.push(servo_agent_plugin_sandbox::sandbox_plugin());
     let shipped = plugins.len();
     if let Some(extra) = EXTRA.get() {
         for plugin in extra {

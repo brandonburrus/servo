@@ -1173,7 +1173,7 @@ fn scan(id: &SessionId, dir: PathBuf, lock: Flock<File>) -> Result<OpenSession, 
 /// Read `meta.json`, if it is there and it parses.
 fn read_meta(dir: &Path) -> Result<SessionMeta, StoreError> {
     let path = dir.join(META_FILE);
-    let bytes = fs::read(&path).map_err(|error| StoreError::io(&path, error))?;
+    let bytes = read_private(&path).map_err(|error| StoreError::io(&path, error))?;
     serde_json::from_slice(&bytes).map_err(|error| StoreError::Corrupt {
         path,
         reason: error.to_string(),
@@ -1292,7 +1292,7 @@ pub(crate) fn read_blob_in(dir: &Path, blob: &BlobRef) -> Result<Vec<u8>, StoreE
         .filter(|name| is_blob_name(name))
         .ok_or_else(|| StoreError::InvalidBlob(blob.clone()))?;
     let path = dir.join(BLOBS_DIR).join(name);
-    fs::read(&path).map_err(|error| StoreError::io(&path, error))
+    read_private(&path).map_err(|error| StoreError::io(&path, error))
 }
 
 /// Whether `name` is the one shape a blob file has: sixty-four lowercase hex
@@ -1318,7 +1318,7 @@ fn is_blob_name(name: &str) -> bool {
 /// every valid event behind it.
 fn read_log(dir: &Path) -> Result<Read, StoreError> {
     let path = dir.join(EVENTS_FILE);
-    let bytes = match fs::read(&path) {
+    let bytes = match read_private(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Ok(Read {
@@ -1369,10 +1369,10 @@ fn read_log(dir: &Path) -> Result<Read, StoreError> {
 fn truncate(dir: &Path, read: Read) -> Result<(Vec<Event>, u64), StoreError> {
     if read.dropped > 0 {
         let path = dir.join(EVENTS_FILE);
-        let file = OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .map_err(|error| StoreError::io(&path, error))?;
+        let mut options = OpenOptions::new();
+        options.write(true);
+        let file =
+            open_private(&path, &mut options).map_err(|error| StoreError::io(&path, error))?;
         file.set_len(read.good)
             .map_err(|error| StoreError::io(&path, error))?;
     }
@@ -1381,7 +1381,11 @@ fn truncate(dir: &Path, read: Read) -> Result<(Vec<Event>, u64), StoreError> {
 
 /// The pid the current lock holder wrote, if it wrote one.
 fn read_pid(path: &Path) -> Option<u32> {
-    fs::read_to_string(path).ok()?.trim().parse().ok()
+    String::from_utf8(read_private(path).ok()?)
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// What a `dropped` sidecar holds.
@@ -1452,8 +1456,9 @@ impl std::fmt::Display for DroppedRecord {
 /// A missing or unreadable record reads as nothing dropped: a lost count costs
 /// a warning once, while failing here would cost the session.
 fn read_dropped(dir: &Path) -> DroppedRecord {
-    fs::read_to_string(dir.join(DROPPED_FILE))
+    read_private(&dir.join(DROPPED_FILE))
         .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| DroppedRecord::parse(&text))
         .unwrap_or_default()
 }
@@ -1545,7 +1550,7 @@ enum StoredEntry {
 /// that command.
 fn read_reaped(dir: &Path) -> Result<Vec<(Reaped, Option<String>)>, StoreError> {
     let path = dir.join(REAPED_FILE);
-    let bytes = match fs::read(&path) {
+    let bytes = match read_private(&path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(StoreError::io(&path, error)),
@@ -1666,7 +1671,9 @@ fn has_committed_event(dir: &Path) -> Result<bool, StoreError> {
 /// cache.
 fn last_activity(dir: &Path) -> Option<String> {
     let path = dir.join(EVENTS_FILE);
-    let mut file = File::open(&path).ok()?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    let mut file = open_private(&path, &mut options).ok()?;
     let len = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES)))
         .ok()?;
@@ -1705,8 +1712,19 @@ fn open_private(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
+        options.custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits());
     }
     options.open(path)
+}
+
+/// Read a session-owned file without following a symlink planted in its place.
+fn read_private(path: &Path) -> io::Result<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    let mut file = open_private(path, &mut options)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Replace a file's contents with `bytes`, owner-only when it is new.
@@ -3469,5 +3487,37 @@ mod tests {
                 "a turn that ended {reason:?}"
             );
         }
+    }
+
+    #[test]
+    fn session_file_access_refuses_symlinks() {
+        let (home, store) = store();
+        let outside = home.path().join("outside.txt");
+        fs::write(&outside, b"precious\n").expect("outside file");
+
+        let (id, dir) = leftover(&store);
+        std::os::unix::fs::symlink(&outside, dir.join(EVENTS_FILE)).expect("events symlink");
+        match store.open(&id) {
+            Err(StoreError::Io { path, .. }) => assert_eq!(path, dir.join(EVENTS_FILE)),
+            other => panic!("expected the events symlink to be refused, got {other:?}"),
+        }
+        assert_eq!(fs::read(&outside).expect("outside file"), b"precious\n");
+
+        let (id, dir) = leftover(&store);
+        std::os::unix::fs::symlink(&outside, dir.join(LOCK_FILE)).expect("lock symlink");
+        match store.open(&id) {
+            Err(StoreError::Io { path, .. }) => assert_eq!(path, dir.join(LOCK_FILE)),
+            other => panic!("expected the lock symlink to be refused, got {other:?}"),
+        }
+        assert_eq!(fs::read(&outside).expect("outside file"), b"precious\n");
+
+        let session = Arc::new(store.create(new_session("/work")).expect("create"));
+        let id = session.meta().id.clone();
+        let dir = session.dir().to_path_buf();
+        std::os::unix::fs::symlink(&outside, dir.join(EVENTS_FILE)).expect("events symlink");
+        let sink = session.append_only();
+        sink.write(created(&id, "/work"))
+            .expect_err("the log sink refuses a symlink");
+        assert_eq!(fs::read(&outside).expect("outside file"), b"precious\n");
     }
 }

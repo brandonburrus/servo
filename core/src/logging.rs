@@ -836,6 +836,11 @@ impl LocalLogHandle {
                 }
                 (level, "command.reaped", fields)
             }
+            EventPayload::PluginEvent { plugin, kind, .. } => (
+                LogLevel::Info,
+                "plugin.event",
+                fields().string("plugin", plugin).string("kind", kind),
+            ),
             EventPayload::Warning { code, message } => {
                 let mut fields = fields().string("code", code);
                 if self.include_content {

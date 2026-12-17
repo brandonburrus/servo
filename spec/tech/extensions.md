@@ -18,7 +18,7 @@ The test of the seams is that a planned capability lands as a contribution rathe
 
 | Item | Design |
 |---|---|
-| Seatbelt sandbox | Executor plugin (above). The profile is generated from policy config. Denials are detected from exit status plus the `Sandbox: … deny` pattern in output, triggering the escalation hook. |
+| macOS sandbox | Base executor plugin `sandbox`, `macos` executor (`F35`, above). The profile is generated from policy config, and `sandbox.network = allowlist` routes through a loopback egress broker. Denial metadata is audited; detecting denials on exit and triggering the escalation hook is planned (`F36`). |
 | AGENTS.md | Prompt contribution: the root `AGENTS.md` verbatim, capped at 1500 tokens, plus one line noting that nested `AGENTS.md` files exist when found |
 | Skills | `skill` command. Index lines are generated per skill (name + description from frontmatter). `skill show <name>` prints the body and lists bundled files. |
 | MCP | `mcp` plugin. Each configured server becomes the command `mcp-<server>`. `--help` lists tools. `mcp-<server> <tool> --json '<args>'`, or flags generated from simple JSON Schemas. |

@@ -35,6 +35,8 @@ pub struct SpawnSpec {
     pub env: Vec<(String, String)>,
     /// How to wire stdin.
     pub stdin: Stdin,
+    /// The `bash` call this spawn belongs to, when it is a session command.
+    pub command_id: Option<String>,
 }
 
 impl SpawnSpec {
@@ -47,6 +49,7 @@ impl SpawnSpec {
             cwd: cwd.into(),
             env: Vec::new(),
             stdin: Stdin::Null,
+            command_id: None,
         }
     }
 }
@@ -169,6 +172,34 @@ pub trait Executor: Send + Sync {
     /// Whether this executor confines commands, and how.
     fn info(&self) -> ExecutorInfo;
 
+    /// What this executor enforces, as reported by status surfaces.
+    ///
+    /// The default reports the least restrictive network policy, matching an
+    /// executor that enforces none of the configured rules, and marks hosted
+    /// commands as outside containment when the executor confines commands. A
+    /// sandbox that restricts more fills in its writable and protected paths and
+    /// the policy it enforces.
+    fn posture(&self) -> crate::SandboxPosture {
+        let info = self.info();
+        crate::SandboxPosture {
+            executor: self.id().to_owned(),
+            available: true,
+            sandboxed: info.sandboxed,
+            summary: info.summary,
+            workspace: None,
+            writable_paths: Vec::new(),
+            protected_paths: Vec::new(),
+            network: crate::NetworkPolicy {
+                mode: crate::NetworkMode::Open,
+                allow: Vec::new(),
+                deny: Vec::new(),
+            },
+            egress_broker: None,
+            hosted_boundary_outside_containment: info.sandboxed,
+            escalation_grants: 0,
+        }
+    }
+
     /// Start a child. The caller owns the returned handle and its lifetime.
     fn spawn(&self, spec: SpawnSpec) -> Result<Box<dyn ExecChild>>;
 
@@ -220,9 +251,11 @@ pub trait ExecChild: Send {
     /// deletes the record when the call ends, so a record that survives a servo
     /// means the command outlived it.
     ///
-    /// The format is the executor's own; only [`Executor::reap`] reads it, and it
-    /// should carry the executor's id so a session resumed under a different
-    /// sandbox does not misread another executor's record.
+    /// The format is the executor's own; only [`Executor::reap`] reads it. It
+    /// should carry the executor's id for diagnostics. A process executor shares
+    /// the same group and record semantics across sandbox modes, so its `reap`
+    /// acts on a record another mode wrote instead of dropping a command that
+    /// may still be running.
     ///
     /// The default writes nothing, which matches the default [`Executor::reap`]:
     /// nothing to record, because nothing can outlive the harness.
@@ -289,6 +322,47 @@ mod tests {
         assert_send_sync::<dyn Executor>();
         let _: [fn(&dyn Executor); 1] = [executor];
         let _: [fn(Box<dyn ExecChild>); 1] = [child];
+    }
+
+    #[test]
+    fn the_default_posture_reports_open_network_and_hosted_boundary_for_confined_executors() {
+        struct Inert;
+        impl Executor for Inert {
+            fn id(&self) -> &str {
+                "inert"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(true, "inert")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+        let posture = Inert.posture();
+        assert_eq!(posture.executor, "inert");
+        assert!(posture.sandboxed);
+        assert_eq!(posture.summary, "inert");
+        assert_eq!(posture.network.mode, crate::NetworkMode::Open);
+        assert!(posture.network.allow.is_empty());
+        assert!(posture.network.deny.is_empty());
+        assert!(posture.egress_broker.is_none());
+        assert!(posture.hosted_boundary_outside_containment);
+
+        struct Unconfined;
+        impl Executor for Unconfined {
+            fn id(&self) -> &str {
+                "unconfined"
+            }
+            fn info(&self) -> ExecutorInfo {
+                ExecutorInfo::new(false, "no sandbox")
+            }
+            fn spawn(&self, _: SpawnSpec) -> Result<Box<dyn ExecChild>> {
+                Err(crate::Error::Process("nothing to spawn".to_owned()))
+            }
+        }
+        let posture = Unconfined.posture();
+        assert!(!posture.sandboxed);
+        assert!(!posture.hosted_boundary_outside_containment);
     }
 
     #[test]

@@ -1,0 +1,9 @@
+---
+interface Props {
+  class?: string;
+}
+---
+
+<div class:list={['tui-output', Astro.props.class]}>
+  <div class="tui-output-body tui-markdown-body"><slot /></div>
+</div>

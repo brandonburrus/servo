@@ -4,6 +4,7 @@ members = [
   "cli",
   "core",
   "plugins/jobs",
+  "plugins/sandbox",
   "plugins/secrets",
   "plugins/tui",
   "sdk",
@@ -30,6 +31,7 @@ servo-agent-testkit = { path = "testing/testkit", version = "0.2.1" }
 servo-agent-tui = { path = "plugins/tui", version = "0.2.1" }
 servo-agent-fixture-plugin = { path = "testing/fixture-plugin", version = "0.2.1" }
 servo-agent-plugin-secrets = { path = "plugins/secrets", version = "0.2.1" }
+servo-agent-plugin-sandbox = { path = "plugins/sandbox", version = "0.2.1" }
 
 # Only the crates below are third-party so far. Everything else the harness
 # needs is added as the milestone that needs it lands (see spec/ROADMAP.md).

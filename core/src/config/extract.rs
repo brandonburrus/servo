@@ -6,15 +6,15 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
+use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
 
 use super::error::ConfigError;
 use super::files::{KeyPath, Origins};
 use super::schema::CORE_ROOTS;
 use super::{
-    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, AVAILABLE_SANDBOX_MODES, BashConfig, BudgetsConfig,
-    DEFAULT_API, DEFAULT_SANDBOX_MODE, Endpoint, KeySource, LogLevel, LoggingConfig, OtlpConfig,
-    OtlpProtocol, ProviderConfig, RESERVED_HEADERS, SandboxConfig, TelemetryConfig, TuiConfig,
+    AVAILABLE_APIS, AVAILABLE_LOG_LEVELS, BashConfig, BudgetsConfig, DEFAULT_API, Endpoint,
+    KeySource, LogLevel, LoggingConfig, OtlpConfig, OtlpProtocol, ProviderConfig, RESERVED_HEADERS,
+    SandboxConfig, TelemetryConfig, TuiConfig,
 };
 
 /// Everything except model selection, shared by every config loader.
@@ -150,24 +150,81 @@ fn extract_providers(
     Ok(result)
 }
 
-fn extract_sandbox(merged: &Value, origins: &Origins) -> Result<SandboxConfig, ConfigError> {
+pub(super) fn extract_sandbox(
+    merged: &Value,
+    origins: &Origins,
+) -> Result<SandboxConfig, ConfigError> {
     let sandbox = merged.get("sandbox");
     let mode = match sandbox {
-        None => DEFAULT_SANDBOX_MODE.to_owned(),
+        None => super::default_sandbox_mode().to_owned(),
         Some(value) => match string_field(value, "mode", origins, &key("sandbox.mode"))? {
             Some(mode) => mode,
-            None => DEFAULT_SANDBOX_MODE.to_owned(),
+            None => super::default_sandbox_mode().to_owned(),
         },
     };
-    if !AVAILABLE_SANDBOX_MODES.contains(&mode.as_str()) {
+    if mode.trim().is_empty() {
         return Err(located(
             origins,
             &key("sandbox.mode"),
-            format!("sandbox.mode is `{mode}`, which no executor in this build implements"),
-            format!("use one of: {}", AVAILABLE_SANDBOX_MODES.join(", ")),
+            "sandbox.mode is empty",
+            "name the executor id, or remove the key to use the platform default",
         ));
     }
-    Ok(SandboxConfig { mode })
+    let mut network = NetworkPolicy::default();
+    if let Some(block) = sandbox.and_then(|value| value.get("network")) {
+        if let Some(mode) = string_field(block, "mode", origins, &key("sandbox.network.mode"))? {
+            network.mode = NetworkMode::parse(&mode).ok_or_else(|| {
+                located(
+                    origins,
+                    &key("sandbox.network.mode"),
+                    format!("sandbox.network.mode is `{mode}`, which is not a network mode"),
+                    "use one of: off, allowlist, open",
+                )
+            })?;
+        }
+        for (field, destination) in [("allow", &mut network.allow), ("deny", &mut network.deny)] {
+            let path = key(&format!("sandbox.network.{field}"));
+            let Some(values) = block.get(field) else {
+                continue;
+            };
+            let Some(values) = values.as_array() else {
+                return Err(located(
+                    origins,
+                    &path,
+                    format!("sandbox.network.{field} is not an array"),
+                    "write each rule as a string such as `example.com` or `example.com:443`",
+                ));
+            };
+            for value in values {
+                let Some(text) = value.as_str() else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!("sandbox.network.{field} contains a non-string rule"),
+                        "write each rule as a string such as `example.com` or `example.com:443`",
+                    ));
+                };
+                let Some(rule) = HostPort::parse(text) else {
+                    return Err(located(
+                        origins,
+                        &path,
+                        format!("`{text}` is not a host or host:port rule"),
+                        "write `example.com`, `example.com:443`, or `*.example.com`",
+                    ));
+                };
+                destination.push(rule);
+            }
+        }
+    }
+    if network.mode == NetworkMode::Open && !network.deny.is_empty() {
+        return Err(located(
+            origins,
+            &key("sandbox.network.deny"),
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`",
+            "use `allowlist` mode to enforce deny rules, or remove sandbox.network.deny",
+        ));
+    }
+    Ok(SandboxConfig { mode, network })
 }
 
 fn extract_tui(merged: &Value, origins: &Origins) -> Result<TuiConfig, ConfigError> {
@@ -507,15 +564,15 @@ fn extract_telemetry(merged: &Value, origins: &Origins) -> Result<TelemetryConfi
     })
 }
 
-/// All top-level plugin/built-in entries. For the shared `tui` block only the
-/// host-owned keys enter the plugin table; presentation keys stay core-owned.
+/// All top-level plugin/built-in entries. For the shared `tui` and `sandbox`
+/// blocks only the host-owned keys enter the plugin table; core keeps the rest.
 fn extract_plugins(merged: &Value) -> BTreeMap<String, Map<String, Value>> {
     let Some(root) = merged.as_object() else {
         return BTreeMap::new();
     };
     let mut plugins = BTreeMap::new();
     for (id, value) in root {
-        if id == "tui" {
+        if matches!(id.as_str(), "tui" | "sandbox") {
             let Some(block) = value.as_object() else {
                 continue;
             };

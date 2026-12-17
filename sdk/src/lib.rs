@@ -29,8 +29,11 @@ mod hooks;
 mod manager;
 mod manifest;
 mod plugin;
+#[cfg(unix)]
+mod process;
 mod prompt;
 mod provider;
+mod sandbox;
 mod secrets;
 mod session;
 
@@ -56,12 +59,18 @@ pub use manager::{
 pub use manifest::{API_VERSION, Manifest};
 pub use palette::{Paint, Palette, Role, Tone};
 pub use plugin::{
-    Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredFrontend, RegisteredPrompt,
-    RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry,
+    Contributions, Plugin, PluginConfig, RegisteredCommand, RegisteredExecutor, RegisteredFrontend,
+    RegisteredPrompt, RegisteredRedactor, RegisteredSecretStore, RegisteredSlashCommand, Registry,
 };
+#[cfg(unix)]
+pub use process::ProcessExecutor;
 pub use prompt::PromptContribution;
 pub use protocol::*;
 pub use provider::Provider;
+pub use sandbox::{
+    AuditSink, ExecutorContext, ExecutorFactory, HostPort, NetworkDenial, NetworkMode,
+    NetworkPolicy, SandboxPosture, TextRedactor,
+};
 pub use secrets::{Redaction, Redactor, SecretEntry, SecretStore, SecretValue, StreamRedaction};
 pub use session::{
     ChildSpec, CommandFilter, DEFAULT_MAX_DEPTH, EventStream, ModelInfo, SessionHandle, Spawned,

@@ -11,6 +11,7 @@ use crate::frontend::{Frontend, SlashCommand};
 use crate::hooks::{Hook, RegisteredHook};
 use crate::manifest::Manifest;
 use crate::prompt::PromptContribution;
+use crate::sandbox::ExecutorFactory;
 use crate::secrets::{Redactor, SecretStore};
 use crate::{Error, Result};
 
@@ -236,6 +237,15 @@ impl Registry {
         });
     }
 
+    /// Install a sandbox executor selected by `sandbox.mode`.
+    pub fn executor(&mut self, executor: Arc<dyn ExecutorFactory>) {
+        self.contributions.executors.push(RegisteredExecutor {
+            plugin: self.plugin.clone(),
+            priority: self.priority,
+            executor,
+        });
+    }
+
     /// What was registered, for the host to freeze.
     #[must_use]
     pub fn into_contributions(self) -> Contributions {
@@ -257,6 +267,7 @@ pub struct Contributions {
     slash_commands: Vec<RegisteredSlashCommand>,
     secret_stores: Vec<RegisteredSecretStore>,
     redactors: Vec<RegisteredRedactor>,
+    executors: Vec<RegisteredExecutor>,
 }
 
 impl Contributions {
@@ -270,6 +281,7 @@ impl Contributions {
             slash_commands,
             secret_stores,
             redactors,
+            executors,
         } = registry.contributions;
         self.commands.extend(commands);
         self.prompts.extend(prompts);
@@ -278,6 +290,7 @@ impl Contributions {
         self.slash_commands.extend(slash_commands);
         self.secret_stores.extend(secret_stores);
         self.redactors.extend(redactors);
+        self.executors.extend(executors);
     }
 
     /// Every command, in the order the plugins registered them.
@@ -322,6 +335,33 @@ impl Contributions {
     #[must_use]
     pub fn redactors(&self) -> &[RegisteredRedactor] {
         &self.redactors
+    }
+
+    /// Every sandbox executor a plugin registered.
+    #[must_use]
+    pub fn executors(&self) -> &[RegisteredExecutor] {
+        &self.executors
+    }
+}
+
+/// An executor factory and the plugin that registered it.
+#[derive(Clone)]
+pub struct RegisteredExecutor {
+    /// The plugin id, for attribution and its visibility boundary.
+    pub plugin: String,
+    /// Registration priority.
+    pub priority: i32,
+    /// The factory itself.
+    pub executor: Arc<dyn ExecutorFactory>,
+}
+
+impl fmt::Debug for RegisteredExecutor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredExecutor")
+            .field("plugin", &self.plugin)
+            .field("priority", &self.priority)
+            .field("id", &self.executor.id())
+            .finish()
     }
 }
 

@@ -29,7 +29,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
-use servo_agent_sdk::{CommandLevel, TranscriptVerbosity};
+use servo_agent_sdk::{CommandLevel, HostPort, NetworkMode, NetworkPolicy, TranscriptVerbosity};
 
 use files::Origins;
 
@@ -40,15 +40,25 @@ pub use model::ResolvedModel;
 /// wire format (`spec/adr/0004-chat-completions-only-core.md`).
 pub const DEFAULT_API: &str = "chat_completions";
 
-/// The only sandbox mode this build ships. `seatbelt` and `docker` arrive with
-/// their plugins, and each one is another executor with the same id as its mode.
+/// The unconfined sandbox mode.
 pub const DEFAULT_SANDBOX_MODE: &str = "none";
+
+/// The sandbox mode used when the platform has a built-in confined executor.
+pub const MACOS_SANDBOX_MODE: &str = "macos";
+
+/// The sandbox mode a config that names none runs under:
+/// `macos` on macOS, `none` elsewhere.
+#[must_use]
+pub fn default_sandbox_mode() -> &'static str {
+    if cfg!(target_os = "macos") {
+        MACOS_SANDBOX_MODE
+    } else {
+        DEFAULT_SANDBOX_MODE
+    }
+}
 
 /// What a `model` string may name as its encoder.
 pub const AVAILABLE_APIS: &[&str] = &[DEFAULT_API];
-
-/// What `sandbox.mode` may be.
-pub const AVAILABLE_SANDBOX_MODES: &[&str] = &[DEFAULT_SANDBOX_MODE];
 
 /// The headers the encoder sets for itself, so a configured header may not
 /// replace them. A request carries exactly one auth scheme and one media type;
@@ -187,12 +197,15 @@ impl fmt::Debug for Endpoint {
 pub struct SandboxConfig {
     /// The executor id to use, matching `Executor::id`.
     pub mode: String,
+    /// The network policy the selected executor enforces.
+    pub network: NetworkPolicy,
 }
 
 impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
-            mode: DEFAULT_SANDBOX_MODE.to_owned(),
+            mode: default_sandbox_mode().to_owned(),
+            network: NetworkPolicy::default(),
         }
     }
 }
@@ -879,6 +892,29 @@ pub struct PromptSetup {
     pub sensitive_values: Vec<String>,
 }
 
+/// The sandbox settings and plugin entries, read without resolving a model.
+///
+/// `servo sandbox status` answers on a machine with no endpoint configured, and
+/// still reports the effective network policy and every plugin that could supply
+/// an executor.
+#[derive(Clone, Debug)]
+pub struct SandboxSetup {
+    /// The effective sandbox settings.
+    pub sandbox: SandboxConfig,
+    /// The top-level plugin/built-in settings, unvalidated by plugins.
+    pub plugins: BTreeMap<String, Map<String, Value>>,
+}
+
+/// Read and validate every setting needed to describe the sandbox, without a model.
+pub fn load_sandbox_config(sources: &Sources) -> Result<SandboxSetup, ConfigError> {
+    let (merged, origins) = read_layers(sources)?;
+    let settings = extract::extract(&merged, &origins, &sources.env)?;
+    Ok(SandboxSetup {
+        sandbox: settings.sandbox,
+        plugins: settings.plugins,
+    })
+}
+
 /// Read and validate every non-model setting without resolving a model.
 ///
 /// `servo session inspect --system-prompt` has to answer on a machine that has not been
@@ -936,11 +972,195 @@ fn read_layers(sources: &Sources) -> Result<(Value, Origins), ConfigError> {
         files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
     }
     for path in files::project_files(&sources.cwd) {
-        if let Some((layer, layer_origins)) = files::read_layer(&path, true)? {
+        if let Some((mut layer, layer_origins)) = files::read_layer(&path, true)? {
+            narrow_project_sandbox(&mut layer, &merged, &origins, &path)?;
             files::merge_origins(&mut merged, layer, &mut origins, &layer_origins);
         }
     }
     Ok((merged, origins))
+}
+
+/// Fold a project file's `sandbox` block into the effective one only where it
+/// narrows it: a confined executor may replace `none`, the network mode may only
+/// move toward `off`, an allow rule must sit inside a user allow rule, and a
+/// project deny rule is added to the user's.
+fn narrow_project_sandbox(
+    layer: &mut Value,
+    base: &Value,
+    origins: &Origins,
+    source: &Path,
+) -> Result<(), ConfigError> {
+    let Some(sandbox) = layer.get_mut("sandbox") else {
+        return Ok(());
+    };
+    let Some(sandbox_map) = sandbox.as_object_mut() else {
+        return Ok(());
+    };
+    let base = extract::extract_sandbox(base, origins)?;
+
+    if let Some(mode) = sandbox_map.get("mode").and_then(Value::as_str)
+        && mode != base.mode
+    {
+        if base.mode == DEFAULT_SANDBOX_MODE && mode != DEFAULT_SANDBOX_MODE {
+            // Choosing containment where the user allowed none is narrower.
+        } else if mode == DEFAULT_SANDBOX_MODE {
+            return Err(ConfigError::file(
+                source,
+                format!(
+                    "sets sandbox.mode from `{}` to `none`, which weakens the sandbox",
+                    base.mode
+                ),
+                "remove sandbox.mode from this project file, or set it in ~/.servo/config.json",
+            ));
+        } else {
+            return Err(ConfigError::file(
+                source,
+                format!(
+                    "sets sandbox.mode to `{mode}`, which changes the user's confined executor `{}`",
+                    base.mode
+                ),
+                "remove sandbox.mode from this project file, or set it in ~/.servo/config.json",
+            ));
+        }
+    }
+
+    let Some(network) = sandbox_map
+        .get_mut("network")
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(());
+    };
+    let requested = match network.get("mode").and_then(Value::as_str) {
+        Some(text) => {
+            let Some(mode) = NetworkMode::parse(text) else {
+                return Err(ConfigError::file(
+                    source,
+                    format!("sandbox.network.mode is `{text}`, which is not a network mode"),
+                    "use one of: off, allowlist, open",
+                ));
+            };
+            Some((text.to_owned(), mode))
+        }
+        None => None,
+    };
+    if let Some((text, mode)) = &requested
+        && network_rank(*mode) > network_rank(base.network.mode)
+    {
+        return Err(ConfigError::file(
+            source,
+            format!(
+                "sets sandbox.network.mode to `{text}`, which is wider than `{}`",
+                base.network.mode
+            ),
+            "remove sandbox.network.mode from this project file, or set it in ~/.servo/config.json",
+        ));
+    }
+
+    if let Some(values) = network.get("allow") {
+        let allow = parse_project_rules(values, source, "sandbox.network.allow")?;
+        if base.network.mode == NetworkMode::Allowlist
+            && requested
+                .as_ref()
+                .is_none_or(|(_, mode)| *mode == NetworkMode::Allowlist)
+        {
+            for rule in &allow {
+                if !base
+                    .network
+                    .allow
+                    .iter()
+                    .any(|allowed| rule_covered(rule, allowed))
+                {
+                    return Err(ConfigError::file(
+                        source,
+                        format!(
+                            "sets sandbox.network.allow to `{}`, which is not inside the user allowlist",
+                            rule_text(rule)
+                        ),
+                        "remove it, or add it to sandbox.network.allow in ~/.servo/config.json",
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some(values) = network.get("deny") {
+        let deny = parse_project_rules(values, source, "sandbox.network.deny")?;
+        let mut combined = base.network.deny.clone();
+        for rule in deny {
+            if !combined.contains(&rule) {
+                combined.push(rule);
+            }
+        }
+        let combined = combined
+            .iter()
+            .map(|rule| Value::String(rule_text(rule)))
+            .collect();
+        network.insert("deny".to_owned(), Value::Array(combined));
+    }
+    Ok(())
+}
+
+fn parse_project_rules(
+    values: &Value,
+    source: &Path,
+    path: &str,
+) -> Result<Vec<HostPort>, ConfigError> {
+    let Some(values) = values.as_array() else {
+        return Ok(Vec::new());
+    };
+    values
+        .iter()
+        .map(|value| {
+            let text = value.as_str().unwrap_or_default();
+            HostPort::parse(text).ok_or_else(|| {
+                ConfigError::file(
+                    source,
+                    format!("{path} contains `{text}`, which is not a host or host:port rule"),
+                    "write `example.com`, `example.com:443`, or `*.example.com`",
+                )
+            })
+        })
+        .collect()
+}
+
+fn network_rank(mode: NetworkMode) -> u8 {
+    match mode {
+        NetworkMode::Off => 0,
+        NetworkMode::Allowlist => 1,
+        NetworkMode::Open => 2,
+    }
+}
+
+fn rule_covered(rule: &HostPort, allowed: &HostPort) -> bool {
+    let port_covered = match allowed.port {
+        None => true,
+        Some(port) => rule.port == Some(port),
+    };
+    let host_covered = match allowed.host.strip_prefix("*.") {
+        Some(user_suffix) => {
+            let suffix = format!(".{user_suffix}");
+            match rule.host.strip_prefix("*.") {
+                Some(project_suffix) => {
+                    project_suffix == user_suffix || project_suffix.ends_with(&suffix)
+                }
+                None => rule.host.ends_with(&suffix),
+            }
+        }
+        None => rule.host == allowed.host,
+    };
+    port_covered && host_covered
+}
+
+fn rule_text(rule: &HostPort) -> String {
+    let host = if rule.host.contains(':') {
+        format!("[{}]", rule.host)
+    } else {
+        rule.host.clone()
+    };
+    match rule.port {
+        Some(port) => format!("{host}:{port}"),
+        None => host,
+    }
 }
 
 #[cfg(test)]
@@ -1067,7 +1287,7 @@ mod tests {
         assert_eq!(config.endpoint.api, DEFAULT_API);
         assert_eq!(config.endpoint.base_url, "https://api.openai.com/v1");
         assert_eq!(config.endpoint.key.env_var(), Some("OPENAI_API_KEY"));
-        assert_eq!(config.sandbox.mode, DEFAULT_SANDBOX_MODE);
+        assert_eq!(config.sandbox.mode, default_sandbox_mode());
         assert_eq!(config.bash, BashConfig::default());
         assert_eq!(config.budgets, BudgetsConfig::default());
         assert!(config.plugins.is_empty());
@@ -1470,26 +1690,6 @@ mod tests {
             error.problem()
         );
         assert!(error.hint().contains("chat_completions"));
-    }
-
-    #[test]
-    fn a_sandbox_mode_without_an_executor_is_rejected() {
-        let dir = tree(&[(
-            "home/config.json",
-            r#"{"model": {"default": "openai/gpt-5"}, "sandbox": {"mode": "seatbelt"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}}"#,
-        )]);
-        let sources = Sources::new(dir.path())
-            .with_user_config(dir.path().join("home/config.json"))
-            .with_env("K", "v");
-        let error = error(&sources, None);
-        assert!(
-            error
-                .problem()
-                .contains("sandbox.mode is `seatbelt`, which no executor in this build implements"),
-            "{}",
-            error.problem()
-        );
-        assert!(error.hint().contains("none"));
     }
 
     #[test]
@@ -2058,8 +2258,8 @@ mod tests {
         assert_eq!(config.model_selector(), "openai/gpt-5");
         assert_eq!(
             SandboxConfig::default().mode,
-            DEFAULT_SANDBOX_MODE,
-            "an unconfigured sandbox is the one executor this build has"
+            default_sandbox_mode(),
+            "an unconfigured sandbox names the platform default executor"
         );
     }
 
@@ -2387,6 +2587,326 @@ mod tests {
                 .servo_home(),
             Some(PathBuf::from("/opt/servo")),
             "SERVO_HOME is the home a session is stored under"
+        );
+    }
+
+    #[test]
+    fn sandbox_settings_parse_the_executor_and_network_policy() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{
+                "model": {"default": "openai/gpt-5"},
+                "providers": {"openai": {"base_url": "u", "api_key_env": "K"}},
+                "sandbox": {
+                    "mode": "macos",
+                    "network": {
+                        "mode": "allowlist",
+                        "allow": ["example.com:443", "*.trusted.test"],
+                        "deny": ["blocked.test"]
+                    }
+                }
+            }"#,
+        )]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let config = load_sandbox_config(&sources).expect("sandbox config loads");
+        assert_eq!(config.sandbox.mode, "macos");
+        assert_eq!(
+            config.sandbox.network.mode,
+            servo_agent_sdk::NetworkMode::Allowlist
+        );
+        assert_eq!(
+            config
+                .sandbox
+                .network
+                .allow
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["example.com:443", "*.trusted.test"]
+        );
+        assert_eq!(
+            config
+                .sandbox
+                .network
+                .deny
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["blocked.test"]
+        );
+    }
+
+    #[test]
+    fn sandbox_network_deny_is_the_alias_for_off_and_can_be_read_without_a_model() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"mode": "deny"}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let setup = load_sandbox_config(&sources).expect("a sandbox report needs no model");
+        assert_eq!(setup.sandbox.mode, default_sandbox_mode());
+        assert_eq!(
+            setup.sandbox.network.mode,
+            servo_agent_sdk::NetworkMode::Off
+        );
+    }
+
+    #[test]
+    fn a_sandbox_mode_that_is_empty_or_not_a_string_is_refused() {
+        let dir = tree(&[("home/config.json", r#"{"sandbox": {"mode": ""}}"#)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("empty mode");
+        assert_eq!(error.problem(), "sandbox.mode is empty");
+        assert!(error.hint().contains("executor id"), "{}", error.hint());
+
+        let dir = tree(&[("home/config.json", r#"{"sandbox": {"mode": 5}}"#)]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("non-string mode");
+        assert!(
+            error.problem().contains("sandbox.mode"),
+            "{}",
+            error.problem()
+        );
+    }
+
+    #[test]
+    fn a_network_mode_allowlist_or_rule_that_does_not_parse_names_the_key() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"mode": "sometimes"}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("bad mode");
+        assert_eq!(
+            error.problem(),
+            "sandbox.network.mode is `sometimes`, which is not a network mode"
+        );
+        assert!(
+            error.hint().contains("off, allowlist, open"),
+            "{}",
+            error.hint()
+        );
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"allow": "example.com"}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("not an array");
+        assert_eq!(
+            error.problem(),
+            "sets sandbox.network.allow to a string, where an array of strings is expected"
+        );
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"allow": [5]}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("non-string rule");
+        assert!(
+            error.problem().contains("sandbox.network.allow") && error.problem().contains("string"),
+            "{}",
+            error.problem()
+        );
+
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"deny": ["bad:port"]}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("bad rule");
+        assert_eq!(
+            error.problem(),
+            "`bad:port` is not a host or host:port rule"
+        );
+        assert!(error.hint().contains("example.com:443"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_project_file_cannot_weaken_the_sandbox() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"mode": "macos"}}"#,
+            ),
+            (".servo.json", r#"{"sandbox": {"mode": "none"}}"#),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let error = error(&sources, None);
+        assert_eq!(
+            error.problem(),
+            "sets sandbox.mode from `macos` to `none`, which weakens the sandbox"
+        );
+    }
+
+    #[test]
+    fn a_project_file_can_narrow_mode_network_and_add_denies() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"mode": "none", "network": {"mode": "open"}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"mode": "macos", "network": {"mode": "allowlist", "allow": ["*.example.com:443", "api.example.com"], "deny": ["local.example.com"]}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let config = load(&sources, None).expect("project narrows the sandbox");
+        assert_eq!(config.sandbox.mode, "macos");
+        assert_eq!(config.sandbox.network.mode, NetworkMode::Allowlist);
+        assert_eq!(config.sandbox.network.allow.len(), 2);
+        let deny: Vec<_> = config
+            .sandbox
+            .network
+            .deny
+            .iter()
+            .map(|rule| (rule.host.as_str(), rule.port))
+            .collect();
+        assert_eq!(deny, [("local.example.com", None)]);
+    }
+
+    #[test]
+    fn open_network_mode_with_deny_rules_is_refused() {
+        let dir = tree(&[(
+            "home/config.json",
+            r#"{"sandbox": {"network": {"mode": "open", "deny": ["blocked.example.com"]}}}"#,
+        )]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("open cannot enforce deny rules");
+        assert_eq!(
+            error.problem(),
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`"
+        );
+        assert!(error.hint().contains("allowlist"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_project_deny_rule_cannot_combine_with_an_open_network() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"sandbox": {"network": {"mode": "open"}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"network": {"deny": ["blocked.example.com"]}}}"#,
+            ),
+        ]);
+        let sources =
+            Sources::new(dir.path()).with_user_config(dir.path().join("home/config.json"));
+        let error = load_sandbox_config(&sources).expect_err("open cannot enforce deny rules");
+        assert_eq!(
+            error.problem(),
+            "sandbox.network.deny cannot be enforced with sandbox.network.mode `open`"
+        );
+        assert!(error.hint().contains("allowlist"), "{}", error.hint());
+    }
+
+    #[test]
+    fn a_project_file_may_only_keep_or_shrink_the_user_allowlist() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"network": {"mode": "allowlist", "allow": ["*.example.com", "api.other.com:443"]}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"network": {"allow": ["sub.example.com:8443", "api.other.com:443"]}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let config = load(&sources, None).expect("subset allowlist loads");
+        let allow: Vec<_> = config
+            .sandbox
+            .network
+            .allow
+            .iter()
+            .map(|rule| (rule.host.as_str(), rule.port))
+            .collect();
+        assert_eq!(
+            allow,
+            [
+                ("sub.example.com", Some(8443)),
+                ("api.other.com", Some(443))
+            ]
+        );
+
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"network": {"mode": "allowlist", "allow": ["*.example.com"]}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"network": {"allow": ["example.com"]}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let rejection = error(&sources, None);
+        assert_eq!(
+            rejection.problem(),
+            "sets sandbox.network.allow to `example.com`, which is not inside the user allowlist"
+        );
+    }
+
+    #[test]
+    fn a_project_file_cannot_open_the_network_or_add_an_unreachable_rule() {
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"network": {"mode": "allowlist", "allow": ["example.com"]}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"network": {"mode": "open"}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let rejection = error(&sources, None);
+        assert_eq!(
+            rejection.problem(),
+            "sets sandbox.network.mode to `open`, which is wider than `allowlist`"
+        );
+
+        let dir = tree(&[
+            (
+                "home/config.json",
+                r#"{"model": {"default": "openai/gpt-5"}, "providers": {"openai": {"base_url": "u", "api_key_env": "K"}}, "sandbox": {"network": {"mode": "off"}}}"#,
+            ),
+            (
+                ".servo.json",
+                r#"{"sandbox": {"network": {"mode": "allowlist", "allow": ["example.com"]}}}"#,
+            ),
+        ]);
+        let sources = Sources::new(dir.path())
+            .with_user_config(dir.path().join("home/config.json"))
+            .with_env("K", "v");
+        let error = error(&sources, None);
+        assert_eq!(
+            error.problem(),
+            "sets sandbox.network.mode to `allowlist`, which is wider than `off`"
         );
     }
 }
