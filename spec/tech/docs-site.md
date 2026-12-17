@@ -46,7 +46,11 @@ The current content has two content sections plus the changelog area:
 Every entry carries `title` and `description` frontmatter and may set `order`
 (default `100`) and `updated` (ISO date). Changelog entries carry the release
 version and date. The current inventory is 13 documentation pages, 28 reference
-pages, and the 0.1.0 changelog entry.
+pages, and the 0.1.0 and 0.2.0 changelog entries. The repository root
+`CHANGELOG.md` mirrors release notes in
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/) form for GitHub and
+crates.io readers; each changelog entry here uses the same categories behind
+its frontmatter.
 
 The reference pages (`commands`, `configuration`, `help`, `keybinds`,
 `plugin-sdk`, `built-in-plugins`, `servo-events`, `servo-protocol`,

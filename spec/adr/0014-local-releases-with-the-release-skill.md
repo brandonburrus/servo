@@ -47,9 +47,9 @@ remove `.github/workflows/release.yml`.
   `v<major>.<minor>.<patch>-rc.<n>` only when explicitly requested.
 - **Phase 1 — one release PR:** on clean synced `main`, the skill checks tags
   and the crates.io sparse index for all five published crates, writes
-  `docs/content/changelog/<slug>.md`, archives the outgoing docs with
-  `task docs:archive`, advances `docs/versions.json` with `task docs:release --
-  <version> --date <date> --crates-published`, and runs
+  `CHANGELOG.md` and `docs/content/changelog/<slug>.md`, archives the outgoing
+  docs with `task docs:archive`, advances `docs/versions.json` with
+  `task docs:release -- <version> --date <date> --crates-published`, and runs
   `scripts/set-release-version.py` to bump the workspace version, internal
   dependency constraints, and `Cargo.lock`. It commits those files together as
   `chore: release v<version>` on a `release/v<version>` branch and opens a PR to
